@@ -32,12 +32,15 @@ direct-display = ["dep:console-operating-system-linux-display", "console-operati
 kms = ["dep:console-operating-system-linux-display", "console-operating-system-linux-display/kms", "raw-input"]
 vulkan-display = ["dep:console-operating-system-linux-display", "console-operating-system-linux-display/vulkan"]
 raw-input = ["dep:console-operating-system-linux-input"]
+keyboard = ["dep:console-operating-system-linux-keyboard"]
 
 [dependencies]
 console-operating-system-linux-real-time-communication = { path = "../console-operating-system-linux-real-time-communication", optional = true }
 console-operating-system-linux-login = { workspace = true, optional = true }
 console-wayland = { path = "../console-wayland", optional = true }
 console-core-arithmetic.workspace = true
+console-core-checksums.workspace = true
+console-core-iteration.workspace = true
 console-operating-system-wall-clock.workspace = true
 console-operating-system-linux-camera = { workspace = true, optional = true }
 console-core-arguments.workspace = true
@@ -52,6 +55,7 @@ console-operating-system-process-supervision-local.workspace = true
 console-operating-system-linux-descriptor-polling.workspace = true
 console-operating-system-linux-display = { workspace = true, optional = true }
 console-operating-system-linux-input = { workspace = true, optional = true }
+console-operating-system-linux-keyboard = { path = "../console-operating-system-linux-keyboard", optional = true }
 console-operating-system-linux-interprocess-communication.workspace = true
 console-operating-system-wall-clock-local.workspace = true
 console-operating-system-linux-wall-clock.workspace = true

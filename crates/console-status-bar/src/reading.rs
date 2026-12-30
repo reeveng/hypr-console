@@ -31,14 +31,12 @@ use console_panel_user_interface::door::Up;
 use console_panel_user_interface::running::run_output;
 use console_panel_user_interface::settings::SettingsTab;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Tone {
-  Plain,
-  Secondary,
-  Pressed,
-  Low,
-  Error,
-  Well,
+console_core_state_machine::message_groups! {
+  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+  pub enum Tone => pub(crate) enum Color {
+    Emphasis { Plain, Secondary, Pressed },
+    Status { Low, Error, Well },
+  }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -603,17 +601,12 @@ mod tests {
       Tone::Error,
       Tone::Well,
     ] {
-      'over_open_2: for open in [Up::OnScreen, Up::NotThere] {
+      for open in [Up::OnScreen, Up::NotThere] {
         let Ok(reading) = plain_reading("x", tone);
         let Ok(said) = line(&reading, open);
         let held: BarLine = serde_json::from_str(&said)?;
 
-        let worn = match held.classes.0 {
-          Some(matched_worn) => matched_worn,
-          ::core::option::Option::None => continue 'over_open_2,
-        };
-
-        for name in worn {
+        for name in held.classes.0.into_iter().flatten() {
           assert!(!name.contains(char::is_whitespace), "{said} wears {name:?}");
           assert!(!name.is_empty(), "{said} wears an empty class");
         }

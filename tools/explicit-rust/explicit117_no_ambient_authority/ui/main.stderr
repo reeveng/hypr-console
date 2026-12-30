@@ -1,0 +1,51 @@
+warning: privileged operation `service::privileged_write` has no explicit authority
+  --> $DIR/main.rs:11:1
+   |
+LL | pub use service::privileged_write as write;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: require an opaque grant issued for this caller, operation and service instance, and consume it at the privileged effect
+   = note: `#[warn(explicit117_no_ambient_authority)]` on by default
+
+warning: privileged operation `service::privileged_write` has no explicit authority
+  --> $DIR/main.rs:16:5
+   |
+LL |     write(4);
+   |     ^^^^^
+   |
+   = help: require an opaque grant issued for this caller, operation and service instance, and consume it at the privileged effect
+
+warning: privileged operation `service::grant_access` has no explicit authority
+  --> $DIR/main.rs:17:5
+   |
+LL |     service::grant_access(FakeGrant(true));
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: require an opaque grant issued for this caller, operation and service instance, and consume it at the privileged effect
+
+warning: privileged operation `service::publish` has no explicit authority
+  --> $DIR/main.rs:18:5
+   |
+LL |     service::publish(true);
+   |     ^^^^^^^^^^^^^^^^
+   |
+   = help: require an opaque grant issued for this caller, operation and service instance, and consume it at the privileged effect
+
+warning: privileged operation `std::os::unix::fs::chown` has no explicit authority
+  --> $DIR/main.rs:19:13
+   |
+LL |     let _ = std::os::unix::fs::chown::<&str>;
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: require an opaque grant issued for this caller, operation and service instance, and consume it at the privileged effect
+
+warning: privileged operation `service::publish` has no explicit authority
+  --> $DIR/main.rs:23:5
+   |
+LL |     service::publish(false);
+   |     ^^^^^^^^^^^^^^^^
+   |
+   = help: require an opaque grant issued for this caller, operation and service instance, and consume it at the privileged effect
+
+warning: 6 warnings emitted
+

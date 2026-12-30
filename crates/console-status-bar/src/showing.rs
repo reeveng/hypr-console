@@ -250,20 +250,13 @@ impl From<bool> for Lit {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BarAction {
-  Calendar,
-  Launcher,
-  Keyboard,
-  Clipboard,
-  Workspace(i64),
-  Settings(SettingsTab),
-  Music,
-  Notifications,
-  Applet(u64),
-  Menu(Menu),
-  Volume(Volume),
-  Power(Power),
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum BarAction => pub(crate) enum BarCommand {
+    Tool { Calendar, Launcher, Keyboard, Clipboard },
+    Desktop { Workspace(id: i64), Settings(tab: SettingsTab), Music, Notifications, Applet(index: u64) },
+    Device { Menu(menu: Menu), Volume(volume: Volume), Power(power: Power) },
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,16 +378,30 @@ impl Wearing {
   }
 
   fn ink(&self, tone: Tone, lit: Lit) -> Result<Oklch, Never> {
-    Ok(match lit {
-      Lit::Yes => self.night,
-      Lit::No => match tone {
-        Tone::Plain => self.text,
-        Tone::Secondary => self.soft,
-        Tone::Pressed => self.pink,
-        Tone::Low => self.butter,
-        Tone::Error => self.coral,
-        Tone::Well => self.leaf,
-      },
+    use crate::reading::Color;
+
+    match (lit, Color::from(tone)) {
+      (Lit::Yes, _) => Ok(self.night),
+      (Lit::No, Color::Emphasis(value)) => self.emphasis_ink(value),
+      (Lit::No, Color::Status(value)) => self.status_ink(value),
+    }
+  }
+
+  fn emphasis_ink(&self, emphasis: crate::reading::Emphasis) -> Result<Oklch, Never> {
+    use crate::reading::Emphasis;
+    Ok(match emphasis {
+      Emphasis::Plain => self.text,
+      Emphasis::Secondary => self.soft,
+      Emphasis::Pressed => self.pink,
+    })
+  }
+
+  fn status_ink(&self, status: crate::reading::Status) -> Result<Oklch, Never> {
+    use crate::reading::Status;
+    Ok(match status {
+      Status::Low => self.butter,
+      Status::Error => self.coral,
+      Status::Well => self.leaf,
     })
   }
 }
@@ -820,17 +827,20 @@ fn draw_along(
   let Ok(center) = fitted::<u32, i32>(halfway.min(free).max(along_the_left.min(free)));
   let Ok(ends) = fitted::<u32, i32>(wide.within_limits_subtract(right));
 
+  let mut drawing = SlotDrawing {
+    fitting,
+    wearing,
+    shapes: &mut shapes,
+    touching: &mut touching,
+  };
+
   for (slots, across) in [(&bar.left, 0), (&bar.middle, center), (&bar.right, ends)] {
-    let Ok(()) = layout(
+    let Ok(()) = drawing.layout(
       slots,
       Point {
         x: across,
         y: body_y_2,
       },
-      fitting,
-      wearing,
-      &mut shapes,
-      &mut touching,
     );
   }
 
@@ -871,7 +881,7 @@ pub fn sidebar(
   placement: Placement,
 ) -> Result<Rendered, Never> {
   let Ok(fitting) = Fitting::of_em();
-  draw_sidebar(bar, applets, wearing, room, placement, fitting)
+  draw_sidebar((bar, applets), wearing, room, placement, fitting)
 }
 
 pub(crate) fn sidebar_arranged(
@@ -892,35 +902,15 @@ pub(crate) fn sidebar_arranged(
 
   match count.cmp(&capacity) {
     std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
-      return draw_sidebar(bar, &[], wearing, room, placement, fitting);
+      return draw_sidebar((bar, &[]), wearing, room, placement, fitting);
     }
     std::cmp::Ordering::Greater => {}
   }
 
-  let essential = |compact: Retain| {
-    let measured = bar
-      .left
-      .iter()
-      .chain(&bar.middle)
-      .chain(&bar.right)
-      .reject(|one| {
-        let Ok(priority) = priority(one);
-
-        match (priority, compact) {
-          (Priority::Optional, _) => true,
-          (Priority::Required, Retain::No) => false,
-          (Priority::Required, Retain::Yes) => {
-            one_of_the_workspaces_no_one_is_on(one) == Ok(Retain::No)
-          }
-        }
-      });
-    let Ok(total) = fitted::<_, u32>(measured.count());
-    total
-  };
-  let full_count = essential(Retain::No);
+  let Ok(full_count) = essential(bar, Retain::No);
   let core = match full_count.cmp(&capacity) {
     std::cmp::Ordering::Greater => {
-      let retained = essential(Retain::Yes);
+      let Ok(retained) = essential(bar, Retain::Yes);
 
       for group in [&mut bar.left, &mut bar.middle, &mut bar.right] {
         group.retain(|one| one_of_the_workspaces_no_one_is_on(one) == Ok(Retain::Yes));
@@ -932,12 +922,31 @@ pub(crate) fn sidebar_arranged(
   };
   let Ok(()) = fit_optional(bar, capacity.within_limits_subtract(core), |_| Ok(1));
 
-  draw_sidebar(bar, &[], wearing, room, placement, fitting)
+  draw_sidebar((bar, &[]), wearing, room, placement, fitting)
+}
+
+fn essential(bar: &Bar, compact: Retain) -> Result<u32, Never> {
+  let measured = bar
+    .left
+    .iter()
+    .chain(&bar.middle)
+    .chain(&bar.right)
+    .reject(|one| {
+      let Ok(priority) = priority(one);
+
+      match (priority, compact) {
+        (Priority::Optional, _) => true,
+        (Priority::Required, Retain::No) => false,
+        (Priority::Required, Retain::Yes) => {
+          one_of_the_workspaces_no_one_is_on(one) == Ok(Retain::No)
+        }
+      }
+    });
+  fitted::<_, u32>(measured.count())
 }
 
 fn draw_sidebar(
-  bar: &Bar,
-  applets: &[Measured],
+  (bar, applets): (&Bar, &[Measured]),
   wearing: &Wearing,
   room: Size<u32>,
   placement: Placement,
@@ -971,6 +980,13 @@ fn draw_sidebar(
     .deep
     .within_limits_subtract(fitting.margin.within_limits_multiply(2));
 
+  let mut drawing = SlotDrawing {
+    fitting,
+    wearing,
+    shapes: &mut shapes,
+    touching: &mut touching,
+  };
+
   for (slots, mut y) in [(left, 0), (middle, middle_y), (right, end)] {
     for one in slots {
       let Ok(panel_y) = fitted::<u32, i32>(y.within_limits_add(fitting.margin));
@@ -987,15 +1003,7 @@ fn draw_sidebar(
       let Ok(text_width) = content_width(one, fitting);
       let Ok(pad) = fitted::<u32, i32>(width.within_limits_subtract(text_width).div_ceil(2));
       let Ok(flow) = draw_slots(one, pad);
-      let Ok(()) = draw_slot(
-        one,
-        panel,
-        flow,
-        fitting,
-        wearing,
-        &mut shapes,
-        &mut touching,
-      );
+      let Ok(()) = drawing.draw_slot(one, panel, flow);
       y = y.within_limits_add(fitting.deep);
     }
   }
@@ -1036,7 +1044,10 @@ fn draw_inner_x(placement: Placement, fitting: Fitting) -> Result<u32, Never> {
 
 fn draw_slots(one: &Measured, pad: i32) -> Result<Flow, Never> {
   Ok(match one.slot.spans.first().map(|span| span.face) {
-    Some(Face::SideClock | Face::SideReading) => Flow::Down,
+    Some(Face::SideClock | Face::SideReading) => {
+      let Ok(count) = fitted::<_, u32>(one.runs.len());
+      Flow::Down(count)
+    }
     Some(Face::Icon | Face::Clock | Face::Reading | Face::Small) | None => Flow::Across(pad),
   })
 }
@@ -1127,7 +1138,13 @@ pub fn beneath(row: &[Measured], wearing: &Wearing, room: Size<u32>) -> Result<R
     edge: Edge::None,
   }));
 
-  let Ok(()) = layout(row, under, fitting, wearing, &mut shapes, &mut touching);
+  let mut drawing = SlotDrawing {
+    fitting,
+    wearing,
+    shapes: &mut shapes,
+    touching: &mut touching,
+  };
+  let Ok(()) = drawing.layout(row, under);
 
   Ok(Rendered {
     shapes,
@@ -1139,109 +1156,97 @@ pub fn beneath(row: &[Measured], wearing: &Wearing, room: Size<u32>) -> Result<R
   })
 }
 
-fn layout(
-  slots: &[Measured],
-  from: Point<i32>,
-  fitting: Fitting,
-  wearing: &Wearing,
-  shapes: &mut Vec<Shape>,
-  touching: &mut Vec<HitRegion>,
-) -> Result<(), Never> {
-  let Ok(margin) = fitted::<u32, i32>(fitting.margin);
-  let Ok(pad) = fitted::<u32, i32>(fitting.pad);
-  let mut across = from.x;
-
-  for one in slots {
-    let Ok(size) = slab(one, fitting);
-    let panel = Panel {
-      at: Point {
-        x: across.within_limits_add(margin),
-        y: from.y.within_limits_add(margin),
-      },
-      size,
-      round: Round(fitting.round),
-      fill: wearing.pink,
-      edge: Edge::None,
-    };
-
-    let Ok(()) = draw_slot(
-      one,
-      panel,
-      Flow::Across(pad),
-      fitting,
-      wearing,
-      shapes,
-      touching,
-    );
-    let Ok(step) = advance(one, fitting);
-    let Ok(step_2) = fitted::<u32, i32>(step);
-
-    across = across.within_limits_add(step_2);
-  }
-
-  Ok(())
-}
-
 enum Flow {
   Across(i32),
-  Down,
+  Down(u32),
 }
 
-fn draw_slot(
-  measured: &Measured,
-  panel: Panel,
-  flow: Flow,
+struct SlotDrawing<'a> {
   fitting: Fitting,
-  wearing: &Wearing,
-  shapes: &mut Vec<Shape>,
-  touching: &mut Vec<HitRegion>,
-) -> Result<(), Never> {
-  let Ok(()) = draw_lit(measured, panel, shapes);
+  wearing: &'a Wearing,
+  shapes: &'a mut Vec<Shape>,
+  touching: &'a mut Vec<HitRegion>,
+}
 
-  match measured.slot.action {
-    Some(action) => {
-      let Ok(bounds) = panel.bounds();
-      let Ok(margin) = fitted::<u32, i32>(fitting.margin);
-      let target = Bounds {
-        x0: bounds.x0.within_limits_subtract(margin),
-        y0: bounds.y0.within_limits_subtract(margin),
-        x1: bounds.x1.within_limits_add(margin),
-        y1: bounds.y1.within_limits_add(margin),
+impl SlotDrawing<'_> {
+  fn layout(&mut self, slots: &[Measured], from: Point<i32>) -> Result<(), Never> {
+    let fitting = self.fitting;
+    let wearing = self.wearing;
+    let Ok(margin) = fitted::<u32, i32>(fitting.margin);
+    let Ok(pad) = fitted::<u32, i32>(fitting.pad);
+    let mut across = from.x;
+
+    for one in slots {
+      let Ok(size) = slab(one, fitting);
+      let panel = Panel {
+        at: Point {
+          x: across.within_limits_add(margin),
+          y: from.y.within_limits_add(margin),
+        },
+        size,
+        round: Round(fitting.round),
+        fill: wearing.pink,
+        edge: Edge::None,
       };
-      touching.push(HitRegion {
-        action,
-        panel,
-        target,
-      });
+
+      let Ok(()) = self.draw_slot(one, panel, Flow::Across(pad));
+      let Ok(step) = advance(one, fitting);
+      let Ok(step_2) = fitted::<u32, i32>(step);
+
+      across = across.within_limits_add(step_2);
     }
-    None => {}
+
+    Ok(())
   }
 
-  let Ok(ink) = wearing.ink(measured.slot.tone, measured.slot.lit);
-  let Ok(count) = fitted::<_, u32>(measured.runs.len());
-  let mut offset = match flow {
-    Flow::Across(pad) => pad,
-    Flow::Down => 0,
-  };
+  fn draw_slot(&mut self, measured: &Measured, panel: Panel, flow: Flow) -> Result<(), Never> {
+    let fitting = self.fitting;
+    let Ok(()) = draw_lit(measured, panel, self.shapes);
 
-  for (span, run) in measured.slot.spans.iter().zip(&measured.runs) {
-    let Ok(font) = fitting.font(span.face);
-    let Ok(weight) = span.face.weight();
-    let Ok((at, step)) = run_position(panel, *run, &flow, offset, count, fitting);
+    match measured.slot.action {
+      Some(action) => {
+        let Ok(bounds) = panel.bounds();
+        let Ok(margin) = fitted::<u32, i32>(fitting.margin);
+        let target = Bounds {
+          x0: bounds.x0.within_limits_subtract(margin),
+          y0: bounds.y0.within_limits_subtract(margin),
+          x1: bounds.x1.within_limits_add(margin),
+          y1: bounds.y1.within_limits_add(margin),
+        };
+        self.touching.push(HitRegion {
+          action,
+          panel,
+          target,
+        });
+      }
+      None => {}
+    }
 
-    shapes.push(Shape::Text(Text {
-      at,
-      width: run.width,
-      said: span.text.clone(),
-      weight,
-      font,
-      ink,
-    }));
+    let Ok(ink) = self.wearing.ink(measured.slot.tone, measured.slot.lit);
+    let mut offset = match flow {
+      Flow::Across(pad) => pad,
+      Flow::Down(_) => 0,
+    };
 
-    offset = offset.within_limits_add(step);
+    for (span, run) in measured.slot.spans.iter().zip(&measured.runs) {
+      let Ok(font) = fitting.font(span.face);
+      let Ok(weight) = span.face.weight();
+      let Ok((at, step)) = run_position(panel, *run, &flow, offset, fitting);
+
+      self.shapes.push(Shape::Text(Text {
+        at,
+        width: run.width,
+        said: span.text.clone(),
+        weight,
+        font,
+        ink,
+      }));
+
+      offset = offset.within_limits_add(step);
+    }
+
+    Ok(())
   }
-
-  Ok(())
 }
 
 fn draw_lit(measured: &Measured, panel: Panel, shapes: &mut Vec<Shape>) -> Result<(), Never> {
@@ -1258,7 +1263,6 @@ fn run_position(
   run: MeasuredRun,
   flow: &Flow,
   offset: i32,
-  count: u32,
   fitting: Fitting,
 ) -> Result<(Point<i32>, i32), Never> {
   match flow {
@@ -1273,8 +1277,8 @@ fn run_position(
         step,
       ))
     }
-    Flow::Down => {
-      let height = panel.size.height.within_limits_divide(count.max(1));
+    Flow::Down(count) => {
+      let height = panel.size.height.within_limits_divide((*count).max(1));
       let Ok(step) = fitted::<u32, i32>(height);
       let band = Panel {
         at: Point {
@@ -1981,15 +1985,18 @@ mod tests {
 
     assert_eq!(found, Some(BarAction::Keyboard));
 
-    use console_draw_surface::{KeyboardFocus, Keysym, layer_focus::Selection};
+    use console_draw_surface::{
+      KeyboardFocus,
+      layer_focus::{Command, Selection},
+    };
     let actions: Vec<_> = drawn.touching.iter().map(|region| region.action).collect();
     let mut selected = Selection::Idle;
     let Ok(now) =
       console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let Ok(()) = selected.enter(&actions, now);
     let Ok(()) = selected.observe(KeyboardFocus::Here, now);
-    assert_eq!(selected.pressed(Keysym::Right, &actions), Ok(None));
-    assert_eq!(selected.pressed(Keysym::Return, &actions), Ok(found));
+    assert_eq!(selected.pressed(Command::Next, &actions), Ok(None));
+    assert_eq!(selected.pressed(Command::Activate, &actions), Ok(found));
 
     Ok(())
   }

@@ -45,7 +45,7 @@ pub struct Simulation<E, F> {
   now: Elapsed,
   listening: Subscribed,
   expected: VecDeque<Expected<E, F>>,
-  arrivals: Vec<(Elapsed, Wake<E>)>,
+  arrivals: BTreeMap<Elapsed, VecDeque<Wake<E>>>,
   performed: u64,
   pub events: Vec<Event<E>>,
   pub effects: Vec<Vec<Effect<F>>>,
@@ -85,7 +85,7 @@ impl<E, F> Simulation<E, F> {
       now: Elapsed::ZERO,
       listening,
       expected: VecDeque::from(expected),
-      arrivals: Vec::new(),
+      arrivals: BTreeMap::new(),
       performed: 0,
       events: Vec::new(),
       effects: Vec::new(),
@@ -96,7 +96,7 @@ impl<E, F> Simulation<E, F> {
     match at.cmp(&self.now) {
       core::cmp::Ordering::Less => Err(SimulationError::InThePast),
       core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
-        self.arrivals.push((at, wake));
+        self.arrivals.entry(at).or_default().push_back(wake);
 
         Ok(())
       }
@@ -109,12 +109,38 @@ impl<E, F> Simulation<E, F> {
       ScriptStatus::Pending => {
         let effects = u64::try_from(self.expected.len())
           .map_err(|_too_wide| SimulationError::TimeOverflow)?;
-        let arrivals = u64::try_from(self.arrivals.len())
-          .map_err(|_too_wide| SimulationError::TimeOverflow)?;
+        let arrivals = self.arrivals.values().try_fold(0_u64, |total, group| {
+          let count = u64::try_from(group.len()).map_err(|_| SimulationError::TimeOverflow)?;
+          total
+            .checked_add(count)
+            .ok_or(SimulationError::TimeOverflow)
+        })?;
 
         Err(SimulationError::Unfinished { effects, arrivals })
       }
     }
+  }
+
+  fn take_first(&mut self) -> Result<Wake<E>, SimulationError> {
+    let mut group = self
+      .arrivals
+      .first_entry()
+      .ok_or(SimulationError::MissingArrival)?;
+    let at = *group.key();
+    let wake = group
+      .get_mut()
+      .pop_front()
+      .ok_or(SimulationError::MissingArrival)?;
+
+    match group.get().len() {
+      0 => {
+        let _empty = group.remove();
+      }
+      1.. => {}
+    }
+
+    self.now = at;
+    Ok(wake)
   }
 
   fn take_expected(&mut self, effect: &Effect<F>) -> Result<Expected<E, F>, SimulationError>
@@ -172,8 +198,15 @@ impl<E: Clone, F: Clone + PartialEq + EffectDependencies> Platform for Simulatio
     Ok(self.listening)
   }
 
+  fn try_receive(&mut self) -> Result<Option<Wake<E>>, SimulationError> {
+    match self.arrivals.get(&self.now) {
+      Some(_ready) => self.take_first().map(Some),
+      None => Ok(None),
+    }
+  }
+
   fn receive(&mut self, deadline: Option<Elapsed>) -> Result<Wake<E>, SimulationError> {
-    let next = self.arrivals.iter().map(|(at, _wake)| *at).min();
+    let next = self.arrivals.first_key_value().map(|(at, _group)| *at);
     let reached_deadline = deadline.reject(|due| !next.is_none_or(|at| *due <= at));
 
     match reached_deadline {
@@ -185,16 +218,7 @@ impl<E: Clone, F: Clone + PartialEq + EffectDependencies> Platform for Simulatio
       None => {}
     }
 
-    let at = next.ok_or(SimulationError::MissingArrival)?;
-    let found = self
-      .arrivals
-      .extract_if(.., |(when, _wake)| *when == at)
-      .next();
-    let (_when, wake) = found.ok_or(SimulationError::MissingArrival)?;
-
-    self.now = at;
-
-    Ok(wake)
+    self.take_first()
   }
 
   fn perform(
@@ -226,9 +250,12 @@ impl<E: Clone, F: Clone + PartialEq + EffectDependencies> Platform for Simulatio
   }
 
   fn finish(&mut self, jobs: &BTreeMap<Task, Invocation>) -> Result<(), SimulationError> {
-    self.arrivals.retain(|(_, wake)| match wake {
-      Wake::ForkReply(invocation, _) => jobs.get(&invocation.job) != Some(invocation),
-      Wake::Event(_) | Wake::Deadline | Wake::Disconnected | Wake::Stop(_) => true,
+    self.arrivals.retain(|_at, group| {
+      group.retain(|wake| match wake {
+        Wake::ForkReply(invocation, _) => jobs.get(&invocation.job) != Some(invocation),
+        Wake::Event(_) | Wake::Deadline | Wake::Disconnected | Wake::Stop(_) => true,
+      });
+      !group.is_empty()
     });
 
     Simulation::finish(self)

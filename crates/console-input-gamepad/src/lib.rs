@@ -8,7 +8,7 @@
 //! prints the sentence it always printed and a caller that wants to tell a
 //! word no one knows from a device this machine would not make now can.
 
-use std::fmt;
+use console_core_never::Never;
 
 pub mod allowing;
 pub mod axis;
@@ -29,85 +29,47 @@ pub mod vocabulary;
 
 pub mod world;
 
-#[derive(Debug)]
-pub enum GamepadError {
-  Capture(serde_json::Error),
-  CaptureTooLarge(u32),
-  NoAxis(String, u16),
-  Device(console_operating_system::input::Unmade),
-  ListNodes(std::io::Error),
-  NotAKeyName(String),
-  NoSuchKey(String),
-  NoSuchButton(String),
-  NoMouseButton(String),
-  NoPadButton(String),
-  NotOneCode(profile::Kind, String),
-  NoSuchProfile(String, Vec<String>),
-  NoThumbstick(String),
-  NoTrigger(String),
-  InvalidProfileName(std::path::PathBuf),
-  Read(std::path::PathBuf, std::io::Error),
-  #[cfg(feature = "read")]
-  Parse(std::path::PathBuf, serde_yaml_ng::Error),
-  NotANumber(String),
-  NotFound(&'static str),
-  NoSuchStep(String),
-  AtLine(u32, Box<GamepadError>),
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum GamepadError {
+    Capture(fault: serde_json::Error) => "the capture does not parse: {fault}",
+    CaptureTooLarge(limit: u32) => "the capture exceeds {limit} bytes",
+    NoAxis(role: String, code: u16) => "{role} has no axis {code}",
+    Device(fault: console_operating_system::input::Unmade) => fault,
+    ListNodes(fault: std::io::Error) => "the device's nodes would not be listed: {fault}",
+    NotAKeyName(name: String) => "not a key name: {name:?}",
+    NoSuchKey(name: String) => "no such key: {name:?}",
+    NoSuchButton(spoken: String) => ("no button called {spoken:?}; try one of {}", {
+      let Ok(names) = button_names();
+      names
+    }),
+    NoMouseButton(name: String) => "no mouse button called {name:?}",
+    NoPadButton(name: String) => "no pad button called {name:?}",
+    NotOneCode(kind: profile::Kind, name: String) => "{kind:?} does not arrive as one code: {name:?}",
+    NoSuchProfile(name: String, every: Vec<String>) =>
+      ("no profile called {name:?}; there is {}", every.join(", ")),
+    NoThumbstick(which: String) => "no thumbstick called {which:?}",
+    NoTrigger(which: String) => "no trigger called {which:?}",
+    InvalidProfileName(at: std::path::PathBuf) => ("{} has a non-UTF-8 file name", at.display()),
+    Read(at: std::path::PathBuf, fault: std::io::Error) =>
+      ("{} could not be read: {fault}", at.display()),
+    #[cfg(feature = "read")]
+    Parse(at: std::path::PathBuf, fault: serde_yaml_ng::Error) =>
+      ("{} does not parse: {fault}", at.display()),
+    NotANumber(word: String) => "{word:?} is not a number",
+    NotFound(what: &'static str) => "no {what}",
+    NoSuchStep(other: String) => "no such thing as {other:?}",
+    AtLine(number: u32, fault: Box<GamepadError>) => "line {number}: {fault}",
+  }
 }
 
-impl fmt::Display for GamepadError {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      GamepadError::Capture(fault) => write!(to, "the capture does not parse: {fault}"),
-      GamepadError::CaptureTooLarge(limit) => write!(to, "the capture exceeds {limit} bytes"),
-      GamepadError::NoAxis(role, code) => write!(to, "{role} has no axis {code}"),
-      GamepadError::Device(fault) => write!(to, "{fault}"),
-      GamepadError::ListNodes(fault) => {
-        write!(to, "the device's nodes would not be listed: {fault}")
-      }
-      GamepadError::NotAKeyName(name) => write!(to, "not a key name: {name:?}"),
-      GamepadError::NoSuchKey(name) => write!(to, "no such key: {name:?}"),
-      GamepadError::NoSuchButton(spoken) => {
-        let mut every: Vec<&str> = vocabulary::BUTTONS.iter().map(|(said, _)| *said).collect();
-
-        every.sort_unstable();
-
-        write!(
-          to,
-          "no button called {spoken:?}; try one of {}",
-          every.join(", ")
-        )
-      }
-      GamepadError::NoMouseButton(name) => write!(to, "no mouse button called {name:?}"),
-      GamepadError::NoPadButton(name) => write!(to, "no pad button called {name:?}"),
-      GamepadError::NotOneCode(kind, name) => {
-        write!(to, "{kind:?} does not arrive as one code: {name:?}")
-      }
-      GamepadError::NoSuchProfile(name, every) => {
-        write!(
-          to,
-          "no profile called {name:?}; there is {}",
-          every.join(", ")
-        )
-      }
-      GamepadError::NoThumbstick(which) => write!(to, "no thumbstick called {which:?}"),
-      GamepadError::NoTrigger(which) => write!(to, "no trigger called {which:?}"),
-      GamepadError::InvalidProfileName(at) => {
-        write!(to, "{} has a non-UTF-8 file name", at.display())
-      }
-      GamepadError::Read(at, fault) => {
-        write!(to, "{} could not be read: {fault}", at.display())
-      }
-      #[cfg(feature = "read")]
-      GamepadError::Parse(at, fault) => {
-        write!(to, "{} does not parse: {fault}", at.display())
-      }
-      GamepadError::NotANumber(word) => write!(to, "{word:?} is not a number"),
-      GamepadError::NotFound(what) => write!(to, "no {what}"),
-      GamepadError::NoSuchStep(other) => write!(to, "no such thing as {other:?}"),
-      GamepadError::AtLine(number, fault) => write!(to, "line {number}: {fault}"),
-    }
-  }
+fn button_names() -> Result<String, Never> {
+  let mut every: Vec<&str> = vocabulary::Button::SPOKEN_SCHEMA_VARIANTS
+    .iter()
+    .map(|row| row.encoded)
+    .collect();
+  every.sort_unstable();
+  Ok(every.join(", "))
 }
 
 impl std::error::Error for GamepadError {}

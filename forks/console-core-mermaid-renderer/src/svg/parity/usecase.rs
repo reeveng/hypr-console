@@ -641,8 +641,9 @@ pub(crate) fn render_usecase_diagram_svg_model(
         options.checkpoint_emit()?;
         let edge = edge_geometry[plan.id.as_str()];
         let points = prepared.edge_points(edge);
-        let data_points = base64::engine::general_purpose::STANDARD
-            .encode(crate::svg::parity::util::json_stringify_points(&points));
+        let Ok(data_points) = console_core_bytes::base64::encode(
+            crate::svg::parity::util::json_stringify_points(&points),
+        );
         let data_look = &css_binding.edge_look;
         let mut points_2 = points;
         let curve = if elk {

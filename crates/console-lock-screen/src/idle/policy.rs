@@ -3,7 +3,9 @@
 use console_core_computer_concepts::Equality;
 use std::collections::BTreeSet;
 
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service,
+};
 
 use super::{Action, Profile};
 use crate::LockScreen;
@@ -57,27 +59,41 @@ pub struct Input {
   pub logind_idle: Inhibition,
 }
 
-pub enum Request {
-  Idled(Timer),
-  Activity,
-  Power(Profile),
-  Inhibit(Inhibitor, Inhibition),
-  LockRequested,
-  Session(Session),
-  PreparingForSleep,
-  ResumedFromSleep,
+console_core_state_machine::message_groups! {
+  pub enum Request => enum Event {
+    ActivityEvent {
+      Idled(timer: Timer),
+      Activity,
+      Power(profile: Profile),
+      Inhibit(source: Inhibitor, state: Inhibition),
+    },
+    SessionEvent {
+      LockRequested,
+      Session(status: Session),
+      PreparingForSleep,
+      ResumedFromSleep,
+    },
+  }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Effect {
-  Display(Display),
-  StartLock,
-  Suspend,
-  HoldSleepDelay,
-  ReleaseSleepDelay,
-  ResetTimers,
-  ReportSession(Session),
-  ReportSleep(Sleep),
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum Effect => pub(super) enum Delivery {
+    Scheduled {
+      Display(display: Display),
+      StartLock,
+      Suspend,
+    },
+    Timing {
+      HoldSleepDelay,
+      ReleaseSleepDelay,
+      ResetTimers,
+    },
+    Report {
+      ReportSession(status: Session),
+      ReportSleep(status: Sleep),
+    },
+  }
 }
 
 impl EffectDependencies for Effect {
@@ -120,7 +136,11 @@ impl State {
     })
   }
 
-  fn display(&mut self, wanted: Display, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn display(
+    &mut self,
+    wanted: Display,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<(), Never> {
     match Equality::from(self.display == wanted) {
       Equality::Unequal => {
         self.display = wanted;
@@ -130,7 +150,7 @@ impl State {
     }
   }
 
-  fn lock(&self, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn lock(&self, effects: &mut impl EffectCollector<Effect>) -> Result<(), Never> {
     match self.session {
       Session::Unlocked => effects.offer(Effect::StartLock),
       Session::Securing | Session::Locked => Ok(()),
@@ -144,7 +164,7 @@ impl State {
     })
   }
 
-  fn display_due(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn display_due(&mut self, effects: &mut impl EffectCollector<Effect>) -> Result<(), Never> {
     let Ok(dim) = self.timing(Action::Dim);
     let Ok(blank) = self.timing(Action::Blank);
     let wanted = match (self.due.contains(&dim), self.due.contains(&blank)) {
@@ -155,7 +175,7 @@ impl State {
     self.display(wanted, effects)
   }
 
-  fn lock_due(&self, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn lock_due(&self, effects: &mut impl EffectCollector<Effect>) -> Result<(), Never> {
     let Ok(timer) = self.timing(Action::Lock);
 
     match Equality::from(self.due.contains(&timer)) {
@@ -164,7 +184,7 @@ impl State {
     }
   }
 
-  fn suspend_due(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn suspend_due(&mut self, effects: &mut impl EffectCollector<Effect>) -> Result<(), Never> {
     let Ok(timer) = self.timing(Action::Suspend);
 
     match (&self.suspend_request, self.due.contains(&timer)) {
@@ -176,7 +196,11 @@ impl State {
     }
   }
 
-  fn timeout(&mut self, timer: Timer, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn timeout(
+    &mut self,
+    timer: Timer,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<(), Never> {
     let Ok(inhibition) = self.inhibited();
 
     match (inhibition, self.sleep) {
@@ -192,7 +216,7 @@ impl State {
   fn timeout_for_active(
     &mut self,
     timer: Timer,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Effect>,
   ) -> Result<(), Never> {
     match (timer.profile == self.power).then_some(timer.action) {
       Some(Action::Dim | Action::Blank) => self.display_due(effects),
@@ -202,7 +226,11 @@ impl State {
     }
   }
 
-  fn power(&mut self, profile: Profile, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn power(
+    &mut self,
+    profile: Profile,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<(), Never> {
     let changed = self.power != profile;
     self.power = profile;
     let Ok(inhibition) = self.inhibited();
@@ -229,7 +257,7 @@ impl State {
     &mut self,
     source: Inhibitor,
     now: Inhibition,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Effect>,
   ) -> Result<(), Never> {
     let Ok(before) = self.inhibited();
 
@@ -252,7 +280,11 @@ impl State {
     }
   }
 
-  fn session_changed(&mut self, now: Session, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn session_changed(
+    &mut self,
+    now: Session,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<(), Never> {
     let before = self.session;
     self.session = now;
 
@@ -275,7 +307,7 @@ impl State {
     }
   }
 
-  fn preparing(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn preparing(&mut self, effects: &mut impl EffectCollector<Effect>) -> Result<(), Never> {
     match self.sleep {
       Sleep::Active => {
         let Ok(()) = effects.offer(Effect::ReportSleep(Sleep::Preparing));
@@ -299,7 +331,7 @@ impl State {
     }
   }
 
-  fn resumed(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn resumed(&mut self, effects: &mut impl EffectCollector<Effect>) -> Result<(), Never> {
     self.sleep = Sleep::Active;
     self.display = Display::On;
     let Ok(()) = self.reset();
@@ -314,9 +346,55 @@ impl State {
   }
 }
 
+impl State {
+  fn activity(
+    &mut self,
+    event: ActivityEvent,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<(), Never> {
+    match event {
+      ActivityEvent::Idled(timer) => self.timeout(timer, effects),
+      ActivityEvent::Activity => {
+        let Ok(()) = self.reset();
+        self.display(Display::On, effects)
+      }
+      ActivityEvent::Power(profile) => self.power(profile, effects),
+      ActivityEvent::Inhibit(source, now) => self.inhibit(source, now, effects),
+    }
+  }
+
+  fn session_event(
+    &mut self,
+    event: SessionEvent,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<(), Never> {
+    match event {
+      SessionEvent::LockRequested => self.lock(effects),
+      SessionEvent::Session(now) => self.session_changed(now, effects),
+      SessionEvent::PreparingForSleep => self.preparing(effects),
+      SessionEvent::ResumedFromSleep => self.resumed(effects),
+    }
+  }
+}
+
 pub struct Idle;
 
-impl Machine for Idle {
+#[doc = "Owner = Session idle policy"]
+#[doc = "Lifetime = 1 session"]
+#[doc = "Cost = 1 timer per profile and action and one outstanding suspend request"]
+#[doc = "Failure = Keep the lock requirement in force until the session reports a lock."]
+#[doc = "Recovery = Activity and resume clear due timers and rearm suspension."]
+#[doc = "Late events = Ignore idle timeouts while inhibited or preparing for sleep and defer inactive profile timers."]
+#[doc = "Authorize Initialize by session host -> HoldSleepDelay"]
+#[doc = "Authorize Idled by idle or power monitor -> Display, StartLock, Suspend"]
+#[doc = "Authorize Power by idle or power monitor -> Display, StartLock, Suspend"]
+#[doc = "Authorize Activity by seat -> Display"]
+#[doc = "Authorize Inhibit by inhibition monitor -> ResetTimers, Display"]
+#[doc = "Authorize LockRequested by session manager -> StartLock"]
+#[doc = "Authorize Session by lock monitor -> ReportSession, ReleaseSleepDelay, StartLock"]
+#[doc = "Authorize PreparingForSleep by session manager -> ReportSleep, ReleaseSleepDelay, StartLock"]
+#[doc = "Authorize ResumedFromSleep by session manager -> ReportSleep, ResetTimers, Display, HoldSleepDelay"]
+impl MultiEffectMachine for Idle {
   type Input = Input;
   type State = State;
   type Request = Request;
@@ -325,7 +403,7 @@ impl Machine for Idle {
   fn initialize(
     input: &Input,
     _previous: Option<State>,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<State, Never> {
     match input.lock_before_sleep {
       LockScreen::On => {
@@ -350,20 +428,11 @@ impl Machine for Idle {
   fn handle(
     mut state: State,
     request: Request,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<State, Never> {
-    let Ok(()) = match request {
-      Request::Idled(timer) => state.timeout(timer, effects),
-      Request::Activity => {
-        let Ok(()) = state.reset();
-        state.display(Display::On, effects)
-      }
-      Request::Power(profile) => state.power(profile, effects),
-      Request::Inhibit(source, now) => state.inhibit(source, now, effects),
-      Request::LockRequested => state.lock(effects),
-      Request::Session(now) => state.session_changed(now, effects),
-      Request::PreparingForSleep => state.preparing(effects),
-      Request::ResumedFromSleep => state.resumed(effects),
+    let Ok(()) = match Event::from(request) {
+      Event::ActivityEvent(event) => state.activity(event, effects),
+      Event::SessionEvent(event) => state.session_event(event, effects),
     };
 
     Ok(state)

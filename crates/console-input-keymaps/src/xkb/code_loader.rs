@@ -121,9 +121,12 @@ impl CodeLoader {
     self.partial_path.extend_from_slice(name);
     let wanted = Path::new(OsStr::from_bytes(&self.partial_path));
 
-    let walk = match PathOrigin::from(wanted.is_absolute()) {
-      PathOrigin::Absolute => CodeIterTy::Absolute { path: Some(wanted) },
-      PathOrigin::Relative => {
+    let walk = match wanted.components().next() {
+      Some(Component::RootDir) => CodeIterTy::Absolute { path: Some(wanted) },
+      Some(
+        Component::Normal(_) | Component::CurDir | Component::ParentDir | Component::Prefix(_),
+      )
+      | None => {
         let Ok(relative) = RelativeName::new(wanted);
 
         match relative {
@@ -180,15 +183,16 @@ struct RelativeName<'a>(&'a Path);
 impl<'a> RelativeName<'a> {
   #[must_use]
   fn new(path: &'a Path) -> Result<Option<Self>, Never> {
-    let mut components = path.components();
+    let mut relative = None;
 
-    Ok(match components.next() {
-      None => None,
-      Some(first) => std::iter::once(first)
-        .chain(components)
-        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
-        .then_some(Self(path)),
-    })
+    for component in path.components() {
+      match component {
+        Component::Normal(_) | Component::CurDir => relative = Some(Self(path)),
+        Component::ParentDir | Component::RootDir | Component::Prefix(_) => return Ok(None),
+      }
+    }
+
+    Ok(relative)
   }
 }
 
@@ -338,18 +342,4 @@ fn read(
   };
   entry.push(Some(res.clone()));
   Ok(Some(Ok((res.path, res.code))))
-}
-
-enum PathOrigin {
-  Absolute,
-  Relative,
-}
-
-impl ::core::convert::From<bool> for PathOrigin {
-  fn from(absolute: bool) -> Self {
-    match absolute {
-      true => Self::Absolute,
-      false => Self::Relative,
-    }
-  }
 }

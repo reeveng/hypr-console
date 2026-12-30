@@ -39,10 +39,7 @@ toml = { version = "1", default-features = false, features = ["parse", "serde", 
 console-bus.workspace = true
 console-core-time.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
-console-operating-system.workspace = true
-
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
 console-operating-system.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]

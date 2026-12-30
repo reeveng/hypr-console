@@ -1,4 +1,4 @@
-//! Private parser catalog cases shared with renderer integration tests.
+//! Private parser catalogue cases shared with renderer integration tests.
 
 pub(super) const MALFORMED_SOURCE: &str = "not-a-mermaid-diagram\n";
 

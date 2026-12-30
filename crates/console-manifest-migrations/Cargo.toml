@@ -13,7 +13,6 @@ path = "src/lib.rs"
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-atomic-writes.workspace = true
-console-core-external-programs.workspace = true
 console-core-never.workspace = true
 console-core-words.workspace = true
 console-core-internal-programs.workspace = true

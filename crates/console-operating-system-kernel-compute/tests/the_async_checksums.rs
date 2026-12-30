@@ -73,7 +73,7 @@ fn interrupted_checksums_discard_a_late_reply_and_remove_queued_work() -> io::Re
   let program = after_cancelling(first, queued, last, cancelled);
 
   let clock = TestClock::default();
-  let running = Runtime::with_test_clock(clock.clone()).start(layer.provide(program), ())?;
+  let running = Runtime::from(clock.clone()).start(layer.provide(program), ())?;
   assert_eq!(
     began.recv_timeout(LIMIT),
     Ok((u64::from(first_input), Backend::Vulkan))
@@ -94,7 +94,7 @@ fn check_wait_for_sleepers(
   clock: &TestClock,
 ) -> io::Result<()> {
   clock.wait_for_sleepers(1, LIMIT)?;
-  clock.adjust(TICK);
+  let Ok(()) = clock.adjust(TICK);
   assert_eq!(observed.recv_timeout(LIMIT), Ok(()));
   resume.try_send(()).map_err(io::Error::other)?;
   Ok(())
@@ -172,8 +172,8 @@ fn after_cancelling(
         Exit::Success(()) => {}
       }
 
-      waiting.interrupt();
-      active.interrupt();
+      let Ok(()) = waiting.interrupt();
+      let Ok(()) = active.interrupt();
 
       for child in [waiting, active] {
         match driver.await_exit(child).await {

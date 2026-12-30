@@ -220,8 +220,7 @@ mod hosted {
     assert!(matches!(
       Runtime::default().run(program, ()),
       Exit::Failure(Cause::Sequential(first, second))
-        if matches!(*first, Cause::Fail(Fault::Open))
-          && matches!(*second, Cause::Fail(Fault::Release))
+        if matches!((first.as_ref(),second.as_ref()), (Cause::Fail(Fault::Open), Cause::Fail(Fault::Release)))
     ));
   }
 
@@ -244,9 +243,9 @@ mod hosted {
     let program = parent
       .then(child)
       .provide(Effect::sleep(Duration::from_secs(1)));
-    let running = Runtime::with_test_clock(clock.clone()).start(program, ())?;
+    let running = Runtime::from(clock.clone()).start(program, ())?;
     clock.wait_for_sleepers(1, Duration::from_secs(3))?;
-    running.interrupt();
+    let Ok(()) = running.interrupt();
     assert!(matches!(running.wait(), Exit::Failure(Cause::Interrupt)));
     assert_eq!(trace.try_iter().collect::<Vec<_>>(), [2, 1]);
     Ok(())

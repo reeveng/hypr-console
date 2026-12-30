@@ -3,6 +3,7 @@ use crate::ModifierMask;
 use crate::xkb::interner::Interned;
 use crate::xkb::span::Spanned;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
@@ -26,12 +27,13 @@ pub(crate) struct Vmod {
 
 impl Vmodmap {
   pub(crate) fn insert(&mut self, name: Spanned<Interned>) -> Result<Option<&Vmod>, Never> {
-    match self
-      .mods
-      .iter()
-      .position(|modifier| modifier.name.val == name.val)
-    {
-      Some(at) => return Ok(self.mods.get(at)),
+    let Ok(existing) = self.position(name.val);
+
+    match existing {
+      Some(at) => {
+        let Ok(place) = index(at);
+        return Ok(self.mods.get(place));
+      }
       None => {}
     }
 
@@ -52,7 +54,20 @@ impl Vmodmap {
   }
 
   pub(crate) fn get(&self, name: Interned) -> Result<Option<&Vmod>, Never> {
-    Ok(self.mods.iter().find(|m| m.name.val == name))
+    let Ok(existing) = self.position(name);
+    Ok(existing.and_then(|at| {
+      let Ok(place) = index(at);
+      self.mods.get(place)
+    }))
+  }
+
+  fn position(&self, name: Interned) -> Result<Option<u32>, Never> {
+    Ok((0_u32..).zip(&self.mods).find_map(|(at, modifier)| {
+      match Equality::from(modifier.name.val == name) {
+        Equality::Equal => Some(at),
+        Equality::Unequal => None,
+      }
+    }))
   }
 
   fn effective(&self, modifier: ModifierIndex) -> Result<ModifierMask, Never> {

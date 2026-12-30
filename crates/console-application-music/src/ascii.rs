@@ -132,13 +132,18 @@ fn close(out: &mut String, run: &str, color: Option<(u8, u8, u8)>) -> Result<(),
 }
 
 fn escaped(character: char) -> Result<String, Never> {
-  Ok(match character {
-    '&' => "&amp;".to_string(),
-    '<' => "&lt;".to_string(),
-    '>' => "&gt;".to_string(),
-    '\'' => "&apos;".to_string(),
-    '"' => "&quot;".to_string(),
-    _ => character.to_string(),
+  const ENTITIES: [(char, &str); 5] = [
+    ('&', "&amp;"),
+    ('<', "&lt;"),
+    ('>', "&gt;"),
+    ('\'', "&apos;"),
+    ('"', "&quot;"),
+  ];
+  let entity = ENTITIES.iter().find(|(mark, _)| *mark == character);
+
+  Ok(match entity {
+    Some((_, name)) => (*name).to_owned(),
+    None => character.to_string(),
   })
 }
 

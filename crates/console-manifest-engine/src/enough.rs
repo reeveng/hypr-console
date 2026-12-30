@@ -22,7 +22,6 @@
 //! is handed what it decides about.
 
 use console_battery::{Cable, Charge, Levels, NEVER, Step};
-use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 
 pub const MARGIN: i32 = 15;
@@ -35,12 +34,21 @@ pub enum Enough {
   No(String),
 }
 
-pub fn required_charge(levels: Levels) -> Result<i32, Never> {
+#[derive(Debug, PartialEq, Eq)]
+enum Threshold {
+  Percent(i32),
+  OutOfRange,
+}
+
+fn required_charge(levels: Levels) -> Result<Threshold, Never> {
   let protect = levels.at(Step::Protect)?;
 
   Ok(match protect {
-    NEVER => FLAT,
-    protect_2 => protect_2.within_limits_add(MARGIN),
+    NEVER => Threshold::Percent(FLAT),
+    level => match level.checked_add(MARGIN) {
+      Some(percent) => Threshold::Percent(percent),
+      None => Threshold::OutOfRange,
+    },
   })
 }
 
@@ -61,7 +69,15 @@ fn enough_continued(charge: Charge, levels: Levels) -> Result<Enough, Never> {
     None => return Ok(Enough::Yes),
   };
 
-  let Ok(wanted) = required_charge(levels);
+  let Ok(threshold) = required_charge(levels);
+  let wanted = match threshold {
+    Threshold::Percent(wanted) => wanted,
+    Threshold::OutOfRange => {
+      return Ok(Enough::No(String::from(
+        "the battery protection level is out of range. Plug it in.",
+      )));
+    }
+  };
 
   match percent.cmp(&wanted) {
     std::cmp::Ordering::Greater | std::cmp::Ordering::Equal => return Ok(Enough::Yes),
@@ -164,12 +180,20 @@ mod tests {
   }
 
   #[test]
+  fn an_unrepresentable_margin_refuses_an_apply_on_battery() {
+    let Ok(invalid) = levels(i32::MAX);
+    let Ok(full) = on_battery(100);
+    assert_eq!(required_charge(invalid), Ok(Threshold::OutOfRange));
+    assert!(matches!(enough(full, invalid), Ok(Enough::No(_))));
+  }
+
+  #[test]
   fn switching_the_step_off_leaves_a_floor_under_it() {
     let Ok(off) = levels(NEVER);
     let Ok(on_the_floor) = on_battery(FLAT);
     let Ok(under_it) = on_battery(UNDER_THE_FLOOR);
 
-    assert_eq!(required_charge(off), Ok(FLAT));
+    assert_eq!(required_charge(off), Ok(Threshold::Percent(FLAT)));
     assert_eq!(enough(on_the_floor, off), Ok(Enough::Yes));
     assert!(matches!(enough(under_it, off), Ok(Enough::No(_))));
   }

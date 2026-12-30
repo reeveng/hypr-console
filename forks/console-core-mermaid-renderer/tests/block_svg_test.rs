@@ -2,7 +2,6 @@ use console_core_iteration::reject::*;
 
 mod common;
 
-use base64::Engine as _;
 use common::legacy_init_theme_compat_engine;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::diagram_theme::{
@@ -2568,8 +2567,9 @@ fn block_round_diagonal_edge_uses_rectangular_routing_with_any_paint_radius() {
             .expect("markerless A to C edge");
         assert!(edge.attribute("marker-start").is_none());
         assert!(edge.attribute("marker-end").is_none());
-        let points = base64::engine::general_purpose::STANDARD
-            .decode(edge.attribute("data-points").expect("raw edge points"))
+        let points = console_core_bytes::base64::decode_canonical(
+            edge.attribute("data-points").expect("raw edge points").as_bytes(),
+        )
             .expect("base64 raw edge points");
         let points: Vec<merman_render::model::LayoutPoint> =
             serde_json::from_slice(&points).expect("raw edge point JSON");

@@ -3,7 +3,7 @@
 //! Wait for enrollment before locking when there is no other usable method.
 
 use console_core_time::Duration;
-use std::sync::mpsc::{TrySendError, sync_channel};
+use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 
 use console_concurrency::HostWorkers;
 use console_core_parallel_execution::Workers;
@@ -45,6 +45,15 @@ impl EffectDependencies for Effect {
 }
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = Lock screen startup"]
+#[doc = "Lifetime = 1 lock acquisition"]
+#[doc = "Cost = 1 inspection and at most one enrollment wait"]
+#[doc = "Failure = An unavailable password check leaves that method disabled."]
+#[doc = "Recovery = Wait for enrollment when pattern and password are both unavailable."]
+#[doc = "Late events = A completed inspection ignores unexpected responses."]
+#[doc = "Authorize Initialize by lock host -> Inspect"]
+#[doc = "Authorize Inspected by password inspector -> AwaitEnrollment"]
+#[doc = "Authorize EnrollmentChecked by fingerprint verifier -> none"]
 impl SingleEffectMachine for Preparation {
   type Input = Availability;
   type State = State;
@@ -196,19 +205,13 @@ fn check_password(pattern: Availability, workers: &impl Workers) -> Result<Avail
     (_, availability) => return Ok(availability),
   }
 
+  inspect_account(workers)
+}
+
+fn inspect_account(workers: &impl Workers) -> Result<Availability, Never> {
   let (send, receive) = sync_channel(1);
   let started = workers.start("lock-password-status".to_owned(), move || {
-    let Ok(availability) = LocalAuthenticationFiles::run(password::configured_for_session());
-
-    match send.try_send(availability) {
-      Ok(()) => {}
-      Err(TrySendError::Disconnected(_)) => {
-        console_core_logging::debug!("the lock stopped waiting for the account password check")
-      }
-      Err(TrySendError::Full(_)) => {
-        console_core_logging::warn!("the account password check already replied")
-      }
-    }
+    let Ok(()) = report_password_status(send);
   });
 
   let worker = match started {
@@ -228,6 +231,22 @@ fn check_password(pattern: Availability, workers: &impl Workers) -> Result<Avail
       Availability::Unavailable
     }
   })
+}
+
+fn report_password_status(send: SyncSender<Availability>) -> Result<(), Never> {
+  let Ok(availability) = LocalAuthenticationFiles::run(password::configured_for_session());
+
+  match send.try_send(availability) {
+    Ok(()) => {}
+    Err(TrySendError::Disconnected(_)) => {
+      console_core_logging::debug!("the lock stopped waiting for the account password check")
+    }
+    Err(TrySendError::Full(_)) => {
+      console_core_logging::warn!("the account password check already replied")
+    }
+  }
+
+  Ok(())
 }
 
 fn await_enrollment(verifier: &mut Verifier) -> Result<(), Never> {

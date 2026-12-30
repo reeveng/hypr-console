@@ -102,8 +102,7 @@ fn processor() -> Result<Option<ProcessorTime>, Never> {
     Ok(bytes) => bytes,
     Err(_unavailable) => return Ok(None),
   };
-  let first = bytes
-    .split_inclusive(|byte| *byte == b'\n')
+  let first = super::log::Lines(&bytes)
     .next()
     .and_then(|line| line.strip_suffix(b"\n"));
 

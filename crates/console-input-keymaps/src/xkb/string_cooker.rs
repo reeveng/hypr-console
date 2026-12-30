@@ -1,5 +1,5 @@
-use crate::xkb::code::Code;
 use crate::xkb::code::display_text;
+use crate::xkb::code::{Code, byte_offset};
 use crate::xkb::code_map::CodeMap;
 use crate::xkb::code_slice::CodeSlice;
 use crate::xkb::diagnostic::DiagnosticKind;
@@ -11,6 +11,7 @@ use crate::xkb::span::SpanExt;
 use crate::xkb::span::SpanUnit;
 use crate::xkb::span::Spanned;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_computer_concepts::Membership;
 use console_core_never::Never;
 use console_core_number_conversion::FromBytes;
 use console_core_number_conversion::fitted;
@@ -120,12 +121,12 @@ impl StringCooker {
       Entry::Occupied(known) => *known.get(),
       Entry::Vacant(first) => {
         let Ok(uncooked) = interner.get(string);
-        let cooked = match uncooked.iter().find(|byte| **byte == b'\\') {
-          Some(b'\\') => {
+        let cooked = match Membership::from(uncooked.contains(&b'\\')) {
+          Membership::Included => {
             let Ok(unescaped) = unescaped(map, diagnostics, interner, interned);
             unescaped
           }
-          ::core::option::Option::None | ::core::option::Option::Some(_) => string,
+          Membership::Excluded => string,
         };
 
         *first.insert(cooked)
@@ -282,11 +283,10 @@ impl Cooking<'_> {
   }
 
   fn octal(&self, at: u32, first: u8, after: &[u8]) -> Result<Step, Never> {
-    let more = after
-      .iter()
-      .copied()
-      .take(2)
-      .take_while(|byte| matches!(byte, b'0'..=b'7'));
+    let more = after.iter().copied().take(2).map_while(|byte| match byte {
+      b'0'..=b'7' => Some(byte),
+      _ => None,
+    });
     let (value, digits) =
       iter::once(first)
         .chain(more)
@@ -317,7 +317,7 @@ impl Cooking<'_> {
   fn unicode(&self, at: u32) -> Result<Step, Never> {
     let opening = at.within_limits_add(1);
     let Ok(after) = self.rest(opening);
-    let found = (opening..).zip(after).find(|(_, byte)| **byte == b'}');
+    let Ok(found) = byte_offset(after, b'}');
 
     Ok(match found {
       None => {
@@ -333,7 +333,8 @@ impl Cooking<'_> {
           next: self.length,
         }
       }
-      Some((closing, _)) => {
+      Some(offset) => {
+        let closing = opening.within_limits_add(offset);
         let Ok(piece) = self.braced(after, opening..closing);
         Step {
           piece,

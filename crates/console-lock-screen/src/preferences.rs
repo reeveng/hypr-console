@@ -70,4 +70,8 @@ impl Store for LocalPreferences {
   fn set(&mut self, at: &Path, setting: Setting<'_>) -> Result<(), Never> {
     self.defaults.set(at, setting)
   }
+
+  fn try_set(&mut self, at: &Path, setting: Setting<'_>) -> std::io::Result<()> {
+    self.defaults.try_set(at, setting)
+  }
 }

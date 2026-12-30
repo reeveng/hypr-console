@@ -81,6 +81,7 @@ where
     }))
   }
 
+  #[cfg(any(feature = "std", test))]
   pub(crate) fn iter_as_nullable(
     &self,
   ) -> Result<impl Iterator<Item = Result<Option<T>, ReadError>> + 'a + use<'a, T, O>, Never> {

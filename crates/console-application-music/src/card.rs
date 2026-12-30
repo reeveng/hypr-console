@@ -6,12 +6,12 @@
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 mod artists;
-mod catalog;
+mod catalogue;
 mod conversion;
 mod metadata;
 mod queue;
 
-use catalog::{albums_page, manage_effect, review_page};
+use catalogue::{albums_page, manage_effect, review_page};
 use console_core_arguments::{Command, Operands};
 use console_core_atomic_writes::LocalFiles;
 use console_core_iteration::{Step, iterate};
@@ -29,11 +29,12 @@ use crate::library::{self, Kind};
 use crate::looking::{self, Song};
 use crate::management::{Request, Status, Task, Work};
 use crate::update::{
-  Closes, LibraryCommand, Music, MusicEffect, MusicEvent, Output, PanelUpdate, PlayerSetting,
-  Standing, closes,
+  ApplicationCommand, Closes, LibraryCommand, Music, MusicEffect, MusicEvent, Output,
+  PanelUpdate, PlayerSetting, Standing, closes,
 };
 use crate::{album_art, albums, review};
 use console_actor::Actor;
+use console_events_client::again::Worth;
 use console_music_client::player::{self, Order, Over, Playing, Sound};
 use console_music_library::selection::{Selection, Visibility};
 use console_panel_user_interface::background_job;
@@ -44,7 +45,7 @@ use console_panel_user_interface::page::{
   Showing,
 };
 use console_panel_user_interface::running;
-use console_program_contract::{Effect, Event, EventGroup};
+use console_program_contract::EventGroup;
 
 const TALL: u32 = 8;
 
@@ -73,8 +74,8 @@ fn panel_state(held: &Panel) -> Result<Standing, Never> {
   })
 }
 
-fn decided(held: &Panel, heard: MusicEvent) -> Result<Vec<Effect<MusicEffect>>, Never> {
-  Ok(match held.send(Event::Custom(heard)) {
+fn decided(held: &Panel, heard: MusicEvent) -> Result<Vec<MusicEffect>, Never> {
+  Ok(match held.send(heard) {
     Ok(effects) => effects,
     Err(_the_actor_has_gone) => {
       console_core_logging::warn!(
@@ -124,45 +125,35 @@ fn press_with_drained(
   Ok(())
 }
 
-fn carry(
-  held: &Panel,
-  effect: &Effect<MusicEffect>,
+fn application_command(
+  command: ApplicationCommand<'_>,
   showing: &dyn Showing,
 ) -> Result<Option<Request>, Never> {
-  match effect {
-    Effect::Custom(music) => return carry_music(held, music, showing),
-    Effect::Run(runs) => {
+  match command {
+    ApplicationCommand::Index(runs) => {
       let Ok(task) = console_panel_user_interface::tasks::Task::of(runs.clone());
 
       showing.run(task);
     }
-    Effect::Spawn(runs) => {
+    ApplicationCommand::ShowInFiles(runs) => {
       let whole = running::words_of(runs)?;
 
       showing.leave_running(whole);
     }
-
-    Effect::Stream(_)
-    | Effect::Fork(_)
-    | Effect::Interrupt(_)
-    | Effect::Prompt(_)
-    | Effect::Subscribe(_)
-    | Effect::Unsubscribe(_)
-    | Effect::Write(_)
-    | Effect::Notify(_)
-    | Effect::Print(_)
-    | Effect::Stop(_) => {}
   }
 
   Ok(None)
 }
 
-fn carry_music(
+fn carry(
   held: &Panel,
   music: &MusicEffect,
   showing: &dyn Showing,
 ) -> Result<Option<Request>, Never> {
-  match Output::from(music) {
+  let Ok(output) = music.output();
+
+  match output {
+    Output::ApplicationCommand(command) => application_command(command, showing),
     Output::PanelUpdate(update) => panel_update(update, showing),
     Output::PlayerSetting(setting) => player_setting(setting, showing),
     Output::LibraryCommand(command) => library_command(held, command, showing),
@@ -235,8 +226,8 @@ fn play_track(path: &Path, showing: &dyn Showing) -> Result<(), Never> {
   Ok(())
 }
 
-fn playing_rows(held: &Panel) -> Result<Vec<Row>, Never> {
-  let asked = player::LocalPlayer::run(player::playing())?;
+fn playing_rows(held: &Panel, playback: &player::Subscription) -> Result<Vec<Row>, Never> {
+  let asked = player::LocalPlayer::run(playback.current())?;
 
   match asked.as_ref() {
     Some(playing) => match playing.sound {
@@ -294,10 +285,9 @@ fn playing_card_head(playing: &Playing, drawn: &ascii::Cover) -> Result<Row, Nev
 
 fn playing_card_with_head(held: &Panel, playing: &Playing, head: Row) -> Result<Vec<Row>, Never> {
   let Ok(position) = player::LocalPlayer::run(player::position());
-  let Ok(total) = player::LocalPlayer::run(player::length());
   let scrub = scrub_row(Scrub {
     at: position,
-    of: total,
+    of: playing.length_micros,
   })?;
   let at = press_at(held)?;
   let transport = transport_row(held, playing, at)?;
@@ -589,22 +579,38 @@ fn plays(held: &Panel, path: &Path, folder: Kind) -> Result<Handler, Never> {
 
 fn playing_page(held: &Panel) -> Result<Page, Never> {
   let showing = held.clone();
+  let playback = player::Subscription::default();
+  let reading = playback.clone();
 
   let Ok(asked) = Rows::computed(move || {
-    let Ok(rows) = playing_rows(&showing);
+    let Ok(rows) = playing_rows(&showing, &reading);
 
     rows
   });
   let Ok(page) = Page::new("Now Playing", asked);
   let Ok(page_2) = page.in_the_middle();
 
-  page_2.with_subscription(EventGroup::Player, player::worth_moving_the_clock)
+  observe_player(page_2, playback, Worth::Querying)
+}
+
+fn observe_player(
+  page: Page,
+  playback: player::Subscription,
+  position: Worth,
+) -> Result<Page, Never> {
+  let reset = playback.clone();
+  let Ok(watching) = page.with_subscription(EventGroup::Player, move |line| {
+    playback.receive(line, position)
+  });
+  watching.on_subscription_gap(move || reset.gap())
 }
 
 fn music_page(held: &Panel, purpose: Holds) -> Result<Page, Never> {
   let reading = held.clone();
   let backing = held.clone();
   let typing = held.clone();
+  let playback = player::Subscription::default();
+  let current = playback.clone();
 
   let Ok(observe) = background_job::observer(
     background_job::LocalJobs,
@@ -615,7 +621,7 @@ fn music_page(held: &Panel, purpose: Holds) -> Result<Page, Never> {
       Holds::Management => observe(),
       Holds::Playing | Holds::Library => background_job::Snapshot::Empty,
     };
-    let Ok(loaded) = library_rows(&reading, purpose, &jobs);
+    let Ok(loaded) = library_rows(&reading, purpose, &jobs, &current);
 
     loaded
   });
@@ -644,14 +650,17 @@ fn music_page(held: &Panel, purpose: Holds) -> Result<Page, Never> {
     let Ok(()) = press(&typing, MusicEvent::Typed(word.to_string()), showing);
   });
 
-  observe_page(searchable, purpose)
+  observe_page(searchable, purpose, playback)
 }
 
-fn observe_page(searchable: Page, purpose: Holds) -> Result<Page, Never> {
+fn observe_page(
+  searchable: Page,
+  purpose: Holds,
+  playback: player::Subscription,
+) -> Result<Page, Never> {
   match purpose {
     Holds::Management => {
-      let Ok(watching_player) =
-        searchable.with_subscription(EventGroup::Player, player::worth_asking_after);
+      let Ok(watching_player) = observe_player(searchable, playback, Worth::Ignoring);
 
       console_panel_user_interface::background_job::LocalJobs::run(
         console_panel_user_interface::background_job::watch(watching_player),
@@ -665,23 +674,24 @@ fn library_rows(
   held: &Panel,
   purpose: Holds,
   jobs: &background_job::Snapshot,
+  playback: &player::Subscription,
 ) -> Result<LoadedRows, Never> {
   let Ok(folder) = music_folder();
-  let Ok(catalog) = songs(&folder);
+  let Ok(catalogue) = songs(&folder);
   let event = match purpose {
     Holds::Library | Holds::Playing => {
-      let Ok(unread) = looking::unread(&catalog);
+      let Ok(unread) = looking::unread(&catalogue);
 
       MusicEvent::Arrived { unread }
     }
     Holds::Management => MusicEvent::Manage(Request::Opened),
   };
-  let Ok(visible) = included(catalog);
+  let Ok(visible) = included(catalogue);
   let Ok(mut rows) = music_rows(held, &folder, visible);
 
   match purpose {
     Holds::Management => {
-      let Ok(()) = management_shortcuts(held, jobs, &mut rows);
+      let Ok(()) = management_shortcuts(held, jobs, playback, &mut rows);
     }
     Holds::Library | Holds::Playing => {}
   }
@@ -697,6 +707,7 @@ fn library_rows(
 fn management_shortcuts(
   held: &Panel,
   jobs: &background_job::Snapshot,
+  playback: &player::Subscription,
   rows: &mut Vec<Row>,
 ) -> Result<(), Never> {
   let Ok(typed) = typed_in(held);
@@ -709,7 +720,7 @@ fn management_shortcuts(
     _search => {}
   }
 
-  let Ok(shortcut) = now_playing_shortcut();
+  let Ok(shortcut) = now_playing_shortcut(playback);
 
   match shortcut {
     Some(row) => rows.insert(0, row),
@@ -719,8 +730,8 @@ fn management_shortcuts(
   Ok(())
 }
 
-fn now_playing_shortcut() -> Result<Option<Row>, Never> {
-  let Ok(current) = player::LocalPlayer::run(player::playing());
+fn now_playing_shortcut(playback: &player::Subscription) -> Result<Option<Row>, Never> {
+  let Ok(current) = player::LocalPlayer::run(playback.current());
   let playing = match current {
     Some(playing) => playing,
     None => return Ok(None),

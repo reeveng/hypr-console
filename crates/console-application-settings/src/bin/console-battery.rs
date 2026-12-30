@@ -350,6 +350,7 @@ enum Protection {
 }
 
 fn request_stop(mode: Safeguard, percent: i32, stop: Stop) -> Result<Protection, Never> {
+  let Ok(()) = checkpoint(mode, stop);
   let Ok(action) = mode.action();
   let Ok(attempts) = stop.attempts(action);
 
@@ -371,6 +372,22 @@ fn request_stop(mode: Safeguard, percent: i32, stop: Stop) -> Result<Protection,
   }
 
   failed_stop(percent)
+}
+
+#[doc = "Share one checkpoint budget across all fallback attempts and recheck power before each one."]
+fn checkpoint(mode: Safeguard, stop: Stop) -> Result<(), Never> {
+  use console_operating_system::recovery::{self, Reason};
+
+  let reason = match stop {
+    Stop::Hibernate => Reason::Hibernate,
+    Stop::Suspend => Reason::Sleep,
+    Stop::PowerOff => Reason::Poweroff,
+  };
+  let budget = match mode {
+    Safeguard::Immediate => console_core_time::Duration::from_millis(100),
+    Safeguard::Countdown => console_core_time::Duration::from_secs(2),
+  };
+  recovery::best_effort(reason, budget)
 }
 
 fn power_change(mode: Safeguard) -> Result<Option<Protection>, Never> {

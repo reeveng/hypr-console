@@ -16,8 +16,9 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
-use console_core_effect::async_effect::{AsyncClock, yield_now};
+use console_core_effect::async_effect::{AsyncClock, Running};
 use console_core_effect::{Cause, Effect, Exit, Runtime};
+use console_core_iteration::{Step, iterate_async};
 use console_core_never::Never;
 use console_core_synchronization::nonpoison::Mutex;
 use console_operating_system::latch::{self, Ready};
@@ -54,35 +55,51 @@ where
   });
 
   let run = move || {
-    match check_stop(&stopped) {
-      Ok(()) => {}
-      Err(cause) => {
-        let Ok(fault) = cause.map_error(&error);
-        return Exit::Failure(fault);
-      }
-    }
-
-    let running = match runtime.start(work, ()) {
+    let running = match start_worker(&stopped, &runtime, work, &error) {
       Ok(running) => running,
-      Err(fault) => return Exit::Failure(Cause::Fail(error(fault))),
+      Err(cause) => return Exit::Failure(cause),
     };
-    let failed = match readiness.wait(&stopped, &done.waiting) {
-      Ok(Ended::Finished) => None,
-      Ok(Ended::Stopped) => {
-        running.interrupt();
-        None
-      }
-      Err(fault) => {
-        running.interrupt();
-        Some(error(fault))
-      }
-    };
-
-    let Ok(exit) = worker_exit(failed, running.wait());
+    let ended = readiness.wait(&stopped, &done.waiting);
+    let Ok(exit) = finish_worker(running, ended, error);
     exit
   };
 
   Ok((stop.saying, run))
+}
+
+fn start_worker<E: Send + 'static>(
+  stopped: &OwnedFd,
+  runtime: &Runtime,
+  work: Effect<(), E>,
+  error: &impl Fn(io::Error) -> E,
+) -> Result<Running<(), E>, Cause<E>> {
+  check_stop(stopped).map_err(|cause| {
+    let Ok(fault) = cause.map_error(error);
+    fault
+  })?;
+  runtime
+    .start(work, ())
+    .map_err(|fault| Cause::Fail(error(fault)))
+}
+
+fn finish_worker<E>(
+  running: Running<(), E>,
+  ended: io::Result<Ended>,
+  error: impl Fn(io::Error) -> E,
+) -> Result<Exit<(), E>, Never> {
+  let failed = match ended {
+    Ok(Ended::Finished) => None,
+    Ok(Ended::Stopped) => {
+      let Ok(()) = running.interrupt();
+      None
+    }
+    Err(fault) => {
+      let Ok(()) = running.interrupt();
+      Some(error(fault))
+    }
+  };
+
+  worker_exit(failed, running.wait())
 }
 
 pub fn check_stop(stopped: &OwnedFd) -> Result<(), Cause<io::Error>> {
@@ -124,7 +141,7 @@ pub async fn ready_before(
   let mut waiting = std::pin::pin!(readiness.wait_for(socket, interest));
 
   poll_fn(move |cx| match timer.as_mut().poll(cx) {
-    Poll::Ready(()) => Poll::Ready(Err(io::Error::from(io::ErrorKind::TimedOut))),
+    Poll::Ready(Ok(())) => Poll::Ready(Err(io::Error::from(io::ErrorKind::TimedOut))),
     Poll::Pending => waiting.as_mut().poll(cx),
   })
   .await
@@ -132,50 +149,72 @@ pub async fn ready_before(
 
 pub async fn write(
   socket: &UnixStream,
-  mut bytes: &[u8],
+  bytes: &[u8],
   readiness: &Readiness,
   clock: &AsyncClock,
   deadline: Duration,
 ) -> io::Result<()> {
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "each successful write consumes bytes and blocked writes await the socket with the original deadline"
-    )
-  )]
-  loop {
-    match bytes {
-      [] => return Ok(()),
-      [_, ..] => {}
-    }
+  iterate_async(bytes, |pending| async move {
+    let action = write_part(socket, pending, clock, deadline)?;
 
-    match clock.elapsed().cmp(&deadline) {
-      Ordering::Equal | Ordering::Greater => {
-        return Err(io::Error::from(io::ErrorKind::TimedOut));
-      }
-      Ordering::Less => {}
-    }
-
-    match classify_io(console_operating_system_descriptors::write_available(
-      socket, bytes,
-    )) {
-      Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-      Ok(count) => {
-        let remaining = bytes.get(count..).ok_or(io::ErrorKind::Other)?;
-        bytes = remaining;
-      }
-      Err((IoCondition::WouldBlock, _wouldblock)) => {
+    match action {
+      Write::Complete => Ok(Step::Halt(())),
+      Write::Retry(remaining) => Ok(Step::Again(remaining)),
+      Write::Wait => {
         ready_before(socket, readiness, clock, Direction::Write, Some(deadline)).await?;
+        Ok(Step::Again(pending))
       }
-      Err((IoCondition::Interrupted, _interrupted)) => {
-        yield_now().await;
-        continue;
-      }
-      Err((_condition, fault)) => return Err(fault),
     }
+  })
+  .await
+}
 
-    yield_now().await;
+enum Write<'a> {
+  Complete,
+  Retry(&'a [u8]),
+  Wait,
+}
+
+fn check_deadline(clock: &AsyncClock, deadline: Option<Duration>) -> io::Result<()> {
+  match deadline.map(|end| {
+    let Ok(now) = clock.elapsed();
+    now.cmp(&end)
+  }) {
+    Some(Ordering::Equal | Ordering::Greater) => Err(io::Error::from(io::ErrorKind::TimedOut)),
+    Some(Ordering::Less) | None => Ok(()),
+  }
+}
+
+fn write_part<'a>(
+  socket: &UnixStream,
+  pending: &'a [u8],
+  clock: &AsyncClock,
+  deadline: Duration,
+) -> io::Result<Write<'a>> {
+  match pending {
+    [] => return Ok(Write::Complete),
+    [_, ..] => {}
+  }
+
+  check_deadline(clock, Some(deadline))?;
+  let progress =
+    console_operating_system_descriptors::write_available(socket, pending).and_then(|count| {
+      pending
+        .split_at_checked(count)
+        .ok_or_else(|| io::Error::from(io::ErrorKind::Other))
+    });
+  Write::after(pending, progress)
+}
+
+impl<'a> Write<'a> {
+  fn after(pending: &'a [u8], progress: io::Result<(&[u8], &'a [u8])>) -> io::Result<Self> {
+    match classify_io(progress) {
+      Ok(([], _)) => Err(io::Error::from(io::ErrorKind::WriteZero)),
+      Ok(([_, ..], remaining)) => Ok(Self::Retry(remaining)),
+      Err((IoCondition::WouldBlock, _wouldblock)) => Ok(Self::Wait),
+      Err((IoCondition::Interrupted, _interrupted)) => Ok(Self::Retry(pending)),
+      Err((IoCondition::Other, fault)) => Err(fault),
+    }
   }
 }
 
@@ -210,67 +249,90 @@ impl<'a> Frames<'a> {
     &mut self,
     readiness: &Readiness,
     clock: &AsyncClock,
-    mut deadline: Option<Duration>,
+    deadline: Option<Duration>,
   ) -> Result<Option<&Line>, FrameError> {
     let Ok(()) = self.frame.clear();
 
-    #[cfg_attr(
-      dylint_lib = "explicit054_no_loop",
-      expect(
-        explicit054_no_loop,
-        reason = "a frame consumes bytes up to its limit and waits for readiness using the frame deadline"
-      )
-    )]
-    loop {
-      match deadline.map(|end| clock.elapsed().cmp(&end)) {
-        Some(Ordering::Equal | Ordering::Greater) => {
-          let timeout = io::Error::from(io::ErrorKind::TimedOut);
-          return Err(FrameError::Reading(ReadError::Io(timeout)));
-        }
-        Some(Ordering::Less) | None => {}
-      }
+    iterate_async((self, deadline), |(frames, until)| async move {
+      check_deadline(clock, until).map_err(|fault| FrameError::Reading(ReadError::Io(fault)))?;
 
-      match console_core_bounded_reads::Effect::run(self.frame.read_part(), &mut self.input) {
-        Ok(LinePart::Complete) => return Ok(Some(&self.frame)),
-        Ok(LinePart::End) => return Ok(None),
+      match console_core_bounded_reads::Effect::run(frames.frame.read_part(), &mut frames.input) {
+        Ok(LinePart::Complete) => Ok(Step::Halt(Some(&frames.frame))),
+        Ok(LinePart::End) => Ok(Step::Halt(None)),
         Ok(LinePart::Partial) => {
-          deadline = deadline.or_else(|| Some(clock.elapsed().within_limits_add(FRAME_TIME)));
+          let end = until.or_else(|| {
+            let Ok(now) = clock.elapsed();
+            Some(now.within_limits_add(FRAME_TIME))
+          });
+          Ok(Step::Again((frames, end)))
         }
-        Err(ReadError::Io(fault)) => {
-          let kind = fault.kind();
-          let waits = (kind == io::ErrorKind::WouldBlock).then_some(());
-          let interrupted = (kind == io::ErrorKind::Interrupted).then_some(());
-
-          match (waits, interrupted) {
-            (Some(()), _) => {
-              ready_before(
-                self.input.get_ref().0,
-                readiness,
-                clock,
-                Direction::Read,
-                deadline,
-              )
-              .await
-              .map_err(|waiting| {
-                match waiting.kind().cmp(&io::ErrorKind::TimedOut) {
-                  Ordering::Equal => FrameError::Reading(ReadError::Io(waiting)),
-                  Ordering::Less | Ordering::Greater => FrameError::Waiting(waiting),
-                }
-              })?;
-            }
-            (None, Some(())) => {
-              yield_now().await;
-              continue;
-            }
-            (None, None) => return Err(FrameError::Reading(ReadError::Io(fault))),
-          }
-        }
-        Err(fault @ (ReadError::TooLong { .. } | ReadError::NotUtf8(_))) => {
-          return Err(FrameError::Reading(fault));
-        }
+        Err(fault) => frames
+          .recover(fault, readiness, clock, until)
+          .await
+          .map(|()| Step::Again((frames, until))),
       }
+    })
+    .await
+  }
 
-      yield_now().await;
+  async fn recover(
+    &mut self,
+    fault: ReadError,
+    readiness: &Readiness,
+    clock: &AsyncClock,
+    until: Option<Duration>,
+  ) -> Result<(), FrameError> {
+    let condition = match &fault {
+      ReadError::Io(error) => IoCondition::from(error.kind()),
+      ReadError::TooLong { .. } | ReadError::NotUtf8(_) => IoCondition::Other,
+    };
+
+    match condition {
+      IoCondition::Interrupted => Ok(()),
+      IoCondition::Other => Err(FrameError::Reading(fault)),
+      IoCondition::WouldBlock => self.await_input(readiness, clock, until).await,
     }
+  }
+
+  async fn await_input(
+    &mut self,
+    readiness: &Readiness,
+    clock: &AsyncClock,
+    until: Option<Duration>,
+  ) -> Result<(), FrameError> {
+    ready_before(
+      self.input.get_ref().0,
+      readiness,
+      clock,
+      Direction::Read,
+      until,
+    )
+    .await
+    .map_err(
+      |waiting| match waiting.kind().cmp(&io::ErrorKind::TimedOut) {
+        Ordering::Equal => FrameError::Reading(ReadError::Io(waiting)),
+        Ordering::Less | Ordering::Greater => FrameError::Waiting(waiting),
+      },
+    )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn only_progress_consumes_bytes_and_only_a_blocked_write_waits() -> io::Result<()> {
+    let bytes = b"abc";
+    let partial = Write::after(bytes, Ok((b"a", b"bc")))?;
+    assert!(matches!(partial, Write::Retry(b"bc")));
+    let interrupted = Write::after(bytes, Err(io::Error::from(io::ErrorKind::Interrupted)))?;
+    assert!(matches!(interrupted, Write::Retry(b"abc")));
+    let blocked = Write::after(bytes, Err(io::Error::from(io::ErrorKind::WouldBlock)))?;
+    assert!(matches!(blocked, Write::Wait));
+    assert!(
+      matches!(Write::after(bytes, Ok((b"", bytes))), Err(fault) if fault.kind() == io::ErrorKind::WriteZero)
+    );
+    Ok(())
   }
 }

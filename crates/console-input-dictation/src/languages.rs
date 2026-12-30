@@ -24,18 +24,22 @@
 //! someone.
 
 use console_core_never::Never;
-use console_defaults::LocalDefaults;
+use console_core_schema::Catalog;
+use console_defaults::{LocalDefaults, Preference};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Language {
   pub key: &'static str,
   pub says: &'static str,
 }
 
+const AUTOMATIC: Language = Language {
+  key: "auto",
+  says: "Automatic",
+};
+
 pub const EVERY: [Language; 4] = [
-  Language {
-    key: "auto",
-    says: "Automatic",
-  },
+  AUTOMATIC,
   Language {
     key: "en",
     says: "English",
@@ -50,27 +54,29 @@ pub const EVERY: [Language; 4] = [
   },
 ];
 
-pub const UNLESS_TOLD: &str = "auto";
+pub const UNLESS_TOLD: &str = AUTOMATIC.key;
 
-const SETTING: &str = "dictation";
+pub const DICTATION: Preference<Catalog<Language>> = Preference {
+  key: "dictation",
+  fallback: &AUTOMATIC,
+  schema: Catalog {
+    entries: &EVERY,
+    key: |language| language.key,
+    label: |language| language.says,
+  },
+};
 
 pub fn current() -> Result<String, Never> {
-  LocalDefaults::run(console_defaults::current_value(console_defaults::Choice {
-    setting: SETTING,
-    unless_told: UNLESS_TOLD,
-    known: one,
-  }))
+  let Ok(language) = LocalDefaults::run(DICTATION.current());
+  Ok(language.key.to_owned())
 }
 
 pub fn one(key: &str) -> Result<Option<&'static Language>, Never> {
-  Ok(EVERY.iter().find(|language| language.key == key))
+  DICTATION.schema.entry(key)
 }
 
 pub fn choose(key: &str) -> Result<(), Never> {
-  LocalDefaults::run(console_defaults::set(console_defaults::Setting {
-    key: SETTING,
-    value: key,
-  }))
+  LocalDefaults::run(DICTATION.choose_encoded(key))
 }
 
 #[cfg(test)]
@@ -79,17 +85,32 @@ mod tests {
   use std::collections::{BTreeMap, btree_map::Entry};
 
   #[test]
+  fn every_registered_language_round_trips() {
+    for language in &EVERY {
+      assert_eq!(
+        console_core_schema::laws::round_trip(&DICTATION.schema, &language),
+        Ok(())
+      );
+    }
+  }
+
+  #[test]
   fn the_one_used_when_nothing_has_been_chosen_is_one_of_them() {
-    assert_eq!(one(UNLESS_TOLD).map(|found| found.is_some()), Ok(true));
-    assert_eq!(one("elvish").map(|found| found.is_none()), Ok(true));
+    assert_eq!(one(UNLESS_TOLD), Ok(Some(&AUTOMATIC)));
+    assert_eq!(one("elvish"), Ok(None));
   }
 
   #[test]
   fn every_language_is_named_the_way_the_hearing_names_it() {
     for language in &EVERY {
-      let spelled = language.key == UNLESS_TOLD || language.key.len() == 2;
-      assert!(spelled, "{} is not a language whisper takes", language.key);
-      assert!(language.key.chars().all(|one| one.is_ascii_lowercase()));
+      assert!(
+        matches!(
+          language.key.as_bytes(),
+          b"auto" | [b'a'..=b'z', b'a'..=b'z']
+        ),
+        "{} is not a language whisper takes",
+        language.key
+      );
     }
   }
 
@@ -120,6 +141,6 @@ mod tests {
 
   #[test]
   fn chinese_is_not_offered() {
-    assert_eq!(one("zh").map(|found| found.is_none()), Ok(true));
+    assert_eq!(one("zh"), Ok(None));
   }
 }

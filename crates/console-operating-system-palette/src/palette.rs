@@ -317,7 +317,7 @@ fn settle_until_it_carries(
 
       Some(offset)
     })
-    .take_while(|step| from + step <= 1.0 || from - step >= 0.0)
+    .take_while(|step| !matches!((from + step <= 1.0, from - step >= 0.0), (false, false)))
     .flat_map(|step| [from + step, from - step])
     .reject(|lightness| !(0.0..=1.0).contains(lightness))
     .find(|lightness| clears(*lightness) == console_core_color::Clears::Yes)

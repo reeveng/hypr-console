@@ -39,26 +39,20 @@ pub fn screen(output: &Output) -> Result<Option<console_screen::Screen>, Never> 
   Ok(screen)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, console_core_words::Words)]
 pub enum Side {
+  #[words(word = "Left")]
   Left,
+  #[words(word = "Right")]
   Right,
+  #[words(word = "Above")]
   Above,
+  #[words(word = "Below")]
   Below,
 }
 
 impl Side {
   pub const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Above, Self::Below];
-
-  #[must_use]
-  pub fn word(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Left => "Left",
-      Self::Right => "Right",
-      Self::Above => "Above",
-      Self::Below => "Below",
-    })
-  }
 }
 
 #[must_use = "iterators are lazy and must be consumed"]

@@ -1,7 +1,5 @@
 //! Incremental Font Transfer [Patch Map](https://w3c.github.io/IFT/Overview.html#font-format-extensions)
 
-use console_core_iteration::reject::*;
-
 include!("../../../../generated/console-core-font-reading/generated_ift.rs");
 
 use core::str;
@@ -328,7 +326,10 @@ impl<'a> PatchMapFormat1<'a> {
         Err(_unavailable_glyph_map) => 0,
       }),
     }
-    .reject(|(_, entry_index)| *entry_index <= 0)
+    .flat_map(|entry| match entry {
+      (_, 0) => None,
+      mapped => Some(mapped),
+    })
   }
 
   #[must_use]
@@ -375,18 +376,11 @@ impl<'a> PatchMapFormat1<'a> {
 
     let Ok(applied_entries_bitmap) = self.applied_entries_bitmap();
 
-    match applied_entries_bitmap
-      .get({
-        let Ok(explicit_index) = console_core_number_conversion::index({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(byte_index);
-          migrated_value
-        });
-        explicit_index
-      })
-      .map(|byte| byte & bit_mask != 0)
-    {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => false,
+    let Ok(position) = console_core_number_conversion::index(byte_index);
+
+    match applied_entries_bitmap.get(position) {
+      Some(byte) => byte & bit_mask != 0,
+      None => false,
     }
   }
 }

@@ -1,0 +1,27 @@
+warning: this substring search lowercases text at the point of comparison
+  --> $DIR/substring.rs:9:13
+   |
+LL |     let _ = title.to_lowercase().contains(query);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for case-insensitive search prepare `console_core_search::Query` once and use `matches_text`, or cache `Term` values and call `matches`. This lowercases both sides
+   = note: `#[warn(explicit139_owned_search)]` on by default
+
+warning: this substring search lowercases text at the point of comparison
+  --> $DIR/substring.rs:10:13
+   |
+LL |     let _ = title.to_lowercase().contains(&query.to_lowercase());
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for case-insensitive search prepare `console_core_search::Query` once and use `matches_text`, or cache `Term` values and call `matches`. This lowercases both sides
+
+warning: this substring search lowercases text at the point of comparison
+  --> $DIR/substring.rs:11:13
+   |
+LL |     let _ = str::contains(&str::to_lowercase(title), "é");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for case-insensitive search prepare `console_core_search::Query` once and use `matches_text`, or cache `Term` values and call `matches`. This lowercases both sides
+
+warning: 3 warnings emitted
+

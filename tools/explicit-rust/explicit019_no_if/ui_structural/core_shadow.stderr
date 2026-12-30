@@ -4,8 +4,16 @@ error: `if` leaves an outcome implicit: the path not taken has no name here
 LL |     if input.is_some() { 1 } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
    = note: `#[deny(explicit019_no_if)]` on by default
 
-error: aborting due to 1 previous error
+error: a boolean query hides the current state
+  --> $DIR/core_shadow.rs:6:8
+   |
+LL |     if input.is_some() { 1 } else { 0 }
+   |        ^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: aborting due to 2 previous errors
 

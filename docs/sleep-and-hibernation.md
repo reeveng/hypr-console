@@ -68,6 +68,14 @@ directory, even for older session records containing a foreground command.
 An ordinary reboot loses purely in-memory state. Shell startup files and
 application recovery features still follow their own policies.
 
+On Linux, [program recovery](architecture/program-recovery.md) schedules
+a draft checkpoint 30 seconds after the first unsaved change. Before
+sleep or hibernation, Console asks registered programs to checkpoint
+immediately. The wait is bounded, so a failed or late write can leave
+recent edits unprotected. A cold launch can recover the last durable
+draft even if no execution image survived. A live wake keeps the running
+application and its newer edits.
+
 ## Native kernel experiment
 
 `just kernel-hibernation` tests one cooperative ring-3 task in QEMU using

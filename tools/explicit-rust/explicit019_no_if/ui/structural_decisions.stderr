@@ -37,13 +37,7 @@ warning: `if` leaves an outcome implicit: the path not taken has no name here
 LL |     if let (Some(x), Some(y)) = (left, right) { x + y } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-help: name both outcomes in a match
-   |
-LL ~     match (left, right) {
-LL +         (Some(x), Some(y)) => { x + y },
-LL +         (::core::option::Option::None, _) | (_, ::core::option::Option::None) => { 0 },
-LL +     }
-   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/structural_decisions.rs:40:5
@@ -85,7 +79,7 @@ LL | |         0
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: a match over a boolean needs an enum that names the outcomes
   --> $DIR/structural_decisions.rs:50:5
@@ -103,6 +97,14 @@ LL ~         0 => "empty",
 LL ~         _ => { "text" },
    |
 
+warning: a comparison reduces the decision to a boolean
+  --> $DIR/structural_decisions.rs:50:19
+   |
+LL |     match { count != 0 } {
+   |                   ^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
 warning: a match over a boolean needs an enum that names the outcomes
   --> $DIR/structural_decisions.rs:57:5
    |
@@ -119,6 +121,14 @@ LL ~         [_, ..] => "neighbors",
 LL ~         [] => "isolated",
    |
 
+warning: a boolean query hides the current state
+  --> $DIR/structural_decisions.rs:57:14
+   |
+LL |     match { !items.is_empty() } {
+   |              ^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
 warning: a match over a boolean needs an enum that names the outcomes
   --> $DIR/structural_decisions.rs:65:18
    |
@@ -129,12 +139,15 @@ LL | |         false => 0,
 LL | |     };
    | |_____^
    |
-help: match the outcomes directly
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a comparison reduces the decision to a boolean
+  --> $DIR/structural_decisions.rs:65:28
    |
-LL ~     let result = match ::core::cmp::Ord::cmp(&::core::convert::identity(lhs), &::core::convert::identity({ lhs = 11; 9 })) {
-LL ~         ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => lhs,
-LL ~         ::core::cmp::Ordering::Less => 0,
+LL |     let result = match lhs >= { lhs = 11; 9 } {
+   |                            ^^
    |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/structural_decisions.rs:87:5
@@ -144,15 +157,15 @@ LL | |         assert_eq!(drops.get(), 1);
 LL | |     }
    | |_____^
    |
-help: name both outcomes in a match
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a comparison reduces the decision to a boolean
+  --> $DIR/structural_decisions.rs:87:33
    |
-LL ~     match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(Observe(&drops).length()), &::core::convert::identity(1)); _explicit_ordering } {
-LL +         ::core::cmp::Ordering::Greater => {
-LL +             assert_eq!(drops.get(), 1);
-LL +         },
-LL +         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {},
-LL +     }
+LL |     if Observe(&drops).length() > 1 {
+   |                                 ^
    |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: a match over a boolean needs an enum that names the outcomes
   --> $DIR/structural_decisions.rs:90:5
@@ -163,12 +176,15 @@ LL | |         false => unreachable!(),
 LL | |     }
    | |_____^
    |
-help: match the outcomes directly
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a comparison reduces the decision to a boolean
+  --> $DIR/structural_decisions.rs:90:36
    |
-LL ~     match ::core::cmp::Ord::cmp(&::core::convert::identity(Observe(&drops).length()), &::core::convert::identity(1)) {
-LL ~         ::core::cmp::Ordering::Greater => assert_eq!(drops.get(), 1),
-LL ~         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => unreachable!(),
+LL |     match Observe(&drops).length() > 1 {
+   |                                    ^
    |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: a match over a boolean needs an enum that names the outcomes
   --> $DIR/structural_decisions.rs:94:5
@@ -179,12 +195,15 @@ LL | |         false => unreachable!(),
 LL | |     }
    | |_____^
    |
-help: match the outcomes directly
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a comparison reduces the decision to a boolean
+  --> $DIR/structural_decisions.rs:94:38
    |
-LL ~     match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(Observe(&drops).length()), &::core::convert::identity(1)); _explicit_ordering } {
-LL ~         ::core::cmp::Ordering::Greater => assert_eq!(drops.get(), 3),
-LL ~         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => unreachable!(),
+LL |     match { Observe(&drops).length() > 1 } {
+   |                                      ^
    |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/structural_decisions.rs:100:9
@@ -202,5 +221,5 @@ LL +             };
 LL ~         },
    |
 
-warning: 12 warnings emitted
+warning: 18 warnings emitted
 

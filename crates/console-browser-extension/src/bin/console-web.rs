@@ -22,8 +22,8 @@ use std::process::ExitCode;
 
 use console_browser_extension::{PALETTE, source, stamp};
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, read};
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, LocalFiles, Stored, run_shared};
 use console_core_never::Never;
 
 const ALWAYS: Flag = Flag {
@@ -50,6 +50,16 @@ impl From<bool> for Packing {
       true => Self::Current,
       false => Self::Needed,
     }
+  }
+}
+
+#[must_use]
+fn packed_file<F: FileSystem>(path: &Path) -> impl Effect<Packing, Never, F> {
+  move |files: &mut F| {
+    let archive = filesystem::open_read_only(path)
+      .run(files)
+      .and_then(|file| run_shared(filesystem::file_metadata(), &file));
+    Ok(Packing::from(archive.is_ok_and(|info| info.is_file())))
   }
 }
 
@@ -102,22 +112,13 @@ fn main() -> ExitCode {
   let Ok(hash) = source::hash(&palette);
   let Ok(held) = note_beside(&stamped);
 
-  let packed_already = always == Presence::Absent
-    && match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::open_read_only(&xpi),
-    )
-    .and_then(|file| {
-      console_core_atomic_writes::run_shared(
-        console_core_atomic_writes::filesystem::file_metadata(),
-        &file,
-      )
-    }) {
-      Ok(info) => info.is_file(),
-      Err(_packed_extension_unavailable) => false,
-    }
-    && held.as_ref().is_some_and(|held_2| held_2.hash == hash);
+  let unchanged = held.as_ref().is_some_and(|stamp| stamp.hash == hash);
+  let Ok(packing) = match (always, unchanged) {
+    (Presence::Absent, true) => LocalFiles::run(packed_file(&xpi)),
+    (Presence::Present, _) | (Presence::Absent, false) => Ok(Packing::Needed),
+  };
 
-  match Packing::from(packed_already) {
+  match packing {
     Packing::Current => {
       println!("{}: already packed", xpi.display());
       return ExitCode::SUCCESS;

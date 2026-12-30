@@ -1,18 +1,28 @@
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_effect::channel_schema::{Equivalence, Identity, Schema};
 use console_core_never::Never;
 use console_core_state_machine::SingleEffectMachine;
 use console_core_state_machine::prompt::{self, Answer};
 use console_program_contract::services::admission::{self, Action, Activity, Admitted, Inbox};
-use console_program_contract::services::connectivity::Peers;
+use console_program_contract::services::connectivity::{
+  GrantDelegation, GrantInspection, GrantRevocation, PeerConfirmation, RegistrationRelease,
+};
 use console_program_contract::services::control::{
-  Access, Attachment, Candidate, Consent, Cursor, Directory, Fault, Frame, Lease, RemoteDesktop,
-  Scope, SequenceNumber, Target,
+  Access, Attachment, Candidate, Consent, Cursor, Fault, Frame, Lease, PeerDiscovery,
+  PeerReconnection, PeerRemoval, RemoteInput, RemoteViewing, ResultRouting, Scope,
+  SequenceNumber, SessionAttachment, Target, TargetDiscovery,
 };
 use console_program_contract::services::feed::{Feed, Follower, Notice, Sequence, Watch};
 use console_program_contract::services::identity::{Device, Grant, Operation, Session, Surface};
 use console_program_contract::services::registration::{Close, Name, Sight, Stack};
-use console_program_contract::services::work::{Progress, WorkQueue};
-use console_program_contract::services::{Delivery, Events, Subscription, Terminal, deliver};
+use console_program_contract::services::work::{
+  Progress, WorkCancellation, WorkExecution, WorkNotification, WorkObservation, WorkRecovery,
+  WorkSubmission,
+};
+use console_program_contract::services::{
+  Delivery, EventPublication, EventSubscription, Subscription, Terminal, deliver,
+};
+use core::cmp::Ordering;
 
 pub const FIRST: Target = Target {
   device: Device(11),
@@ -36,21 +46,26 @@ pub enum Button {
   Release,
 }
 
+#[derive(Clone, Copy)]
+enum Settlement {
+  Complete(Session),
+  Lost(Device),
+  Withdrawn,
+}
+
 pub struct Network {
   pub paired: Vec<Device>,
   pub permissions: Vec<(Grant, Scope)>,
   pub focused: Option<Lease>,
   pub held: Option<Device>,
   pub last_input: Option<SequenceNumber>,
-  pub result: Option<Session>,
-  pub job: Option<Operation>,
+  receipt: Option<(Operation, Settlement)>,
   feed: Feed<u8, 4, 4, 2>,
   watches: [Option<Watch>; 4],
   inbox: admission::State<Device, 4>,
   grants: Stack<8>,
   answers: Vec<Answer<u8, &'static str>>,
   asked: u32,
-  failed: Option<Operation>,
 }
 
 impl Default for Network {
@@ -65,15 +80,13 @@ impl Default for Network {
       focused: None,
       held: None,
       last_input: None,
-      result: None,
-      job: None,
+      receipt: None,
       feed,
       watches: [None; 4],
       inbox: opened.state,
       grants,
       answers: Vec::new(),
       asked: 0,
-      failed: None,
     }
   }
 }
@@ -85,18 +98,21 @@ impl Network {
     Ok(())
   }
 
-  fn authorize(&self, request: Attachment) -> Result<(), Fault> {
+  fn require_peer(&self, device: Device) -> Result<(), Fault> {
     self
       .paired
-      .contains(&request.target.device)
+      .contains(&device)
       .then_some(())
-      .ok_or(Fault::Denied)?;
+      .ok_or(Fault::Denied)
+  }
+
+  fn authorize(&self, request: Attachment) -> Result<(), Fault> {
+    self.require_peer(request.target.device)?;
     let scope = Scope::Desktop(request.target, request.access);
     self
       .permissions
-      .iter()
-      .find(|permission| **permission == (request.grant, scope))
-      .map(|_| ())
+      .contains(&(request.grant, scope))
+      .then_some(())
       .ok_or(Fault::Denied)
   }
 
@@ -142,11 +158,11 @@ impl Network {
 
     match activity {
       Activity::Running(record) | Activity::Stopping(record) => {
-        let Ok(fit) = same(record.operation, operation);
+        let Ok(fit) = Identity::SCHEMA.equivalent(&record.operation, &operation);
 
         match fit {
-          Fit::Same => Ok(record),
-          Fit::Other => self.waiting(operation),
+          Equivalence::Equal => Ok(record),
+          Equivalence::Different => self.waiting(operation),
         }
       }
       Activity::Idle => self.waiting(operation),
@@ -158,7 +174,7 @@ impl Network {
 
     match next {
       Some(record) => queued(record, operation),
-      None => held_job(self.job, operation),
+      None => Err(Fault::Stale),
     }
   }
 
@@ -172,35 +188,36 @@ impl Network {
     Ok(turn.effect)
   }
 
-  fn observe_live(&mut self, operation: Operation) -> Result<Progress<Session, Fault>, Fault> {
-    let record = self.admitted(operation)?;
+  fn working(&self, operation: Operation) -> Result<Admitted<Device>, Fault> {
     let Ok(activity) = self.inbox.activity();
 
-    match (activity, self.result) {
-      (Activity::Running(current), Some(session)) => {
-        self.complete_or_accept(current, operation, session, record)
-      }
-      (Activity::Running(current), None) => running_or_accept(current, operation, record),
-      (Activity::Idle | Activity::Stopping(_), _) => Ok(Progress::Accepted(record.body)),
+    match activity {
+      Activity::Running(record) => queued(record, operation),
+      Activity::Idle | Activity::Stopping(_) => Err(Fault::Stale),
     }
   }
 
-  fn complete_or_accept(
-    &mut self,
-    current: Admitted<Device>,
-    operation: Operation,
-    session: Session,
-    record: Admitted<Device>,
-  ) -> Result<Progress<Session, Fault>, Fault> {
-    let Ok(fit) = same(current.operation, operation);
+  fn active_session(&self, session: Session) -> Result<(), Fault> {
+    let lease = self.focused.ok_or(Fault::Stale)?;
+    self.current(lease)?;
+    (lease.attachment.target.session == session)
+      .then_some(())
+      .ok_or(Fault::Denied)
+  }
 
-    match fit {
-      Fit::Same => {
-        self.apply_inbox(admission::Event::Finished(operation))?;
-        Ok(Progress::Complete(session))
-      }
-      Fit::Other => Ok(Progress::Accepted(record.body)),
-    }
+  fn work_grant(&self, grant: Grant) -> Result<(), Fault> {
+    let Ok(current) = self.grants.effective(WORK);
+    (current == Sight::Grant(grant))
+      .then_some(())
+      .ok_or(Fault::Denied)
+  }
+
+  fn settlement(&self, operation: Operation) -> Result<Option<Settlement>, Never> {
+    Ok(
+      self
+        .receipt
+        .and_then(|(owner, settled)| (owner == operation).then_some(settled)),
+    )
   }
 }
 
@@ -231,9 +248,8 @@ fn name_of(scope: Scope) -> Result<Name, Never> {
   })
 }
 
-impl Peers for Network {
+impl PeerConfirmation for Network {
   type Identity = Consent;
-  type Scope = Scope;
   type Error = Fault;
 
   fn confirm_peer(&mut self, identity: Consent) -> Result<Device, Fault> {
@@ -244,47 +260,57 @@ impl Peers for Network {
     self.paired.push(device);
     Ok(device)
   }
+}
+
+impl GrantDelegation for Network {
+  type Scope = Scope;
+  type Error = Fault;
 
   fn share(&mut self, device: Device, grant: Grant, scope: Scope) -> Result<Grant, Fault> {
     (grant == super::boot::LOGIN.access)
       .then_some(())
       .ok_or(Fault::Denied)?;
-    self
-      .paired
-      .iter()
-      .find(|peer| **peer == device)
-      .ok_or(Fault::Denied)?;
+    self.require_peer(device)?;
     let derived = permission(device, scope)?;
-    self.permissions.push((derived, scope));
     let Ok(name) = name_of(scope);
     self
       .grants
       .register(name, derived)
       .map_err(|_| Fault::Denied)?;
+    self.permissions.push((derived, scope));
     Ok(derived)
   }
+}
+
+impl GrantRevocation for Network {
+  type Error = Fault;
 
   fn revoke(&mut self, grant: Grant) -> Result<(), Fault> {
-    let named = self.permissions.iter().find_map(|(current, scope)| {
-      let Ok(name) = name_of(*scope);
-      (*current == grant).then_some(name)
-    });
-    self.permissions.retain(|(current, _)| *current != grant);
+    let Ok(withdrawn) = withdraw(&mut self.permissions, grant, |(current, _)| *current);
 
-    match named {
-      Some(name) => {
+    match withdrawn {
+      Some((_, scope)) => {
+        let Ok(name) = name_of(scope);
         let Ok(_) = self.grants.close(name);
         Ok(())
       }
       None => Ok(()),
     }
   }
+}
+
+impl GrantInspection for Network {
+  type Error = Fault;
 
   fn effective(&mut self, name: Name) -> Result<Sight, Fault> {
     let Ok(sight) = self.grants.effective(name);
 
     Ok(sight)
   }
+}
+
+impl RegistrationRelease for Network {
+  type Error = Fault;
 
   fn release(&mut self, name: Name) -> Result<Close, Fault> {
     let Ok(closed) = self.grants.close(name);
@@ -293,7 +319,7 @@ impl Peers for Network {
   }
 }
 
-impl Directory for Network {
+impl PeerDiscovery for Network {
   fn discover(&mut self, cursor: Cursor) -> Result<Option<(Candidate, Cursor)>, Fault> {
     Ok(match cursor {
       Cursor(0) => Some((Candidate(FIRST.device.0), Cursor(1))),
@@ -301,16 +327,16 @@ impl Directory for Network {
       Cursor(2..=u64::MAX) => None,
     })
   }
+}
 
+impl PeerReconnection for Network {
   fn reconnect(&mut self, device: Device) -> Result<Grant, Fault> {
-    self
-      .paired
-      .iter()
-      .find(|peer| **peer == device)
-      .ok_or(Fault::Denied)?;
+    self.require_peer(device)?;
     Ok(Grant(34))
   }
+}
 
+impl TargetDiscovery for Network {
   fn targets(&mut self, peer: Grant, _: Cursor) -> Result<Option<(Target, Cursor)>, Fault> {
     Ok(
       self
@@ -322,17 +348,16 @@ impl Directory for Network {
         }),
     )
   }
+}
 
+impl PeerRemoval for Network {
   fn forget(&mut self, device: Device) -> Result<(), Fault> {
-    self.paired.retain(|peer| *peer != device);
+    let Ok(_forgotten) = withdraw(&mut self.paired, device, |peer| *peer);
     Ok(())
   }
 }
 
-impl RemoteDesktop for Network {
-  type Frame = Surface;
-  type Input = Button;
-
+impl SessionAttachment for Network {
   fn attach(&mut self, request: Attachment) -> Result<Grant, Fault> {
     self.authorize(request)?;
     self.held.is_none().then_some(()).ok_or(Fault::Busy)?;
@@ -359,6 +384,10 @@ impl RemoteDesktop for Network {
   fn renew(&mut self, lease: Lease) -> Result<(), Fault> {
     self.current(lease)
   }
+}
+
+impl RemoteViewing for Network {
+  type Frame = Surface;
 
   fn frame(&mut self, lease: Lease, _: SequenceNumber) -> Result<Frame<Surface>, Fault> {
     self.current(lease)?;
@@ -368,6 +397,10 @@ impl RemoteDesktop for Network {
       contents: lease.attachment.target.surface,
     })
   }
+}
+
+impl RemoteInput for Network {
+  type Input = Button;
 
   fn forward(
     &mut self,
@@ -379,11 +412,14 @@ impl RemoteDesktop for Network {
     (lease.attachment.access == Access::Interactive)
       .then_some(())
       .ok_or(Fault::Denied)?;
-    self
-      .last_input
-      .is_none_or(|last| last.0 < sequence.0)
-      .then_some(())
-      .ok_or(Fault::Stale)?;
+    let last = self.last_input.map(|previous| previous.0);
+    let Ok(order) = Identity::SCHEMA.compare(&last, &Some(sequence.0));
+
+    match order {
+      Ordering::Less => {}
+      Ordering::Equal | Ordering::Greater => return Err(Fault::Stale),
+    }
+
     self.last_input = Some(sequence);
     self.held = match input {
       Button::Press => Some(lease.attachment.target.device),
@@ -391,14 +427,25 @@ impl RemoteDesktop for Network {
     };
     Ok(())
   }
+}
 
-  fn route_result(&mut self, _: Grant, session: Session) -> Result<(), Fault> {
-    self.result = Some(session);
+impl ResultRouting for Network {
+  fn route_result(
+    &mut self,
+    operation: Operation,
+    peer: Grant,
+    session: Session,
+  ) -> Result<(), Fault> {
+    let record = self.working(operation)?;
+    self.work_grant(peer)?;
+    self.active_session(session)?;
+    self.apply_inbox(admission::Event::Finished(operation))?;
+    self.receipt = Some((record.operation, Settlement::Complete(session)));
     Ok(())
   }
 }
 
-impl WorkQueue for Network {
+impl WorkSubmission for Network {
   type Work = Device;
   type Output = Session;
   type Fault = Fault;
@@ -410,7 +457,9 @@ impl WorkQueue for Network {
     grant: Grant,
     work: Device,
   ) -> Result<Progress<Session, Fault>, Fault> {
-    (grant == Grant(32)).then_some(()).ok_or(Fault::Denied)?;
+    self.work_grant(grant)?;
+    let Ok(settled) = self.settlement(operation);
+    settled.is_none().then_some(()).ok_or(Fault::Stale)?;
     let record = Admitted {
       operation,
       body: work,
@@ -420,8 +469,6 @@ impl WorkQueue for Network {
 
     match notice {
       admission::Notice::Accepted(_) | admission::Notice::Repeated(_) => {
-        self.job = Some(operation);
-        self.failed = None;
         Ok(Progress::Accepted(work))
       }
       admission::Notice::Mismatched(_)
@@ -435,13 +482,31 @@ impl WorkQueue for Network {
       | admission::Notice::Finished(_) => Err(Fault::Denied),
     }
   }
+}
+
+impl WorkNotification for Network {
+  type Error = Fault;
 
   fn wake(&mut self) -> Result<(), Fault> {
     self.apply_inbox(admission::Event::Wake)?;
     Ok(())
   }
+}
+
+impl WorkExecution for Network {
+  type Output = Session;
+  type Fault = Fault;
+  type Error = Fault;
 
   fn resume(&mut self, operation: Operation) -> Result<Progress<Session, Fault>, Fault> {
+    let Ok(settled) = self.settlement(operation);
+
+    match settled {
+      Some(Settlement::Lost(device)) => return Ok(Progress::Accepted(device)),
+      Some(Settlement::Complete(_) | Settlement::Withdrawn) => return Err(Fault::Stale),
+      None => {}
+    }
+
     let record = self.admitted(operation)?;
     let effect = self.apply_inbox(admission::Event::Resume)?;
 
@@ -462,6 +527,10 @@ impl WorkQueue for Network {
       Some(Action::Run(_)) | None => Ok(Progress::Accepted(record.body)),
     }
   }
+}
+
+impl WorkRecovery for Network {
+  type Error = Fault;
 
   fn restore(&mut self) -> Result<(), Fault> {
     let Ok(activity) = self.inbox.activity();
@@ -470,30 +539,49 @@ impl WorkQueue for Network {
 
     match activity {
       Activity::Running(record) | Activity::Stopping(record) => {
-        self.failed = Some(record.operation);
+        self.receipt = Some((record.operation, Settlement::Lost(record.body)));
         Ok(())
       }
       Activity::Idle => Ok(()),
     }
   }
+}
+
+impl WorkObservation for Network {
+  type Output = Session;
+  type Fault = Fault;
+  type Error = Fault;
 
   fn observe(&mut self, operation: Operation) -> Result<Progress<Session, Fault>, Fault> {
-    let Ok(fit) = same_job(self.failed, operation);
+    let Ok(settled) = self.settlement(operation);
 
-    match fit {
-      Fit::Same => Ok(Progress::Failed(Fault::Lost)),
-      Fit::Other => self.observe_live(operation),
+    match settled {
+      Some(Settlement::Complete(session)) => Ok(Progress::Complete(session)),
+      Some(Settlement::Lost(_)) => Ok(Progress::Failed(Fault::Lost)),
+      Some(Settlement::Withdrawn) => Ok(Progress::Withdrawn),
+      None => {
+        let record = self.admitted(operation)?;
+        let Ok(activity) = self.inbox.activity();
+        joined(activity, operation, record)
+      }
     }
   }
+}
+
+impl WorkCancellation for Network {
+  type Output = Session;
+  type Fault = Fault;
+  type Error = Fault;
 
   fn cancel(&mut self, operation: Operation) -> Result<Progress<Session, Fault>, Fault> {
-    self.interrupt(operation)?;
-    self.job = None;
+    let record = self.working(operation)?;
+    self.apply_inbox(admission::Event::Finished(operation))?;
+    self.receipt = Some((record.operation, Settlement::Withdrawn));
     Ok(Progress::Withdrawn)
   }
 }
 
-impl Events for Network {
+impl EventSubscription for Network {
   type Error = Fault;
   type Group = ();
   type Change = u8;
@@ -538,6 +626,11 @@ impl Events for Network {
       None => Err(Fault::Stale),
     }
   }
+}
+
+impl EventPublication for Network {
+  type Error = Fault;
+  type Change = u8;
 
   fn publish(&mut self, notice: Notice<u8>) -> Result<(), Fault> {
     let Ok(_) = self.feed.publish(notice);
@@ -562,50 +655,33 @@ impl Terminal<&'static str, u8, &'static str> for Network {
   }
 }
 
-#[derive(Clone, Copy)]
-enum Fit {
-  Same,
-  Other,
-}
+fn withdraw<Entry, Key: Copy + Eq>(
+  entries: &mut Vec<Entry>,
+  revoked: Key,
+  key: impl Fn(&Entry) -> Key,
+) -> Result<Option<Entry>, Never> {
+  let mut first = None;
+  let mut kept = Vec::new();
 
-impl From<bool> for Fit {
-  fn from(same: bool) -> Self {
-    match same {
-      true => Self::Same,
-      false => Self::Other,
+  for entry in entries.drain(..) {
+    match Identity::SCHEMA.equivalent(&key(&entry), &revoked) {
+      Ok(Equivalence::Different) => kept.push(entry),
+      Ok(Equivalence::Equal) => {
+        let _removed = first.get_or_insert(entry);
+      }
     }
   }
-}
 
-fn same(left: Operation, right: Operation) -> Result<Fit, Never> {
-  Ok(Fit::from(left == right))
-}
-
-fn same_job(held: Option<Operation>, operation: Operation) -> Result<Fit, Never> {
-  match held {
-    Some(current) => same(current, operation),
-    None => Ok(Fit::Other),
-  }
+  *entries = kept;
+  Ok(first)
 }
 
 fn queued(record: Admitted<Device>, operation: Operation) -> Result<Admitted<Device>, Fault> {
-  let Ok(fit) = same(record.operation, operation);
+  let Ok(fit) = Identity::SCHEMA.equivalent(&record.operation, &operation);
 
   match fit {
-    Fit::Same => Ok(record),
-    Fit::Other => Err(Fault::Stale),
-  }
-}
-
-fn held_job(job: Option<Operation>, operation: Operation) -> Result<Admitted<Device>, Fault> {
-  let Ok(fit) = same_job(job, operation);
-
-  match fit {
-    Fit::Same => Ok(Admitted {
-      operation,
-      body: FIRST.device,
-    }),
-    Fit::Other => Err(Fault::Stale),
+    Equivalence::Equal => Ok(record),
+    Equivalence::Different => Err(Fault::Stale),
   }
 }
 
@@ -637,10 +713,10 @@ fn running_or_accept(
   operation: Operation,
   record: Admitted<Device>,
 ) -> Result<Progress<Session, Fault>, Fault> {
-  let Ok(fit) = same(current.operation, operation);
+  let Ok(fit) = Identity::SCHEMA.equivalent(&current.operation, &operation);
 
   match fit {
-    Fit::Same => Ok(Progress::Running(current.body)),
-    Fit::Other => Ok(Progress::Accepted(record.body)),
+    Equivalence::Equal => Ok(Progress::Running(current.body)),
+    Equivalence::Different => Ok(Progress::Accepted(record.body)),
   }
 }

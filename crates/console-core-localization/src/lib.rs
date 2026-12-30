@@ -40,7 +40,7 @@
 //! There is no way to add a language and quietly leave half the desktop in
 //! English, and no way to add a sentence and quietly leave it untranslated.
 //!
-//! That is the whole mechanism. No catalog to keep in step, no key that can
+//! That is the whole mechanism. No catalogue to keep in step, no key that can
 //! be misspelt into an empty string, no build step: the compiler is the thing
 //! that says what is missing, which is the only checker anyone here has to
 //! remember to run.

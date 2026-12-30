@@ -1,0 +1,18 @@
+[package]
+name = "console-core-curve-geometry"
+version = "0.13.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Bézier arithmetic and path traversal for Console"
+
+[dependencies]
+console-core-fixed-capacity-vectors.workspace = true
+console-core-geometry.workspace = true
+console-core-iteration.workspace = true
+console-core-never.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+libm.workspace = true
+
+[lints]
+workspace = true

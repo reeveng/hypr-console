@@ -15,7 +15,9 @@ use console_core_state_machine::Never;
 use console_operating_system::Effect;
 use console_operating_system::program_runtime::{self, Clock, Interpreter, Subscribed, Tell};
 use console_program_contract::Event;
-use console_stream_privacy::{DesktopEffect, Obs, Observation, Output, StreamPrivacy};
+use console_stream_privacy::{
+  DesktopEffect, Inhibition, Obs, Observation, Output, StreamPrivacy,
+};
 
 use holds::{Holds, Protection};
 use host::{Host, LocalHost};
@@ -94,41 +96,13 @@ impl<Dependency: Host> Interpreter for Desktop<'_, Dependency> {
     effect: &DesktopEffect,
     _: &Clock,
   ) -> Result<Vec<Event<Observation>>, Never> {
-    match *effect {
-      DesktopEffect::Observe => {
-        let observed = self
-          .logs
-          .read(self.processes, self.uid)
-          .run(self.host.files());
-        let Ok(()) = report("read OBS state", &mut self.observing_error, &observed);
-        let obs = match observed {
-          Ok(obs) => obs,
-          Err(_reported) => Obs::UNREADABLE,
-        };
-
-        return Ok(vec![Event::Custom(Observation::State(obs))]);
-      }
-      DesktopEffect::SwitchBrowser => match self.host.open_private_window() {
-        Ok(()) => {}
-        Err(fault) => console_core_logging::warn!("could not switch browser context: {fault}"),
-      },
-      DesktopEffect::HoldNotifications => {
-        let (bus, clock) = self.host.session();
-        let held = self.holds.notifications(clock).run(bus);
-        let Ok(()) = report("silence notifications", &mut self.notification_error, &held);
-      }
-      DesktopEffect::HoldScreen => {
-        let (bus, clock) = self.host.session();
-        let held = self.holds.screen(clock).run(bus);
-        let Ok(()) = report("inhibit screen idle", &mut self.screen_error, &held);
-      }
-      DesktopEffect::Release => {
-        let Ok(()) = self.release();
-      }
-      DesktopEffect::Publish(obs) => {
-        let Ok(()) = self.publish(obs);
-      }
-    }
+    let Ok(()) = match *effect {
+      DesktopEffect::Observe => return self.observe(),
+      DesktopEffect::SwitchBrowser => self.switch_browser(),
+      DesktopEffect::Hold(target) => self.hold(target),
+      DesktopEffect::Release => self.release(),
+      DesktopEffect::Publish(obs) => self.publish(obs),
+    };
 
     Ok(Vec::new())
   }
@@ -140,7 +114,54 @@ impl<Dependency: Host> Interpreter for Desktop<'_, Dependency> {
   }
 }
 
+impl Protection {
+  fn label(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Protected => "live",
+      Self::Limited => "limited",
+    })
+  }
+}
+
 impl<Dependency: Host> Desktop<'_, Dependency> {
+  fn observe(&mut self) -> Result<Vec<Event<Observation>>, Never> {
+    let observed = self
+      .logs
+      .read(self.processes, self.uid)
+      .run(self.host.files());
+    let Ok(()) = report("read OBS state", &mut self.observing_error, &observed);
+    let obs = match observed {
+      Ok(obs) => obs,
+      Err(_reported) => Obs::UNREADABLE,
+    };
+
+    Ok(vec![Event::Custom(Observation::State(obs))])
+  }
+
+  fn hold(&mut self, target: Inhibition) -> Result<(), Never> {
+    let (bus, clock) = self.host.session();
+
+    match target {
+      Inhibition::Notifications => {
+        let held = self.holds.notifications(clock).run(bus);
+        report("silence notifications", &mut self.notification_error, &held)
+      }
+      Inhibition::Screen => {
+        let held = self.holds.screen(clock).run(bus);
+        report("inhibit screen idle", &mut self.screen_error, &held)
+      }
+    }
+  }
+
+  fn switch_browser(&mut self) -> Result<(), Never> {
+    match self.host.open_private_window() {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("could not switch browser context: {fault}"),
+    }
+
+    Ok(())
+  }
+
   fn release(&mut self) -> Result<(), Never> {
     let Ok(()) = self.holds.release();
     self.notification_error = None;
@@ -149,20 +170,21 @@ impl<Dependency: Host> Desktop<'_, Dependency> {
     Ok(())
   }
 
-  fn publish(&mut self, streaming: Output) -> Result<(), Never> {
-    let state = match streaming {
+  fn state(&self, streaming: Output) -> Result<&'static str, Never> {
+    Ok(match streaming {
       Output::Closed => "",
       Output::Idle => "idle",
       Output::Invalid => "unavailable",
       Output::Active => {
         let Ok(protection) = self.holds.protection();
-
-        match protection {
-          Protection::Protected => "live",
-          Protection::Limited => "limited",
-        }
+        let Ok(label) = protection.label();
+        label
       }
-    };
+    })
+  }
+
+  fn publish(&mut self, streaming: Output) -> Result<(), Never> {
+    let Ok(state) = self.state(streaming);
 
     match Equality::from(self.published == Some(state)) {
       Equality::Equal => {
@@ -171,6 +193,10 @@ impl<Dependency: Host> Desktop<'_, Dependency> {
       Equality::Unequal => {}
     }
 
+    self.write_status(state)
+  }
+
+  fn write_status(&mut self, state: &'static str) -> Result<(), Never> {
     let result = match state {
       "" => gone(&self.path)
         .run(self.host.files().files())

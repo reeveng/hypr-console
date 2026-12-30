@@ -26,7 +26,10 @@ use console_status_bar::state::{self, BarState, Paused, Playing};
 
 use super::host::{Services, WorkerServices};
 use super::surfaces::{Observer, Publish};
-use super::{Woke, wakes};
+use super::{Woke, wakes, waking};
+#[path = "readings/media.rs"]
+mod media;
+pub(super) use media::music;
 
 const FOLLOWING: Duration = Duration::from_millis(200);
 const RESOURCE_INTERVAL: Duration = Duration::from_secs(2);
@@ -80,6 +83,15 @@ impl EffectDependencies for RequestRead {
   }
 }
 
+#[doc = "Owner = the reading feed owns its sampling deadline"]
+#[doc = "Lifetime = 1 turn per feed event"]
+#[doc = "Cost = 1 read request per wake"]
+#[doc = "Failure = cancel scheduling while a read is in flight"]
+#[doc = "Recovery = arm the next deadline from a new sample"]
+#[doc = "Late events = ignore receive-only wakes and stopped timers"]
+#[doc = "Authorize Initialize by feed driver -> none"]
+#[doc = "Authorize Sample by sample reader -> none"]
+#[doc = "Authorize Wake by feed poller -> RequestRead"]
 impl SingleEffectMachine for Sampling {
   type Input = Activity;
   type State = Timer;
@@ -136,6 +148,22 @@ fn sampled(
   })
 }
 
+fn optional_worker<T: Send + 'static>(
+  name: &'static str,
+  services: &'static [Service],
+  publish: Publish,
+  mut read: impl FnMut() -> Result<T, Never> + Send + 'static,
+  host: &mut impl WorkerServices,
+) -> Result<Option<Observer<T>>, Never> {
+  match Observer::start(name, services, publish, move || read().map(Some), host) {
+    Ok(worker) => Ok(Some(worker)),
+    Err(fault) => {
+      console_core_logging::warn!("console-bar: starting {name}: {fault}");
+      Ok(None)
+    }
+  }
+}
+
 struct Feed<T> {
   worker: Option<Observer<Sample<T>>>,
   sampling: Timer,
@@ -145,23 +173,10 @@ impl<T: Send + 'static> Feed<T> {
   fn start(
     name: &'static str,
     services: &'static [Service],
-    mut read: impl FnMut() -> Result<Sample<T>, Never> + Send + 'static,
+    read: impl FnMut() -> Result<Sample<T>, Never> + Send + 'static,
     host: &mut impl WorkerServices,
   ) -> Result<Self, Never> {
-    let worker = match Observer::start(
-      name,
-      services,
-      Publish::Each,
-      move || read().map(Some),
-      host,
-    ) {
-      Ok(worker) => Some(worker),
-      Err(fault) => {
-        console_core_logging::warn!("console-bar: starting {name}: {fault}");
-
-        None
-      }
-    };
+    let Ok(worker) = optional_worker(name, services, Publish::Each, read, host);
 
     let Ok(activity) = worker
       .as_ref()
@@ -235,14 +250,17 @@ impl<T: Send + 'static> Feed<T> {
 
 pub(super) struct Monitors {
   status: Vec<(Woke, Feed<Reading>)>,
-  bell: Feed<Reading>,
-  music: Feed<Reading>,
+  bell: media::Live,
+  music: media::Live,
   progress: Feed<Filling>,
   resources: Option<Feed<ResourceReadings>>,
 }
 
 impl Monitors {
-  pub(super) fn start(host: &mut impl Services) -> Result<Self, Never> {
+  pub(super) fn start(
+    host: &mut impl Services,
+    sources: &mut Vec<waking::Source>,
+  ) -> std::io::Result<Self> {
     let mut status = Vec::new();
 
     for item in state::ALONG {
@@ -251,29 +269,9 @@ impl Monitors {
       status.push((source, feed));
     }
 
-    let Ok(mut inbox) = host.readings();
-    let Ok(mut player) = host.readings();
+    let bell = media::Live::start(Woke::Notifications, sources, host)?;
+    let music = media::Live::start(Woke::Player, sources, host)?;
     let Ok(mut updating) = host.readings();
-    let Ok(bell) = Feed::start(
-      "bar notifications",
-      &[Service::FileSystem, Service::Notifications],
-      move || {
-        let Ok(value) = inbox.bell();
-
-        Ok(Sample { value, every: None })
-      },
-      host,
-    );
-    let Ok(music) = Feed::start(
-      "bar music",
-      &[Service::MediaPlayer],
-      move || {
-        let Ok(value) = player.music();
-
-        Ok(Sample { value, every: None })
-      },
-      host,
-    );
     let Ok(progress) = Feed::start(
       "bar update progress",
       &[Service::FileSystem],
@@ -379,32 +377,8 @@ impl Monitors {
       }
     }
 
-    self.update_media(now, woke, held, wakeups)
-  }
-
-  fn update_media(
-    &mut self,
-    now: Duration,
-    woke: &BTreeSet<Woke>,
-    held: &mut BarState,
-    wakeups: &mut impl Wakeups,
-  ) -> Result<(), Never> {
-    let Ok(inbox) = Trigger::for_source(woke, &Woke::Notifications);
-    let Ok(player) = Trigger::for_source(woke, &Woke::Player);
-    let Ok(bell) = self.bell.update(now, inbox, wakeups);
-    let Ok(music) = self.music.update(now, player, wakeups);
-
-    match bell {
-      Some(value) => held.bell = value,
-      None => {}
-    }
-
-    match music {
-      Some(value) => held.music = value,
-      None => {}
-    }
-
-    Ok(())
+    let Ok(()) = self.bell.update(&mut held.bell, wakeups);
+    self.music.update(&mut held.music, wakeups)
   }
 
   pub(super) fn progress(

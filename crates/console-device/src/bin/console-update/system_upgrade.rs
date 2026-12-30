@@ -22,7 +22,9 @@ use console_core_state_machine::{
 };
 use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
 use console_core_time::Duration;
+use console_operating_system::battery::LocalBattery;
 use console_operating_system::wall_clock::SystemWallClock;
+use console_operating_system_battery::{Mains, mains};
 use console_operating_system_wall_clock::WallClock;
 use console_package_manager::system::upgrade::{
   Coverage, Invocation, LAG, LaggedConfiguration, Room, SYSTEM_UPGRADE_GRANTED,
@@ -141,6 +143,21 @@ enum Pending {
 
 struct Upgrade;
 
+#[doc = "Owner = the upgrade owns its authorization and package transaction"]
+#[doc = "Lifetime = 1 turn per upgrade report"]
+#[doc = "Cost = 1 transaction step per turn"]
+#[doc = "Failure = stop on verification failure or insufficient space"]
+#[doc = "Recovery = recheck the release on a new attempt"]
+#[doc = "Late events = advance only from the matching upgrade phase"]
+#[doc = "Authorize Initialize by upgrade driver -> CheckRelease"]
+#[doc = "Authorize Asked by package query -> Transaction"]
+#[doc = "Authorize Checked by release checker -> VerifyPattern, Measure"]
+#[doc = "Authorize Completed by package manager -> none"]
+#[doc = "Authorize Marked by package marker -> Transaction"]
+#[doc = "Authorize Measured by space inspector -> Postpone"]
+#[doc = "Authorize Postponed by restart coordinator -> Transaction"]
+#[doc = "Authorize Pruned by package manager -> Transaction"]
+#[doc = "Authorize Verified by pattern verifier -> Measure"]
 impl SingleEffectMachine for Upgrade {
   type Input = Authority;
   type State = State;
@@ -337,11 +354,11 @@ pub(super) fn run(releases: &Path, order: approval::Order) -> Result<(), UpdateE
 }
 
 pub(super) fn automatic(releases: &Path) -> Result<(), UpdateError> {
-  let Ok(supply) = plugged();
+  let Ok(supply) = LocalBattery::run(mains());
 
-  match supply {
-    Plugged::Battery => return Ok(()),
-    Plugged::Mains => {}
+  match automatic_power(supply) {
+    Ok(AutomaticPower::Postpone) => return Ok(()),
+    Ok(AutomaticPower::Proceed) => {}
   }
 
   match rollback_support() {
@@ -351,6 +368,19 @@ pub(super) fn automatic(releases: &Path) -> Result<(), UpdateError> {
       Ok(())
     }
   }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum AutomaticPower {
+  Postpone,
+  Proceed,
+}
+
+fn automatic_power(supply: Mains) -> Result<AutomaticPower, Never> {
+  Ok(match supply {
+    Mains::Off => AutomaticPower::Postpone,
+    Mains::On | Mains::NothingToAsk => AutomaticPower::Proceed,
+  })
 }
 
 fn finished(result: Result<Outcome, UpdateError>) -> Result<(), UpdateError> {
@@ -948,31 +978,6 @@ fn tell(sentence: &str) -> Result<(), Never> {
   Ok(())
 }
 
-enum Plugged {
-  Mains,
-  Battery,
-}
-
-fn plugged() -> Result<Plugged, Never> {
-  #[cfg(target_os = "linux")]
-  {
-    let Ok(supply) = console_operating_system::battery::LocalBattery::run(
-      console_operating_system_battery::mains(),
-    );
-
-    Ok(match supply {
-      console_operating_system_battery::Mains::Off => Plugged::Battery,
-      console_operating_system_battery::Mains::On
-      | console_operating_system_battery::Mains::NothingToAsk => Plugged::Mains,
-    })
-  }
-
-  #[cfg(not(target_os = "linux"))]
-  {
-    Ok(Plugged::Mains)
-  }
-}
-
 enum Granted {
   Yes,
   No,
@@ -1068,6 +1073,15 @@ fn captured(command: &mut Command) -> std::io::Result<std::process::Output> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn automatic_upgrades_wait_only_for_an_observed_disconnection() {
+    assert_eq!(automatic_power(Mains::Off), Ok(AutomaticPower::Postpone));
+
+    for supply in [Mains::On, Mains::NothingToAsk] {
+      assert_eq!(automatic_power(supply), Ok(AutomaticPower::Proceed));
+    }
+  }
 
   #[test]
   fn only_the_recorded_snapshot_and_the_root_filesystem_count() -> Result<(), UpdateError> {

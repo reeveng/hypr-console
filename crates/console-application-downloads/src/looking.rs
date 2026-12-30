@@ -222,12 +222,6 @@ pub fn counted_in(held: &Value, key: &str) -> Result<u64, Never> {
 }
 
 pub fn picture_in(entry: &Value) -> Result<String, Never> {
-  let url = |one: &Value| {
-    let Ok(url) = word_in(one, "url");
-
-    url
-  };
-
   let many = match entry.get("thumbnails").and_then(Value::as_array) {
     Some(many) => many,
     None => return word_in(entry, "thumbnail"),
@@ -240,13 +234,10 @@ pub fn picture_in(entry: &Value) -> Result<String, Never> {
   };
   let big_enough = many.iter().reject(|one| wide(one) < WIDE).min_by_key(wide);
 
-  Ok(match big_enough {
-    Some(one) => url(one),
-    None => match many.iter().max_by_key(|one| wide(one)).map(url) {
-      Some(url_2) => url_2,
-      None => SAID_NOTHING.to_string(),
-    },
-  })
+  match big_enough.or_else(|| many.iter().max_by_key(wide)) {
+    Some(one) => word_in(one, "url"),
+    None => Ok(SAID_NOTHING.to_owned()),
+  }
 }
 
 #[derive(Debug)]
@@ -303,24 +294,32 @@ pub fn parse(said: &str) -> Result<Looked, Never> {
 }
 
 pub fn counted(views: u64) -> Result<String, Never> {
-  let said = |many: f64, what: &str| {
-    let Ok(whole) = whole_u64(many);
-
-    match many.partial_cmp(&10.0) {
-      Some(core::cmp::Ordering::Less) => format!("{many:.1}{what} views"),
-      Some(core::cmp::Ordering::Equal) | Some(core::cmp::Ordering::Greater) | None => {
-        format!("{whole}{what} views")
-      }
-    }
-  };
-  let Ok(many) = views.float();
-
   Ok(match views {
     0 => String::new(),
     1..1_000 => format!("{views} views"),
     1_000..1_000_000 => format!("{}K views", views.within_limits_divide(1_000)),
-    1_000_000..1_000_000_000 => said(many / 1e6, "M"),
-    1_000_000_000.. => said(many / 1e9, "B"),
+    1_000_000..1_000_000_000 => return short_count(views, Scale::Millions),
+    1_000_000_000.. => return short_count(views, Scale::Billions),
+  })
+}
+
+enum Scale {
+  Millions,
+  Billions,
+}
+
+fn short_count(views: u64, scale: Scale) -> Result<String, Never> {
+  let Ok(value) = views.float();
+  let (many, what) = match scale {
+    Scale::Millions => (value / 1e6, "M"),
+    Scale::Billions => (value / 1e9, "B"),
+  };
+  let Ok(whole) = whole_u64(many);
+  Ok(match many.partial_cmp(&10.0) {
+    Some(core::cmp::Ordering::Less) => format!("{many:.1}{what} views"),
+    Some(core::cmp::Ordering::Equal) | Some(core::cmp::Ordering::Greater) | None => {
+      format!("{whole}{what} views")
+    }
   })
 }
 

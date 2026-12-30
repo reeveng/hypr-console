@@ -118,9 +118,14 @@ enum Mode {
   Delete,
   #[words(
     word = "checkpoint",
-    about = "save what is open while finishing the session"
+    about = "ask registered programs to protect their work and save the desktop layout"
   )]
   Checkpoint,
+  #[words(
+    word = "prepare-pause",
+    about = "ask registered programs to protect pending work before a pause"
+  )]
+  PreparePause,
   #[words(
     word = "finish",
     about = "take a final snapshot and log out, reboot or power off"
@@ -174,7 +179,7 @@ const ADJUST_CLIENTS_ONLY: Flag = Flag {
 const SHOW_PROGRESS: Flag = Flag {
   spelling: "--show-progress",
   takes: Takes::None,
-  about: "show desktop notifications while saving and finishing the session",
+  about: "show progress and ask before exiting with unprotected work",
 };
 
 const COMMAND: Command = Command {
@@ -205,27 +210,42 @@ fn seconds(
 
 #[derive(Debug)]
 enum Unstarted {
-  Homeless,
+  Storage(SessionStorage),
+  Pause(std::io::Error),
   Hibernation(std::io::Error),
+  Resuming(Unresumed),
+}
+
+#[derive(Debug)]
+enum SessionStorage {
+  Homeless,
   Making(PathBuf, std::io::Error),
   NoSession(PathBuf),
-  Resuming(Unresumed),
 }
 
 impl std::fmt::Display for Unstarted {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
+      Unstarted::Pause(error) => write!(to, "could not prepare for pause: {error}"),
       Unstarted::Hibernation(error) => write!(to, "could not hibernate the session: {error}"),
-      Unstarted::Homeless => write!(to, "there is no home to keep a session in"),
-      Unstarted::Making(at, fault) => {
+      Unstarted::Storage(problem) => problem.fmt(to),
+      Unstarted::Resuming(fault) => write!(to, "{fault}"),
+    }
+  }
+}
+
+impl std::fmt::Display for SessionStorage {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::Homeless => write!(to, "there is no home to keep a session in"),
+      Self::Making(at, fault) => {
         write!(to, "{}: making it: {fault}", at.display())
       }
-      Unstarted::NoSession(at) => write!(
+      Self::NoSession(at) => write!(
         to,
         "{} has no session in it, so the screen is left as it is",
         at.display()
       ),
-      Unstarted::Resuming(fault) => write!(to, "{fault}"),
     }
   }
 }
@@ -281,14 +301,14 @@ fn ending_action(
   let Ok(named) = line.operands();
 
   match (mode, named.first()) {
-    (Mode::Hibernate, Some(name)) => {
+    (Mode::Hibernate | Mode::PreparePause, Some(name)) => {
       let Ok(refusal) = line.refusal(Reason::ExtraArgument(name.clone()));
 
       Err(refusal)
     }
     (Mode::Checkpoint, _) => Ok(Some(Action::Checkpoint)),
     (Mode::Finish, name) => finish_action(line, name).map(Some),
-    (Mode::Hibernate, None)
+    (Mode::Hibernate | Mode::PreparePause, None)
     | (
       Mode::Default
       | Mode::Save
@@ -368,7 +388,7 @@ fn session_directory(locations: &mut impl Locations) -> Result<PathBuf, Unstarte
 
   match ours {
     Some(ours_2) => Ok(ours_2.join(console_resume::APPLICATION)),
-    None => Err(Unstarted::Homeless),
+    None => Err(Unstarted::Storage(SessionStorage::Homeless)),
   }
 }
 
@@ -450,6 +470,24 @@ where
   }
 }
 
+#[must_use = "this effect does nothing until it is run"]
+fn prepare_pause<Provider: ending::Checkpoints>(
+  really: Really,
+) -> impl Effect<(), Unstarted, Provider> {
+  move |provider: &mut Provider| match really {
+    Really::Simulated => {
+      println!("would ask registered programs to checkpoint before a pause");
+      Ok(())
+    }
+    Really::Truly => provider
+      .prepare_programs(
+        console_operating_system::recovery::Reason::Pause,
+        Duration::from_secs(3),
+      )
+      .map_err(Unstarted::Pause),
+  }
+}
+
 struct Host<Places, Files, Watch, Ending> {
   sleep: console_resume::hibernate::Logind<console_core_external_programs::LocalPrograms>,
   places: Places,
@@ -481,6 +519,7 @@ fn run_with(
 ) -> Result<(), Unstarted> {
   match asked.mode {
     Mode::Hibernate => return hibernate(asked.really).run(&mut host.sleep),
+    Mode::PreparePause => return prepare_pause(asked.really).run(&mut host.ending),
     Mode::Default
     | Mode::Watch
     | Mode::Save
@@ -493,6 +532,18 @@ fn run_with(
     | Mode::Finish => {}
   }
 
+  run_session(asked, host)
+}
+
+fn run_session(
+  asked: &Arguments,
+  host: &mut Host<
+    impl Locations,
+    impl FileSystem + Writer,
+    impl WatchServices + RestoreServices,
+    impl ending::Services,
+  >,
+) -> Result<(), Unstarted> {
   let sessions = prepare_sessions(asked, &mut host.places, &mut host.files)?;
 
   match asked.ending {
@@ -514,7 +565,7 @@ fn prepare_sessions(
     None => {
       filesystem::create_folders(&at)
         .run(files)
-        .map_err(|fault| Unstarted::Making(at.clone(), fault))?;
+        .map_err(|fault| Unstarted::Storage(SessionStorage::Making(at.clone(), fault)))?;
     }
     Some(Action::Checkpoint | Action::Logout | Action::Reboot | Action::Poweroff) => {}
   }
@@ -557,6 +608,7 @@ fn resume(
     | Mode::Clear
     | Mode::Delete
     | Mode::Hibernate
+    | Mode::PreparePause
     | Mode::Checkpoint
     | Mode::Finish => {
       manage(asked, sessions, &mut host.files, &mut host.watch).map_err(Unstarted::Resuming)
@@ -580,6 +632,7 @@ fn manage(
     | Mode::Load
     | Mode::Watch
     | Mode::Hibernate
+    | Mode::PreparePause
     | Mode::Checkpoint
     | Mode::Finish => Ok(()),
   }
@@ -630,7 +683,7 @@ fn load(
 
       Ok(())
     }
-    Restore::NothingSaved(at) => Err(Unstarted::NoSession(at)),
+    Restore::NothingSaved(at) => Err(Unstarted::Storage(SessionStorage::NoSession(at))),
   }
 }
 
@@ -791,6 +844,53 @@ mod tests {
       Err(Unstarted::Hibernation(_))
     ));
     assert_eq!(provider.0, 1);
+  }
+
+  #[test]
+  fn pause_checks_participants_without_taking_a_window_snapshot() -> Result<(), ValidationError> {
+    #[derive(Default)]
+    struct Refusing(Vec<(console_operating_system::recovery::Reason, Duration)>);
+
+    impl ending::Checkpoints for Refusing {
+      fn prepare_programs(
+        &mut self,
+        reason: console_operating_system::recovery::Reason,
+        budget: Duration,
+      ) -> std::io::Result<()> {
+        self.0.push((reason, budget));
+        Err(std::io::Error::from(std::io::ErrorKind::TimedOut))
+      }
+    }
+
+    let mut provider = Refusing::default();
+    let Ok(dry) = words(&["prepare-pause", "--simulate"]);
+    let asked = parse_arguments(&dry)?;
+    assert_eq!(asked.mode, Mode::PreparePause);
+    assert!(asked.ending.is_none());
+    assert!(matches!(
+      prepare_pause(asked.really).run(&mut provider),
+      Ok(())
+    ));
+    assert!(provider.0.is_empty());
+    let refused = prepare_pause(Really::Truly).run(&mut provider);
+    assert_eq!(
+      provider.0,
+      [(
+        console_operating_system::recovery::Reason::Pause,
+        Duration::from_secs(3)
+      )]
+    );
+    assert!(
+      matches!(refused, Err(Unstarted::Pause(fault)) if fault.kind() == std::io::ErrorKind::TimedOut)
+    );
+    let Ok(named) = words(&["prepare-pause", "yesterday"]);
+    assert_eq!(
+      parse_arguments(&named)
+        .map(|parsed| parsed.mode)
+        .map_err(|refusal| refusal.reason),
+      Err(Reason::ExtraArgument("yesterday".to_owned()))
+    );
+    Ok(())
   }
 
   #[test]

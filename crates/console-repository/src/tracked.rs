@@ -69,8 +69,11 @@ fn read_tracked(root: &Path, programs: &mut impl Programs) -> Result<Vec<PathBuf
     }
   }
 
-  done
-    .stdout
+  tracked_paths(&done.stdout)
+}
+
+fn tracked_paths(listing: &[u8]) -> Result<Vec<PathBuf>, Untracked> {
+  listing
     .split(|byte| *byte == 0)
     .reject(|name| name.is_empty())
     .map(|name| {

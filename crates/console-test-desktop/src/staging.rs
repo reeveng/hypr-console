@@ -19,6 +19,7 @@ use console_core_computer_concepts::Equality;
 use console_core_directory_listing::Descend;
 use console_core_external_programs::LocalPrograms;
 use console_core_geometry::Size;
+use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u32;
 use console_core_places::{Base, LocalPlaces};
@@ -229,7 +230,7 @@ fn build_candidates() -> Result<Vec<(String, PathBuf)>, Never> {
 }
 
 fn built_beside() -> Result<Option<PathBuf>, Never> {
-  Ok(match std::env::current_exe() {
+  Ok(match LocalInternalPrograms.current_executable() {
     Ok(at) => at.parent().map(Path::to_path_buf),
     Err(cause) => {
       console_core_logging::warn!("console-desktop: where this program is: {cause}");
@@ -589,7 +590,8 @@ fn write_keyboard(here: &Path, said_here: Here<'_>, keyboard: &str) -> Result<()
 fn link_start(here: &Path) -> Result<(), Unnested> {
   let start = here.join("usr/local/bin").join(nested::START);
   let () = remove_installed(&start)?;
-  let executable = std::env::current_exe()
+  let executable = LocalInternalPrograms
+    .current_executable()
     .map_err(|error| Unnested::Staging("finding console-desktop", error))?;
 
   console_core_atomic_writes::LocalFiles::run(

@@ -10,15 +10,8 @@ use console_operating_system_consoleos::{
 };
 use console_program_contract::services::{Notifications, desktop::Clipboard};
 
-const TAB: u16 = 0x2b;
-const INSERT: u16 = 0x49;
-const HOME: u16 = 0x4a;
-const PAGE_UP: u16 = 0x4b;
-const DELETE: u16 = 0x4c;
-const END: u16 = 0x4d;
-const PAGE_DOWN: u16 = 0x4e;
-
 use super::super::{Session, SessionFiles};
+use super::DocumentAction;
 use console_operating_system_consoleos::login::layout::{Desk, Layout, Restore, Views};
 
 #[derive(Default)]
@@ -40,6 +33,17 @@ enum Overlay {
 }
 
 impl Workspace {
+  pub(in crate::generation) fn windows(
+    &self,
+  ) -> Result<console_operating_system_consoleos::login::desktop::Windows, Never> {
+    Ok(
+      console_operating_system_consoleos::login::desktop::Windows {
+        editor: self.desktop.editor,
+        reader: self.desktop.reader,
+      },
+    )
+  }
+
   pub(in crate::generation) fn clear_transfers(&mut self) -> Result<(), Never> {
     let Ok(()) = self.desktop.clipboard.clear();
     self.desktop.offer = None;
@@ -50,46 +54,60 @@ impl Workspace {
 
   pub(super) fn desktop(
     &mut self,
-    code: u16,
+    action: DocumentAction,
     disk: &mut impl ClientIo,
   ) -> Result<Option<()>, Error> {
     let Ok(saving) = self.saving.phase();
 
     match (&self.desktop.overlay, self.focus, saving) {
-      (Overlay::Preview, _, _) => self.preview_key(code, disk),
+      (Overlay::Preview, _, _) => self.preview_action(action, disk),
       (_, Focus::Launcher, _) | (_, Focus::Editor, Phase::Pending(_) | Phase::Review(_)) => {
         Ok(None)
       }
-      (_, Focus::Reader, _) | (_, Focus::Editor, Phase::Editing) => self.desktop_key(code, disk),
+      (_, Focus::Reader, _) | (_, Focus::Editor, Phase::Editing) => {
+        self.desktop_action(action, disk)
+      }
     }
   }
 
   #[doc = "The preview captures every key. Escape redraws the owner before input can reach it again."]
-  fn preview_key(&mut self, code: u16, disk: &mut impl ClientIo) -> Result<Option<()>, Error> {
-    match code {
-      super::ESCAPE => self.enter(self.focus, disk)?,
+  fn preview_action(
+    &mut self,
+    action: DocumentAction,
+    disk: &mut impl ClientIo,
+  ) -> Result<Option<()>, Error> {
+    match action {
+      DocumentAction::Back => self.enter(self.focus, disk)?,
       _ => {}
     }
 
     Ok(Some(()))
   }
 
-  fn desktop_key(&mut self, code: u16, disk: &mut impl ClientIo) -> Result<Option<()>, Error> {
-    let result = match code {
-      PAGE_UP => self.move_view(disk),
-      PAGE_DOWN => self.change_desk(disk),
-      TAB => self.dismiss(disk),
-      _ => return self.transfer(code, disk),
+  fn desktop_action(
+    &mut self,
+    action: DocumentAction,
+    disk: &mut impl ClientIo,
+  ) -> Result<Option<()>, Error> {
+    let result = match action {
+      DocumentAction::Move => self.move_view(disk),
+      DocumentAction::ChangeDesk => self.change_desk(disk),
+      DocumentAction::Dismiss => self.dismiss(disk),
+      _ => return self.transfer(action, disk),
     };
     result.map(Some)
   }
 
-  fn transfer(&mut self, code: u16, disk: &mut impl ClientIo) -> Result<Option<()>, Error> {
-    let result = match code {
-      HOME => self.copy(),
-      END => self.paste(disk),
-      INSERT => self.capture(Capture::Save),
-      DELETE => self.capture(Capture::Show),
+  fn transfer(
+    &mut self,
+    action: DocumentAction,
+    disk: &mut impl ClientIo,
+  ) -> Result<Option<()>, Error> {
+    let result = match action {
+      DocumentAction::Copy => self.copy(),
+      DocumentAction::Paste => self.paste(disk),
+      DocumentAction::Capture => self.capture(Capture::Save),
+      DocumentAction::Preview => self.capture(Capture::Show),
       _ => return Ok(None),
     };
     result.map(Some)
@@ -208,19 +226,20 @@ impl Workspace {
 impl<S: SessionFiles> Session<'_, S> {
   pub(in crate::generation) fn save_layout(&mut self) -> Result<(), Never> {
     let desktop = &self.workspace.desktop;
-    let layout = match Layout::new(desktop.editor, desktop.reader, self.workspace.scroll) {
+    let scroll = u8::from(self.workspace.scroll);
+    let layout = match Layout::new(desktop.editor, desktop.reader, scroll) {
       Ok(valid) => valid,
       Err(_invalid) => return line(format_args!("Invalid workspace layout")),
     };
 
-    match self.configuration.save_layout(layout) {
-      Ok(()) => line(format_args!("Workspace layout saved")),
+    match self.runtime.configuration.stage_layout(layout) {
+      Ok(()) => Ok(()),
       Err(_unconfirmed) => line(format_args!("Workspace layout unconfirmed")),
     }
   }
 
   pub(in crate::generation) fn restore_layout(&mut self) -> Result<(), Never> {
-    let layout = match self.configuration.saved_layout() {
+    let layout = match self.runtime.configuration.saved_layout() {
       Ok(saved) => saved,
       Err(_unreadable) => return line(format_args!("Workspace layout unavailable")),
     };
@@ -235,12 +254,16 @@ impl<S: SessionFiles> Session<'_, S> {
 
   fn reopen(&mut self, saved: Layout) -> Result<(), Never> {
     let Ok((workspace, mut host)) = self.workspace_host();
-    let Ok(placement) = saved.placement();
+    let Ok((editor, reader, scroll)) = saved.placement();
+    let page = match super::Guide::try_from(scroll) {
+      Ok(valid) => valid,
+      Err(_invalid_scroll) => return line(format_args!("Invalid workspace layout")),
+    };
     (
       workspace.desktop.editor,
       workspace.desktop.reader,
       workspace.scroll,
-    ) = placement;
+    ) = (editor, reader, page);
 
     match workspace.enter(Focus::Editor, &mut host) {
       Ok(()) => line(format_args!("Reopened workspace layout")),

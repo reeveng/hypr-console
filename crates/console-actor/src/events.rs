@@ -12,7 +12,7 @@ use std::sync::mpsc::{
 
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_core_state_machine::Machine;
+use console_core_state_machine::MultiEffectMachine;
 
 use crate::{Actor, Envelope, Reply, ReplyTo, SendError};
 
@@ -121,7 +121,7 @@ impl<Id: Send + 'static, E: Send + 'static> Completions<Id, E> {
   }
 }
 
-impl<M: Machine<Effect: Send + 'static>> Actor<M> {
+impl<M: MultiEffectMachine<Effect: Send + 'static>> Actor<M> {
   pub fn try_submit<Id: Copy + Send + 'static>(
     &self,
     completions: &mut Completions<Id, M::Effect>,
@@ -149,7 +149,7 @@ impl<M: Machine<Effect: Send + 'static>> Actor<M> {
   }
 }
 
-fn rejected_submission<M: Machine>(
+fn rejected_submission<M: MultiEffectMachine>(
   rejected: TrySendError<Envelope<M>>,
 ) -> Result<(), SubmitError<M::Request>> {
   type Reject<R> = fn(R) -> SubmitError<R>;

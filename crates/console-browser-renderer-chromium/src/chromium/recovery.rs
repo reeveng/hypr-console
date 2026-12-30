@@ -187,6 +187,16 @@ impl EffectDependencies for Finish {
   }
 }
 
+#[doc = "Owner = download recovery driver"]
+#[doc = "Lifetime = 1 transfer through termination"]
+#[doc = "Cost = 1 publication or rejection per turn"]
+#[doc = "Failure = Reject a mismatched name or cancellation"]
+#[doc = "Recovery = Begin a new transfer with fresh staging"]
+#[doc = "Late events = Ignore unrelated ids and terminal replies"]
+#[doc = "Authorize Initialize by download owner -> none"]
+#[doc = "Authorize Ended by matching transfer -> Publish, Reject"]
+#[doc = "Authorize Progress by browser download stream -> none"]
+#[doc = "Authorize Started by browser download stream -> Reject"]
 impl SingleEffectMachine for Transfer {
   type State = State;
   type Input = Name;

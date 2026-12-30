@@ -17,8 +17,10 @@ use console_core_internal_programs::InternalProgram;
 use std::cmp::Ordering;
 use std::path::PathBuf;
 
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
-use console_program_contract::{Command, Effect, Event};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, Transition,
+};
+use console_program_contract::Command;
 
 use console_core_never::Never;
 
@@ -92,6 +94,10 @@ console_core_state_machine::message_groups! {
       Notify(said: String),
       ForgetTyping,
     },
+    ApplicationCommand<'a> {
+      Index(command: Command),
+      ShowInFiles(command: Command),
+    },
     PlayerSetting<'a> {
       Shuffle(order: Order),
       Repeat(over: Over),
@@ -104,12 +110,37 @@ console_core_state_machine::message_groups! {
   }
 }
 
+impl MusicEffect {
+  #[doc = "Uses no services."]
+  pub(crate) fn output(&self) -> Result<Output<'_>, Never> {
+    Ok(Output::from(self))
+  }
+}
+
 impl EffectDependencies for MusicEffect {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    let Ok(group) = self.output();
+    Ok(match group {
+      Output::PanelUpdate(update) => return update.services(),
+      Output::PlayerSetting(_) => &[Service::MediaPlayer, Service::Panels],
+      Output::ApplicationCommand(_) => &[Service::Process],
+      Output::LibraryCommand(command) => return command.services(),
+    })
+  }
+}
+
+impl EffectDependencies for PanelUpdate<'_> {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
       Self::Notify(_) => &[Service::Notifications],
       Self::Replace(_) | Self::ForgetTyping => &[Service::Panels],
-      Self::Shuffle(_) | Self::Repeat(_) => &[Service::MediaPlayer, Service::Panels],
+    })
+  }
+}
+
+impl EffectDependencies for LibraryCommand<'_> {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
       Self::Play(_) | Self::Queue(_) => &[
         Service::FileSystem,
         Service::MediaPlayer,
@@ -146,16 +177,33 @@ pub enum Closes {
 
 pub struct Music;
 
-impl Machine for Music {
+#[doc = "Owner = Music panel actor"]
+#[doc = "Lifetime = 1 open music panel"]
+#[doc = "Cost = 1 ordered effect batch per request"]
+#[doc = "Failure = An unavailable path leaves the current selection unchanged."]
+#[doc = "Recovery = The user can choose another track or refresh the catalogue."]
+#[doc = "Late events = Requests are serialized by the actor. Revisiting the panel does not request another initial scan."]
+#[doc = "Authorize Initialize by panel host -> none"]
+#[doc = "Authorize Typed by search field -> Replace"]
+#[doc = "Authorize Back by search field -> ForgetTyping, Replace"]
+#[doc = "Authorize Arrived by library tab -> Notify, Index"]
+#[doc = "Authorize Along by player controls -> none"]
+#[doc = "Authorize Chose by library selection -> Play"]
+#[doc = "Authorize Shown by file menu -> ShowInFiles"]
+#[doc = "Authorize Queue by queue controls -> Queue"]
+#[doc = "Authorize Manage by library controls -> Manage"]
+#[doc = "Authorize Shuffling by player controls -> Shuffle"]
+#[doc = "Authorize Repeating by player controls -> Repeat"]
+impl MultiEffectMachine for Music {
   type Input = ();
   type State = Standing;
-  type Request = Event<MusicEvent>;
-  type Effect = Effect<MusicEffect>;
+  type Request = MusicEvent;
+  type Effect = MusicEffect;
 
   fn initialize(
     _input: &(),
     _previous: Option<Standing>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Standing, Never> {
     let Ok(opening) = initial();
 
@@ -164,8 +212,8 @@ impl Machine for Music {
 
   fn handle(
     state: Standing,
-    event: Event<MusicEvent>,
-    effects: &mut Effects,
+    event: MusicEvent,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Standing, Never> {
     let Ok(decided) = decide(&state, &event);
 
@@ -173,36 +221,15 @@ impl Machine for Music {
   }
 }
 
-type Effects = Queue<Effect<MusicEffect>>;
-
-fn initial() -> Result<Transition<Standing, Effect<MusicEffect>>, Never> {
+fn initial() -> Result<Transition<Standing, MusicEffect>, Never> {
   let Ok(opening) = Transition::without_effects(Standing::default());
 
   Ok(opening)
 }
 
-type Decision = Transition<Standing, Effect<MusicEffect>>;
+type Decision = Transition<Standing, MusicEffect>;
 
-fn decide(state: &Standing, event: &Event<MusicEvent>) -> Result<Decision, Never> {
-  let heard = match event {
-    Event::Custom(heard) => heard,
-    Event::Opened
-    | Event::Modified(_)
-    | Event::Tick(_, _)
-    | Event::Replied(_)
-    | Event::Written(_)
-    | Event::Chosen(_)
-    | Event::Stopping => {
-      let Ok(nothing) = Transition::without_effects(state.clone());
-
-      return Ok(nothing);
-    }
-  };
-
-  decide_music(state, heard)
-}
-
-fn decide_music(state: &Standing, event: &MusicEvent) -> Result<Decision, Never> {
+fn decide(state: &Standing, event: &MusicEvent) -> Result<Decision, Never> {
   match Input::from(event) {
     Input::Typing(typing) => type_query(state, typing),
     Input::Navigation(navigation) => navigate(state, navigation),
@@ -220,7 +247,7 @@ fn type_query(state: &Standing, typing: Typing<'_>) -> Result<Decision, Never> {
           typed: word.clone(),
           ..state.clone()
         },
-        vec![Effect::Custom(MusicEffect::Replace(0))],
+        vec![MusicEffect::Replace(0)],
       ),
     },
 
@@ -236,10 +263,7 @@ fn clear_query(state: &Standing) -> Result<Decision, Never> {
         typed: String::new(),
         ..state.clone()
       },
-      vec![
-        Effect::Custom(MusicEffect::ForgetTyping),
-        Effect::Custom(MusicEffect::Replace(LINE)),
-      ],
+      vec![MusicEffect::ForgetTyping, MusicEffect::Replace(LINE)],
     ),
   }
 }
@@ -257,10 +281,7 @@ fn navigate(state: &Standing, navigation: Navigation<'_>) -> Result<Decision, Ne
             read: Read::Requested,
             ..state.clone()
           },
-          vec![
-            Effect::Custom(MusicEffect::Notify(note)),
-            Effect::Run(index),
-          ],
+          vec![MusicEffect::Notify(note), MusicEffect::Index(index)],
         )
       }
     },
@@ -295,7 +316,7 @@ fn adjust_playback(state: &Standing, transport: Transport<'_>) -> Result<Decisio
     }
   };
 
-  Transition::new(state.clone(), vec![Effect::Custom(setting)])
+  Transition::new(state.clone(), vec![setting])
 }
 
 fn next_repeat(over: Over) -> Result<Over, Never> {
@@ -311,21 +332,14 @@ fn use_library(state: &Standing, action: LibraryAction<'_>) -> Result<Decision, 
     LibraryAction::Chose {
       path,
       kind: _the_player_is_told_the_library_either_way,
-    } => Transition::new(
-      state.clone(),
-      vec![Effect::Custom(MusicEffect::Play(path.clone()))],
-    ),
+    } => Transition::new(state.clone(), vec![MusicEffect::Play(path.clone())]),
 
-    LibraryAction::Queue(edit) => Transition::new(
-      state.clone(),
-      vec![Effect::Custom(MusicEffect::Queue(edit.clone()))],
-    ),
+    LibraryAction::Queue(edit) => {
+      Transition::new(state.clone(), vec![MusicEffect::Queue(edit.clone())])
+    }
     LibraryAction::Manage(request) => {
       let Ok((management, work)) = state.management.clone().update(request.clone());
-      let effects = work
-        .into_iter()
-        .map(|work_2| Effect::Custom(MusicEffect::Manage(work_2)))
-        .collect();
+      let effects = work.into_iter().map(MusicEffect::Manage).collect();
 
       Transition::new(
         Standing {
@@ -344,7 +358,7 @@ fn show_in_files(state: &Standing, path: &std::path::Path) -> Result<Decision, N
     Some(text) => {
       let Ok(files) = Command::internal(FILES, &[text]);
 
-      Transition::new(state.clone(), vec![Effect::Spawn(files)])
+      Transition::new(state.clone(), vec![MusicEffect::ShowInFiles(files)])
     }
     None => {
       console_core_logging::warn!("cannot send a non-UTF-8 path to Files: {path:?}");
@@ -391,15 +405,11 @@ mod tests {
 
   use super::*;
 
-  fn said(
-    heard: &[MusicEvent],
-  ) -> Result<Trace<Standing, Event<MusicEvent>, Effect<MusicEffect>>, Never> {
-    let events: Vec<Event<MusicEvent>> = heard.iter().cloned().map(Event::Custom).collect();
-
-    run::<Music>(&(), &events)
+  fn said(heard: &[MusicEvent]) -> Result<Trace<Standing, MusicEvent, MusicEffect>, Never> {
+    run::<Music>(&(), heard)
   }
 
-  fn answered(heard: &[MusicEvent]) -> Result<Vec<Effect<MusicEffect>>, Never> {
+  fn answered(heard: &[MusicEvent]) -> Result<Vec<MusicEffect>, Never> {
     let Ok(told) = said(heard);
 
     told.effects()
@@ -419,7 +429,7 @@ mod tests {
     assert_eq!(
       effects
         .iter()
-        .reject(|effect| **effect != Effect::Run(index.clone()))
+        .reject(|effect| **effect != MusicEffect::Index(index.clone()))
         .count(),
       1
     );
@@ -441,9 +451,7 @@ mod tests {
 
     assert_eq!(
       after.effects().map(|effects| effects.first().cloned()),
-      Ok(Some(Effect::Custom(MusicEffect::Notify(
-        "Updating 1 song…".to_string()
-      ))))
+      Ok(Some(MusicEffect::Notify("Updating 1 song…".to_string())))
     );
   }
 
@@ -465,10 +473,7 @@ mod tests {
     assert_eq!(out.state.typed, "");
     let Ok(effects) = out.effects();
 
-    assert_eq!(
-      effects.last(),
-      Some(&Effect::Custom(MusicEffect::Replace(LINE)))
-    );
+    assert_eq!(effects.last(), Some(&MusicEffect::Replace(LINE)));
 
     let Ok(empty) = said(&[
       MusicEvent::Typed("blue".to_string()),
@@ -511,15 +516,15 @@ mod tests {
   fn repeat_cycles_through_off_queue_and_track() {
     assert_eq!(
       answered(&[MusicEvent::Repeating(Over::On)]),
-      Ok(vec![Effect::Custom(MusicEffect::Repeat(Over::Round))])
+      Ok(vec![MusicEffect::Repeat(Over::Round)])
     );
     assert_eq!(
       answered(&[MusicEvent::Repeating(Over::Again)]),
-      Ok(vec![Effect::Custom(MusicEffect::Repeat(Over::On))])
+      Ok(vec![MusicEffect::Repeat(Over::On)])
     );
     assert_eq!(
       answered(&[MusicEvent::Repeating(Over::Round)]),
-      Ok(vec![Effect::Custom(MusicEffect::Repeat(Over::Again))])
+      Ok(vec![MusicEffect::Repeat(Over::Again)])
     );
   }
 
@@ -527,11 +532,11 @@ mod tests {
   fn shuffle_is_the_two_it_has() {
     assert_eq!(
       answered(&[MusicEvent::Shuffling(Order::Any)]),
-      Ok(vec![Effect::Custom(MusicEffect::Shuffle(Order::AsListed))])
+      Ok(vec![MusicEffect::Shuffle(Order::AsListed)])
     );
     assert_eq!(
       answered(&[MusicEvent::Shuffling(Order::AsListed)]),
-      Ok(vec![Effect::Custom(MusicEffect::Shuffle(Order::Any))])
+      Ok(vec![MusicEffect::Shuffle(Order::Any)])
     );
   }
 
@@ -543,6 +548,6 @@ mod tests {
       kind: Kind::ASong,
     }]);
 
-    assert_eq!(effects, [Effect::Custom(MusicEffect::Play(path))]);
+    assert_eq!(effects, [MusicEffect::Play(path)]);
   }
 }

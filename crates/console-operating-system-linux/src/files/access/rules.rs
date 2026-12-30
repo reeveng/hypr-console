@@ -10,42 +10,28 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, console_core_words::Words)]
 pub enum Permission {
+  #[words(label = "Read")]
   Read,
+  #[words(label = "Read and edit")]
   Edit,
+  #[words(label = "Network")]
   Network,
 }
 
-impl Permission {
-  pub fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Read => "Read",
-      Self::Edit => "Read and edit",
-      Self::Network => "Network",
-    })
-  }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, console_core_words::Words)]
 pub enum Decision {
+  #[words(label = "Ask")]
   Ask,
+  #[words(label = "Deny")]
   Deny,
+  #[words(label = "Next launch")]
   Once,
+  #[words(label = "This session")]
   Session,
+  #[words(label = "Allow")]
   Allow,
-}
-
-impl Decision {
-  pub fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Ask => "Ask",
-      Self::Deny => "Deny",
-      Self::Once => "Next launch",
-      Self::Session => "This session",
-      Self::Allow => "Allow",
-    })
-  }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -1,0 +1,55 @@
+warning: kernel unsafe operation lacks a local review record
+  --> $DIR/kernel.rs:2:1
+   |
+LL | / unsafe trait Device {
+LL | |     unsafe fn start();
+LL | | }
+   | |_^
+   |
+   = help: review the owner, bounds, lifetime and synchronization at this site and record them in the adjacent SAFETY REVIEW comment
+   = note: `#[warn(explicit120_no_unreviewed_kernel_unsafe)]` on by default
+
+warning: kernel unsafe operation lacks a local review record
+  --> $DIR/kernel.rs:3:5
+   |
+LL |     unsafe fn start();
+   |     ^^^^^^^^^^^^^^^^^^
+   |
+   = help: review the owner, bounds, lifetime and synchronization at this site and record them in the adjacent SAFETY REVIEW comment
+
+warning: kernel unsafe operation lacks a local review record
+  --> $DIR/kernel.rs:5:1
+   |
+LL | / unsafe impl Device for () {
+LL | |     unsafe fn start() {}
+LL | | }
+   | |_^
+   |
+   = help: review the owner, bounds, lifetime and synchronization at this site and record them in the adjacent SAFETY REVIEW comment
+
+warning: kernel unsafe operation lacks a local review record
+  --> $DIR/kernel.rs:6:5
+   |
+LL |     unsafe fn start() {}
+   |     ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: review the owner, bounds, lifetime and synchronization at this site and record them in the adjacent SAFETY REVIEW comment
+
+warning: kernel unsafe operation lacks a local review record
+  --> $DIR/kernel.rs:12:13
+   |
+LL |     let _ = unsafe { *pointer };
+   |             ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: review the owner, bounds, lifetime and synchronization at this site and record them in the adjacent SAFETY REVIEW comment
+
+warning: kernel unsafe operation lacks a local review record
+  --> $DIR/kernel.rs:17:13
+   |
+LL |     let _ = unsafe { *pointer };
+   |             ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: review the owner, bounds, lifetime and synchronization at this site and record them in the adjacent SAFETY REVIEW comment
+
+warning: 6 warnings emitted
+

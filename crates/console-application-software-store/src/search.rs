@@ -1,27 +1,27 @@
 //! Debounces queries and keeps one worker outstanding per package manager.
 
-use console_core_computer_concepts::Equality;
+use console_core_operation_slots::{InsertError, ReplyStatus, SerialOperation};
+use console_waiting::clock::Instant;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::time::Instant;
 
 use console_core_state_machine::deadline::{self, Deadline};
 use console_core_state_machine::{
-  EffectDependencies, Machine, Never, Queue, Service, SingleEffectMachine,
+  EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service, SingleEffectMachine,
 };
 use console_package_manager::catalogue::{Manager, Matches};
 
 use crate::DEBOUNCE;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SearchId(u64);
 
 #[derive(Default)]
 pub struct Schedule {
   query: String,
-  id: SearchId,
   pending: Pending,
-  running: BTreeMap<Manager, SearchId>,
+  #[doc = "Keep the last generation for each manager even while its source is disabled."]
+  workers: BTreeMap<Manager, SerialOperation>,
 }
 
 #[derive(Clone, Copy)]
@@ -57,8 +57,8 @@ impl Pending {
       Some(at) => *at,
       None => now,
     };
-    self.managers.retain(|manager| active.contains(manager));
     self.managers.extend(added);
+    self.managers = &self.managers & &active;
 
     self.expedite(at)
   }
@@ -83,21 +83,74 @@ impl Pending {
 }
 
 impl Schedule {
+  fn edit(
+    &mut self,
+    query: String,
+    managers: BTreeSet<Manager>,
+    now: Instant,
+  ) -> Result<(), Never> {
+    for worker in self.workers.values_mut() {
+      let Ok(()) = worker.supersede();
+    }
+
+    self.query = query;
+    let at = match now.checked_add(DEBOUNCE) {
+      Some(at) => at,
+      None => now,
+    };
+
+    self.pending.schedule(managers, at)
+  }
+
+  fn sources(
+    &mut self,
+    active: BTreeSet<Manager>,
+    mut added: BTreeSet<Manager>,
+    now: Instant,
+  ) -> Result<(), Never> {
+    match self.query.as_str() {
+      "" => added.clear(),
+      _ => {}
+    }
+
+    for (manager, worker) in &mut self.workers {
+      match (active.get(manager), added.get(manager)) {
+        (Some(_), None) => {}
+        (None, _) | (Some(_), Some(_)) => {
+          let Ok(()) = worker.supersede();
+        }
+      }
+    }
+
+    self.pending.sources(active, added, now)
+  }
+
   #[must_use]
   pub fn status(&self) -> Result<super::SearchStatus, Never> {
     use super::SearchStatus;
 
-    Ok(match self.pending.managers.len() {
-      0 => self
-        .running
-        .values()
-        .find(|id| **id == self.id)
-        .map_or(SearchStatus::Ready, |_| SearchStatus::Searching),
-      1.. => SearchStatus::Searching,
-    })
+    match self.pending.managers.len() {
+      1.. => return Ok(SearchStatus::Searching),
+      0 => {}
+    }
+
+    for worker in self.workers.values() {
+      let Ok(pending) = worker.pending();
+
+      match pending {
+        Some(ReplyStatus::Current) => return Ok(SearchStatus::Searching),
+        None | Some(ReplyStatus::Stale) => {}
+      }
+    }
+
+    Ok(SearchStatus::Ready)
   }
 
-  fn poll(&mut self, now: Instant, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn poll(
+    &mut self,
+    now: Instant,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<(), Never> {
     let Ok(due) = self.pending.timer.observe(deadline::Request::Poll(now));
 
     match due {
@@ -112,27 +165,32 @@ impl Schedule {
   fn start_available(
     &mut self,
     managers: BTreeSet<Manager>,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Effect>,
   ) -> Result<(), Never> {
-    let mut blocked = BTreeSet::new();
-
     for manager in managers {
-      match self.running.entry(manager) {
-        std::collections::btree_map::Entry::Occupied(_) => {
-          let _waiting = blocked.insert(manager);
-        }
-        std::collections::btree_map::Entry::Vacant(slot) => {
-          let _ticket = slot.insert(self.id);
+      let worker = self.workers.entry(manager).or_default();
+
+      match worker.begin() {
+        Ok(generation) => {
           let Ok(()) = effects.offer(Effect::Query {
             manager,
-            id: self.id,
+            id: SearchId(generation),
             query: self.query.clone(),
+          });
+        }
+        Err(InsertError::Occupied) => {
+          self.pending.managers.extend([manager]);
+        }
+        Err(InsertError::Exhausted) => {
+          let Ok(()) = effects.offer(Effect::Present {
+            manager,
+            result: Err(Failure::Launch(io::Error::other(
+              "Search tickets are exhausted",
+            ))),
           });
         }
       }
     }
-
-    self.pending.managers = blocked;
 
     Ok(())
   }
@@ -187,7 +245,19 @@ impl EffectDependencies for Effect {
 
 pub struct Search;
 
-impl Machine for Search {
+#[doc = "Owner = Software Store catalogue"]
+#[doc = "Lifetime = 1 catalogue search session"]
+#[doc = "Cost = 1 worker slot per manager and at most one query per idle manager on a due poll"]
+#[doc = "Failure = A current query failure is presented for its manager."]
+#[doc = "Recovery = Editing, enabling a source or expediting schedules new work."]
+#[doc = "Late events = An edited or disabled source can release its worker once without publishing."]
+#[doc = "Authorize Initialize by catalogue -> none"]
+#[doc = "Authorize Edit by catalogue controls -> none"]
+#[doc = "Authorize Sources by catalogue controls -> none"]
+#[doc = "Authorize Expedite by catalogue controls -> none"]
+#[doc = "Authorize Poll by debounce timer -> Query, Present"]
+#[doc = "Authorize Finished by source worker -> Present"]
+impl MultiEffectMachine for Search {
   type Input = ();
   type State = Schedule;
   type Request = Request;
@@ -196,7 +266,7 @@ impl Machine for Search {
   fn initialize(
     _input: &(),
     _previous: Option<Schedule>,
-    _effects: &mut Queue<Effect>,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Schedule, Never> {
     Ok(Schedule::default())
   }
@@ -204,32 +274,15 @@ impl Machine for Search {
   fn handle(
     mut state: Schedule,
     event: Request,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Schedule, Never> {
     let Ok(()) = match event {
       Request::Edit {
         query,
         managers,
         now,
-      } => {
-        state.id = SearchId(state.id.0.wrapping_add(1));
-        state.query = query;
-        let at = match now.checked_add(DEBOUNCE) {
-          Some(at) => at,
-          None => now,
-        };
-
-        state.pending.schedule(managers, at)
-      }
-      Request::Sources {
-        active,
-        mut added,
-        now,
-      } => {
-        let Ok(()) = Self::handle_sources(&state, &mut added);
-
-        state.pending.sources(active, added, now)
-      }
+      } => state.edit(query, managers, now),
+      Request::Sources { active, added, now } => state.sources(active, added, now),
       Request::Expedite(now) => state.pending.expedite(now),
       Request::Poll(now) => state.poll(now, effects),
       Request::Finished {
@@ -237,60 +290,200 @@ impl Machine for Search {
         id,
         now,
         result,
-      } => finish(&mut state, manager, id, now, result, effects),
+      } => state.finish(
+        Completion {
+          manager,
+          id,
+          result,
+        },
+        now,
+        effects,
+      ),
     };
     Ok(state)
   }
 }
 
-impl Search {
-  fn handle_sources(state: &Schedule, added: &mut BTreeSet<Manager>) -> Result<(), Never> {
-    match state.query.as_str() {
-      "" => added.clear(),
-      _ => {}
-    }
-
-    Ok(())
-  }
-}
-
-fn finish(
-  state: &mut Schedule,
+struct Completion {
   manager: Manager,
   id: SearchId,
-  now: Instant,
   result: Result<Matches, Failure>,
-  effects: &mut Queue<Effect>,
-) -> Result<(), Never> {
-  match Equality::from(state.running.get(&manager) == Some(&id)) {
-    Equality::Equal => {
-      let _removed = state.running.remove(&manager);
+}
+
+impl Schedule {
+  fn finish(
+    &mut self,
+    Completion {
+      manager,
+      id,
+      result,
+    }: Completion,
+    now: Instant,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<(), Never> {
+    let worker = match self.workers.get_mut(&manager) {
+      Some(worker) => worker,
+      None => return Ok(()),
+    };
+    let Ok(completed) = worker.complete(id.0);
+
+    match completed {
+      Some(ReplyStatus::Current) => effects.offer(Effect::Present { manager, result }),
+      Some(ReplyStatus::Stale) => self.pending.released(manager, now),
+      None => Ok(()),
     }
-    Equality::Unequal => return Ok(()),
-  }
-
-  let Ok(()) = state.pending.released(manager, now);
-
-  match Equality::from(state.id == id) {
-    Equality::Equal => effects.offer(Effect::Present { manager, result }),
-    Equality::Unequal => Ok(()),
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::SearchStatus;
+
+  fn start(now: Instant) -> io::Result<(Schedule, SearchId)> {
+    let Ok(edit) = Search::transition(
+      Schedule::default(),
+      Request::Edit {
+        query: "zen".to_owned(),
+        managers: BTreeSet::from([Manager::Aur]),
+        now,
+      },
+    );
+    let Ok(ready) = Search::transition(edit.state, Request::Expedite(now));
+    poll_aur(ready.state, now)
+  }
+
+  fn poll_aur(state: Schedule, now: Instant) -> io::Result<(Schedule, SearchId)> {
+    let Ok(turn) = Search::transition(state, Request::Poll(now));
+
+    match turn.effects.as_slice() {
+      [
+        Effect::Query {
+          manager: Manager::Aur,
+          id,
+          query,
+        },
+      ] => {
+        assert_eq!(query, "zen");
+        Ok((turn.state, *id))
+      }
+      _ => Err(io::Error::other("Expected exactly one AUR search")),
+    }
+  }
+
+  fn disable(state: Schedule, now: Instant) -> Result<Schedule, Never> {
+    let Ok(removed) = Search::transition(
+      state,
+      Request::Sources {
+        active: BTreeSet::new(),
+        added: BTreeSet::new(),
+        now,
+      },
+    );
+    assert!(removed.effects.is_empty());
+    Ok(removed.state)
+  }
+
+  fn enable(state: Schedule, now: Instant) -> Result<Schedule, Never> {
+    let Ok(added) = Search::transition(
+      state,
+      Request::Sources {
+        active: BTreeSet::from([Manager::Aur]),
+        added: BTreeSet::from([Manager::Aur]),
+        now,
+      },
+    );
+    assert!(added.effects.is_empty());
+    Ok(added.state)
+  }
+
+  fn reply(
+    id: SearchId,
+    now: Instant,
+    result: Result<Matches, Failure>,
+  ) -> Result<Request, Never> {
+    Ok(Request::Finished {
+      manager: Manager::Aur,
+      id,
+      now,
+      result,
+    })
+  }
 
   #[test]
-  fn releasing_a_busy_manager_does_not_skip_debounce_for_a_new_query() {
+  fn disabling_a_running_source_immediately_revokes_its_results() -> io::Result<()> {
     let Ok(now) =
       console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
-    let previous = SearchId(1);
-    let state = Schedule {
-      id: previous,
-      running: BTreeMap::from([(Manager::Aur, previous)]),
-      ..Schedule::default()
-    };
+    let (state, id) = start(now)?;
+    let Ok(disabled) = disable(state, now);
+    assert!(disabled.status() == Ok(SearchStatus::Ready));
+    let Ok(success) = reply(id, now, Ok(Matches::default()));
+    let Ok(late) = Search::transition(disabled, success);
+    assert!(late.effects.is_empty());
+    let Ok(idle) = Search::transition(late.state, Request::Poll(now));
+    assert!(idle.effects.is_empty());
+    Ok(())
+  }
+
+  #[test]
+  fn re_enabling_a_busy_source_waits_for_the_old_reply_but_discards_its_failure() -> io::Result<()>
+  {
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    let (state, old) = start(now)?;
+    let Ok(disabled) = disable(state, now);
+    let Ok(enabled) = enable(disabled, now);
+    let Ok(blocked) = Search::transition(enabled, Request::Poll(now));
+    assert!(blocked.effects.is_empty());
+    assert!(blocked.state.status() == Ok(SearchStatus::Searching));
+    let Ok(failure) = reply(old, now, Err(Failure::Search(io::Error::other("old"))));
+    let Ok(done) = Search::transition(blocked.state, failure);
+    assert!(done.effects.is_empty());
+    let (_state, new) = poll_aur(done.state, now)?;
+    assert_ne!(old, new);
+    Ok(())
+  }
+
+  #[test]
+  fn re_enabling_a_completed_source_never_reuses_its_attempt() -> io::Result<()> {
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    let (state, old) = start(now)?;
+    let Ok(success) = reply(old, now, Ok(Matches::default()));
+    let Ok(done) = Search::transition(state, success);
+    assert!(matches!(
+      done.effects.as_slice(),
+      [Effect::Present { result: Ok(_), .. }]
+    ));
+    let Ok(disabled) = disable(done.state, now);
+    let Ok(enabled) = enable(disabled, now);
+    let (restarted, new) = poll_aur(enabled, now)?;
+    assert_ne!(old, new);
+    let Ok(duplicate) = reply(old, now, Ok(Matches::default()));
+    let Ok(late) = Search::transition(restarted, duplicate);
+    assert!(late.effects.is_empty());
+    assert!(late.state.status() == Ok(SearchStatus::Searching));
+    let Ok(current) = reply(new, now, Err(Failure::Launch(io::Error::other("refused"))));
+    let Ok(failed) = Search::transition(late.state, current);
+    assert!(matches!(
+      failed.effects.as_slice(),
+      [Effect::Present {
+        result: Err(Failure::Launch(_)),
+        ..
+      }]
+    ));
+    assert!(failed.state.status() == Ok(SearchStatus::Ready));
+    let Ok(again) = reply(new, now, Ok(Matches::default()));
+    let Ok(ignored) = Search::transition(failed.state, again);
+    assert!(ignored.effects.is_empty());
+    Ok(())
+  }
+
+  #[test]
+  fn releasing_a_busy_manager_does_not_skip_debounce_for_a_new_query() -> io::Result<()> {
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    let (state, previous) = start(now)?;
     let Ok(edit) = Search::transition(
       state,
       Request::Edit {
@@ -315,6 +508,7 @@ mod tests {
       early.state.pending.timer.due(),
       Ok(now.checked_add(DEBOUNCE).as_ref())
     );
+    Ok(())
   }
 
   #[test]
@@ -362,35 +556,65 @@ mod tests {
   }
 
   #[test]
-  fn an_old_reply_releases_only_its_manager_and_never_presents_results() {
+  fn an_old_reply_releases_only_its_manager_and_never_presents_results() -> io::Result<()> {
     let Ok(now) =
       console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
-    let previous = SearchId(1);
-    let current = SearchId(2);
-    let state = Schedule {
-      query: "zen".to_owned(),
-      id: current,
-      pending: Pending {
-        managers: BTreeSet::from([Manager::Aur]),
-        timer: Deadline::Idle,
-      },
-      running: BTreeMap::from([(Manager::Aur, previous), (Manager::Nix, current)]),
-    };
-    let Ok(done) = Search::transition(
+    let (state, previous) = start(now)?;
+    let Ok(edit) = Search::transition(
       state,
-      Request::Finished {
+      Request::Edit {
+        query: "zen".to_owned(),
+        managers: BTreeSet::from([Manager::Aur, Manager::Nix]),
+        now,
+      },
+    );
+    let Ok(ready) = Search::transition(edit.state, Request::Expedite(now));
+    let Ok(dispatch) = Search::transition(ready.state, Request::Poll(now));
+    let nix = match dispatch.effects.as_slice() {
+      [
+        Effect::Query {
+          manager: Manager::Nix,
+          id,
+          ..
+        },
+      ] => *id,
+      _ => return Err(io::Error::other("Only Nix should be free to start")),
+    };
+    let Ok(old) = reply(previous, now, Ok(Matches::default()));
+    let Ok(done) = Search::transition(dispatch.state, old);
+    assert!(done.effects.is_empty());
+    let (both_running, current) = poll_aur(done.state, now)?;
+    assert_ne!(previous, current);
+    let Ok(complete) = reply(current, now, Ok(Matches::default()));
+    let Ok(aur) = Search::transition(both_running, complete);
+    assert!(matches!(
+      aur.effects.as_slice(),
+      [Effect::Present {
         manager: Manager::Aur,
-        id: previous,
+        result: Ok(_)
+      }]
+    ));
+    assert!(aur.state.status() == Ok(SearchStatus::Searching));
+    let Ok(late) = reply(current, now, Err(Failure::Search(io::Error::other("late"))));
+    let Ok(duplicate) = Search::transition(aur.state, late);
+    assert!(duplicate.effects.is_empty());
+    let Ok(finished) = Search::transition(
+      duplicate.state,
+      Request::Finished {
+        manager: Manager::Nix,
+        id: nix,
         now,
         result: Ok(Matches::default()),
       },
     );
-    assert!(done.effects.is_empty());
-    let Ok(next) = Search::transition(done.state, Request::Poll(now));
-    assert!(
-      matches!(next.effects.as_slice(), [Effect::Query { manager: Manager::Aur, id, query }] if (*id, query.as_str()) == (current, "zen"))
-    );
-    assert_eq!(next.state.running.get(&Manager::Nix), Some(&current));
-    assert_eq!(next.state.running.get(&Manager::Aur), Some(&current));
+    assert!(matches!(
+      finished.effects.as_slice(),
+      [Effect::Present {
+        manager: Manager::Nix,
+        result: Ok(_)
+      }]
+    ));
+    assert!(finished.state.status() == Ok(SearchStatus::Ready));
+    Ok(())
   }
 }

@@ -47,6 +47,15 @@ impl<Key: PartialEq> Distinct<Key> {
   }
 }
 
+#[doc = "Owner = The observer owns the last comparison key."]
+#[doc = "Lifetime = 1 observation stream until invalidated or dropped"]
+#[doc = "Cost = 1 key comparison and at most one change notification per observation"]
+#[doc = "Failure = An identical key leaves the notification stream quiet."]
+#[doc = "Recovery = Restore a key for the same source or invalidate before changing sources."]
+#[doc = "Late events = The driver serializes observations and this machine accepts no replies."]
+#[doc = "Authorize Initialize by observer -> none"]
+#[doc = "Authorize Observe by source driver -> Changed"]
+#[doc = "Authorize Invalidate by observer -> none"]
 impl<Key: PartialEq> SingleEffectMachine for Distinct<Key> {
   type Input = ();
   type State = Self;

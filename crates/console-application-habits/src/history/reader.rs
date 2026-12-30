@@ -291,38 +291,47 @@ impl Snapshot {
 
       (from, to)
     });
-    let [main, wal, journal] = &files;
-    let before_main = stamp(&main.0, filesystem)?;
-    let before_wal = stamp(&wal.0, filesystem)?;
-    let before_journal = stamp(&journal.0, filesystem)?;
-    let stamps = [before_main, before_wal, before_journal];
+    let before = snapshot_stamps(&files, filesystem)?;
+    copy_present(&files, &before, filesystem)?;
+    let after = snapshot_stamps(&files, filesystem)?;
 
-    for ((from, to), before) in files.iter().zip(&stamps) {
-      match before {
-        SnapshotFile::Present(_) => {
-          let _copied = filesystem::copy(from, to).run(filesystem)?;
-        }
-        SnapshotFile::Absent => {}
-      }
+    match Equality::from(before == after) {
+      Equality::Unequal => Err(io::Error::other("browser history changed while being read")),
+      Equality::Equal => Ok(()),
     }
-
-    for ((original, _), before) in files.iter().zip(stamps) {
-      let after = stamp(original, filesystem)?;
-
-      match Equality::from(before == after) {
-        Equality::Unequal => {
-          return Err(io::Error::other("browser history changed while being read"));
-        }
-        Equality::Equal => {}
-      }
-    }
-
-    Ok(())
   }
 
   fn database(&self) -> Result<PathBuf, Never> {
     Ok(self.0.join("history.sqlite"))
   }
+}
+
+fn snapshot_stamps(
+  files: &[(PathBuf, PathBuf); 3],
+  filesystem: &mut impl FileSystem,
+) -> io::Result<[SnapshotFile; 3]> {
+  let [main, wal, journal] = files;
+  let database = stamp(&main.0, filesystem)?;
+  let log = stamp(&wal.0, filesystem)?;
+  let rollback = stamp(&journal.0, filesystem)?;
+  Ok([database, log, rollback])
+}
+
+fn copy_present(
+  files: &[(PathBuf, PathBuf); 3],
+  stamps: &[SnapshotFile; 3],
+  filesystem: &mut impl FileSystem,
+) -> io::Result<()> {
+  for ((from, to), before) in files.iter().zip(stamps) {
+    match before {
+      SnapshotFile::Present(_) => {
+        let _copied = filesystem::copy(from, to).run(filesystem)?;
+      }
+      SnapshotFile::Absent => {}
+    }
+  }
+
+  Ok(())
 }
 
 fn sidecar(database: &Path, suffix: &str) -> Result<PathBuf, Never> {
@@ -416,6 +425,11 @@ mod tests {
         Err(_unavailable) => return Ok(()),
       };
     let fixture = LocalHistory::run(Snapshot::empty)?;
+    let config = prepare_profiles(&fixture)?;
+    check_rankings(&fixture, &config)
+  }
+
+  fn prepare_profiles(fixture: &Snapshot) -> io::Result<PathBuf> {
     let wolf = fixture.0.join(".librewolf");
     let nested = wolf.join("nested/profile");
     let config = fixture.0.join("configured");
@@ -437,8 +451,12 @@ mod tests {
       assert!(status.success());
     }
 
+    Ok(config)
+  }
+
+  fn check_rankings(fixture: &Snapshot, config: &Path) -> io::Result<()> {
     let progress = std::sync::atomic::AtomicU32::new(0);
-    let Ok(history) = super::super::read(&fixture.0, &config, BOUNDS, |update| {
+    let Ok(history) = super::super::read(&fixture.0, config, BOUNDS, |update| {
       let Ok(view) = update.view(Scope::Month);
       assert!(matches!(
         view,
@@ -531,28 +549,38 @@ mod tests {
       .stdin(Stdio::piped())
       .stdout(Stdio::piped());
 
+    locked_profile(&mut timeout, sqlite.get_program(), &profile)
+  }
+
+  fn check_outcome(outcome: Exit<(), io::Error>) -> io::Result<()> {
+    match outcome {
+      Exit::Success(()) => Ok(()),
+      Exit::Failure(Cause::Fail(fault)) => Err(fault),
+      Exit::Failure(cause) => Err(io::Error::other(cause.to_string())),
+    }
+  }
+
+  fn locked_profile(timeout: &mut Command, sqlite: &OsStr, profile: &Profile) -> io::Result<()> {
     let Ok(sqlite_process) = acquire_release(
       |command: &mut Command| let_go().run(command),
-      |mut holding: Detached, _exit: &Exit<(), io::Error>| {
-        let status = LocalChildren::run(holding.wait())?;
-
-        match status.code() {
-          Some(0) => Ok(()),
-          Some(_) | None => Err(io::Error::other(format!("SQLite exited with {status}"))),
-        }
-      },
+      wait_for_sqlite,
     );
-    let outcome = sqlite_process.scoped(&mut timeout, |_, holding| {
-      match read_locked_profile(holding, sqlite.get_program(), &profile) {
+    let outcome = sqlite_process.scoped(timeout, |_, holding| {
+      match read_locked_profile(holding, sqlite, profile) {
         Ok(()) => Exit::Success(()),
         Err(fault) => Exit::Failure(Cause::Fail(fault)),
       }
     });
 
-    match outcome {
-      Exit::Success(()) => Ok(()),
-      Exit::Failure(Cause::Fail(fault)) => Err(fault),
-      Exit::Failure(cause) => Err(io::Error::other(cause.to_string())),
+    check_outcome(outcome)
+  }
+
+  fn wait_for_sqlite(mut holding: Detached, _exit: &Exit<(), io::Error>) -> io::Result<()> {
+    let status = LocalChildren::run(holding.wait())?;
+
+    match status.code() {
+      Some(0) => Ok(()),
+      Some(_) | None => Err(io::Error::other(format!("SQLite exited with {status}"))),
     }
   }
 
@@ -561,26 +589,8 @@ mod tests {
     sqlite: &OsStr,
     profile: &Profile,
   ) -> io::Result<()> {
-    let Ok(stdin) = holding.take_stdin();
-    let mut input = stdin.ok_or_else(|| io::Error::other("SQLite stdin"))?;
-    let Ok(stdout) = holding.take_stdout();
-    let pipe = stdout.ok_or_else(|| io::Error::other("SQLite stdout"))?;
-    writeln!(
-      input,
-      "PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; {CHROMIUM_SETUP}"
-    )?;
-    let output = console_core_processes::pipe::TimedReader::new(
-      std::os::fd::OwnedFd::from(pipe),
-      console_core_time::Duration::from_secs(10),
-    )?;
-    let Ok(mut lines) = console_core_bounded_reads::text_lines(BufReader::new(output), 128);
-    let mode = lines.next().transpose()?;
-    assert_eq!(mode.as_deref(), Some("exclusive"));
-    let journal = lines.next().transpose()?;
-    assert_eq!(journal.as_deref(), Some("wal"));
-    writeln!(input, "SELECT 'ready';")?;
-    let ready = lines.next().transpose()?;
-    assert_eq!(ready.as_deref(), Some("ready"));
+    let mut input = prepare_writer(holding)?;
+    verify_locked(&mut input, holding)?;
     let Ok(sql) = query(profile.family, BOUNDS);
     let direct = LocalHistory::run(|services: &mut LocalHistory| {
       run(sqlite, &profile.database, &sql, &["-readonly"], services)
@@ -590,7 +600,41 @@ mod tests {
     let found = LocalHistory::run(counts(sqlite, profile, BOUNDS))
       .map_err(|fault| io::Error::other(fault.to_string()))?;
     assert!(matches!(found.as_slice(), [row] if row.visits == 2));
+    Ok(())
+  }
 
+  fn prepare_writer(holding: &mut Detached) -> io::Result<std::process::ChildStdin> {
+    let Ok(stdin) = holding.take_stdin();
+    let mut input = stdin.ok_or_else(|| io::Error::other("SQLite stdin"))?;
+    writeln!(
+      input,
+      "PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; {CHROMIUM_SETUP}"
+    )?;
+    Ok(input)
+  }
+
+  fn verify_locked(input: &mut impl Write, holding: &mut Detached) -> io::Result<()> {
+    let Ok(stdout) = holding.take_stdout();
+    let pipe = stdout.ok_or_else(|| io::Error::other("SQLite stdout"))?;
+    let output = console_core_processes::pipe::TimedReader::new(
+      std::os::fd::OwnedFd::from(pipe),
+      console_core_time::Duration::from_secs(10),
+    )?;
+    let Ok(mut lines) = console_core_bounded_reads::text_lines(BufReader::new(output), 128);
+    check_lock_messages(input, &mut lines)
+  }
+
+  fn check_lock_messages(
+    input: &mut impl Write,
+    lines: &mut impl Iterator<Item = io::Result<String>>,
+  ) -> io::Result<()> {
+    let mode = lines.next().transpose()?;
+    assert_eq!(mode.as_deref(), Some("exclusive"));
+    let journal = lines.next().transpose()?;
+    assert_eq!(journal.as_deref(), Some("wal"));
+    writeln!(input, "SELECT 'ready';")?;
+    let ready = lines.next().transpose()?;
+    assert_eq!(ready.as_deref(), Some("ready"));
     Ok(())
   }
 }

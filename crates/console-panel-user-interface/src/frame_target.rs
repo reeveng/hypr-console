@@ -60,6 +60,15 @@ impl EffectDependencies for Paint {
 }
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = Document window"]
+#[doc = "Lifetime = 1 window surface"]
+#[doc = "Cost = 1 paint at most per display request"]
+#[doc = "Failure = An unsuccessful draw does not submit a target."]
+#[doc = "Recovery = A later display request can repaint the pending target."]
+#[doc = "Late events = The driver submits only after synchronous drawing completes."]
+#[doc = "Authorize Initialize by window driver -> none"]
+#[doc = "Authorize Display by window driver -> Paint"]
+#[doc = "Authorize Submitted by frame presenter -> none"]
 impl SingleEffectMachine for Frame {
   type Input = Option<Target>;
   type State = Self;

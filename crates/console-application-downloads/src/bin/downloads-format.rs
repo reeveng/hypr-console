@@ -102,21 +102,8 @@ fn main() -> ExitCode {
     native.as_slice(),
   ) {
     (Some(WORKER), [_, folder]) => {
-      let path = Path::new(folder);
-
-      match LocalFiles::run(console_core_atomic_writes::filesystem::read_directory(path)) {
-        Ok(_) => {}
-        Err(fault) => {
-          console_core_logging::warn!("reading the conversion folder: {fault}");
-          return ExitCode::FAILURE;
-        }
-      }
-
-      let Ok(converted) = format(Some(path));
-      return match converted.left {
-        0 => ExitCode::SUCCESS,
-        1.. => ExitCode::FAILURE,
-      };
+      let Ok(status) = worker(Path::new(folder));
+      return status;
     }
     _ => {}
   }
@@ -132,6 +119,27 @@ fn main() -> ExitCode {
     None => {}
   }
 
+  let Ok(status) = command(native);
+  status
+}
+
+fn worker(path: &Path) -> Result<ExitCode, Never> {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::read_directory(path)) {
+    Ok(_) => {}
+    Err(fault) => {
+      console_core_logging::warn!("reading the conversion folder: {fault}");
+      return Ok(ExitCode::FAILURE);
+    }
+  }
+
+  let Ok(converted) = format(Some(path));
+  Ok(match converted.left {
+    0 => ExitCode::SUCCESS,
+    1.. => ExitCode::FAILURE,
+  })
+}
+
+fn command(native: Vec<OsString>) -> Result<ExitCode, Never> {
   let words = match native
     .into_iter()
     .map(OsString::into_string)
@@ -141,7 +149,7 @@ fn main() -> ExitCode {
     Err(word) => {
       eprintln!("invalid downloads-format argument {word:?}");
 
-      return ExitCode::from(2);
+      return Ok(ExitCode::from(2));
     }
   };
 
@@ -150,9 +158,15 @@ fn main() -> ExitCode {
     Err(refusal) => {
       let Ok(code) = refusal.print();
 
-      return ExitCode::from(code);
+      return Ok(ExitCode::from(code));
     }
   };
+  selected(&line)
+}
+
+fn selected(
+  line: &console_core_arguments::CommandLine<console_core_arguments::NoSubcommand>,
+) -> Result<ExitCode, Never> {
   let Ok(operands) = line.operands();
   let Ok(music) = line.presence(MUSIC_LIBRARY);
 
@@ -160,20 +174,20 @@ fn main() -> ExitCode {
     (Presence::Present, Some(_)) => {
       eprintln!("--music-library uses the configured library folder; omit FOLDER");
 
-      return ExitCode::from(2);
+      return Ok(ExitCode::from(2));
     }
     (Presence::Present, None) => {
       let Ok(library) = getting::into(Kind::Sound).run(&mut (LocalPlaces, LocalFiles));
       let Ok(status) = music::format(&library);
 
-      return status;
+      return Ok(status);
     }
     (Presence::Absent, chosen) => {
       let Ok(_) = format(chosen.map(Path::new));
     }
   }
 
-  ExitCode::SUCCESS
+  Ok(ExitCode::SUCCESS)
 }
 
 fn main_folder(native: &Vec<OsString>) -> Result<Option<&OsString>, Never> {
@@ -229,7 +243,7 @@ fn format_where(folder: Option<&Path>) -> Result<Vec<PathBuf>, Never> {
   Ok(where_)
 }
 
-fn refresh_music_catalog() -> Result<(), Never> {
+fn refresh_music_catalogue() -> Result<(), Never> {
   let Ok(mut index) = LocalInternalPrograms::run(InternalProgram::MusicIndex.command());
 
   match Effect::run(wait_for_exit(), &mut index) {
@@ -683,16 +697,7 @@ impl Converted {
 fn notify(converted: Converted, where_: &[PathBuf]) -> Result<(), Never> {
   let Converted { made, left } = converted;
   let Ok(folders) = notify_folders(where_);
-  let said = match (made, left) {
-    (0, 0) => "Already converted".to_string(),
-    (0, left_2) => format!("Couldn't convert {left} files", left = left_2),
-    (made_2, 0) => format!("Converted {made} files", made = made_2),
-    (made_3, left_3) => format!(
-      "Converted {made} files, skipped {left}",
-      left = left_3,
-      made = made_3
-    ),
-  };
+  let Ok(said) = converted.message();
   let options = console_notifications_client::delivery::Options {
     app_name: Some("Downloads"),
     icon: Some("folder-music"),
@@ -726,6 +731,17 @@ fn notify(converted: Converted, where_: &[PathBuf]) -> Result<(), Never> {
   }
 
   Ok(())
+}
+
+impl Converted {
+  fn message(self) -> Result<String, Never> {
+    Ok(match (self.made, self.left) {
+      (0, 0) => "Already converted".to_string(),
+      (0, left) => format!("Couldn't convert {left} files"),
+      (made, 0) => format!("Converted {made} files"),
+      (made, left) => format!("Converted {made} files, skipped {left}"),
+    })
+  }
 }
 
 fn notify_folders(where_: &[PathBuf]) -> Result<Vec<String>, Never> {

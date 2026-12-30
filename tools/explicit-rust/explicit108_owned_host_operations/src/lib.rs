@@ -2,6 +2,7 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+extern crate rustc_errors;
 extern crate rustc_hir;
 extern crate rustc_middle;
 extern crate rustc_span;
@@ -9,10 +10,12 @@ extern crate rustc_target;
 
 #[path = "../../shared/ambient_randomness.rs"]
 mod ambient_randomness;
+mod fixes;
 mod operations;
 
 use clippy_utils::consts::{ConstEvalCtxt, Constant};
-use clippy_utils::diagnostics::span_lint_and_help;
+use clippy_utils::diagnostics::{span_lint_and_help, span_lint_and_sugg};
+use rustc_errors::Applicability;
 use clippy_utils::macros::root_macro_call_first_node;
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{DefId, LOCAL_CRATE};
@@ -84,7 +87,23 @@ impl Explicit108OwnedHostOperations {
         .zip(operations::provider_method(&path))
         .is_some_and(|(site, method)| implements(cx, site, method))
     {
-      self.report(cx, span, &path, boundary);
+      if !boundary.owners.contains(&self.package.as_str())
+        && !(boundary.executable && self.executable)
+        && let Some(site) = site
+        && let Some((replace, text)) = fixes::replacement(cx, site, &path, self.executable)
+      {
+        span_lint_and_sugg(
+          cx,
+          EXPLICIT108_OWNED_HOST_OPERATIONS,
+          replace,
+          format!("`{path}` reaches {} outside its owning boundary", boundary.capability),
+          "use the workspace effect provider",
+          text,
+          Applicability::MachineApplicable,
+        );
+      } else {
+        self.report(cx, span, &path, boundary);
+      }
     }
   }
 }

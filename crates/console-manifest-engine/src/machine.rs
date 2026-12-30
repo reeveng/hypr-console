@@ -7,7 +7,6 @@
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::filesystem::Ownership;
 use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -258,6 +257,13 @@ pub fn whoever() -> Result<&'static str, Never> {
   }))
 }
 
+pub fn directory(at: &Path) -> Result<Option<std::fs::Metadata>, Never> {
+  Ok(match LocalFiles::run(filesystem::metadata(at)) {
+    Ok(info) => info.is_dir().then_some(info),
+    Err(_unavailable) => None,
+  })
+}
+
 fn homes() -> Result<Vec<String>, Never> {
   let reading = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_directory("/home"),
@@ -269,11 +275,9 @@ fn homes() -> Result<Vec<String>, Never> {
   Ok(
     reading
       .flatten()
-      .reject(|found| {
-        !console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::metadata(found.path()),
-        )
-        .is_ok_and(|metadata| metadata.is_dir())
+      .flat_map(|found| {
+        let Ok(folder) = directory(&found.path());
+        folder.map(|_| found)
       })
       .flat_map(|found| match found.file_name().into_string() {
         Ok(name) => Some(name),
@@ -283,10 +287,9 @@ fn homes() -> Result<Vec<String>, Never> {
           None
         }
       })
-      .reject(|name| {
-        let Ok(who) = who(name);
-
-        who.is_none()
+      .flat_map(|name| {
+        let Ok(account) = who(&name);
+        account.map(|_| name)
       })
       .collect(),
   )
@@ -305,14 +308,11 @@ fn the_home_it_is_already_in() -> Result<Option<String>, Never> {
   let Ok(homes) = homes();
   let mut theirs: Vec<String> = homes
     .into_iter()
-    .reject(|name| {
-      let Ok(home) = home_path(User(name));
+    .flat_map(|name| {
+      let Ok(home) = home_path(User(&name));
       let Ok(ours) = Base::Configuration.application_under(&home);
-
-      !console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::metadata(ours),
-      )
-      .is_ok_and(|metadata| metadata.is_dir())
+      let Ok(folder) = directory(&ours);
+      folder.map(|_| name)
     })
     .collect();
 
@@ -750,8 +750,10 @@ pub fn uncommitted(root: &Path) -> Result<Vec<String>, Never> {
     said
       .out
       .lines()
-      .map(|line| line.trim().to_string())
-      .reject(|line| line.is_empty())
+      .flat_map(|line| match line.trim() {
+        "" => None,
+        changed => Some(changed.to_owned()),
+      })
       .collect(),
   )
 }
@@ -911,7 +913,10 @@ mod tests {
     let under = format!("{}/", ours.display());
 
     assert!(
-      held.lines().any(|line| line.trim().starts_with(&under)),
+      held
+        .lines()
+        .find_map(|line| line.trim().strip_prefix(&under))
+        .is_some(),
       "nothing the manifest lays down is under {under}, so no home can be told by it"
     );
 

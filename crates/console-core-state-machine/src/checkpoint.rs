@@ -46,6 +46,16 @@ impl<T: Record> EffectDependencies for Write<T> {
 
 struct Writer<T>(core::marker::PhantomData<T>);
 
+#[doc = "Owner = The writer exclusively borrows the checkpoint and owns the candidate until storage returns."]
+#[doc = "Lifetime = 1 synchronous write per uncovered offer"]
+#[doc = "Cost = 1 coverage comparison and at most one write per offer"]
+#[doc = "Failure = A failed write leaves the confirmed record unchanged."]
+#[doc = "Recovery = Restore the saved record and offer any uncovered candidate again."]
+#[doc = "Late events = The exclusive driver reports the outcome before another offer can enter."]
+#[doc = "Authorize Initialize by checkpoint owner -> none"]
+#[doc = "Authorize Offer by checkpoint owner -> Write"]
+#[doc = "Authorize Saved by synchronous writer -> none"]
+#[doc = "Authorize Failed by synchronous writer -> none"]
 impl<T: Record> SingleEffectMachine for Writer<T> {
   type Input = ();
   type State = Option<T>;

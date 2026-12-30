@@ -185,118 +185,135 @@ impl Where {
   }
 }
 
-pub fn read(bytes: &[u8]) -> Result<Option<BTreeMap<String, Where>>, Never> {
-  let after = match bytes.strip_prefix(MAGIC) {
-    Some(after) => after,
-    None => return Ok(None),
-  };
+struct Directory<'a> {
+  remaining: &'a [u8],
+}
 
-  let (count, mut rest) = match number(after) {
-    Ok(Some((count, rest))) => (count, rest),
-    Ok(None) | Err(_) => return Ok(None),
-  };
+#[derive(Debug)]
+enum InvalidStore {
+  Header,
+  Truncated,
+  Name,
+  Offset,
+  Size,
+}
 
-  let mut held: BTreeMap<String, Where> = BTreeMap::new();
-  let mut entries = Vec::new();
+struct Entry {
+  name: String,
+  size: Size<u32>,
+  stride: u32,
+  offset: u32,
+  length: u32,
+}
 
-  for _ in 0..count {
-    let (long, after_3) = match number(rest) {
-      Ok(Some((long, after_2))) => (long, after_2),
-      Ok(None) | Err(_) => return Ok(None),
-    };
-
-    let Ok(long_2) = index(long);
-
-    let (name, after_4) = match after_3.split_at_checked(long_2) {
-      Some(split) => split,
-      None => return Ok(None),
-    };
-
-    let of = match String::from_utf8(name.to_vec()) {
-      Ok(of) => of,
-      Err(_not_text) => return Ok(None),
-    };
-
-    let (wide, after_6) = match number(after_4) {
-      Ok(Some((wide, after_5))) => (wide, after_5),
-      Ok(None) | Err(_) => return Ok(None),
-    };
-
-    let (tall, after_8) = match number(after_6) {
-      Ok(Some((tall, after_7))) => (tall, after_7),
-      Ok(None) | Err(_) => return Ok(None),
-    };
-
-    let (stride, after_10) = match number(after_8) {
-      Ok(Some((stride, after_9))) => (stride, after_9),
-      Ok(None) | Err(_) => return Ok(None),
-    };
-
-    let (at, after_12) = match number(after_10) {
-      Ok(Some((at, after_11))) => (at, after_11),
-      Ok(None) | Err(_) => return Ok(None),
-    };
-
-    let (length, after_14) = match number(after_12) {
-      Ok(Some((length, after_13))) => (length, after_13),
-      Ok(None) | Err(_) => return Ok(None),
-    };
-
-    entries.push((of, wide, tall, stride, at, length));
-    rest = after_14;
+impl Directory<'_> {
+  fn number(&mut self) -> Result<u32, InvalidStore> {
+    let (word, rest) = self
+      .remaining
+      .split_first_chunk::<4>()
+      .ok_or(InvalidStore::Truncated)?;
+    self.remaining = rest;
+    Ok(u32::from_le_bytes(*word))
   }
 
-  let Ok(stored) = fitted::<_, u64>(bytes.len());
-  let Ok(after_the_list) = fitted::<_, u64>(rest.len());
-  let began = stored.within_limits_subtract(after_the_list);
+  fn name(&mut self) -> Result<String, InvalidStore> {
+    let length = self.number()?;
+    let Ok(count) = index(length);
+    let (name, rest) = self
+      .remaining
+      .split_at_checked(count)
+      .ok_or(InvalidStore::Truncated)?;
+    self.remaining = rest;
+    String::from_utf8(name.to_vec()).map_err(|_| InvalidStore::Name)
+  }
 
-  for (of, wide, tall, stride, at, long) in entries {
-    let long_3 = u64::from(long);
+  fn dimensions(&mut self) -> Result<Size<u32>, InvalidStore> {
+    let width = self.number()?;
+    let height = self.number()?;
+    Ok(Size { width, height })
+  }
 
-    let at_3 = match began.checked_add(u64::from(at)) {
-      Some(at_2) => at_2,
-      None => return Ok(None),
-    };
-
-    let end = match at_3.checked_add(long_3) {
-      Some(end) => end,
-      None => return Ok(None),
-    };
-
-    match (end.cmp(&stored), long_3) {
-      (std::cmp::Ordering::Greater, _) | (_, 0) => return Ok(None),
-      (std::cmp::Ordering::Less | std::cmp::Ordering::Equal, 1..) => {}
-    }
-
-    let Ok(required) = Pixels::required_bytes(
-      Size {
-        width: wide,
-        height: tall,
-      },
+  fn entry(&mut self) -> Result<Entry, InvalidStore> {
+    let name = self.name()?;
+    let size = self.dimensions()?;
+    let stride = self.number()?;
+    let offset = self.number()?;
+    let length = self.number()?;
+    Ok(Entry {
+      name,
+      size,
       stride,
-    );
-
-    match required {
-      Some(required_2) => match required_2.cmp(&long_3) {
-        core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {}
-        core::cmp::Ordering::Greater => return Ok(None),
-      },
-      None => return Ok(None),
-    }
-
-    held.insert(
-      of,
-      Where {
-        width: wide,
-        height: tall,
-        stride,
-        at: at_3,
-        long: long_3,
-      },
-    );
+      offset,
+      length,
+    })
   }
 
-  Ok(Some(held))
+  fn entries(&mut self) -> Result<Vec<Entry>, InvalidStore> {
+    let count = self.number()?;
+    let mut entries = Vec::new();
+
+    for _ in 0..count {
+      let entry = self.entry()?;
+      entries.push(entry);
+    }
+
+    Ok(entries)
+  }
+}
+
+struct Body {
+  start: u64,
+  end: u64,
+}
+
+impl Body {
+  fn locate(&self, entry: Entry) -> Result<(String, Where), InvalidStore> {
+    let at = self
+      .start
+      .checked_add(u64::from(entry.offset))
+      .ok_or(InvalidStore::Offset)?;
+    let long = u64::from(entry.length);
+    let end = at.checked_add(long).ok_or(InvalidStore::Offset)?;
+    let Ok(required) = Pixels::required_bytes(entry.size, entry.stride);
+    let minimum = required.ok_or(InvalidStore::Size)?;
+
+    match (end <= self.end, long >= minimum, long) {
+      (true, true, 1..) => Ok((
+        entry.name,
+        Where {
+          width: entry.size.width,
+          height: entry.size.height,
+          stride: entry.stride,
+          at,
+          long,
+        },
+      )),
+      _ => Err(InvalidStore::Size),
+    }
+  }
+}
+
+fn directory(bytes: &[u8]) -> Result<BTreeMap<String, Where>, InvalidStore> {
+  let remaining = bytes.strip_prefix(MAGIC).ok_or(InvalidStore::Header)?;
+  let mut directory = Directory { remaining };
+  let entries = directory.entries()?;
+  let Ok(end) = fitted::<_, u64>(bytes.len());
+  let Ok(length) = fitted::<_, u64>(directory.remaining.len());
+  let body = Body {
+    start: end.within_limits_subtract(length),
+    end,
+  };
+  entries
+    .into_iter()
+    .map(|entry| body.locate(entry))
+    .collect()
+}
+
+pub fn read(bytes: &[u8]) -> Result<Option<BTreeMap<String, Where>>, Never> {
+  Ok(match directory(bytes) {
+    Ok(entries) => Some(entries),
+    Err(_invalid_cache) => None,
+  })
 }
 
 type Cache = (Vec<u8>, BTreeMap<String, Where>);
@@ -338,61 +355,98 @@ fn held_store() -> Result<Option<MutexGuard<'static, Option<Stored>>>, Never> {
   })
 }
 
+struct Snapshot {
+  path: PathBuf,
+  written: SystemTime,
+}
+
+fn modified(path: &Path) -> std::io::Result<SystemTime> {
+  let metadata = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(path),
+  )?;
+  metadata.modified()
+}
+
+impl Snapshot {
+  fn current() -> Result<Option<Self>, Never> {
+    let Ok(configured) = store();
+    let path = match configured {
+      Some(path) => path,
+      None => return Ok(None),
+    };
+
+    Ok(match modified(&path) {
+      Ok(written) => Some(Self { path, written }),
+      Err(_not_created) => None,
+    })
+  }
+
+  fn read_file(&self) -> std::io::Result<(Vec<u8>, SystemTime)> {
+    let bytes = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&self.path),
+    )?;
+    let written = modified(&self.path)?;
+    Ok((bytes, written))
+  }
+
+  fn load(self) -> Result<Option<Stored>, Never> {
+    let (bytes, written) = match self.read_file() {
+      Ok(contents) => contents,
+      Err(_store_changed) => return Ok(None),
+    };
+
+    match written.cmp(&self.written) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Ok(None),
+    }
+
+    let Ok(index) = read(&bytes);
+    Ok(index.map(|entries| Stored {
+      written,
+      contents: (bytes, entries),
+    }))
+  }
+}
+
 fn with_cache<T>(
   read_cache: impl FnOnce(&Cache) -> Result<T, Never>,
 ) -> Result<Option<T>, Never> {
-  let Ok(configured) = store();
-  let path = match configured {
-    Some(directory) => directory,
-    None => return Ok(None),
-  };
-  let stamp = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(&path),
-  )
-  .and_then(|metadata| metadata.modified())
-  {
-    Ok(written) => written,
-    Err(_the_store_has_not_been_created) => return Ok(None),
-  };
-  let Ok(held) = held_store();
-  let prior = match held {
-    Some(guard) => match guard.as_ref() {
-      Some(record) => match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(record.written),
-        &::core::convert::identity(stamp),
-      ) {
-        ::core::cmp::Ordering::Equal => return read_cache(&record.contents).map(Some),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Some(record.written),
-      },
-      None => None,
-    },
-    None => return Ok(None),
-  };
-  let bytes = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(&path),
-  ) {
-    Ok(read) => read,
-    Err(_the_store_was_replaced) => return Ok(None),
-  };
-  let checked = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(&path),
-  )
-  .and_then(|metadata| metadata.modified());
+  let Ok(current) = Snapshot::current();
 
-  match checked {
-    Ok(written) => match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(written),
-      &::core::convert::identity(stamp),
-    ) {
-      ::core::cmp::Ordering::Equal => {}
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Ok(None),
-    },
-    Err(_the_store_was_removed) => return Ok(None),
+  match current {
+    Some(snapshot) => lookup(snapshot, read_cache),
+    None => Ok(None),
   }
+}
 
-  let Ok(index) = read(&bytes);
-  let contents = match index {
-    Some(entries) => (bytes, entries),
+fn lookup<T>(
+  snapshot: Snapshot,
+  read_cache: impl FnOnce(&Cache) -> Result<T, Never>,
+) -> Result<Option<T>, Never> {
+  let Ok(held) = held_store();
+  let guard = match held {
+    Some(guard) => guard,
+    None => return Ok(None),
+  };
+  let prior = guard.as_ref().map(|record| record.written);
+
+  match prior.cmp(&Some(snapshot.written)) {
+    std::cmp::Ordering::Equal => read_stored(guard.as_ref(), read_cache),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+      drop(guard);
+      refresh(snapshot, prior, read_cache)
+    }
+  }
+}
+
+fn refresh<T>(
+  snapshot: Snapshot,
+  prior: Option<SystemTime>,
+  read_cache: impl FnOnce(&Cache) -> Result<T, Never>,
+) -> Result<Option<T>, Never> {
+  let Ok(loaded) = snapshot.load();
+  let fresh = match loaded {
+    Some(record) => record,
     None => return Ok(None),
   };
   let Ok(holder) = held_store();
@@ -400,22 +454,30 @@ fn with_cache<T>(
     Some(ready) => ready,
     None => return Ok(None),
   };
-  let current = guard.as_ref().map(|record| record.written);
+  let Ok(()) = publish(&mut guard, prior, fresh);
+  read_stored(guard.as_ref(), read_cache)
+}
 
-  match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(current),
-    &::core::convert::identity(prior),
-  ) {
-    ::core::cmp::Ordering::Equal => {
-      *guard = Some(Stored {
-        written: stamp,
-        contents,
-      })
-    }
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
+fn publish(
+  stored: &mut Option<Stored>,
+  prior: Option<SystemTime>,
+  fresh: Stored,
+) -> Result<(), Never> {
+  let current = stored.as_ref().map(|record| record.written);
+
+  match current.cmp(&prior) {
+    std::cmp::Ordering::Equal => *stored = Some(fresh),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
   }
 
-  match guard.as_ref() {
+  Ok(())
+}
+
+fn read_stored<T>(
+  stored: Option<&Stored>,
+  read_cache: impl FnOnce(&Cache) -> Result<T, Never>,
+) -> Result<Option<T>, Never> {
+  match stored {
     Some(record) => read_cache(&record.contents).map(Some),
     None => Ok(None),
   }
@@ -551,20 +613,6 @@ fn make_command(side: Side, missing: &[String]) -> Result<(), Never> {
   Ok(())
 }
 
-fn number(bytes: &[u8]) -> Result<Option<(u32, &[u8])>, Never> {
-  let (four, rest) = match bytes.split_at_checked(4) {
-    Some((four, rest)) => (four, rest),
-    None => return Ok(None),
-  };
-
-  let four_3: [u8; 4] = match four.try_into() {
-    Ok(four_2) => four_2,
-    Err(_not_four_bytes) => return Ok(None),
-  };
-
-  Ok(Some((u32::from_le_bytes(four_3), rest)))
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -675,6 +723,19 @@ mod tests {
     let Ok(bytes) = serialize(&[picture]);
 
     assert_eq!(read(&bytes), Ok(None));
+  }
+
+  #[test]
+  fn a_late_file_read_cannot_replace_the_newer_snapshot() {
+    let mut stored = None;
+    let snapshot = |tag| Stored {
+      written: SystemTime::UNIX_EPOCH,
+      contents: (vec![tag], BTreeMap::new()),
+    };
+    let Ok(()) = publish(&mut stored, None, snapshot(2));
+    let Ok(()) = publish(&mut stored, None, snapshot(1));
+    let Ok(bytes) = read_stored(stored.as_ref(), |cache| Ok(cache.0.clone()));
+    assert_eq!(bytes, Some(vec![2]));
   }
 
   #[test]

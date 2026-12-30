@@ -2,7 +2,9 @@
 
 use console_core_time::Duration;
 
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service,
+};
 use console_program_contract::{Effect, Event, Subscription, Timer};
 
 const POLL: Timer = Timer {
@@ -31,6 +33,26 @@ pub enum Observation {
 }
 
 impl Obs {
+  fn update_holds(
+    self,
+    effects: &mut impl EffectCollector<Effect<DesktopEffect>>,
+  ) -> Result<(), Never> {
+    match self.streaming {
+      Output::Active => {
+        let Ok(()) = effects.offer(Effect::Custom(DesktopEffect::Hold(
+          Inhibition::Notifications,
+        )));
+        let Ok(()) = effects.offer(Effect::Custom(DesktopEffect::Hold(Inhibition::Screen)));
+      }
+      Output::Closed | Output::Idle => {
+        let Ok(()) = effects.offer(Effect::Custom(DesktopEffect::Release));
+      }
+      Output::Invalid => {}
+    }
+
+    Ok(())
+  }
+
   pub const CLOSED: Self = Self {
     streaming: Output::Closed,
     recording: Output::Closed,
@@ -48,7 +70,11 @@ pub enum Capture {
 }
 
 impl Capture {
-  fn observe(self, obs: Obs, effects: &mut Queue<Effect<DesktopEffect>>) -> Result<Self, Never> {
+  fn observe(
+    self,
+    obs: Obs,
+    effects: &mut impl EffectCollector<Effect<DesktopEffect>>,
+  ) -> Result<Self, Never> {
     Ok(match (obs.streaming, obs.recording) {
       (Output::Active, _) | (_, Output::Active) => {
         match self {
@@ -67,11 +93,16 @@ impl Capture {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inhibition {
+  Notifications,
+  Screen,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopEffect {
   Observe,
   SwitchBrowser,
-  HoldNotifications,
-  HoldScreen,
+  Hold(Inhibition),
   Release,
   Publish(Output),
 }
@@ -85,8 +116,8 @@ impl EffectDependencies for DesktopEffect {
         Service::FileSystem,
         Service::Process,
       ],
-      Self::HoldNotifications => &[Service::Notifications],
-      Self::HoldScreen => &[Service::Power],
+      Self::Hold(Inhibition::Notifications) => &[Service::Notifications],
+      Self::Hold(Inhibition::Screen) => &[Service::Power],
       Self::Release => &[Service::Notifications, Service::Power],
     })
   }
@@ -95,7 +126,23 @@ impl EffectDependencies for DesktopEffect {
 pub struct StreamPrivacy;
 
 #[doc = "Reject unknown services."]
-impl Machine for StreamPrivacy {
+#[doc = "Owner = the privacy observer owns its poll timer and published state"]
+#[doc = "Lifetime = 1 turn per observation"]
+#[doc = "Cost = 1 poll subscription per observer"]
+#[doc = "Failure = publish closed output on shutdown"]
+#[doc = "Recovery = poll again on a timer or log change"]
+#[doc = "Late events = ignore unrelated timers and observations"]
+#[doc = "Authorize Initialize by runtime -> none"]
+#[doc = "Authorize Chosen by runtime -> none"]
+#[doc = "Authorize Custom by privacy observer -> Custom"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Opened by runtime -> Subscribe, Custom"]
+#[doc = "Authorize Replied by runtime -> none"]
+#[doc = "Authorize Stopping by runtime -> Unsubscribe, Custom"]
+#[doc = "Authorize Tick by poll timer -> Custom"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Forbid Fork, Interrupt, Notify, Print, Prompt, Run, Spawn, Stop, Stream, Write"]
+impl MultiEffectMachine for StreamPrivacy {
   type Input = ();
   type State = Capture;
   type Request = Event<Observation>;
@@ -104,7 +151,7 @@ impl Machine for StreamPrivacy {
   fn initialize(
     _: &(),
     _: Option<Capture>,
-    _: &mut Queue<Self::Effect>,
+    _: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Capture, Never> {
     Ok(Capture::Idle)
   }
@@ -112,7 +159,7 @@ impl Machine for StreamPrivacy {
   fn handle(
     capture: Capture,
     event: Event<Observation>,
-    effects: &mut Queue<Self::Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Capture, Never> {
     match event {
       Event::Opened => {
@@ -123,17 +170,7 @@ impl Machine for StreamPrivacy {
         let Ok(()) = effects.offer(Effect::Custom(DesktopEffect::Observe));
       }
       Event::Custom(Observation::State(obs)) => {
-        match obs.streaming {
-          Output::Active => {
-            let Ok(()) = effects.offer(Effect::Custom(DesktopEffect::HoldNotifications));
-            let Ok(()) = effects.offer(Effect::Custom(DesktopEffect::HoldScreen));
-          }
-          Output::Closed | Output::Idle => {
-            let Ok(()) = effects.offer(Effect::Custom(DesktopEffect::Release));
-          }
-          Output::Invalid => {}
-        }
-
+        let Ok(()) = obs.update_holds(effects);
         let Ok(next) = capture.observe(obs, effects);
         let Ok(()) = effects.offer(Effect::Custom(DesktopEffect::Publish(obs.streaming)));
         return Ok(next);
@@ -158,7 +195,7 @@ impl Machine for StreamPrivacy {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use DesktopEffect::{HoldNotifications, HoldScreen, Publish, Release, SwitchBrowser};
+  use DesktopEffect::{Hold, Publish, Release, SwitchBrowser};
   use Output::{Active, Closed, Idle, Invalid};
 
   #[test]
@@ -171,8 +208,8 @@ mod tests {
         Idle,
         Capture::Active,
         vec![
-          HoldNotifications,
-          HoldScreen,
+          Hold(Inhibition::Notifications),
+          Hold(Inhibition::Screen),
           SwitchBrowser,
           Publish(Active),
         ],
@@ -181,7 +218,11 @@ mod tests {
         Active,
         Active,
         Capture::Active,
-        vec![HoldNotifications, HoldScreen, Publish(Active)],
+        vec![
+          Hold(Inhibition::Notifications),
+          Hold(Inhibition::Screen),
+          Publish(Active),
+        ],
       ),
       (Idle, Active, Capture::Active, vec![Release, Publish(Idle)]),
       (Invalid, Invalid, Capture::Active, vec![Publish(Invalid)]),
@@ -204,8 +245,8 @@ mod tests {
         Idle,
         Capture::Active,
         vec![
-          HoldNotifications,
-          HoldScreen,
+          Hold(Inhibition::Notifications),
+          Hold(Inhibition::Screen),
           SwitchBrowser,
           Publish(Active),
         ],

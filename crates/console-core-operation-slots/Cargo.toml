@@ -8,6 +8,3 @@ description = "Reusable storage slots with checked generations."
 
 [lints]
 workspace = true
-
-[dependencies]
-console-core-arithmetic.workspace = true

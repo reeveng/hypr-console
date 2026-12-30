@@ -19,12 +19,3 @@ pub enum CffVersion {
   Cff1,
   Cff2,
 }
-
-impl From<bool> for CffVersion {
-  fn from(cff2: bool) -> Self {
-    match cff2 {
-      true => Self::Cff2,
-      false => Self::Cff1,
-    }
-  }
-}

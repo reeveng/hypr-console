@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
+use console_core_schema::{Effect, first_by_key};
 use serde::{Deserialize, Serialize};
 
 use crate::GamepadError;
@@ -151,14 +152,9 @@ impl<'de> Deserialize<'de> for Capabilities {
 
 impl Descriptor {
   pub fn axis(&self, code: u16) -> Result<Option<Axis>, Never> {
-    Ok(
-      self
-        .capabilities
-        .absolute
-        .iter()
-        .copied()
-        .find(|axis| axis.code == code),
-    )
+    let Ok(axis) =
+      first_by_key(&self.capabilities.absolute, &code, |axis| &axis.code).run(&mut ());
+    Ok(axis.copied())
   }
 }
 
@@ -197,13 +193,9 @@ pub fn load_capture() -> Result<BTreeMap<String, Descriptor>, GamepadError> {
   descriptors(CAPTURED)
 }
 
-fn role_of(name: &str) -> Result<Option<&'static str>, Never> {
-  Ok(
-    ROLES
-      .iter()
-      .find(|(said, _)| *said == name)
-      .map(|(_, role)| *role),
-  )
+pub fn role_of(name: &str) -> Result<Option<&'static str>, Never> {
+  let Ok(row) = first_by_key(&ROLES, name, |entry| entry.0).run(&mut ());
+  Ok(row.map(|(_, role)| *role))
 }
 
 #[cfg(test)]

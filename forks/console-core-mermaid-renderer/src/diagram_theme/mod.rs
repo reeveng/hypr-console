@@ -68,7 +68,7 @@ pub(crate) use application::{
     RootThemeReport,
 };
 pub use assets::{
-    FontAssetSpec, FontCatalog, FontCatalogError, FontCatalogFingerprint, FontCatalogSpec,
+    FontAssetSpec, FontCatalogue, FontCatalogueError, FontCatalogueFingerprint, FontCatalogueSpec,
     FontContainer, FontStyle, GenericFontFamily,
 };
 pub use canvas::{
@@ -95,7 +95,7 @@ pub(crate) use mechanisms::{
     collect_effect_graph_capabilities, paint_capabilities, paint_capability,
 };
 pub use merman_theme_contract::{
-    THEME_PRESET_CATALOG_SCHEMA_VERSION_V1, ThemePresetApplicationNoteV1,
+    THEME_PRESET_CATALOGUE_SCHEMA_VERSION_V1, ThemePresetApplicationNoteV1,
     ThemePresetFamilyDesignV1, ThemePresetMetadataV1, ThemePresetQualifiedCellV1, ThemeRecipeV1,
 };
 pub use merman_theme_contract::{
@@ -112,7 +112,7 @@ pub(crate) use resolved::{ResolvedStyleProperty, ThemeTypographyProperty};
 pub use resources::{
     MAX_FONT_ALIASES_HARD_CAP, MAX_FONT_ASSET_COMPRESSED_BYTES_HARD_CAP,
     MAX_FONT_ASSET_DECODED_BYTES_HARD_CAP, MAX_FONT_ASSETS_HARD_CAP,
-    MAX_FONT_CATALOG_DECODED_BYTES_HARD_CAP, MAX_FONT_DECODED_EXPANSION_RATIO_HARD_CAP,
+    MAX_FONT_CATALOGUE_DECODED_BYTES_HARD_CAP, MAX_FONT_DECODED_EXPANSION_RATIO_HARD_CAP,
     MAX_FONT_FACES_HARD_CAP, MAX_FONT_TABLES_HARD_CAP, MAX_THEME_BASE64_BYTES_HARD_CAP,
     MAX_THEME_ENCODED_BYTES_HARD_CAP, THEME_RESOURCE_LIMIT_COUNT, THEME_RESOURCE_LIMIT_DESCRIPTORS,
     ThemeResourceLimitDescriptor, ThemeResourceLimitExceeded, ThemeResourceLimitId,
@@ -173,7 +173,7 @@ impl fmt::Debug for ThemeRecipeFingerprint {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeRecipeReport {
     theme_recipe_fingerprint: ThemeRecipeFingerprint,
-    font_catalog_fingerprint: FontCatalogFingerprint,
+    font_catalogue_fingerprint: FontCatalogueFingerprint,
     required_capabilities: BTreeSet<ThemeCapability>,
     required_text_capabilities: BTreeSet<TextLayoutCapability>,
 }
@@ -182,13 +182,13 @@ impl ThemeRecipeReport {
     #[must_use]
     pub(crate) fn compiled(
         theme_recipe_fingerprint: ThemeRecipeFingerprint,
-        font_catalog_fingerprint: FontCatalogFingerprint,
+        font_catalogue_fingerprint: FontCatalogueFingerprint,
         required_capabilities: BTreeSet<ThemeCapability>,
         required_text_capabilities: BTreeSet<TextLayoutCapability>,
     ) -> Self {
         Self {
             theme_recipe_fingerprint,
-            font_catalog_fingerprint,
+            font_catalogue_fingerprint,
             required_capabilities,
             required_text_capabilities,
         }
@@ -200,8 +200,8 @@ impl ThemeRecipeReport {
     }
 
     #[must_use]
-    pub const fn font_catalog_fingerprint(&self) -> FontCatalogFingerprint {
-        self.font_catalog_fingerprint
+    pub const fn font_catalogue_fingerprint(&self) -> FontCatalogueFingerprint {
+        self.font_catalogue_fingerprint
     }
 
     #[must_use]
@@ -264,8 +264,8 @@ impl DiagramTheme {
     }
 
     #[must_use]
-    pub fn font_catalog(&self) -> &FontCatalog {
-        &self.0.catalog
+    pub fn font_catalogue(&self) -> &FontCatalogue {
+        &self.0.catalogue
     }
 
     #[must_use]
@@ -315,7 +315,7 @@ impl DiagramTheme {
             font_sources,
             portability,
             self.requirements(),
-            self.font_catalog(),
+            self.font_catalogue(),
         )
     }
 }
@@ -324,7 +324,7 @@ impl DiagramTheme {
 pub(crate) struct CompiledDiagramTheme {
     source_map: source::ThemeSourceMap,
     spec: Arc<DiagramThemeSpec>,
-    catalog: FontCatalog,
+    catalogue: FontCatalogue,
     resource_restriction: ThemeResourcePolicy,
     requirements: ThemeRequirements,
     compatibility_recipe: merman_model::presentation::ThemeCompatibilityRecipe,

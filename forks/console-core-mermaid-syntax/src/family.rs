@@ -1,4 +1,4 @@
-//! Source providers bound to the portable pinned Mermaid identity catalog.
+//! Source providers bound to the portable pinned Mermaid identity catalogue.
 //!
 //! Model owns names, aliases, metadata/model-kind links, and selector facts. This module owns
 //! detectors and their order/effects, editor semantics, and parser callbacks. Its capability
@@ -18,7 +18,7 @@ use crate::{MermaidConfig, SourcePresentationMetadata};
 #[cfg(test)]
 use merman_model::family::diagram_type_metadata_id;
 use merman_model::family::{
-    DiagramFamilyDefinition, DiagramTypeId, FAMILY_CATALOG, FamilyVariantIdentity,
+    DiagramFamilyDefinition, DiagramTypeId, FAMILY_CATALOGUE, FamilyVariantIdentity,
 };
 use merman_model::family::{DiagramFamilyId, DiagramHeaderFact, diagram_type_family_id};
 #[cfg(feature = "compat-json")]
@@ -549,7 +549,7 @@ pub struct BuiltInTypedRenderFamily {
     pub render_model_kind: &'static str,
 }
 
-struct FamilyCatalogProjection {
+struct FamilyCatalogueProjection {
     detector_facts: Vec<DetectorFact>,
     #[cfg(feature = "compat-json")]
     semantic_parser_facts: Vec<SemanticParserFact>,
@@ -563,7 +563,7 @@ struct FamilyCatalogProjection {
     built_in_typed_render_families: Vec<BuiltInTypedRenderFamily>,
 }
 
-impl FamilyCatalogProjection {
+impl FamilyCatalogueProjection {
     #[must_use]
     fn build<'a>(
         variants: impl IntoIterator<Item = (&'a DiagramFamilyDefinition, FamilyVariantDefinition)>,
@@ -661,7 +661,7 @@ impl FamilyCatalogProjection {
             }
 
             diagram_family_capabilities.push((
-                identity.catalog_order,
+                identity.catalogue_order,
                 DiagramFamilyCapability {
                     diagram_type: identity.id,
                     family_id: family.id,
@@ -747,30 +747,30 @@ fn ordered_values<T>(mut values: Vec<(u16, T)>) -> Vec<T> {
 }
 
 #[must_use]
-fn family_catalog_projection() -> &'static FamilyCatalogProjection {
-    static CATALOG: OnceLock<FamilyCatalogProjection> = OnceLock::new();
-    CATALOG.get_or_init(|| FamilyCatalogProjection::build(variants()))
+fn family_catalogue_projection() -> &'static FamilyCatalogueProjection {
+    static CATALOGUE: OnceLock<FamilyCatalogueProjection> = OnceLock::new();
+    CATALOGUE.get_or_init(|| FamilyCatalogueProjection::build(variants()))
 }
 
 #[must_use]
 pub(crate) fn detector_facts() -> &'static [DetectorFact] {
-    family_catalog_projection().detector_facts.as_slice()
+    family_catalogue_projection().detector_facts.as_slice()
 }
 
 #[cfg(feature = "compat-json")]
 pub(crate) fn semantic_parser_facts() -> &'static [SemanticParserFact] {
-    family_catalog_projection().semantic_parser_facts.as_slice()
+    family_catalogue_projection().semantic_parser_facts.as_slice()
 }
 
 #[cfg(feature = "presentation")]
 #[must_use]
 pub(crate) fn render_parser_facts() -> &'static [RenderParserFact] {
-    family_catalog_projection().render_parser_facts.as_slice()
+    family_catalogue_projection().render_parser_facts.as_slice()
 }
 
 #[cfg(all(feature = "compat-json", feature = "editor-facts"))]
 pub(crate) fn combined_parser_facts() -> &'static [CombinedParserFact] {
-    family_catalog_projection().combined_parser_facts.as_slice()
+    family_catalogue_projection().combined_parser_facts.as_slice()
 }
 
 #[cfg(all(feature = "compat-json", feature = "editor-facts"))]
@@ -782,26 +782,26 @@ pub(crate) fn combined_parser(diagram_type: &str) -> Option<CombinedSemanticPars
 
 #[must_use]
 pub(crate) fn supported_diagram_metadata_ids() -> &'static [&'static str] {
-    family_catalog_projection()
+    family_catalogue_projection()
         .supported_diagram_metadata_ids
         .as_slice()
 }
 
 #[must_use]
 pub(crate) fn diagram_header_facts() -> &'static [DiagramHeaderFact] {
-    family_catalog_projection().diagram_header_facts.as_slice()
+    family_catalogue_projection().diagram_header_facts.as_slice()
 }
 
 #[must_use]
 pub(crate) fn diagram_family_capabilities() -> &'static [DiagramFamilyCapability] {
-    family_catalog_projection()
+    family_catalogue_projection()
         .diagram_family_capabilities
         .as_slice()
 }
 
 #[must_use]
 pub(crate) fn built_in_typed_render_families() -> &'static [BuiltInTypedRenderFamily] {
-    family_catalog_projection()
+    family_catalogue_projection()
         .built_in_typed_render_families
         .as_slice()
 }
@@ -1079,7 +1079,7 @@ pub(crate) fn frontmatter_config_aliases() -> &'static [FrontmatterConfigAliasFa
     static FACTS: OnceLock<Vec<FrontmatterConfigAliasFact>> = OnceLock::new();
     FACTS
         .get_or_init(|| {
-            let mut facts: Vec<_> = FAMILY_CATALOG
+            let mut facts: Vec<_> = FAMILY_CATALOGUE
                 .iter()
                 .flat_map(|family| {
                     family.variants.iter().flat_map(move |variant| {
@@ -1110,7 +1110,7 @@ pub(crate) fn frontmatter_config_namespaces() -> &'static [&'static str] {
     static NAMESPACES: OnceLock<Vec<&'static str>> = OnceLock::new();
     NAMESPACES
         .get_or_init(|| {
-            let mut namespaces: Vec<_> = FAMILY_CATALOG
+            let mut namespaces: Vec<_> = FAMILY_CATALOGUE
                 .iter()
                 .flat_map(|family| {
                     family
@@ -1527,7 +1527,7 @@ fn bind_variant(identity: &FamilyVariantIdentity) -> FamilyVariantDefinition {
 }
 
 #[cfg(test)]
-mod catalog_tests {
+mod catalogue_tests {
     use console_core_iteration::reject::*;
     use super::*;
     #[cfg(feature = "presentation")]
@@ -1643,19 +1643,19 @@ mod catalog_tests {
     }
 
     #[test]
-    fn public_family_catalog_exactly_covers_the_typed_core_catalog() {
+    fn public_family_catalogue_exactly_covers_the_typed_core_catalogue() {
         let expected = EXPECTED_FAMILY_IDS
             .iter()
             .map(|(family, _)| *family)
             .collect::<Vec<_>>();
-        let catalog = FAMILY_CATALOG
+        let catalogue = FAMILY_CATALOGUE
             .iter()
             .map(|family| family.id)
             .collect::<Vec<_>>();
 
         assert_eq!(DiagramFamilyId::all(), expected.as_slice());
-        assert_eq!(catalog.as_slice(), expected.as_slice());
-        for family in FAMILY_CATALOG {
+        assert_eq!(catalogue.as_slice(), expected.as_slice());
+        for family in FAMILY_CATALOGUE {
             for variant in family.variants {
                 assert_eq!(diagram_type_family_id(variant.id), Some(family.id));
             }
@@ -1772,7 +1772,7 @@ mod catalog_tests {
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
             );
         }
-        for family in FAMILY_CATALOG {
+        for family in FAMILY_CATALOGUE {
             assert_eq!(family.selector.is_some(), family.id.as_str() != "error");
             assert_eq!(
                 families.contains(family.id.as_str()),
@@ -1797,7 +1797,7 @@ mod catalog_tests {
     }
 
     #[test]
-    fn public_metadata_ids_are_catalog_owned_instead_of_derived_from_family_names() {
+    fn public_metadata_ids_are_catalogue_owned_instead_of_derived_from_family_names() {
         assert_eq!(diagram_type_metadata_id("flowchart-v2"), Some("flowchart"));
         assert_eq!(diagram_type_metadata_id("gitGraph"), Some("gitgraph"));
         assert_eq!(
@@ -1848,12 +1848,12 @@ mod catalog_tests {
                 )
             })
             .collect::<Vec<_>>();
-        let projected = FamilyCatalogProjection::build(
+        let projected = FamilyCatalogueProjection::build(
             unavailable
                 .iter()
                 .map(|(family, variant)| (*family, *variant)),
         );
-        let complete = family_catalog_projection();
+        let complete = family_catalogue_projection();
 
         #[cfg(feature = "compat-json")]
         {
@@ -1912,7 +1912,7 @@ mod catalog_tests {
                 },
                 ..variant
             };
-            let projected = FamilyCatalogProjection::build([(family, semantic_only)]);
+            let projected = FamilyCatalogueProjection::build([(family, semantic_only)]);
             assert_eq!(projected.supported_diagram_metadata_ids, ["flowchart"]);
             assert!(projected.built_in_typed_render_families.is_empty());
             assert!(projected.diagram_family_capabilities[0].has_semantic_parser);
@@ -1930,7 +1930,7 @@ mod catalog_tests {
                 },
                 ..variant
             };
-            let projected = FamilyCatalogProjection::build([(family, typed_only)]);
+            let projected = FamilyCatalogueProjection::build([(family, typed_only)]);
             assert!(projected.supported_diagram_metadata_ids.is_empty());
             assert_eq!(
                 projected.built_in_typed_render_families,
@@ -1955,7 +1955,7 @@ mod catalog_tests {
                 (family, variant)
             })
             .collect::<Vec<_>>();
-        let projected = FamilyCatalogProjection::build(
+        let projected = FamilyCatalogueProjection::build(
             projected_variants
                 .iter()
                 .map(|(family, variant)| (*family, *variant)),
@@ -1977,9 +1977,9 @@ mod catalog_tests {
     }
 
     #[test]
-    fn catalog_ids_orders_and_family_policy_are_internally_consistent() {
+    fn catalogue_ids_orders_and_family_policy_are_internally_consistent() {
         let mut ids = BTreeSet::new();
-        let mut catalog_orders = BTreeSet::new();
+        let mut catalogue_orders = BTreeSet::new();
         let mut detector_orders = BTreeSet::new();
         #[cfg(feature = "compat-json")]
         let mut semantic_orders = BTreeSet::new();
@@ -1998,13 +1998,13 @@ mod catalog_tests {
             );
             assert!(
                 ids.insert(variant.identity.id),
-                "duplicate catalog id {}",
+                "duplicate catalogue id {}",
                 variant.identity.id
             );
             assert!(
-                catalog_orders.insert(variant.identity.catalog_order),
-                "duplicate catalog order {}",
-                variant.identity.catalog_order
+                catalogue_orders.insert(variant.identity.catalogue_order),
+                "duplicate catalogue order {}",
+                variant.identity.catalogue_order
             );
             #[cfg(feature = "presentation")]
             assert!(
@@ -2055,11 +2055,11 @@ mod catalog_tests {
             }
         }
 
-        let config_orders = FAMILY_CATALOG
+        let config_orders = FAMILY_CATALOGUE
             .iter()
             .flat_map(|family| family.config.map(|config| config.frontmatter_order))
             .collect::<BTreeSet<_>>();
-        let config_count = FAMILY_CATALOG
+        let config_count = FAMILY_CATALOGUE
             .iter()
             .reject(|family| family.config.is_none())
             .count();

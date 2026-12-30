@@ -35,8 +35,10 @@ pub(crate) struct BandIndex(pub(crate) u32);
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BandWidth(pub(crate) i32);
 
+#[doc = "Signed eighths of a bit carried across at most 21 bands. Each band contributes"]
+#[doc = "one i32 pulse allocation and a difference between two i32 bit positions."]
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BitBalance(pub(crate) i32);
+pub(crate) struct BitBalance(pub(crate) i64);
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BitBudget(pub(crate) i32);

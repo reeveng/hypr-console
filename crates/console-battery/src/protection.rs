@@ -154,15 +154,15 @@ mod tests {
     use Step::{Low, Lower, Protect};
 
     let critical = matches!((filling, percent), (Filling::No, ..=1));
-    let protect = action == Configured(Protect);
-    let emergency = action == Emergency;
 
     Ok([
-      (emergency && !critical).then_some(Canceled),
+      (matches!((action, critical), (Emergency, false))).then_some(Canceled),
       (action == Configured(Low)).then_some(Warn(Low, percent)),
       (action == Configured(Lower)).then_some(Warn(Lower, percent)),
-      (protect && !critical).then_some(Stop(Countdown, percent)),
-      (critical && (protect || emergency)).then_some(Stop(Immediate, percent)),
+      (matches!((action, critical), (Configured(Protect), false)))
+        .then_some(Stop(Countdown, percent)),
+      (matches!((action, critical), (Configured(Protect) | Emergency, true)))
+        .then_some(Stop(Immediate, percent)),
     ])
   }
 
@@ -250,11 +250,17 @@ mod tests {
         Action::Configured(Step::Protect),
       ),
       (
-        (2..=levels.lower).contains(&percent) && percent > levels.protect,
+        matches!(
+          (percent, percent > levels.protect, percent <= levels.lower),
+          (2.., true, true)
+        ),
         Action::Configured(Step::Lower),
       ),
       (
-        (2..=levels.low).contains(&percent) && percent > levels.lower,
+        matches!(
+          (percent, percent > levels.lower, percent <= levels.low),
+          (2.., true, true)
+        ),
         Action::Configured(Step::Low),
       ),
     ];

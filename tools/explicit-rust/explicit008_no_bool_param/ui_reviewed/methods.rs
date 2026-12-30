@@ -1,4 +1,3 @@
-// run-rustfix
 // edition:2024
 
 #[derive(Clone, Copy)]

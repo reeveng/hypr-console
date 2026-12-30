@@ -49,7 +49,7 @@ mod slicedec;
 mod tables;
 mod transform;
 
-pub use decoder::{DecodeStats, Decoder, default_threads};
+pub use decoder::{DecodeStats, Decoder};
 pub use error::{Error, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

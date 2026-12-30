@@ -1766,34 +1766,6 @@ where
             }
         };
 
-        let mut incident_edges: Vec<usize> = match {
-            ::core::primitive::bool::then_some(self.options.directed, ())
-        } {
-            ::core::option::Option::Some(()) => {
-                let cache = self.ensure_directed_edge_adj();
-                let out_edges = cache.out_edges(idx);
-                let in_edges = cache.in_edges(idx);
-                let mut edge_indices = Vec::with_capacity(out_edges.len().wrapping_add(in_edges.len()));
-                edge_indices.extend_from_slice(out_edges);
-                edge_indices.extend_from_slice(in_edges);
-                edge_indices
-            },
-            ::core::option::Option::None => {
-                let cache = self.ensure_undirected_adj();
-                cache.edges(idx).to_vec()
-            },
-        };
-
-        match {
-            ::core::primitive::bool::then_some(incident_edges.len() > 1, ())
-        } {
-            ::core::option::Option::Some(()) => {
-                incident_edges.sort_unstable();
-                incident_edges.dedup();
-            },
-            ::core::option::Option::None => {},
-        }
-
         match {
             ::core::primitive::bool::then_some(self.options.compound, ())
         } {
@@ -1832,23 +1804,22 @@ where
             self.node_len = self.node_len.within_limits_subtract(1);
         }
 
+        match (
+            self.endpoint_key_adj.predecessor_count(idx),
+            self.endpoint_key_adj.successor_count(idx),
+        ) {
+            (0, 0) => {}
+            _ => {
+                let incident = self.edges.iter_mut().flat_map(|slot| {
+                    slot.take_if(|edge| [edge.v_ix, edge.w_ix].contains(&idx))
+                });
 
-        for edge_idx in incident_edges {
-            let edge = {
-                let optional_edge = self.edges.get(edge_idx).and_then(|slot| slot.as_ref());
-
-                match optional_edge {
-                    Some(matched_edge) => matched_edge,
-                    ::core::option::Option::None => continue,
+                for edge in incident {
+                    self.endpoint_key_adj.remove_edge(edge.v_ix, edge.w_ix);
+                    let _ = self.edge_index.remove_entry(&edge.key);
+                    self.edge_len = self.edge_len.within_limits_subtract(1);
                 }
-            };
-
-            let key = edge.key.clone();
-            let (v_ix, w_ix) = (edge.v_ix, edge.w_ix);
-            self.endpoint_key_adj.remove_edge(v_ix, w_ix);
-            let _ = self.edge_index.remove_entry(&key);
-            self.edges[edge_idx] = None;
-            self.edge_len = self.edge_len.within_limits_subtract(1);
+            }
         }
 
         self.trim_trailing_edge_tombstones();

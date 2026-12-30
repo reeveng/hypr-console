@@ -10,7 +10,7 @@ LL | |         0
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 note: the lint level is defined here
   --> $DIR/bool_match.rs:5:9
    |
@@ -28,7 +28,7 @@ LL | |         0
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/bool_match.rs:18:5
@@ -58,7 +58,7 @@ LL | |         return 1;
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: `||` skips the right operand when the left is true
   --> $DIR/bool_match.rs:26:19
@@ -66,7 +66,7 @@ warning: `||` skips the right operand when the left is true
 LL |         && right) || left
    |                   ^^
    |
-   = help: match on named outcomes and keep conditional work in the relevant arm or state transition
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: `&&` skips the right operand when the left is false
   --> $DIR/bool_match.rs:26:9
@@ -74,7 +74,7 @@ warning: `&&` skips the right operand when the left is false
 LL |         && right) || left
    |         ^^
    |
-   = help: match on named outcomes and keep conditional work in the relevant arm or state transition
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/bool_match.rs:46:5
@@ -84,7 +84,7 @@ LL | |         return 1;
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/bool_match.rs:54:5
@@ -96,7 +96,15 @@ LL | |         None
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a boolean query hides the current state
+  --> $DIR/bool_match.rs:54:8
+   |
+LL |     if value.is_some() {
+   |        ^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/bool_match.rs:62:5
@@ -104,7 +112,7 @@ warning: `if` leaves an outcome implicit: the path not taken has no name here
 LL |     if let None = value { 0 } else { 1 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: a match over a boolean needs an enum that names the outcomes
   --> $DIR/bool_match.rs:66:5
@@ -115,12 +123,15 @@ LL | |         _ => count,
 LL | |     }
    | |_____^
    |
-help: match the outcomes directly
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a comparison reduces the decision to a boolean
+  --> $DIR/bool_match.rs:66:17
    |
-LL ~     match ::core::cmp::Ord::cmp(&::core::convert::identity(count), &::core::convert::identity(2)) {
-LL ~         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => 0,
-LL ~         ::core::cmp::Ordering::Greater => count,
+LL |     match count > 2 {
+   |                 ^
    |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/bool_match.rs:73:5
@@ -128,7 +139,15 @@ warning: `if` leaves an outcome implicit: the path not taken has no name here
 LL |     if Default::default() { 1 } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a boolean query hides the current state
+  --> $DIR/bool_match.rs:73:8
+   |
+LL |     if Default::default() { 1 } else { 0 }
+   |        ^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: a match over a boolean needs an enum that names the outcomes
   --> $DIR/bool_match.rs:77:5
@@ -139,7 +158,15 @@ LL | |         false => 0,
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a boolean query hides the current state
+  --> $DIR/bool_match.rs:77:12
+   |
+LL |     match !value.is_none() {
+   |            ^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/bool_match.rs:84:5
@@ -159,13 +186,29 @@ LL +         ::core::result::Result::Ok(_) => {},
 LL +     }
    |
 
+warning: a boolean query hides the current state
+  --> $DIR/bool_match.rs:84:8
+   |
+LL |     if value.is_err() {
+   |        ^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
 warning: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/bool_match.rs:91:5
    |
 LL |     if value.is_some() { 1 } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a boolean query hides the current state
+  --> $DIR/bool_match.rs:91:8
+   |
+LL |     if value.is_some() { 1 } else { 0 }
+   |        ^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: a match over a boolean needs an enum that names the outcomes
   --> $DIR/bool_match.rs:96:5
@@ -176,7 +219,39 @@ LL | |         false => assert!(!dropped.get()),
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a boolean query hides the current state
+  --> $DIR/bool_match.rs:96:11
+   |
+LL |     match Decision(&dropped).ask() {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a boolean query hides the current state
+  --> $DIR/bool_match.rs:97:26
+   |
+LL |         true => assert!(!dropped.get()),
+   |                          ^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a boolean query hides the current state
+  --> $DIR/bool_match.rs:98:27
+   |
+LL |         false => assert!(!dropped.get()),
+   |                           ^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a boolean query hides the current state
+  --> $DIR/bool_match.rs:100:13
+   |
+LL |     assert!(dropped.get());
+   |             ^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 warning: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/bool_match.rs:105:17
@@ -190,7 +265,23 @@ LL | |         0
 LL | |     };
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
-warning: 16 warnings emitted
+warning: a boolean query hides the current state
+  --> $DIR/bool_match.rs:105:20
+   |
+LL |     let value = if Decision(&dropped).ask() {
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: a boolean query hides the current state
+  --> $DIR/bool_match.rs:106:17
+   |
+LL |         assert!(dropped.get());
+   |                 ^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+warning: 28 warnings emitted
 

@@ -14,33 +14,6 @@ pub(in crate::svg::parity) mod paths;
 use std::fmt::Write as _;
 
 #[must_use]
-pub(in crate::svg::parity) fn parse_hex_color_to_srgba(s: &str) -> Option<roughr::Srgba> {
-    let hex = s.trim().strip_prefix('#')?;
-
-
-    if !matches!(hex.len(), 3 | 6) || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-
-    let byte = |pair: &str| match u8::from_str_radix(pair, 16) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None };
-    let (r, g, b) = if hex.len() == 6 {
-        (byte(&hex[0..2])?, byte(&hex[2..4])?, byte(&hex[4..6])?)
-    } else {
-        (
-            byte(&hex[0..1].repeat(2))?,
-            byte(&hex[1..2].repeat(2))?,
-            byte(&hex[2..3].repeat(2))?,
-        )
-    };
-    Some(roughr::Srgba::new(
-        <f32 as ::core::convert::From<::core::primitive::u8>>::from(r) / 255.0,
-        <f32 as ::core::convert::From<::core::primitive::u8>>::from(g) / 255.0,
-        <f32 as ::core::convert::From<::core::primitive::u8>>::from(b) / 255.0,
-        1.0,
-    ))
-}
-
-#[must_use]
 pub(in crate::svg::parity) fn ops_to_svg_path_d(opset: &roughr::core::OpSet<f64>) -> String {
     let mut out = String::new();
 
@@ -233,19 +206,4 @@ pub(in crate::svg::parity) fn roughjs_circle_operations(
         .ok()?;
     let opset = roughr::renderer::ellipse::<f64>(0.0, 0.0, diameter, diameter, &mut opts);
     Some(opset)
-}
-
-#[cfg(test)]
-mod color_tests {
-    use super::parse_hex_color_to_srgba;
-
-    #[test]
-    fn malformed_hex_color_never_slices_inside_utf8() {
-        for value in ["#😀ab", "#éa", "#猫", "#ééé", "#abcdefg", "#ggg", "red"] {
-            assert!(parse_hex_color_to_srgba(value).is_none(), "{value}");
-        }
-        for value in ["#abc", "#ABCDEF", " #ff0000 "] {
-            assert!(parse_hex_color_to_srgba(value).is_some(), "{value}");
-        }
-    }
 }

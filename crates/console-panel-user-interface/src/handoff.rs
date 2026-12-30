@@ -14,11 +14,11 @@
 
 use console_core_time::Duration;
 use console_response_times::LocalTiming;
+use console_waiting::clock::Instant;
 use std::io::{self, BufReader, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use console_core_bounded_reads::{Line, LineEnding, LinePart};
 use console_core_internal_programs::InternalProgram;
@@ -55,18 +55,62 @@ const NOTHING: &str = "-";
 
 pub const CLIPBOARD: &str = "console-clipboard";
 
-const ROUTES: &[(InternalProgram, &str)] = &[
-  (InternalProgram::Launcher, "launcher"),
-  (InternalProgram::SettingsPanel, "settings-panel"),
-  (InternalProgram::MusicPanel, "music-panel"),
-  (InternalProgram::NotificationsPanel, "notifications-panel"),
-  (InternalProgram::Clipboard, CLIPBOARD),
-  (InternalProgram::TaskManager, "console-task-manager"),
-  (InternalProgram::MappingPanel, "mapping-panel"),
-  (InternalProgram::Calculator, "calculator"),
-  (InternalProgram::CalendarPanel, "calendar-panel"),
-  (InternalProgram::ForecastPanel, "forecast-panel"),
-  (InternalProgram::Update, "console-update"),
+#[doc = "Panels that manage devices, processes, updates or private session data"]
+#[doc = "draw in their installed process. They never hand a card to the shared host."]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Placement {
+  Resident,
+  OwnProcess,
+}
+
+const ROUTES: &[(InternalProgram, &str, Placement)] = &[
+  (InternalProgram::Launcher, "launcher", Placement::Resident),
+  (
+    InternalProgram::SettingsPanel,
+    "settings-panel",
+    Placement::OwnProcess,
+  ),
+  (
+    InternalProgram::MusicPanel,
+    "music-panel",
+    Placement::Resident,
+  ),
+  (
+    InternalProgram::NotificationsPanel,
+    "notifications-panel",
+    Placement::OwnProcess,
+  ),
+  (InternalProgram::Clipboard, CLIPBOARD, Placement::OwnProcess),
+  (
+    InternalProgram::TaskManager,
+    "console-task-manager",
+    Placement::OwnProcess,
+  ),
+  (
+    InternalProgram::MappingPanel,
+    "mapping-panel",
+    Placement::OwnProcess,
+  ),
+  (
+    InternalProgram::Calculator,
+    "calculator",
+    Placement::Resident,
+  ),
+  (
+    InternalProgram::CalendarPanel,
+    "calendar-panel",
+    Placement::Resident,
+  ),
+  (
+    InternalProgram::ForecastPanel,
+    "forecast-panel",
+    Placement::Resident,
+  ),
+  (
+    InternalProgram::Update,
+    "console-update",
+    Placement::OwnProcess,
+  ),
 ];
 
 #[doc = "Only route known panel invocations. Other paths and command-line operations run normally."]
@@ -74,30 +118,62 @@ pub fn resident_panel(
   program: &str,
   arguments: &[String],
 ) -> Result<Option<&'static str>, Never> {
-  let route = ROUTES.iter().find(|(internal, _)| {
+  let route = ROUTES.iter().find(|(internal, _, _)| {
     let Ok(name) = internal.name();
     let Ok(path) = internal.path();
 
     [&name, &path].contains(&&program)
   });
   let (internal, who) = match route {
-    Some(route_2) => route_2,
-    None => return Ok(None),
+    Some((internal, who, Placement::Resident)) => (internal, who),
+    Some((_, _, Placement::OwnProcess)) | None => return Ok(None),
   };
+  let Ok(placement) = placement_for(*internal, arguments);
+  Ok(placement.map(|_| *who))
+}
 
-  Ok(match (internal, arguments) {
-    (InternalProgram::Update, [flag]) => (flag == "--prompt").then_some(*who),
-    (InternalProgram::Update, _) => None,
-    (_, []) => Some(*who),
-    (InternalProgram::Launcher, [flag]) => (flag == "--keep").then_some(*who),
-    (InternalProgram::Launcher, [flag, _]) => (flag == "--place").then_some(*who),
-    (InternalProgram::MappingPanel, [flag]) => (flag == "--first").then_some(*who),
+pub fn placement_for(
+  program: InternalProgram,
+  arguments: &[String],
+) -> Result<Option<Placement>, Never> {
+  let placement = ROUTES.iter().find(|(internal, _, _)| *internal == program);
+
+  match placement {
+    Some((_, _, destination)) => panel_arguments(program, arguments, *destination),
+    None => Ok(None),
+  }
+}
+
+fn panel_arguments(
+  program: InternalProgram,
+  arguments: &[String],
+  placement: Placement,
+) -> Result<Option<Placement>, Never> {
+  match arguments {
+    [] => Ok((program != InternalProgram::Update).then_some(placement)),
+    [argument] => single_argument(program, argument, placement),
+    [flag, _] => Ok(
+      ((program, flag.as_str()) == (InternalProgram::Launcher, "--place")).then_some(placement),
+    ),
+    [_, _, _, ..] => Ok(None),
+  }
+}
+
+fn single_argument(
+  program: InternalProgram,
+  argument: &str,
+  placement: Placement,
+) -> Result<Option<Placement>, Never> {
+  Ok(match (program, argument) {
+    (InternalProgram::Update, "--prompt")
+    | (InternalProgram::Launcher, "--keep")
+    | (InternalProgram::MappingPanel, "--first") => Some(placement),
     (
       InternalProgram::SettingsPanel
       | InternalProgram::NotificationsPanel
       | InternalProgram::ForecastPanel,
-      [tab],
-    ) => (!tab.starts_with('-')).then_some(*who),
+      tab,
+    ) => (!tab.starts_with('-')).then_some(placement),
     _ => None,
   })
 }
@@ -261,9 +337,7 @@ pub(crate) fn dismiss_resident<Dependency: HandoffServices>()
 
 fn send_to_host(packet: &str, services: &mut impl HandoffServices) -> io::Result<UnixStream> {
   check_request(packet)?;
-  let Ok(path) = resident_where().run(services.places());
-  let at = path.ok_or(std::io::ErrorKind::NotFound)?;
-  let socket = connect_nonblocking(&at).run(services.sockets())?;
+  let socket = resident_socket(services)?;
   let written = services.send(&socket, packet.as_bytes())?;
   let Ok(length) = console_core_number_conversion::fitted::<_, u64>(packet.len());
 
@@ -276,6 +350,12 @@ fn send_to_host(packet: &str, services: &mut impl HandoffServices) -> io::Result
       Err(std::io::Error::from(std::io::ErrorKind::WriteZero))
     }
   }
+}
+
+fn resident_socket(services: &mut impl HandoffServices) -> io::Result<UnixStream> {
+  let Ok(path) = resident_where().run(services.places());
+  let at = path.ok_or(io::ErrorKind::NotFound)?;
+  connect_nonblocking(&at).run(services.sockets())
 }
 
 fn check_request(frame: &str) -> io::Result<()> {
@@ -365,34 +445,18 @@ fn serialize_tells(asked: &Request) -> Result<String, Never> {
 pub fn read(line: &str) -> Result<Option<Request>, Never> {
   let mut words = line.split(' ');
 
-  match words.next() {
-    Some(OPEN) => {}
-    Some(_) | None => return Ok(None),
-  }
-
-  let who = match words.next() {
-    Some(who) => who,
-    None => return Ok(None),
-  };
-
-  let from = match words.next() {
-    Some(from) => from,
-    None => return Ok(None),
-  };
-
-  let pressed = match words.next() {
-    Some(pressed) => pressed,
-    None => return Ok(None),
-  };
-
-  let exec = match words.next() {
-    Some(exec) => exec,
-    None => return Ok(None),
-  };
-
-  let tells = match words.next() {
-    Some(tells) => tells,
-    None => return Ok(None),
+  let (who, from, pressed, exec, tells) = match (
+    words.next(),
+    words.next(),
+    words.next(),
+    words.next(),
+    words.next(),
+    words.next(),
+  ) {
+    (Some(OPEN), Some(who), Some(from), Some(pressed), Some(exec), Some(tells)) => {
+      (who, from, pressed, exec, tells)
+    }
+    _ => return Ok(None),
   };
 
   let Ok(exec_2) = took(exec);
@@ -417,15 +481,9 @@ pub fn read(line: &str) -> Result<Option<Request>, Never> {
   Ok(Some(Request {
     who: who_2,
     from: from_2,
-    pressed: match stamp.len() {
-      0 => None,
-      1.. => Some(stamp),
-    },
+    pressed: (!stamp.is_empty()).then_some(stamp),
     exec: exec_2,
-    tells: match tells_2.len() {
-      0 => None,
-      1.. => Some(tells_2),
-    },
+    tells: (!tells_2.is_empty()).then_some(tells_2),
     arguments,
   }))
 }
@@ -470,35 +528,31 @@ fn plain(said: &str) -> Result<String, Never> {
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
   }
 
-  let written = console_core_iteration::iterate(
-    (String::with_capacity(said.len()), said.chars()),
-    |(mut written, mut letters)| {
-      Ok(match letters.next() {
-        Some('\\') => {
-          match letters.next() {
-            Some('\\') => written.push('\\'),
-            Some('s') => written.push(' '),
-            Some('n') => written.push('\n'),
-            Some(other) => written.push(other),
-            None => {}
-          }
+  let initial = (String::with_capacity(said.len()), Escape::Plain);
+  let (text, _) = said.chars().fold(initial, |state, letter| {
+    let Ok(next) = decode_letter(state, letter);
+    next
+  });
+  Ok(text)
+}
 
-          Step::Again((written, letters))
-        }
-        Some(other) => {
-          written.push(other);
+enum Escape {
+  Plain,
+  Backslash,
+}
 
-          Step::Again((written, letters))
-        }
-        None => Step::Halt(written),
-      })
-    },
-  );
+fn decode_letter(
+  (mut text, escape): (String, Escape),
+  letter: char,
+) -> Result<(String, Escape), Never> {
+  match (escape, letter) {
+    (Escape::Plain, '\\') => return Ok((text, Escape::Backslash)),
+    (Escape::Backslash, 's') => text.push(' '),
+    (Escape::Backslash, 'n') => text.push('\n'),
+    (_, value) => text.push(value),
+  }
 
-  Ok(match written {
-    Ok(written_2) => written_2,
-    Err(_endless) => String::new(),
-  })
+  Ok((text, Escape::Plain))
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -510,6 +564,20 @@ pub fn stood_in<Dependency: HandoffServices>(
 }
 
 fn stand_in(
+  who: &str,
+  arguments: &[String],
+  services: &mut impl HandoffServices,
+) -> Result<DrawnBy, Never> {
+  match ROUTES.iter().find(|(_, panel, _)| *panel == who) {
+    Some((_, _, Placement::OwnProcess)) => {
+      let Ok(()) = crate::picker::draw_locally(who, arguments);
+      Ok(DrawnBy::Here)
+    }
+    Some((_, _, Placement::Resident)) | None => ask_host(who, arguments, services),
+  }
+}
+
+fn ask_host(
   who: &str,
   arguments: &[String],
   services: &mut impl HandoffServices,
@@ -604,9 +672,20 @@ fn request_with(
     }
   };
 
+  exchange_request((asking, writing), who, said, report, services)
+}
+
+fn exchange_request(
+  (asking, writing): (UnixStream, UnixStream),
+  who: &str,
+  said: String,
+  report: impl FnMut(Progress) -> Result<(), Never>,
+  services: &mut impl HandoffServices,
+) -> Result<DrawnBy, Never> {
   let Ok(stopping) = crate::asked::signal_pipe();
 
-  let frame = format!("{said}\n");
+  let mut frame = said;
+  frame.push('\n');
   let sent = check_request(&frame)
     .and_then(|()| Within::new(&writing, FRAME_TIME).run(&mut services.clock()))
     .and_then(|mut stream| stream.write_all(frame.as_bytes()));
@@ -622,164 +701,155 @@ fn request_with(
     }
   }
 
-  let Ok(now) = services.clock().now();
-  let deadline = now.checked_add(ACK_TIME);
-  let Ok(drawn) = read_reply(who, asking, deadline, stopping, report, services.clock());
+  let Ok(drawn) = read_reply(who, asking, stopping, report, services.clock());
   let Ok(()) = no_longer_answering();
 
   Ok(drawn)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum HostReply {
-  Waiting,
-  Accepted,
-  Visible,
-  Closing,
-}
+mod reply;
+
+use crate::completion::Progress;
+use console_core_state_machine::SingleEffectMachine;
+use reply::{Event, Reply, Work};
 
 fn read_reply(
   who: &str,
   asking: UnixStream,
-  mut deadline: Option<Instant>,
-  mut stopping: Option<OwnedFd>,
-  mut report: impl FnMut(crate::completion::Progress) -> Result<(), Never>,
+  stopping: Option<OwnedFd>,
+  report: impl FnMut(Progress) -> Result<(), Never>,
   clock: &impl MonotonicClock<Instant = Instant>,
 ) -> Result<DrawnBy, Never> {
-  let mut reading = BufReader::new(asking);
-  let Ok(mut frame) = Line::new(REPLY_BYTES, LineEnding::Required);
-  let mut host = HostReply::Waiting;
+  let Ok(now) = clock.now();
+  let deadline = now.checked_add(ACK_TIME);
+  let Ok(frame) = Line::new(REPLY_BYTES, LineEnding::Required);
+  let mut exchange = Exchange {
+    who,
+    reading: BufReader::new(asking),
+    frame,
+    stopping,
+    report,
+    clock,
+  };
+  let Ok(started) = Reply::initialize(&deadline, None);
+  let result =
+    console_core_iteration::iterate((started.state, &mut exchange), |(mut state, driver)| {
+      let phase = match state {
+        Reply::Active(phase) => phase,
+        Reply::Finished(drawn) => return Ok(Step::Halt(drawn)),
+      };
+      let Ok(until) = phase.deadline();
+      let Ok(event) = driver.receive(until);
+      let Ok(work) = state.observe(event);
+      let Ok(()) = driver.perform(work, &mut state);
+      Ok(Step::Again((state, driver)))
+    });
 
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "a panel may remain open as long as its owner needs it; EOF and completion end the handoff"
-    )
-  )]
-  loop {
-    match receive_line_until(
-      &mut frame,
+  Ok(match result {
+    Ok(drawn) => drawn,
+    Err(_endless) => DrawnBy::Here,
+  })
+}
+
+struct Exchange<'a, Clock, Report> {
+  who: &'a str,
+  reading: BufReader<UnixStream>,
+  frame: Line,
+  stopping: Option<OwnedFd>,
+  report: Report,
+  clock: &'a Clock,
+}
+
+impl<Clock: MonotonicClock<Instant = Instant>, Report: FnMut(Progress) -> Result<(), Never>>
+  Exchange<'_, Clock, Report>
+{
+  fn receive(&mut self, deadline: Option<Instant>) -> Result<Event, Never> {
+    let received = receive_line_until(
+      &mut self.frame,
       deadline,
       FRAME_TIME,
-      stopping.as_ref().map(AsFd::as_fd),
+      self.stopping.as_ref().map(AsFd::as_fd),
     )
-    .run(&mut reading)
-    {
-      Ok(Transfer::Complete(LinePart::Complete)) => {}
-      Ok(Transfer::Complete(LinePart::Partial | LinePart::End)) => break,
+    .run(&mut self.reading);
+
+    match received {
+      Ok(Transfer::Complete(LinePart::Complete)) => self.progress(),
+      Ok(Transfer::Complete(LinePart::Partial | LinePart::End)) => Ok(Event::Disconnected),
       Ok(Transfer::Interrupted) => {
-        stopping = None;
-        host = HostReply::Closing;
-
-        let Ok(now) = clock.now();
-        let close_deadline = now.checked_add(FRAME_TIME);
-        deadline = close_deadline;
-
-        let closed = Within::new(reading.get_ref(), FRAME_TIME)
-          .run(&mut &*clock)
-          .and_then(|mut stream| stream.write_all(b"close\n"));
-
-        match closed {
-          Ok(()) => continue,
-          Err(fault) => {
-            console_core_logging::warn!("{who}: closing the hosted panel: {fault}");
-            break;
-          }
-        }
+        self.stopping = None;
+        let Ok(now) = self.clock.now();
+        Ok(Event::Interrupted(now))
       }
       Err(fault) => {
-        console_core_logging::debug!("{who}: reading panel progress: {fault}");
-
-        break;
-      }
-    }
-
-    let Ok(bytes) = frame.bytes();
-    let line = match std::str::from_utf8(bytes) {
-      Ok(line) => line,
-      Err(_invalid_utf8) => break,
-    };
-
-    let Ok(progress) = crate::completion::Progress::read(line.trim());
-    let progress_3 = match progress {
-      Some(progress_2) => progress_2,
-      None => {
-        console_core_logging::warn!("{who}: the host said {line:?}, which is nothing this knows");
-
-        continue;
-      }
-    };
-
-    match (progress_3, host) {
-      (crate::completion::Progress::Visible, HostReply::Waiting) => {
-        console_core_logging::warn!(
-          "{who}: the host claimed a drawing without accepting its request"
-        );
-
-        return Ok(DrawnBy::Here);
-      }
-      (
-        crate::completion::Progress::Visible,
-        HostReply::Accepted | HostReply::Visible | HostReply::Closing,
-      )
-      | (
-        crate::completion::Progress::Accepted
-        | crate::completion::Progress::Failed
-        | crate::completion::Progress::Gone,
-        _,
-      ) => {}
-    }
-
-    let Ok(()) = report(progress_3);
-
-    match progress_3 {
-      crate::completion::Progress::Accepted => match host {
-        HostReply::Waiting => {
-          host = HostReply::Accepted;
-          deadline = None;
-        }
-        HostReply::Accepted | HostReply::Visible | HostReply::Closing => {}
-      },
-      crate::completion::Progress::Visible => {
-        let Ok(()) = crate::picker::mark_drawn();
-
-        match host {
-          HostReply::Waiting | HostReply::Accepted => host = HostReply::Visible,
-          HostReply::Visible | HostReply::Closing => {}
-        }
-      }
-      crate::completion::Progress::Gone => {
-        let Ok(()) = crate::picker::gone();
-
-        return Ok(match host {
-          HostReply::Waiting => DrawnBy::Here,
-          HostReply::Accepted | HostReply::Visible | HostReply::Closing => DrawnBy::ByTheHost,
-        });
-      }
-      crate::completion::Progress::Failed => {
-        return Ok(match host {
-          HostReply::Waiting | HostReply::Accepted | HostReply::Visible => DrawnBy::Here,
-          HostReply::Closing => DrawnBy::ByTheHost,
-        });
+        console_core_logging::debug!("{}: reading panel progress: {fault}", self.who);
+        Ok(Event::Disconnected)
       }
     }
   }
 
-  read_reply_with_host(who, host)
-}
+  fn progress(&self) -> Result<Event, Never> {
+    let Ok(bytes) = self.frame.bytes();
+    let line = match std::str::from_utf8(bytes) {
+      Ok(line) => line,
+      Err(_invalid_utf8) => return Ok(Event::Disconnected),
+    };
+    let Ok(progress) = Progress::read(line.trim());
 
-fn read_reply_with_host(who: &str, host: HostReply) -> Result<DrawnBy, Never> {
-  Ok(match host {
-    HostReply::Visible | HostReply::Closing => DrawnBy::ByTheHost,
-    HostReply::Waiting | HostReply::Accepted => {
-      console_core_logging::warn!(
-        "{who}: the host went away before it drew anything, so this panel does"
-      );
+    Ok(match progress {
+      Some(known) => Event::Progress(known),
+      None => {
+        console_core_logging::warn!(
+          "{}: the host said {line:?}, which is nothing this knows",
+          self.who
+        );
+        Event::Unknown
+      }
+    })
+  }
 
-      DrawnBy::Here
+  fn perform(&mut self, work: Option<Work>, state: &mut Reply) -> Result<(), Never> {
+    match work {
+      Some(Work::Report(progress)) => return self.report_progress(progress),
+      Some(Work::Close) => return self.close(state),
+      Some(Work::Unaccepted) => console_core_logging::warn!(
+        "{}: the host claimed a drawing without accepting its request",
+        self.who
+      ),
+      Some(Work::Lost) => console_core_logging::warn!(
+        "{}: the host went away before it drew anything, so this panel does",
+        self.who
+      ),
+      None => {}
     }
-  })
+
+    Ok(())
+  }
+
+  fn report_progress(&mut self, progress: Progress) -> Result<(), Never> {
+    let Ok(()) = (self.report)(progress);
+
+    match progress {
+      Progress::Visible => crate::picker::mark_drawn(),
+      Progress::Gone => crate::picker::gone(),
+      Progress::Failed | Progress::Accepted => Ok(()),
+    }
+  }
+
+  fn close(&mut self, state: &mut Reply) -> Result<(), Never> {
+    let closed = Within::new(self.reading.get_ref(), FRAME_TIME)
+      .run(&mut self.clock)
+      .and_then(|mut stream| stream.write_all(b"close\n"));
+
+    match closed {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::warn!("{}: closing the hosted panel: {fault}", self.who);
+        let Ok(_) = state.observe(Event::Disconnected);
+      }
+    }
+
+    Ok(())
+  }
 }
 
 fn asking_for(who: &str, arguments: &[String]) -> Result<Request, Never> {
@@ -817,6 +887,27 @@ mod tests {
   use super::*;
 
   #[test]
+  fn a_stop_and_an_ack_ready_together_send_close_and_prevent_local_fallback() -> io::Result<()> {
+    let (asking, mut host) = UnixStream::pair()?;
+    let (stopping, signal) = console_operating_system_descriptors::notification_pipe()?;
+    host.write_all(b"accepted\nfailed\n")?;
+    drop(signal);
+    let Ok(drawn) = read_reply(
+      "calculator",
+      asking,
+      Some(stopping),
+      |_| Ok(()),
+      &SystemMonotonicClock,
+    );
+    assert_eq!(drawn, DrawnBy::ByTheHost);
+    let stream = Within::new(&host, FRAME_TIME).run(&mut &SystemMonotonicClock)?;
+    let Ok(mut frame) = Line::new(REPLY_BYTES, LineEnding::Required);
+    let reply = frame.read().run(&mut BufReader::new(stream))?;
+    assert_eq!(reply, Some(CLOSE.as_bytes()));
+    Ok(())
+  }
+
+  #[test]
   fn a_bar_geometry_notice_is_separate_from_a_toggle() {
     assert!(matches!(
       super::read_host("bar-ready"),
@@ -846,7 +937,41 @@ mod tests {
     );
     assert_eq!(
       resident_panel("settings-panel", &["Sound".to_owned()]),
-      Ok(Some("settings-panel"))
+      Ok(None)
+    );
+  }
+
+  #[test]
+  fn private_panels_use_installed_processes_and_never_admit_command_actions() {
+    for (program, arguments) in [
+      (InternalProgram::Clipboard, vec![]),
+      (InternalProgram::SettingsPanel, vec!["Sound".to_owned()]),
+      (InternalProgram::NotificationsPanel, vec![]),
+      (InternalProgram::MappingPanel, vec!["--first".to_owned()]),
+      (InternalProgram::TaskManager, vec![]),
+      (InternalProgram::Update, vec!["--prompt".to_owned()]),
+    ] {
+      let Ok(name) = program.name();
+      let Ok(path) = program.path();
+      assert_eq!(
+        placement_for(program, &arguments),
+        Ok(Some(Placement::OwnProcess))
+      );
+      assert_eq!(resident_panel(name, &arguments), Ok(None));
+      assert_eq!(resident_panel(path, &arguments), Ok(None));
+    }
+
+    assert_eq!(placement_for(InternalProgram::Update, &[]), Ok(None));
+    assert_eq!(
+      placement_for(
+        InternalProgram::SettingsPanel,
+        &["--power-action".to_owned(), "off".to_owned()]
+      ),
+      Ok(None)
+    );
+    assert_eq!(
+      placement_for(InternalProgram::Clipboard, &["--read-text".to_owned()]),
+      Ok(None)
     );
   }
 

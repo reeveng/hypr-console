@@ -41,6 +41,17 @@ impl EffectDependencies for Work {
   }
 }
 
+#[doc = "Owner = Lock screen verification"]
+#[doc = "Lifetime = 1 locked session"]
+#[doc = "Cost = 1 password verifier at a time"]
+#[doc = "Failure = A failed start returns the method to idle."]
+#[doc = "Recovery = Switching methods resets the credential and abandons any outstanding attempt."]
+#[doc = "Late events = Wait for the abandoned verifier to finish and discard its result."]
+#[doc = "Authorize Initialize by lock host -> none"]
+#[doc = "Authorize Select by method selector -> Reset"]
+#[doc = "Authorize Submit by password editor -> Verify"]
+#[doc = "Authorize StartFailed by verification driver -> none"]
+#[doc = "Authorize Result by verification driver -> Finished"]
 impl SingleEffectMachine for Attempts {
   type Input = Method;
   type State = State;
@@ -64,37 +75,51 @@ impl SingleEffectMachine for Attempts {
     mut state: Self::State,
     request: Self::Request,
   ) -> Result<SingleTransition<Self::State, Self::Effect>, Never> {
-    let effect = match request {
-      Request::Select(method) => match super::Equality::from(method == state.method) {
-        super::Equality::Equal => None,
-        super::Equality::Unequal => {
-          state.attempt = match state.attempt {
-            Attempt::Idle => Attempt::Idle,
-            Attempt::Current | Attempt::Abandoned => Attempt::Abandoned,
-          };
-          state.method = method;
-          Some(Work::Reset)
-        }
-      },
-      Request::Submit => match (state.method, state.attempt) {
-        (Method::Password, Attempt::Idle) => {
-          state.attempt = Attempt::Current;
-          Some(Work::Verify)
-        }
-        _ => None,
-      },
+    let Ok(effect) = match request {
+      Request::Select(method) => state.select(method),
+      Request::Submit => state.submit(),
       Request::StartFailed => {
         state.attempt = Attempt::Idle;
-        None
+        Ok(None)
       }
-      Request::Result(Verification::Pending) => None,
-      Request::Result(result) => match std::mem::replace(&mut state.attempt, Attempt::Idle) {
-        Attempt::Idle => None,
-        Attempt::Current => Some(Work::Finished(Some(result))),
-        Attempt::Abandoned => Some(Work::Finished(None)),
-      },
+      Request::Result(Verification::Pending) => Ok(None),
+      Request::Result(result) => state.finish(result),
     };
     Ok(SingleTransition { state, effect })
+  }
+}
+
+impl State {
+  fn select(&mut self, method: Method) -> Result<Option<Work>, Never> {
+    match super::Equality::from(method == self.method) {
+      super::Equality::Equal => return Ok(None),
+      super::Equality::Unequal => {}
+    }
+
+    self.attempt = match self.attempt {
+      Attempt::Idle => Attempt::Idle,
+      Attempt::Current | Attempt::Abandoned => Attempt::Abandoned,
+    };
+    self.method = method;
+    Ok(Some(Work::Reset))
+  }
+
+  fn submit(&mut self) -> Result<Option<Work>, Never> {
+    Ok(match (self.method, self.attempt) {
+      (Method::Password, Attempt::Idle) => {
+        self.attempt = Attempt::Current;
+        Some(Work::Verify)
+      }
+      _ => None,
+    })
+  }
+
+  fn finish(&mut self, result: Verification) -> Result<Option<Work>, Never> {
+    Ok(match std::mem::replace(&mut self.attempt, Attempt::Idle) {
+      Attempt::Idle => None,
+      Attempt::Current => Some(Work::Finished(Some(result))),
+      Attempt::Abandoned => Some(Work::Finished(None)),
+    })
   }
 }
 

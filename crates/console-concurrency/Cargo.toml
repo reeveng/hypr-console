@@ -14,7 +14,7 @@ path = "src/lib.rs"
 
 [features]
 default = ["host"]
-host = ["dep:console-core-randomness", "dep:console-core-iteration", "dep:console-core-never", "dep:console-core-number-conversion", "dep:console-core-parallel-execution", "dep:console-core-state-machine"]
+host = ["dep:console-core-randomness", "dep:console-core-iteration", "dep:console-core-never", "dep:console-core-number-conversion", "dep:console-core-parallel-execution", "dep:console-core-state-machine", "dep:console-core-synchronization"]
 
 [dependencies]
 console-core-randomness = { workspace = true, optional = true, features = ["host"] }
@@ -25,6 +25,7 @@ console-core-never = { workspace = true, optional = true }
 console-core-number-conversion = { workspace = true, optional = true }
 console-core-parallel-execution = { workspace = true, optional = true }
 console-core-state-machine = { workspace = true, optional = true }
+console-core-synchronization = { workspace = true, optional = true }
 
 [lints]
 workspace = true

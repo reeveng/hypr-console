@@ -4,19 +4,22 @@ use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::time::Instant;
 
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_bytes::Bytes;
+pub use console_core_effect::portable::Effect;
+use console_core_effect::portable::{Layer, layer};
+use console_core_effect::request;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_places::{LocalPlaces, Locations};
-use console_core_time::Duration;
-pub use console_operating_system::Effect;
+use console_core_time::{Duration, monotonic_time};
 use console_operating_system::unix_stream::{
-  Connector, LocalSocket, MonotonicClock, SystemMonotonicClock, Within, connect,
+  Connector, LocalSocket, MonotonicClock, SystemMonotonicClock, Within, close_direction, connect,
 };
 use serde::{Deserialize, Serialize};
+
+type Instant = <SystemMonotonicClock as MonotonicClock>::Instant;
 
 pub trait ClipboardServices {
   type Places: Locations;
@@ -222,27 +225,63 @@ pub fn decode_request(bytes: Bytes) -> io::Result<Request> {
   }
 }
 
-fn write(stream: &mut impl Write, message: &impl Serialize) -> io::Result<()> {
-  let bytes = serde_json::to_vec(message)?;
-  stream.write_all(&bytes)
+enum Frame {
+  Json(Request),
+  Image(Bytes),
 }
 
-fn finish_request(stream: &UnixStream, timed: Within<'_>) -> io::Result<Reply> {
-  stream.shutdown(Shutdown::Write)?;
-  read(timed, MAX_REPLY)
+impl request::Request for Frame {
+  type Reply = Reply;
+  type Error = io::Error;
+}
+
+#[doc = "One request per connection. The layer owns the stream through the reply"]
+#[doc = "and releases it on every exit. Writing and reading share one deadline."]
+struct Session {
+  stream: UnixStream,
+  deadline: Instant,
+}
+
+impl request::Resolver<Frame> for Session {
+  fn resolve(&mut self, frame: Frame) -> io::Result<Reply> {
+    let Ok(mut timed) = Within::before(&self.stream, self.deadline);
+
+    match frame {
+      Frame::Json(message) => {
+        let bytes = serde_json::to_vec(&message)?;
+        timed.write_all(&bytes)?;
+      }
+      Frame::Image(bytes) => timed.write_all(&bytes)?,
+    }
+
+    close_direction(Shutdown::Write).run(&mut &self.stream)?;
+    read(timed, MAX_REPLY)
+  }
+}
+
+fn exchange<Dependency: ClipboardServices>(
+  frame: Frame,
+) -> impl Effect<Reply, io::Error, Dependency> {
+  let budget = match &frame {
+    Frame::Json(_) => TIMEOUT,
+    Frame::Image(_) => PNG_TIME,
+  };
+  let session = layer::effect(move |services: &mut Dependency| {
+    let socket = path(services.places())?;
+    let stream = connect(&socket).run(services.sockets())?;
+    let Ok(now) = monotonic_time().run(&mut services.clock());
+    let deadline = now.checked_add(budget).ok_or(io::ErrorKind::InvalidInput)?;
+    Ok(Session { stream, deadline })
+  });
+
+  session.provide(request::send(frame))
 }
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn ask<Dependency: ClipboardServices>(
   request: Request,
 ) -> impl Effect<Reply, io::Error, Dependency> {
-  move |services: &mut Dependency| {
-    let socket = path(services.places())?;
-    let stream = connect(&socket).run(services.sockets())?;
-    let mut timed = Within::new(&stream, TIMEOUT).run(&mut services.clock())?;
-    write(&mut timed, &request)?;
-    finish_request(&stream, timed)
-  }
+  exchange(Frame::Json(request))
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -251,17 +290,53 @@ pub fn copy_png<Dependency: ClipboardServices>(
 ) -> impl Effect<Reply, io::Error, Dependency> {
   move |services: &mut Dependency| {
     let png = read_png(input)?;
-    let socket = path(services.places())?;
-    let stream = connect(&socket).run(services.sockets())?;
-    let mut timed = Within::new(&stream, PNG_TIME).run(&mut services.clock())?;
-    timed.write_all(&png)?;
-    finish_request(&stream, timed)
+    exchange(Frame::Image(png)).run(services)
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn exchange_frame(frame: Frame, reply: &[u8]) -> io::Result<(io::Result<Reply>, Vec<u8>)> {
+    let (stream, peer) = UnixStream::pair()?;
+    let mut sender = Within::new(&peer, TIMEOUT).run(&mut &SystemMonotonicClock)?;
+    sender.write_all(reply)?;
+    close_direction(Shutdown::Write).run(&mut &peer)?;
+
+    let Ok(now) = monotonic_time().run(&mut &SystemMonotonicClock);
+    let deadline = now
+      .checked_add(TIMEOUT)
+      .ok_or(io::ErrorKind::InvalidInput)?;
+    let response = layer::succeed(Session { stream, deadline })
+      .provide(request::send(frame))
+      .run(&mut ());
+    let Ok(receiver) = Within::before(&peer, deadline);
+    let sent = console_core_bounded_reads::run(receiver, console_core_bounded_reads::bytes(64))?;
+    Ok((response, sent))
+  }
+
+  #[test]
+  fn the_session_preserves_json_and_binary_frames() -> io::Result<()> {
+    let (reply, text) = exchange_frame(Frame::Json(Request::List), br#""Done""#)?;
+    assert!(matches!(reply, Ok(Reply::Finished)));
+    assert_eq!(text, br#""List""#);
+
+    let bytes = b"\x89PNG\r\n\x1a\n\xff";
+    let image = read_png(bytes.as_slice())?;
+    let (reply, raw) = exchange_frame(Frame::Image(image), br#""Unavailable""#)?;
+    assert!(matches!(reply, Ok(Reply::Unavailable)));
+    assert_eq!(raw, bytes);
+    Ok(())
+  }
+
+  #[test]
+  fn a_malformed_reply_does_not_repeat_the_request() -> io::Result<()> {
+    let (reply, sent) = exchange_frame(Frame::Json(Request::Clear), b"malformed")?;
+    assert!(matches!(reply, Err(_)));
+    assert_eq!(sent, br#""Clear""#);
+    Ok(())
+  }
 
   #[test]
   fn png_requests_keep_their_binary_bytes() -> io::Result<()> {

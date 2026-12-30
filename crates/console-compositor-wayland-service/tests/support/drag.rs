@@ -48,7 +48,7 @@ enum DestinationDrop {
 enum SourceProgress {
   #[default]
   Dragging,
-  Dropped,
+  Dropped(Source),
   Finished,
   Cancelled,
   Rejected,
@@ -56,22 +56,39 @@ enum SourceProgress {
 }
 
 enum SourceEvent {
-  Dropped,
-  Finished,
-  Cancelled,
+  Dropped(Source),
+  Finished { operation: Source },
+  Cancelled(Source),
 }
 
 impl SourceProgress {
   fn observe(&mut self, event: SourceEvent) -> std::result::Result<(), Never> {
     *self = match (&*self, event) {
-      (Self::Dragging, SourceEvent::Dropped) => Self::Dropped,
-      (Self::Dropped, SourceEvent::Finished) => Self::Finished,
-      (Self::Dragging, SourceEvent::Cancelled) => Self::Cancelled,
-      (Self::Dropped, SourceEvent::Cancelled) => Self::Rejected,
+      (Self::Dragging, SourceEvent::Dropped(source)) => Self::Dropped(source),
+      (Self::Dropped(source), SourceEvent::Finished { operation }) => {
+        let Ok(next) = Self::complete(source, operation, Self::Finished);
+        next
+      }
+      (Self::Dragging, SourceEvent::Cancelled(_)) => Self::Cancelled,
+      (Self::Dropped(source), SourceEvent::Cancelled(owner)) => {
+        let Ok(next) = Self::complete(source, owner, Self::Rejected);
+        next
+      }
       (_, _) => Self::InvalidSequence,
     };
 
     Ok(())
+  }
+
+  fn complete(
+    source: &Source,
+    operation: Source,
+    next: Self,
+  ) -> std::result::Result<Self, Never> {
+    Ok(match Equality::from(source == &operation) {
+      Equality::Equal => next,
+      Equality::Unequal => Self::InvalidSequence,
+    })
   }
 }
 
@@ -81,6 +98,18 @@ enum Payload {
   Waiting,
   Written,
   Failed(std::io::Error),
+}
+
+impl Payload {
+  fn send(format: &str, mut file: File) -> std::result::Result<Self, Never> {
+    Ok(match format {
+      FORMAT => match file.write_all(PAYLOAD) {
+        Ok(()) => Self::Written,
+        Err(error) => Self::Failed(error),
+      },
+      other => Self::Failed(std::io::Error::other(format!("unexpected format {other}"))),
+    })
+  }
 }
 
 #[derive(Default)]
@@ -187,7 +216,7 @@ delegate_dispatch!(super::Events: [Source: ()] => QueueEvents);
 impl HandleEvent<Source, ()> for super::Events {
   fn event(
     state: &mut Self,
-    _: &Source,
+    source: &Source,
     event: wl_data_source::Event,
     _: &(),
     _: &QueueHandle<Self>,
@@ -207,32 +236,38 @@ impl HandleEvent<Source, ()> for super::Events {
         let Ok(()) = Self::event_for_evt_action_opcode(state, action);
       }
       (wl_data_source::EVT_SEND_OPCODE, wl_data_source::Event::Send { mime_type, fd }) => {
-        state.drag.sent = match Equality::from(mime_type == FORMAT) {
-          Equality::Equal => match File::from(fd).write_all(PAYLOAD) {
-            Ok(()) => Payload::Written,
-            Err(error) => Payload::Failed(error),
-          },
-          Equality::Unequal => Payload::Failed(std::io::Error::other(format!(
-            "unexpected format {mime_type}"
-          ))),
-        };
+        let Ok(payload) = Payload::send(&mime_type, File::from(fd));
+        state.drag.sent = payload;
       }
-      (
-        wl_data_source::EVT_DND_DROP_PERFORMED_OPCODE,
-        wl_data_source::Event::DndDropPerformed,
-      ) => {
-        let Ok(()) = state.drag.source_progress.observe(SourceEvent::Dropped);
+      (_, remaining) => {
+        let Ok(()) = state.drag.source_progress.source_event(source, remaining);
       }
-      (wl_data_source::EVT_DND_FINISHED_OPCODE, wl_data_source::Event::DndFinished) => {
-        let Ok(()) = state.drag.source_progress.observe(SourceEvent::Finished);
-      }
-      (wl_data_source::EVT_CANCELLED_OPCODE, wl_data_source::Event::Cancelled) => {
-        let Ok(()) = state.drag.source_progress.observe(SourceEvent::Cancelled);
-      }
-      (_, _) => {}
     }
 
     Ok(())
+  }
+}
+
+impl SourceProgress {
+  fn source_event(
+    &mut self,
+    source: &Source,
+    event: wl_data_source::Event,
+  ) -> std::result::Result<(), Never> {
+    match (event.opcode(), event) {
+      (
+        wl_data_source::EVT_DND_DROP_PERFORMED_OPCODE,
+        wl_data_source::Event::DndDropPerformed,
+      ) => self.observe(SourceEvent::Dropped(source.clone())),
+      (wl_data_source::EVT_DND_FINISHED_OPCODE, wl_data_source::Event::DndFinished) => self
+        .observe(SourceEvent::Finished {
+          operation: source.clone(),
+        }),
+      (wl_data_source::EVT_CANCELLED_OPCODE, wl_data_source::Event::Cancelled) => {
+        self.observe(SourceEvent::Cancelled(source.clone()))
+      }
+      (_, _) => Ok(()),
+    }
   }
 }
 
@@ -242,7 +277,7 @@ impl super::Events {
     action: console_operating_system::wayland::client::protocol::wl_data_device_manager::DndAction,
   ) -> core::result::Result<(), Never> {
     match state.drag.source_progress {
-      SourceProgress::Dropped => state.drag.post_drop_action = Some(action),
+      SourceProgress::Dropped(_) => state.drag.post_drop_action = Some(action),
       SourceProgress::Dragging
       | SourceProgress::Finished
       | SourceProgress::Cancelled
@@ -275,24 +310,70 @@ fn a_rejected_drop_clears_the_source_action_before_reporting_the_release() -> Re
   drag_through_host(DragEnd::Reject)
 }
 
+struct DragHost {
+  server: Server,
+  host: host::Host,
+  directory: std::path::PathBuf,
+}
+
+impl DragHost {
+  fn start(name: &str) -> Result<Self> {
+    let directory = LocalTemporaryDirectories::run(private(name))?;
+    let path = directory.join("host");
+    let host = host::Host::start(&path)?;
+    let server = Server::borderless(Some(&path))?;
+    Ok(Self {
+      server,
+      host,
+      directory,
+    })
+  }
+
+  fn press(&self, client: &mut Client) -> Result<u32> {
+    self.host.send(host::Event::Enter { x: 50.0, y: 50.0 })?;
+    self.host.send(host::Event::Button {
+      code: KeyCode::BTN_LEFT,
+      press: Press::Down,
+    })?;
+    press_serial(client)
+  }
+
+  fn stop(mut self) -> Result<()> {
+    self.server.stop()?;
+    self.host.stop()?;
+    LocalFiles::run(filesystem::remove_folder_tree(self.directory))?;
+    Ok(())
+  }
+}
+
 #[test]
 fn a_repressed_button_cannot_revive_a_drag_serial_after_release() -> Result<()> {
-  let directory = LocalTemporaryDirectories::run(private("drag-serial"))?;
-  let host = host::Host::start(&directory.join("host"))?;
-  let mut server = Server::borderless(Some(&directory.join("host")))?;
-  let (mut client, origin) = Client::with_window(&server, "drag-source")?;
+  let session = DragHost::start("drag-serial")?;
+  let (mut client, origin) = Client::with_window(&session.server, "drag-source")?;
   let (manager, device) = connect_device(&client)?;
   let handle = client.queue.handle();
   let _pointer = client.seat.get_pointer(&handle, ());
   let source = manager.create_data_source(&handle, ());
   source.offer(FORMAT.to_owned());
   source.set_actions(Action::Copy);
-  host.send(host::Event::Enter { x: 50.0, y: 50.0 })?;
-  host.send(host::Event::Button {
-    code: KeyCode::BTN_LEFT,
-    press: Press::Down,
-  })?;
-  let serial = press_serial(&mut client)?;
+  let serial = session.press(&mut client)?;
+  check_reused_serial(
+    &session.host,
+    &mut client,
+    &origin,
+    (&device, &source),
+    serial,
+  )?;
+  session.stop()
+}
+
+fn check_reused_serial(
+  host: &host::Host,
+  client: &mut Client,
+  origin: &super::Window,
+  (device, source): (&Device, &Source),
+  serial: u32,
+) -> Result<()> {
   client.events.clicks.clear();
 
   for (code, press) in [
@@ -307,18 +388,12 @@ fn a_repressed_button_cannot_revive_a_drag_serial_after_release() -> Result<()> 
     |observed| Ok(observed.events.clicks.len() == 2),
     "origin did not receive both subsequent presses",
   )?;
-  device.start_drag(Some(&source), &origin.surface, None, serial);
+  device.start_drag(Some(source), &origin.surface, None, serial);
   client.roundtrip()?;
   check(
     Equality::from(client.events.pointer_focus.as_ref() == Some(&origin.surface)),
     "the reused serial started a drag after its original button was released",
-  )?;
-
-  server.stop()?;
-  host.stop()?;
-  LocalFiles::run(filesystem::remove_folder_tree(directory))?;
-
-  Ok(())
+  )
 }
 
 #[derive(Clone, Copy)]
@@ -329,18 +404,30 @@ enum DragEnd {
 }
 
 fn drag_through_host(completion: DragEnd) -> Result<()> {
-  let directory = LocalTemporaryDirectories::run(private("drag-host"))?;
-  let path = directory.join("host");
-  let host = host::Host::start(&path)?;
-  let mut server = Server::borderless(Some(&path))?;
-  let (mut left, origin) = Client::with_window(&server, "drag-source")?;
-  let (mut right, target) = Client::with_window(&server, "drag-destination")?;
-  server.tiles(&[
+  let session = DragHost::start("drag-host")?;
+  let (mut left, origin) = Client::with_window(&session.server, "drag-source")?;
+  let (mut right, target) = Client::with_window(&session.server, "drag-destination")?;
+  session.server.tiles(&[
     ("drag-source", 0, 0, 400, 480),
     ("drag-destination", 400, 0, 400, 480),
   ])?;
-  let (manager, origin_device) = connect_device(&left)?;
-  let (_manager, _destination_device) = connect_device(&right)?;
+  transfer_drag(
+    &session,
+    (&mut left, &origin),
+    (&mut right, &target),
+    completion,
+  )?;
+  session.stop()
+}
+
+fn transfer_drag(
+  session: &DragHost,
+  (left, origin): (&mut Client, &super::Window),
+  (right, target): (&mut Client, &super::Window),
+  completion: DragEnd,
+) -> Result<()> {
+  let (manager, origin_device) = connect_device(left)?;
+  let (_manager, _destination_device) = connect_device(right)?;
   right.roundtrip()?;
   let handle = left.queue.handle();
   let _pointer = left.seat.get_pointer(&handle, ());
@@ -350,16 +437,25 @@ fn drag_through_host(completion: DragEnd) -> Result<()> {
   source.set_actions(Action::Copy | Action::Move | Action::Ask);
   let Ok(icon) = left.surface();
 
-  host.send(host::Event::Enter { x: 50.0, y: 50.0 })?;
-  host.send(host::Event::Button {
-    code: KeyCode::BTN_LEFT,
-    press: Press::Down,
-  })?;
-  let serial = press_serial(&mut left)?;
+  start_drag(session, left, origin, (&origin_device, &source), &icon)?;
+  finish_drag(&session.host, (left, &source), (right, target), completion)?;
+  check_drag_ended(right, completion)
+}
+
+const ICON_COLOR: [u8; 4] = [0x77, 0x22, 0x11, 0xff];
+
+fn start_drag(
+  session: &DragHost,
+  left: &mut Client,
+  origin: &super::Window,
+  (origin_device, source): (&Device, &Source),
+  icon: &wl_surface::WlSurface,
+) -> Result<()> {
+  let serial = session.press(left)?;
   origin_device.start_drag(
-    Some(&source),
+    Some(source),
     &origin.surface,
-    Some(&icon),
+    Some(icon),
     serial.wrapping_add(1),
   );
   left.roundtrip()?;
@@ -368,65 +464,88 @@ fn drag_through_host(completion: DragEnd) -> Result<()> {
     "an unrelated serial started a drag",
   )?;
 
-  origin_device.start_drag(Some(&source), &origin.surface, Some(&icon), serial);
-  let color = [0x77, 0x22, 0x11, 0xff];
-  left.draw_color(&icon, 5, color)?;
+  origin_device.start_drag(Some(source), &origin.surface, Some(icon), serial);
+  left.draw_color(icon, 5, ICON_COLOR)?;
   left.roundtrip()?;
   check(
     Equality::from(left.events.pointer_focus.is_none()),
     "drag did not take pointer focus",
-  )?;
+  )
+}
+
+fn finish_drag(
+  host: &host::Host,
+  (left, source): (&mut Client, &Source),
+  (right, target): (&mut Client, &super::Window),
+  completion: DragEnd,
+) -> Result<()> {
   host.send(host::Event::Motion { x: 250.0, y: 50.0 })?;
-  let (entry, offer) = negotiate_at_destination(&mut right, &target.surface, completion)?;
-  let pixel = desktop_shell::capture_pixel(&mut right, [510, 110])?;
+  let (entry, offer) = negotiate_at_destination(right, &target.surface, completion)?;
+  let pixel = desktop_shell::capture_pixel(right, [510, 110])?;
   check(
-    Equality::from(pixel == color),
+    Equality::from(pixel == ICON_COLOR),
     "capture did not show the drag icon",
   )?;
 
+  end_negotiation(host, (left, source), right, (entry, offer), completion)
+}
+
+fn end_negotiation(
+  host: &host::Host,
+  (left, source): (&mut Client, &Source),
+  right: &mut Client,
+  (entry, offer): (u32, Offer),
+  completion: DragEnd,
+) -> Result<()> {
   match completion {
     DragEnd::Complete(_) => {
-      host.send(host::Event::Button {
-        code: KeyCode::BTN_LEFT,
-        press: Press::Up,
-      })?;
-      complete_drop(&mut left, &mut right, offer, entry)?;
-    }
-    DragEnd::DestroySource => {
-      source.destroy();
-      left.roundtrip()?;
-      right.wait_for(
-        |client| Ok(client.events.drag.entered.is_none()),
-        "destination did not receive a leave after source destruction",
-      )?;
-      offer.destroy();
+      release(host)?;
+      complete_drop(left, right, offer, entry)
     }
     DragEnd::Reject => {
-      host.send(host::Event::Button {
-        code: KeyCode::BTN_LEFT,
-        press: Press::Up,
-      })?;
-      left.wait_for(
-        |client| Ok(client.events.drag.source_progress == SourceProgress::Rejected),
-        "source did not receive a release followed by cancellation",
-      )?;
-      check(
-        match Equality::from(left.events.drag.selected == Some(Action::empty())) {
-          Equality::Equal => Equality::from(left.events.drag.post_drop_action.is_none()),
-          Equality::Unequal => Equality::Unequal,
-        },
-        "rejected drop sent an action update after the release event",
-      )?;
-      offer.destroy();
+      release(host)?;
+      check_rejection(left, offer)
     }
+    DragEnd::DestroySource => destroy_source(left, source, right, offer),
   }
+}
 
-  check_drag_ended(&mut right, completion)?;
+fn release(host: &host::Host) -> Result<()> {
+  host.send(host::Event::Button {
+    code: KeyCode::BTN_LEFT,
+    press: Press::Up,
+  })
+}
 
-  server.stop()?;
-  host.stop()?;
-  LocalFiles::run(filesystem::remove_folder_tree(directory))?;
+fn destroy_source(
+  left: &mut Client,
+  source: &Source,
+  right: &mut Client,
+  offer: Offer,
+) -> Result<()> {
+  source.destroy();
+  left.roundtrip()?;
+  right.wait_for(
+    |client| Ok(client.events.drag.entered.is_none()),
+    "destination did not receive a leave after source destruction",
+  )?;
+  offer.destroy();
+  Ok(())
+}
 
+fn check_rejection(left: &mut Client, offer: Offer) -> Result<()> {
+  left.wait_for(
+    |client| Ok(client.events.drag.source_progress == SourceProgress::Rejected),
+    "source did not receive a release followed by cancellation",
+  )?;
+  check(
+    match Equality::from(left.events.drag.selected == Some(Action::empty())) {
+      Equality::Equal => Equality::from(left.events.drag.post_drop_action.is_none()),
+      Equality::Unequal => Equality::Unequal,
+    },
+    "rejected drop sent an action update after the release event",
+  )?;
+  offer.destroy();
   Ok(())
 }
 
@@ -530,15 +649,14 @@ fn accept_drop(client: &mut Client, surface: &wl_surface::WlSurface) -> Result<(
     .any(|format| format == FORMAT);
 
   check(
-    match Equality::from(&entered.surface == surface) {
-      Equality::Equal => match Equality::from(format_valid) {
-        Equality::Equal => Equality::from(
-          client.events.drag.actions == Some(Action::Copy | Action::Move | Action::Ask),
+    Equality::from(
+      (&entered.surface, format_valid, client.events.drag.actions)
+        == (
+          surface,
+          true,
+          Some(Action::Copy | Action::Move | Action::Ask),
         ),
-        Equality::Unequal => Equality::Unequal,
-      },
-      Equality::Unequal => Equality::Unequal,
-    },
+    ),
     "drag advertised the wrong surface, formats, or actions",
   )?;
   let offer = entered.offer.clone().ok_or("missing data offer")?;

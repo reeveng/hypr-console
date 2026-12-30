@@ -111,19 +111,7 @@ fn wallpaper_sets<P: crate::Wallpaper>(
 
   for picture in pictures {
     let Ok(at) = fitted(rows.len());
-    let Ok(custom) = P::rule(&picture.name);
-    let status = match (custom, bundled.get(picture.name.as_str())) {
-      (Some(rule), _) => {
-        let Ok(mode) = rule.mode();
-
-        match mode {
-          rules::RuleMode::Automatic => "Custom",
-          rules::RuleMode::Manual => "Off",
-        }
-      }
-      (None, Some(_bundled)) => "Default",
-      (None, None) => "Off",
-    };
+    let Ok(status) = rule_status::<P>(&picture.name, &bundled);
     let Ok(handler) = open(
       looking,
       Destination::Wallpaper(WallpaperView::Picture(Deeper {
@@ -139,26 +127,46 @@ fn wallpaper_sets<P: crate::Wallpaper>(
   Ok(rows)
 }
 
+fn rule_status<P: crate::Wallpaper>(
+  name: &str,
+  bundled: &std::collections::HashSet<&str>,
+) -> Result<&'static str, Never> {
+  let Ok(custom) = P::rule(name);
+  Ok(match (custom, bundled.get(name)) {
+    (Some(rule), _) => {
+      let Ok(mode) = rule.mode();
+
+      match mode {
+        rules::RuleMode::Automatic => "Custom",
+        rules::RuleMode::Manual => "Off",
+      }
+    }
+    (None, Some(_bundled)) => "Default",
+    (None, None) => "Off",
+  })
+}
+
+fn rule_defaults(table: Option<&Set>, name: &str) -> Result<(String, rules::Rule), Never> {
+  let bundled = table.and_then(|set| set.pictures.iter().find(|picture| picture.name == name));
+
+  match bundled {
+    Some(picture) => {
+      let Ok(rule) = rules::Rule::bundled(picture);
+      Ok((picture.says.clone(), rule))
+    }
+    None => {
+      let Ok(picture) = Offered::of(name);
+      Ok((picture.says, rules::Rule::default()))
+    }
+  }
+}
+
 fn wallpaper_rule<P: crate::Wallpaper>(
   looking: &Navigation,
   table: Option<&Set>,
   name: &str,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let bundled = table.and_then(|set| set.pictures.iter().find(|picture| picture.name == name));
-  let label = match bundled {
-    Some(picture) => picture.says.clone(),
-    None => {
-      let Ok(picture) = Offered::of(name);
-      picture.says
-    }
-  };
-  let default = match bundled {
-    Some(picture) => {
-      let Ok(rule) = rules::Rule::bundled(picture);
-      rule
-    }
-    None => rules::Rule::default(),
-  };
+  let Ok((label, default)) = rule_defaults(table, name);
   let Ok(custom) = P::rule(name);
   let (rule, source) = match custom.as_ref() {
     Some(rule) => (rule, wallpaper::RuleSource::Customized),
@@ -167,45 +175,55 @@ fn wallpaper_rule<P: crate::Wallpaper>(
   let Ok(back) = back_up(looking);
 
   wallpaper::rule_rows(&label, rule, source, back, |edit| {
-    let name_2 = name.to_string();
-    let default_2 = default.clone();
-    let Ok(handler) = Handler::and_stay(move |showing| {
-      let Ok(custom_2) = P::rule(&name_2);
-      let mut rule_2 = match custom_2 {
-        Some(rule_3) => rule_3,
-        None => default_2.clone(),
-      };
-      let saved = match edit {
-        Edit::Reset => P::reset_rule(&name_2),
-        Edit::Automatic => {
-          let Ok(()) = rule_2.toggle_mode();
-          P::save_rule(&name_2, &rule_2)
-        }
-        Edit::Condition(category, tag) => {
-          let Ok(()) = rule_2.toggle(category, tag);
-          P::save_rule(&name_2, &rule_2)
-        }
-      };
-
-      match saved {
-        Ok(()) => showing.refresh(),
-        Err(fault) => {
-          let Ok(()) = console_notifications_client::LocalNotifications::run(
-            console_notifications_client::saying::report(
-              console_notifications_client::Application("Settings"),
-              "wallpaper-rules",
-              console_notifications_client::saying::Content {
-                summary: "Couldn't save the wallpaper rules",
-                body: &fault.to_string(),
-              },
-            ),
-          );
-        }
-      }
-    });
-
+    let Ok(handler) = edit_rule::<P>(name.to_owned(), default.clone(), edit);
     handler
   })
+}
+
+fn edit_rule<P: crate::Wallpaper>(
+  name: String,
+  default: rules::Rule,
+  edit: Edit,
+) -> Result<Handler, Never> {
+  Handler::and_stay(move |showing| match save_edit::<P>(&name, &default, edit) {
+    Ok(()) => showing.refresh(),
+    Err(fault) => {
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::saying::report(
+          console_notifications_client::Application("Settings"),
+          "wallpaper-rules",
+          console_notifications_client::saying::Content {
+            summary: "Couldn't save the wallpaper rules",
+            body: &fault.to_string(),
+          },
+        ),
+      );
+    }
+  })
+}
+
+fn save_edit<P: crate::Wallpaper>(
+  name: &str,
+  default: &rules::Rule,
+  edit: Edit,
+) -> std::io::Result<()> {
+  let Ok(custom) = P::rule(name);
+  let mut rule = match custom {
+    Some(existing) => existing,
+    None => default.clone(),
+  };
+
+  match edit {
+    Edit::Reset => return P::reset_rule(name),
+    Edit::Automatic => {
+      let Ok(()) = rule.toggle_mode();
+    }
+    Edit::Condition(category, tag) => {
+      let Ok(()) = rule.toggle(category, tag);
+    }
+  }
+
+  P::save_rule(name, &rule)
 }
 
 fn picture_label(pictures: &[Offered], name: &str) -> Result<String, Never> {
@@ -231,29 +249,56 @@ fn wallpaper_at<P: crate::Wallpaper>(
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
   let Ok(asked) = P::choice();
 
-  let up_2 = up.to_string();
   let Ok(pictures) = offered::<P>(table);
   let Ok(scenes) = P::scenes();
   let Ok(scenes_2): Result<Vec<_>, Never> = scenes.iter().map(|name| Offered::of(name)).collect();
-  let selection = match &asked.selection {
-    Selection::Following => ActiveWallpaper::Following,
-    Selection::Still => ActiveWallpaper::Still,
-    Selection::Live(name) => scenes_2
-      .iter()
-      .find(|one| one.name == *name)
-      .map_or(ActiveWallpaper::Still, |offered| {
-        ActiveWallpaper::Live(&offered.name)
-      }),
-  };
+  let Ok(selection) = active(&asked.selection, &scenes_2);
   let Ok(waiting) = P::dropped();
   let found = Found {
     pictures: &pictures,
     scenes: &scenes_2,
     selection,
-    up: &up_2,
+    up,
     dropped: waiting,
   };
-  let jobs = match waiting {
+  let Ok(take) = add_pictures::<P>(waiting);
+  let Ok(find) = P::browse();
+  let Ok(sets) = open(looking, Destination::Wallpaper(WallpaperView::Pictures));
+
+  wallpaper_rows(
+    &found,
+    |rotation| {
+      let Ok(handler) = rotate::<P>(&found, rotation);
+      handler
+    },
+    |choice| {
+      let Ok(handler) = choose::<P>(&found, choice);
+      handler
+    },
+    wallpaper::WallpaperActions { sets, take, find },
+  )
+}
+
+fn active<'a>(
+  selection: &Selection,
+  scenes: &'a [Offered],
+) -> Result<ActiveWallpaper<'a>, Never> {
+  Ok(match selection {
+    Selection::Following => ActiveWallpaper::Following,
+    Selection::Still => ActiveWallpaper::Still,
+    Selection::Live(name) => scenes
+      .iter()
+      .find(|one| one.name == *name)
+      .map_or(ActiveWallpaper::Still, |item| {
+        ActiveWallpaper::Live(&item.name)
+      }),
+  })
+}
+
+fn picture_jobs<P: crate::Wallpaper>(
+  waiting: u32,
+) -> Result<Vec<console_program_contract::background_job::Work>, Never> {
+  Ok(match waiting {
     0 => Vec::new(),
     _ => match P::jobs() {
       Ok(items) => items,
@@ -262,8 +307,12 @@ fn wallpaper_at<P: crate::Wallpaper>(
         Vec::new()
       }
     },
-  };
-  let Ok(taking) = Handler::and_stay(move |showing| {
+  })
+}
+
+fn add_pictures<P: crate::Wallpaper>(waiting: u32) -> Result<Handler, Never> {
+  let Ok(jobs) = picture_jobs::<P>(waiting);
+  Handler::and_stay(move |showing| {
     let Ok(()) = console_notifications_client::LocalNotifications::run(
       console_notifications_client::notify(
         console_notifications_client::Application("Settings"),
@@ -279,74 +328,59 @@ fn wallpaper_at<P: crate::Wallpaper>(
       console_notifications_client::Application("Settings"),
       jobs.clone(),
     );
-  });
-  let Ok(finding) = P::browse();
-  let Ok(sets) = open(looking, Destination::Wallpaper(WallpaperView::Pictures));
+  })
+}
 
-  wallpaper_rows(
-    &found,
-    |rotation| {
-      let picture = up_2.clone();
-      let Ok(said) = picture_label(&pictures, &up_2);
-      let (requested, going_on) = match (rotation, up_2.as_bytes()) {
-        (Rotation::Follow, _) => (
-          Selection::Following,
-          "Wallpaper follows time and weather".to_string(),
-        ),
-        (Rotation::Retain, []) => (Selection::Still, "Wallpaper stays as it is".to_string()),
-        (Rotation::Retain, [_, ..]) => (Selection::Still, format!("Wallpaper stays on {said}")),
-      };
-      let Ok(does) = Handler::and_stay(move |showing| {
-        let Ok(()) = P::choose(
-          showing,
-          &Wanted {
-            selection: requested.clone(),
-            picture: picture.clone(),
-          },
-          &going_on,
-        );
-
-        showing.refresh();
-      });
-
-      does
+fn rotate<P: crate::Wallpaper>(found: &Found<'_>, rotation: Rotation) -> Result<Handler, Never> {
+  let Ok(said) = picture_label(found.pictures, found.up);
+  let (selection, message) = match (rotation, found.up.as_bytes()) {
+    (Rotation::Follow, _) => (
+      Selection::Following,
+      "Wallpaper follows time and weather".to_string(),
+    ),
+    (Rotation::Retain, []) => (Selection::Still, "Wallpaper stays as it is".to_string()),
+    (Rotation::Retain, [_, ..]) => (Selection::Still, format!("Wallpaper stays on {said}")),
+  };
+  apply_choice::<P>(
+    Wanted {
+      selection,
+      picture: found.up.to_owned(),
     },
-    |choice| {
-      let (wanted, said) = match choice {
-        Choice::Picture(name) => {
-          let Ok(said) = picture_label(&pictures, name);
-          (
-            Wanted {
-              selection: Selection::Still,
-              picture: name.to_string(),
-            },
-            said,
-          )
-        }
-        Choice::Scene(name) => {
-          let Ok(said) = picture_label(&scenes_2, name);
-          (
-            Wanted {
-              selection: Selection::Live(name.to_string()),
-              picture: up_2.clone(),
-            },
-            said,
-          )
-        }
-      };
-      let going_on = format!("{said} is going up");
-      let Ok(does) = Handler::and_stay(move |showing| {
-        let Ok(()) = P::choose(showing, &wanted, &going_on);
-
-        showing.refresh();
-      });
-
-      does
-    },
-    sets,
-    taking,
-    finding,
+    message,
   )
+}
+
+fn choose<P: crate::Wallpaper>(found: &Found<'_>, choice: Choice<'_>) -> Result<Handler, Never> {
+  let (wanted, said) = match choice {
+    Choice::Picture(name) => {
+      let Ok(label) = picture_label(found.pictures, name);
+      (
+        Wanted {
+          selection: Selection::Still,
+          picture: name.to_owned(),
+        },
+        label,
+      )
+    }
+    Choice::Scene(name) => {
+      let Ok(label) = picture_label(found.scenes, name);
+      (
+        Wanted {
+          selection: Selection::Live(name.to_owned()),
+          picture: found.up.to_owned(),
+        },
+        label,
+      )
+    }
+  };
+  apply_choice::<P>(wanted, format!("{said} is going up"))
+}
+
+fn apply_choice<P: crate::Wallpaper>(wanted: Wanted, message: String) -> Result<Handler, Never> {
+  Handler::and_stay(move |showing| {
+    let Ok(()) = P::choose(showing, &wanted, &message);
+    showing.refresh();
+  })
 }
 
 pub fn page(title: &str, looking: &Navigation) -> Result<Page, Never> {

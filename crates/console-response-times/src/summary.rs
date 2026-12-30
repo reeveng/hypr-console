@@ -14,6 +14,7 @@
 use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, toward_zero_u32};
+use console_core_schema::{Effect, Identity, Schema};
 use console_core_time::Duration;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -109,7 +110,9 @@ pub fn about(entries: &[Entry]) -> Result<Vec<About>, Never> {
   let mut gathered: Vec<About> = kinds
     .into_iter()
     .map(|((who, what), mine)| {
-      let worst = mine.iter().max_by_key(|entry| entry.waited);
+      let Ok(worst) = Identity::<Duration>::SCHEMA
+        .maximum_by_key(&mine, |entry| entry.waited)
+        .run(&mut ());
 
       let Ok(waited) = spread(mine.iter().map(|entry| entry.waited).collect());
       let Ok(marks) = stretches(&mine);
@@ -210,7 +213,6 @@ fn summarize_for_spread(spread: &Spread) -> Result<String, Never> {
 mod tests {
   use super::*;
   use crate::line::UptimeSeconds;
-  use console_core_iteration::reject::*;
   use std::error::Error;
 
   type Opening<'a> = (&'a str, u64, &'a [(&'a str, u64)]);
@@ -340,11 +342,14 @@ mod tests {
     let screen = launcher
       .marks
       .iter()
-      .find(|(name, _)| name == "screen")
+      .find_map(|(name, distribution)| match name.as_str() {
+        "screen" => Some(distribution),
+        _ => None,
+      })
       .ok_or("no wait for the screen")?;
 
-    assert_eq!(screen.1.many, 1);
-    assert_eq!(screen.1.middle, Duration::from_millis(300));
+    assert_eq!(screen.many, 1);
+    assert_eq!(screen.middle, Duration::from_millis(300));
 
     Ok(())
   }
@@ -353,18 +358,16 @@ mod tests {
   fn a_worst_that_happened_while_the_machine_was_busy_says_so() -> Result<(), Box<dyn Error>> {
     let Ok(mut entries) = openings(&[("launcher", 148, &[]), ("launcher", 1007, &[])]);
 
-    for busy in entries
-      .iter_mut()
-      .reject(|entry| entry.waited != Duration::from_millis(1007))
-    {
-      busy.load = LoadAverage(5.2);
-    }
+    let busy = entries.last_mut().ok_or("missing slow opening")?;
+    busy.load = LoadAverage(5.2);
 
     let Ok(gathered) = about(&entries);
     let launcher = gathered.first().ok_or("nothing was gathered")?;
     let Ok(said) = summarize(launcher);
 
-    assert!(said.contains("worst 1007ms, on a machine at 5.2"), "{said}");
+    let _parts = said
+      .split_once("worst 1007ms, on a machine at 5.2")
+      .ok_or_else(|| said.clone())?;
 
     Ok(())
   }
@@ -377,24 +380,21 @@ mod tests {
     let launcher = gathered.first().ok_or("nothing was gathered")?;
     let Ok(said) = summarize(launcher);
 
-    assert!(!said.contains("on a machine"), "{said}");
+    assert_eq!(said.find("on a machine"), None, "{said}");
 
     Ok(())
   }
 
   #[test]
-  fn who_waited_for_what_is_what_makes_two_lines_the_same_kind() {
+  fn who_waited_for_what_is_what_makes_two_lines_the_same_kind() -> Result<(), Box<dyn Error>> {
     let Ok(mut entries) = openings(&[("launcher", 400, &[]), ("launcher", 900, &[])]);
 
-    for list in entries
-      .iter_mut()
-      .reject(|entry| entry.waited != Duration::from_millis(900))
-    {
-      list.what = "list".to_string();
-    }
+    let list = entries.last_mut().ok_or("missing second opening")?;
+    list.what = "list".to_string();
 
     let Ok(gathered) = about(&entries);
 
     assert_eq!(gathered.len(), 2);
+    Ok(())
   }
 }

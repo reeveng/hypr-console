@@ -490,13 +490,17 @@ impl CoordStorage {
   fn clear_if_all_zeroes(&mut self) -> Result<(), console_core_never::Never> {
     let Ok(coords) = self.as_slice();
 
-    match coords.iter().find(|&&coord| coord != NormalizedCoord::ZERO) {
-      Some(_nonzero_coordinate) => {}
-      None => match self {
-        Self::None => {}
-        Self::Inline(_coords, len) => *len = 0,
-        Self::Heap(heap) => heap.clear(),
-      },
+    for coord in coords {
+      match *coord {
+        NormalizedCoord::ZERO => {}
+        _nonzero => return Ok(()),
+      }
+    }
+
+    match self {
+      Self::None => {}
+      Self::Inline(_coords, len) => *len = 0,
+      Self::Heap(heap) => heap.clear(),
     }
 
     Ok(())
@@ -859,18 +863,15 @@ fn axis_range_matches(
   let Ok(filter_range_min_value) = format1.filter_range_min_value();
   let Ok(filter_range_max_value) = format1.filter_range_max_value();
 
-  Ok(AxisFit::from(
-    (filter_range_min_value..=filter_range_max_value).contains(&coord),
-  ))
-}
-
-impl From<bool> for AxisFit {
-  fn from(inside: bool) -> Self {
-    match inside {
-      true => Self::Inside,
-      false => Self::Outside,
-    }
-  }
+  Ok(
+    match console_core_arithmetic::checked_in(
+      coord,
+      filter_range_min_value..=filter_range_max_value,
+    ) {
+      Ok(_) => AxisFit::Inside,
+      Err(console_core_arithmetic::OutsideRange(_)) => AxisFit::Outside,
+    },
+  )
 }
 
 enum AxisFit {
@@ -1188,15 +1189,14 @@ mod tests {
           return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds),
       }
     );
-    assert!(
-      (*match <[_]>::get(coords, copied..) {
-        ::core::option::Option::Some(indexed_value) => indexed_value,
-        ::core::option::Option::None =>
-          return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds),
-      })
-      .iter()
-      .all(|&coord| coord == NormalizedCoord::ZERO)
-    );
+    let padding = coords
+      .get(copied..)
+      .ok_or(crate::read::ReadError::OutOfBounds)?;
+
+    for coord in padding {
+      assert_eq!(*coord, NormalizedCoord::ZERO);
+    }
+
     ::core::result::Result::Ok(())
   }
 }

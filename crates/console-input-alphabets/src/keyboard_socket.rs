@@ -15,6 +15,20 @@ pub const NAME: &str = "console-keyboard";
 pub const RELOAD_LAYOUTS: &str = "reload-layouts";
 pub const TOGGLE: &str = "toggle";
 
+#[doc = "A socket line must identify exactly one supported command after trimming whitespace."]
+pub fn decode<Command: Copy>(
+  line: &str,
+  commands: &[Command],
+  word: fn(Command) -> Result<&'static str, Never>,
+) -> Result<Option<Command>, Never> {
+  let Ok(found) = console_core_schema::unique_by_key(commands, line.trim(), |command| {
+    let Ok(spelling) = word(*command);
+    spelling
+  })
+  .run(&mut ());
+  Ok(found.copied())
+}
+
 pub fn filename(display: &str) -> Result<String, Never> {
   Ok(match display {
     "" => format!("{NAME}.sock"),

@@ -22,6 +22,7 @@ console-core-arithmetic.workspace = true
 console-notifications-client.workspace = true
 console-core-arguments.workspace = true
 console-core-atomic-writes.workspace = true
+console-core-checksums.workspace = true
 console-core-color.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-excalidraw = { path = "../console-core-excalidraw", features = ["mermaid"] }
@@ -34,6 +35,7 @@ console-core-mermaid.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-path-rasterizer.workspace = true
+console-core-state-machine.workspace = true
 console-core-time.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-scalable-vector-graphics = { workspace = true, features = ["text", "system-fonts"] }
@@ -42,8 +44,7 @@ console-applications.workspace = true
 console-operating-system.workspace = true
 console-input-keyboard-client.workspace = true
 console-input-text.workspace = true
-console-panel-user-interface.workspace = true
-console-program-lifetime.workspace = true
+console-panel-user-interface = { workspace = true, features = ["drawing"] }
 console-waiting.workspace = true
 
 [dev-dependencies]

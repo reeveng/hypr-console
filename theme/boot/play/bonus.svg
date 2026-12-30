@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="720" viewBox="-15 -13.5 430 387">
+  <title>Bonus · Chasing a star</title>
+  <style>
+    .outline { stroke: #1a1523; stroke-width: 7; stroke-linejoin: round; stroke-linecap: round; fill: #fff0c1 }
+    .ink { fill: #1a1523; stroke: none }
+    .line { fill: none; stroke: #1a1523; stroke-width: 4.5; stroke-linecap: round }
+    .light { fill: #fff0c1; stroke: none }
+    .red { fill: #f04e32 }
+    .gold { fill: #ffa22f }
+  </style>
+  <g class="outline">
+    <!-- The far leg -->
+    <path d="M128 263Q178 283 202 268C225 245 252 265 231 285L211 302Q189 321 129 298L104 277Z"/>
+    <path class="gold" stroke="none" d="M128 268Q190 291 204 271Q192 290 210 298Q192 313 139 297Z"/>
+    <path class="line" d="M220 280Q231 269 234 278"/>
+    <!-- Tail and back -->
+    <path d="M105 229C90 194 43 213 54 238C45 253 66 273 96 255Z"/>
+    <path class="gold" stroke="none" d="M85 222Q79 248 56 239Q55 260 96 251Z"/>
+    <path d="M195 169Q165 195 119 200C83 204 62 249 100 276Q136 307 189 273Q216 255 245 205Z"/>
+    <path class="gold" stroke="none" d="M206 188Q177 254 134 276Q155 296 200 258L235 204Z"/>
+    <path class="light" d="M233 199Q234 222 191 259Q168 278 149 274Q161 222 212 192Z"/>
+    <!-- Trailing foot -->
+    <path d="M141 241Q163 263 125 288L64 332Q39 345 29 326Q24 308 40 300Q55 289 84 289L101 270"/>
+    <path class="line" d="M50 331Q46 320 60 313M37 326Q33 316 49 308"/>
+    <!-- Scarf -->
+    <path class="red" d="M203 176C148 143 147 200 60 166L87 194L70 204Q134 219 203 176Z"/>
+    <path class="red" d="M174 174Q235 208 260 181L255 207Q222 231 175 194Z"/>
+    <!-- Ears -->
+    <path d="M236 94Q192 37 106 13L134 50L23 38L127 99L122 81L191 125Z"/>
+    <path class="red" stroke="none" d="M216 96L137 34L160 65L62 50L119 78L114 65L204 114Z"/>
+    <path d="M212 116Q120 80 46 105L83 116L8 149L147 137L128 151Q172 155 206 139Z"/>
+    <path class="red" stroke="none" d="M199 125Q157 102 83 107L110 115L53 136L164 124L158 132Z"/>
+    <!-- Face -->
+    <path d="M176 139Q176 93 223 73L210 56Q227 56 243 67L240 50Q261 55 267 74Q307 80 305 114Q331 139 300 164Q285 199 233 200Q197 199 179 180L161 158L183 162L158 134L176 139Z"/>
+    <path class="ink" d="M287 126Q314 114 312 128Q306 143 287 126Z"/>
+    <ellipse class="ink" cx="239" cy="117" rx="14" ry="24" transform="rotate(-14 239 117)"/>
+    <ellipse class="ink" cx="283" cy="104" rx="10" ry="19" transform="rotate(-15 283 104)"/>
+    <circle class="light" cx="243" cy="108" r="5.5"/><circle class="light" cx="286" cy="98" r="4"/>
+    <path class="ink" d="M222 151Q251 165 296 135Q259 228 222 151Z"/>
+    <path class="light" d="M262 153L278 146L273 160L266 162Z"/>
+    <path class="red" stroke="none" d="M238 170Q254 162 267 175Q250 189 238 170Z"/>
+    <path class="line" d="M217 155Q218 150 225 148"/>
+    <ellipse class="red" stroke="none" cx="205" cy="138" rx="12" ry="7" transform="rotate(-15 205 138)"/>
+    <path class="ink" d="M259 127Q266 124 274 126Q268 120 259 127Z"/>
+    <!-- Reaching paw -->
+    <path d="M189 236C239 206 285 220 315 164Q325 139 342 156C366 149 375 175 358 186Q363 203 340 210Q322 213 312 205Q251 272 182 261"/>
+    <path class="line" d="M342 156Q332 157 329 169M358 186Q358 174 344 177"/>
+    <path class="gold" d="M362 40L368 69L396 77L372 92L373 119L351 101L323 110L334 82L319 60L346 64Z"/>
+  </g>
+</svg>

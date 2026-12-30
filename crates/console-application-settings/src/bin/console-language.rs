@@ -12,12 +12,13 @@
 use std::process::{Command, ExitCode, ExitStatus};
 
 use console_application_settings_controls::Linux;
-use console_application_settings_language::LanguageSettings;
 use console_application_settings_language::keyboard_layouts::LayoutFault;
 use console_application_settings_language::languages::{Language, Locale};
-use console_core_arguments::{Operands, Reason, Subcommand, ValidationError};
+use console_application_settings_language::{DICTATION, LanguageSettings};
+use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError};
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
+use console_core_schema::Codec;
 use console_core_words::Words;
 use console_program_contract::Executable;
 
@@ -72,7 +73,7 @@ enum Request {
 
 enum DictationRequest {
   Dictation,
-  DictationSet(String),
+  DictationSet(&'static str),
 }
 
 enum KeyboardRequest {
@@ -210,9 +211,12 @@ fn each_command_has_one_parser() {
 fn dictation_request(operands: &[String]) -> Result<Request, Reason> {
   match operands {
     [] => Ok(Request::Dictation(DictationRequest::Dictation)),
-    [key] => Ok(Request::Dictation(DictationRequest::DictationSet(
-      key.clone(),
-    ))),
+    [key] => match DICTATION.schema.decode(key) {
+      Ok(language) => Ok(Request::Dictation(DictationRequest::DictationSet(
+        language.key,
+      ))),
+      Err(_unknown) => Operand("KEY").invalid(key),
+    },
     [_, extra, ..] => Err(Reason::ExtraArgument(extra.clone())),
   }
 }
@@ -229,7 +233,7 @@ fn carry_dictation(request: DictationRequest) -> Result<Vec<String>, LanguageFau
   match request {
     DictationRequest::Dictation => dictation(),
     DictationRequest::DictationSet(key) => {
-      let Ok(()) = Linux::set_dictation(&key);
+      let Ok(()) = Linux::set_dictation(key);
 
       dictation()
     }
@@ -377,12 +381,9 @@ fn layout(key: &str) -> Result<Vec<String>, LanguageFault> {
 fn alphabet_named(
   key: &str,
 ) -> Result<&'static console_input_alphabets::Alphabet, LanguageFault> {
-  match console_input_alphabets::EVERY
-    .iter()
-    .find(|alphabet| alphabet.key == key)
-  {
-    Some(alphabet) => Ok(alphabet),
-    None => Err(LanguageFault::NoKeyboard {
+  match console_input_alphabets::ALPHABETS.decode(key) {
+    Ok(alphabet) => Ok(alphabet),
+    Err(_unknown) => Err(LanguageFault::NoKeyboard {
       key: key.to_string(),
     }),
   }
@@ -444,6 +445,35 @@ fn spawn(program: Executable) -> Result<Command, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn keyboard_operands_use_the_registered_alphabets() -> Result<(), &'static str> {
+    for alphabet in console_input_alphabets::ALPHABETS.entries {
+      let found = alphabet_named(alphabet.key).map_err(|_missing| "registered layout missing")?;
+      assert_eq!(found, alphabet);
+    }
+
+    assert!(matches!(
+      alphabet_named("unknown"),
+      Err(LanguageFault::NoKeyboard { .. })
+    ));
+
+    Ok(())
+  }
+
+  #[test]
+  fn dictation_requires_a_registered_language() -> Result<(), ValidationError> {
+    let choice = request(&["dictation".to_owned(), "nl".to_owned()])?;
+    assert!(matches!(
+      choice,
+      Request::Dictation(DictationRequest::DictationSet("nl"))
+    ));
+    assert!(matches!(
+      request(&["dictation".to_owned(), "unknown".to_owned()]),
+      Err(_unknown_option)
+    ));
+    Ok(())
+  }
 
   #[test]
   fn set_takes_a_locale_and_dictation_can_be_read() -> Result<(), ValidationError> {

@@ -1,5 +1,6 @@
 [alias]
 x = "run --locked --quiet --package console-development-tasks --bin console-tasks --"
+os = "run --locked --quiet --package console-development-tasks --example distribution --"
 
 # The device builds its own tree, so native is the processor it runs on, and
 # the tests here run with the instructions the device has. The kernel is built

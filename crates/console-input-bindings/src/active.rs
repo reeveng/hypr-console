@@ -37,13 +37,14 @@
 //! desktop typing comes back to a guide about keys, and picking the machine up
 //! settles it the other way before they have read a line of it.
 //!
-//! The word is [`Input::word`], so the file and `buttons.toml` spell it the
-//! same way.
+//! [`Input::SCHEMA`] gives this file and `buttons.toml` the same spelling.
 
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::{FileSystem, create_folders};
+use console_core_atomic_writes::{Effect, Reader, Writer};
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
+use console_core_schema::{Codec, Unknown};
 
 use crate::Unbound;
 use crate::bound::Input;
@@ -59,54 +60,54 @@ pub fn path_in(home: &Path) -> Result<PathBuf, Never> {
 }
 
 pub fn of(text: &str) -> Result<Input, Never> {
-  let word = text.trim();
-
-  let found = crate::bound::EVERY.into_iter().find(|input| {
-    let Ok(spelled) = input.word();
-
-    spelled == word
-  });
-
-  Ok(match found {
-    Some(input) => input,
-    None => FIRST,
+  Ok(match Input::SCHEMA.decode_trimmed(text) {
+    Ok(input) => input,
+    Err(Unknown::Encoding | Unknown::Value) => FIRST,
   })
 }
 
-pub fn read(home: &Path) -> Result<Input, Never> {
-  let Ok(at) = path_in(home);
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
-  let Ok(text) = held.text();
+#[must_use = "this effect does nothing until it is run"]
+pub fn read<Files: Reader>(home: &Path) -> impl Effect<Input, Never, Files> {
+  move |files: &mut Files| {
+    let Ok(at) = path_in(home);
+    let Ok(held) = console_core_atomic_writes::read(&at).run(files);
+    let Ok(text) = held.text();
 
-  match text {
-    Some(text_2) => of(&text_2),
-    None => Ok(FIRST),
+    match text {
+      Some(word) => of(&word),
+      None => Ok(FIRST),
+    }
   }
 }
 
-pub fn remember(home: &Path, on: Input) -> Result<(), Unbound> {
-  let Ok(at) = path_in(home);
+#[must_use = "this effect does nothing until it is run"]
+pub fn remember<Files: FileSystem + Writer>(
+  home: &Path,
+  on: Input,
+) -> impl Effect<(), Unbound, Files> {
+  move |files: &mut Files| {
+    let Ok(at) = path_in(home);
+    let under = at.parent().ok_or(Unbound::Rootless)?;
+    let word = Input::SCHEMA
+      .encode(&on)
+      .map_err(|_unknown| Unbound::NoSuchInput(format!("{on:?}"), at.display().to_string()))?;
 
-  let under = match at.parent() {
-    Some(under) => under,
-    None => return Err(Unbound::Rootless),
-  };
+    create_folders(under)
+      .run(files)
+      .map_err(|fault| Unbound::Holding(under.to_path_buf(), fault))?;
 
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    under,
-  ))
-  .map_err(|fault| Unbound::Holding(under.to_path_buf(), fault))?;
-
-  let Ok(word) = on.word();
-
-  LocalFiles::run(console_core_atomic_writes::whole(&at, word.as_bytes()))
-    .map_err(Unbound::Writing)
+    console_core_atomic_writes::whole(&at, word.as_bytes())
+      .run(files)
+      .map_err(Unbound::Writing)
+  }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::LocalFiles;
   use std::error::Error;
+  use std::io;
 
   fn scratch(
     test: &str,
@@ -128,11 +129,49 @@ mod tests {
     assert_eq!(of(""), Ok(Input::Pad));
   }
 
+  struct Observation {
+    requested: Option<PathBuf>,
+    reply: Result<&'static [u8], io::ErrorKind>,
+  }
+
+  impl Reader for Observation {
+    fn bytes_up_to(&mut self, at: &Path, limit: u64) -> io::Result<Vec<u8>> {
+      self.requested = Some(at.to_owned());
+      let bytes = self.reply.map_err(io::Error::from)?;
+      let length = u64::try_from(bytes.len()).map_err(|_wide| io::ErrorKind::FileTooLarge)?;
+      assert!(length <= limit);
+      Ok(bytes.to_vec())
+    }
+  }
+
+  #[test]
+  fn the_supplied_reader_can_report_a_word_absence_or_failure() {
+    let home = Path::new("/alternate/home");
+    let Ok(at) = path_in(home);
+
+    for (reply, expected) in [
+      (Ok(b" keyboard\n".as_slice()), Input::Keyboard),
+      (Ok(b"unknown".as_slice()), FIRST),
+      (Ok(b"\xff".as_slice()), FIRST),
+      (Err(io::ErrorKind::NotFound), FIRST),
+      (Err(io::ErrorKind::PermissionDenied), FIRST),
+    ] {
+      let mut files = Observation {
+        requested: None,
+        reply,
+      };
+      let reading = read(home);
+      assert_eq!(files.requested, None);
+      assert_eq!(reading.run(&mut files), Ok(expected));
+      assert_eq!(files.requested.as_deref(), Some(at.as_path()));
+    }
+  }
+
   #[test]
   fn a_machine_no_one_has_typed_at_starts_on_the_pad() -> Result<(), Box<dyn Error>> {
     let home = scratch("a_machine_no_one_has_typed_at_starts_on_the_pad")?;
 
-    assert_eq!(read(&home), Ok(Input::Pad));
+    assert_eq!(LocalFiles::run(read(&home)), Ok(Input::Pad));
 
     Ok(())
   }
@@ -141,13 +180,13 @@ mod tests {
   fn what_was_last_pressed_is_what_it_comes_back_to() -> Result<(), Box<dyn Error>> {
     let home = scratch("what_was_last_pressed_is_what_it_comes_back_to")?;
 
-    remember(&home, Input::Keyboard)?;
+    LocalFiles::run(remember(&home, Input::Keyboard))?;
 
-    assert_eq!(read(&home), Ok(Input::Keyboard));
+    assert_eq!(LocalFiles::run(read(&home)), Ok(Input::Keyboard));
 
-    remember(&home, Input::Pad)?;
+    LocalFiles::run(remember(&home, Input::Pad))?;
 
-    assert_eq!(read(&home), Ok(Input::Pad));
+    assert_eq!(LocalFiles::run(read(&home)), Ok(Input::Pad));
 
     Ok(())
   }
@@ -156,12 +195,10 @@ mod tests {
   fn the_word_on_the_file_is_the_word_everything_else_spells() -> Result<(), Box<dyn Error>> {
     let home = scratch("the_word_on_the_file_is_the_word_everything_else_spells")?;
 
-    remember(&home, Input::Keyboard)?;
+    LocalFiles::run(remember(&home, Input::Keyboard))?;
 
     let Ok(at) = path_in(&home);
-    let text = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&at),
-    )?;
+    let text = LocalFiles::run(console_core_atomic_writes::filesystem::read_text(&at))?;
 
     assert_eq!(text, "keyboard");
 

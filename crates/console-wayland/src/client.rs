@@ -27,6 +27,13 @@ impl<Wire: Proxy, Data, State> Dispatch<Wire, Data, State> for QueueEvents
 where
   State: Dispatch<Wire, Data> + HandleEvent<Wire, Data>,
 {
+  #[cfg_attr(
+    dylint_lib = "explicit113_function_size",
+    expect(
+      explicit113_function_size,
+      reason = "Wayland Dispatch fixes the six callback arguments. HandleEvent receives only the five used by the queue."
+    )
+  )]
   fn event(
     state: &mut State,
     proxy: &Wire,
@@ -58,6 +65,13 @@ pub struct RegistryEvents;
 impl<State: Dispatch<WlRegistry, GlobalListContents>>
   Dispatch<WlRegistry, GlobalListContents, State> for RegistryEvents
 {
+  #[cfg_attr(
+    dylint_lib = "explicit113_function_size",
+    expect(
+      explicit113_function_size,
+      reason = "Wayland requires the full Dispatch signature even when GlobalListContents already handles the registry event."
+    )
+  )]
   fn event(
     _: &mut State,
     _: &WlRegistry,

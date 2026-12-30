@@ -3,7 +3,7 @@ use console_core_arithmetic::WithinLimitsAdd;
 use super::font_selection::FontSelectionPolicy;
 use super::{ExportError, OperationControl, Result, export_checkpoint};
 #[cfg(any(all(feature = "system-fonts", not(target_family = "wasm")), test))]
-use merman_render::diagram_theme::{FontCatalog, FontSource};
+use merman_render::diagram_theme::{FontCatalogue, FontSource};
 use merman_render::svg::ResvgCompatibleSvg;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
@@ -318,7 +318,7 @@ impl ExportFontEnvironment {
     pub(crate) fn from_svg(svg: &ResvgCompatibleSvg) -> Result<Self> {
         #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
         {
-            Self::from_resources(svg.font_catalog(), svg.font_source_policy(), || {
+            Self::from_resources(svg.font_catalogue(), svg.font_source_policy(), || {
                 shared_system_fonts().clone()
             })
         }
@@ -331,7 +331,7 @@ impl ExportFontEnvironment {
 
     #[cfg(any(all(feature = "system-fonts", not(target_family = "wasm")), test))]
     fn from_resources(
-        catalog: &FontCatalog,
+        catalogue: &FontCatalogue,
         policy: &merman_render::diagram_theme::FontSourcePolicy,
         system_fonts: impl FnOnce() -> (
             Arc<usvg::console_core_font_database::Database>,
@@ -340,7 +340,7 @@ impl ExportFontEnvironment {
     ) -> Result<Self> {
         if !policy.priority().any(|source| {
             source == FontSource::System
-                && catalog
+                && catalogue
                     .available_sources()
                     .any(|available| available == source)
         }) {
@@ -443,9 +443,9 @@ mod tests {
     use merman_render::environment::RenderEnvironment;
     use merman_render::svg::finalize_resvg_svg;
 
-    fn sealed_svg(catalog: FontCatalog, policy: FontSourcePolicy) -> ResvgCompatibleSvg {
+    fn sealed_svg(catalogue: FontCatalogue, policy: FontSourcePolicy) -> ResvgCompatibleSvg {
         let session = RenderEnvironment::deterministic()
-            .with_font_catalog(catalog)
+            .with_font_catalogue(catalogue)
             .with_font_source_policy(policy)
             .begin_session()
             .unwrap();
@@ -458,13 +458,13 @@ mod tests {
 
     #[test]
     #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
-    fn system_font_catalog_reuses_the_shared_system_database() {
+    fn system_font_catalogue_reuses_the_shared_system_database() {
         for policy in [
             FontSourcePolicy::system_only(),
             FontSourcePolicy::embedded_then_system(),
             FontSourcePolicy::system_then_embedded(),
         ] {
-            let svg = sealed_svg(FontCatalog::system_fonts(), policy);
+            let svg = sealed_svg(FontCatalogue::system_fonts(), policy);
             let environment = ExportFontEnvironment::from_svg(&svg).unwrap();
 
             assert_eq!(environment.plan.source_mode, ExportFontMode::SystemOnly);
@@ -475,7 +475,7 @@ mod tests {
     #[test]
     fn embedded_only_policy_rejects_before_system_font_discovery() {
         let result = ExportFontEnvironment::from_resources(
-            &FontCatalog::system_fonts(),
+            &FontCatalogue::system_fonts(),
             &FontSourcePolicy::embedded_only(),
             || panic!("unavailable font sources must be rejected before discovering system fonts"),
         );
@@ -612,7 +612,7 @@ mod tests {
         const CHILD: &str = "MERMAN_SYMBOL_FONTCONFIG_CHILD";
         if std::env::var_os(CHILD).is_some() {
             let environment = ExportFontEnvironment::from_resources(
-                &FontCatalog::system_fonts(),
+                &FontCatalogue::system_fonts(),
                 &FontSourcePolicy::system_only(),
                 || shared_system_fonts().clone(),
             )
@@ -680,7 +680,7 @@ mod tests {
 
     fn fixture_font_environment() -> ExportFontEnvironment {
         ExportFontEnvironment::from_resources(
-            &FontCatalog::system_fonts(),
+            &FontCatalogue::system_fonts(),
             &FontSourcePolicy::system_only(),
             || {
                 let mut database = usvg::console_core_font_database::Database::new();
@@ -729,7 +729,7 @@ mod tests {
                 "the fixture must reach font selection"
             );
             let environment = ExportFontEnvironment::from_resources(
-                &FontCatalog::system_fonts(),
+                &FontCatalogue::system_fonts(),
                 &FontSourcePolicy::system_only(),
                 || {
                     (

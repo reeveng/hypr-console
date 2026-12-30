@@ -11,7 +11,7 @@
 //! its parent, so those never reach the edge they saturate at.
 
 use alloc::{collections::VecDeque, vec::Vec};
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp::Ordering;
 use core::error::Error;
 use core::fmt;
@@ -488,8 +488,11 @@ where
   }
 
   let Ok(bytes) = fitted::<_, u64>(data.len());
-  let node_budget =
-    bytes.within_limits_subtract(1).within_limits_multiply(8) / NonZeroU64::from(branches);
+  let bits = bytes
+    .checked_sub(1)
+    .and_then(|payload| payload.checked_mul(8))
+    .ok_or(DecodingError)?;
+  let node_budget = bits / NonZeroU64::from(branches);
 
   'nodes: for _node in 0..node_budget {
     let extent = match reader.pending.pop_front() {

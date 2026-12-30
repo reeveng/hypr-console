@@ -454,12 +454,7 @@ fn walk<B: ReadBytes>(reader: &mut B, plan: &[Step], most: u32) -> Result<Walked
   };
   let Ok(longest) = index(most);
 
-  for position in 0..longest {
-    let step = match position.checked_rem(plan.len()).and_then(|at| plan.get(at)) {
-      Some(step) => step,
-      None => break,
-    };
-
+  for step in plan.iter().cycle().take(longest) {
     match taken(reader, *step, &mut walked.transcript) {
       Ok(()) => walked.steps = walked.steps.within_limits_add(1),
       Err(_ran_out) => break,
@@ -959,13 +954,11 @@ fn each_source_says_whether_it_can_seek_and_how_long_it_is() -> Result<(), Failu
 )]
 fn a_stream_reads_to_its_end_through_the_standard_reader() -> Result<(), Failure> {
   const FIXTURE_LENGTH: u32 = 491_520;
-  const READ_LIMIT: u64 = 512 * 1024;
+  const READ_LIMIT: u32 = 512 * 1024;
 
   let bytes = noise(FIXTURE_LENGTH)?;
   let Ok(mut sought) = seekable(bytes.clone());
   let Ok(read) = forward_only(bytes.clone());
-  let mut from_seeking = Vec::new();
-  let mut from_reading = Vec::new();
   let mut nothing = [0_u8; 0];
 
   assert_eq!(
@@ -973,8 +966,10 @@ fn a_stream_reads_to_its_end_through_the_standard_reader() -> Result<(), Failure
     Ok(0)
   );
 
-  sought.take(READ_LIMIT).read_to_end(&mut from_seeking)?;
-  read.take(READ_LIMIT).read_to_end(&mut from_reading)?;
+  let from_seeking =
+    console_core_bounded_reads::run(sought, console_core_bounded_reads::bytes(READ_LIMIT))?;
+  let from_reading =
+    console_core_bounded_reads::run(read, console_core_bounded_reads::bytes(READ_LIMIT))?;
 
   assert!(
     from_seeking == bytes,

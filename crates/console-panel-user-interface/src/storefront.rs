@@ -1,6 +1,7 @@
 //! A catalogue with navigation, search, featured content, entries, and dialogs.
 
 mod dialog;
+pub mod input;
 mod listing;
 
 pub use dialog::{DetailActions, Dialog, DialogBody, dialog};
@@ -13,7 +14,7 @@ use console_draw_painting::Lines;
 use console_draw_surface::Part;
 
 use crate::canvas::{
-  self, Align, Area, Canvas, ControlStyle, Face, Interaction, Style, TextLayout,
+  self, Align, Area, Canvas, ControlStyle, Interaction, Style, TextLayout, TextPaint,
 };
 
 #[derive(Clone, Copy)]
@@ -73,17 +74,13 @@ impl<A: Copy + PartialEq> Components<A> {
     &mut self,
     area: Area,
     text: &str,
-    height: u32,
-    face: Face,
-    ink: console_core_color::Oklch,
+    paint: TextPaint,
     lines: Lines,
   ) -> Result<(), Never> {
     self.canvas.paragraph(
       area,
       text,
-      height,
-      face,
-      ink,
+      paint,
       TextLayout {
         align: Align::Left,
         lines,

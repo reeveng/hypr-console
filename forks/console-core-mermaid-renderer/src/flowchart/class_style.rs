@@ -419,7 +419,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn structural_projection_bounds_catalog_work_and_propagates_rejection() {
+    fn structural_projection_bounds_catalogue_work_and_propagates_rejection() {
         let source = "font-size:32px";
         let mut class_defs = IndexMap::from([("root".to_owned(), vec![source.to_owned()])]);
         let dom = FlowchartLabelDom::node("squareRect", "WIDE", "text", true, false);

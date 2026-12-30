@@ -73,7 +73,9 @@ fn check_shortest(written: Written<'_>, read: &impl Fn(f64) -> Option<i64>) -> R
 
   assert_ne!(text, "-0");
   assert_eq!(
-    text.parse::<f64>().map(read),
+    serde_json::from_str::<f64>(text)
+      .map(read)
+      .map_err(|_invalid_decimal| ()),
     Ok(Some(raw)),
     "{text} does not read back"
   );

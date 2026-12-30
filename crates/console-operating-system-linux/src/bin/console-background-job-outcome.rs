@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use console_core_places::{LocalPlaces, Locations};
 use console_operating_system_linux::program_runtime::background_job::{
-  ServiceExit, ServiceReport, parse_id, parse_key, queue, record,
+  ServiceExit, ServiceReport, parse_id, parse_key, record,
 };
 
 fn main() -> ExitCode {
@@ -32,25 +32,20 @@ fn write_report(arguments: &[String], environment: &mut impl Locations) -> io::R
   let Ok(observed) = environment.variable_text("INVOCATION_ID");
   let invocation = observed.ok_or_else(|| io::Error::other("missing systemd invocation ID"))?;
   let id = parse_id(&invocation)?;
-  let report = match (stage.as_str(), key) {
-    ("start", None) => ServiceReport::Started,
-    ("finish", scheduled) => {
+  let report = match stage.as_str() {
+    "start" => ServiceReport::Started,
+    "finish" => {
       let Ok(result) = environment.variable_text("SERVICE_RESULT");
       let Ok(code) = environment.variable_text("EXIT_CODE");
       let Ok(status) = environment.variable_text("EXIT_STATUS");
       let Ok(outcome) = write_scheduled(&result, &code, &status);
-
-      match scheduled {
-        Some(job) => queue::finished(name, job, id, outcome)?,
-        None => {}
-      }
 
       ServiceReport::Exited(outcome)
     }
     _ => return Err(io::Error::other("unknown background job report stage")),
   };
 
-  record(name, id, report)
+  record(name, key, id, report)
 }
 
 fn write_scheduled(

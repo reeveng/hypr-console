@@ -1,5 +1,7 @@
 //! Requests for work with a lifetime independent of the program that starts it.
 
+pub mod lifecycle;
+
 use crate::message_storage::{OwnedBatch, OwnedText, Words};
 pub use crate::pausable::{Activity, Control, Intent, Key, Pausable};
 use console_core_never::Never;

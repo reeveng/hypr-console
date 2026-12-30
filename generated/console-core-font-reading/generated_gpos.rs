@@ -149,7 +149,7 @@ impl<'a> Gpos<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Gpos::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Gpos::MIN_SIZE;
 
 impl Default for Gpos<'_> {
     fn default() -> Self {
@@ -826,7 +826,7 @@ impl<'a> AnchorFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(AnchorFormat1::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - AnchorFormat1::MIN_SIZE;
 
 impl Default for AnchorFormat1<'_> {
     fn default() -> Self {
@@ -1207,7 +1207,7 @@ impl<'a> MarkArray<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(MarkArray::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MarkArray::MIN_SIZE;
 
 impl Default for MarkArray<'_> {
     fn default() -> Self {
@@ -1257,10 +1257,10 @@ pub struct MarkRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<MarkRecord>() == 4);
-  assert!(core::mem::align_of::<MarkRecord>() == 1);
-  assert!(core::mem::offset_of!(MarkRecord, mark_class) == 0);
-  assert!(core::mem::offset_of!(MarkRecord, mark_anchor_offset) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<MarkRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<MarkRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(MarkRecord, mark_class)];
+  let _: [(); 2] = [(); core::mem::offset_of!(MarkRecord, mark_anchor_offset)];
 };
 
 impl MarkRecord {
@@ -1516,9 +1516,7 @@ impl<'a> SinglePosFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    SinglePosFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - SinglePosFormat1::MIN_SIZE;
 
 impl Default for SinglePosFormat1<'_> {
     fn default() -> Self {
@@ -1988,7 +1986,7 @@ impl<'a> PairPosFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(PairPosFormat1::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - PairPosFormat1::MIN_SIZE;
 
 impl Default for PairPosFormat1<'_> {
     fn default() -> Self {
@@ -2138,7 +2136,7 @@ impl<'a> PairSet<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(PairSet::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - PairSet::MIN_SIZE;
 
 impl Default for PairSet<'_> {
     fn default() -> Self {
@@ -2833,9 +2831,7 @@ impl<'a> CursivePosFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    CursivePosFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - CursivePosFormat1::MIN_SIZE;
 
 impl Default for CursivePosFormat1<'_> {
     fn default() -> Self {
@@ -2887,10 +2883,10 @@ pub struct EntryExitRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<EntryExitRecord>() == 4);
-  assert!(core::mem::align_of::<EntryExitRecord>() == 1);
-  assert!(core::mem::offset_of!(EntryExitRecord, entry_anchor_offset) == 0);
-  assert!(core::mem::offset_of!(EntryExitRecord, exit_anchor_offset) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<EntryExitRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<EntryExitRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(EntryExitRecord, entry_anchor_offset)];
+  let _: [(); 2] = [(); core::mem::offset_of!(EntryExitRecord, exit_anchor_offset)];
 };
 
 impl EntryExitRecord {
@@ -3097,9 +3093,7 @@ impl<'a> MarkBasePosFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    MarkBasePosFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MarkBasePosFormat1::MIN_SIZE;
 
 impl Default for MarkBasePosFormat1<'_> {
     fn default() -> Self {
@@ -3232,7 +3226,7 @@ impl<'a> BaseArray<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(BaseArray::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - BaseArray::MIN_SIZE;
 
 impl Default for BaseArray<'_> {
     fn default() -> Self {
@@ -3507,9 +3501,7 @@ impl<'a> MarkLigPosFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    MarkLigPosFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MarkLigPosFormat1::MIN_SIZE;
 
 impl Default for MarkLigPosFormat1<'_> {
     fn default() -> Self {
@@ -3646,7 +3638,7 @@ impl<'a> LigatureArray<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(LigatureArray::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - LigatureArray::MIN_SIZE;
 
 impl Default for LigatureArray<'_> {
     fn default() -> Self {
@@ -3776,7 +3768,7 @@ impl<'a> LigatureAttach<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(LigatureAttach::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - LigatureAttach::MIN_SIZE;
 
 impl Default for LigatureAttach<'_> {
     fn default() -> Self {
@@ -4051,9 +4043,7 @@ impl<'a> MarkMarkPosFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    MarkMarkPosFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MarkMarkPosFormat1::MIN_SIZE;
 
 impl Default for MarkMarkPosFormat1<'_> {
     fn default() -> Self {
@@ -4186,7 +4176,7 @@ impl<'a> Mark2Array<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Mark2Array::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Mark2Array::MIN_SIZE;
 
 impl Default for Mark2Array<'_> {
     fn default() -> Self {
@@ -4412,9 +4402,7 @@ impl<'a, T> ExtensionPosFormat1<'a, T> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ExtensionPosFormat1::<()>::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ExtensionPosFormat1::<()>::MIN_SIZE;
 
 impl<T> Default for ExtensionPosFormat1<'_, T> {
     fn default() -> Self {

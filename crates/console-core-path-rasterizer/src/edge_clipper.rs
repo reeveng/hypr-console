@@ -1,5 +1,6 @@
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
+use console_core_curve_geometry::bezier::Parameter;
 use core::cmp::Ordering;
 
 use console_core_fixed_capacity_vectors::FixedVec;
@@ -10,7 +11,7 @@ use console_core_paths::{NormalizedF32Exclusive, SCALAR_MAX};
 use crate::answers::PointOrder;
 use crate::edge_builder::{PathEdge, PathEdgeIter, edge_iter};
 use crate::line_clipper::{self, Column, Row};
-use crate::path_geometry::Boundary;
+use crate::path_geometry::{AxisOffset, Boundary};
 use crate::{FloatRectangle, Path, Point, path_geometry};
 
 #[cfg(all(not(feature = "std"), feature = "no-std-float"))]
@@ -180,6 +181,18 @@ impl EdgeClipper {
       (false, false) => {}
     }
 
+    self.limit_quad_left(points, limits, order)
+  }
+
+  fn limit_quad_left(
+    &mut self,
+    mut points: [Point; 3],
+    limits: ClipLimits,
+    order: PointOrder,
+  ) -> Result<(), Never> {
+    let [left, _, right] = points;
+    let rows = [Row(left.y), Row(right.y)];
+
     match ::core::cmp::PartialOrd::partial_cmp(&(left.x), &(limits.left.0)) {
       Some(::core::cmp::Ordering::Less) => {
         match split_quad(&points, Boundary::Vertical(limits.left)) {
@@ -250,7 +263,7 @@ impl EdgeClipper {
     Ok(())
   }
 
-  fn clip_cubic(mut self, points: [Point; 4]) -> Result<Option<ClippedEdges>, Never> {
+  fn clip_cubic(self, points: [Point; 4]) -> Result<Option<ClippedEdges>, Never> {
     let Ok(rect) = FloatRectangle::from_points(&points);
     let bounds = match rect {
       Some(extent) => extent,
@@ -266,6 +279,15 @@ impl EdgeClipper {
       RowOverlap::Outside | RowOverlap::Unordered => return Ok(None),
     }
 
+    self.clip_cubic_extent(points, limits, extent)
+  }
+
+  fn clip_cubic_extent(
+    mut self,
+    points: [Point; 4],
+    limits: ClipLimits,
+    extent: ClipLimits,
+  ) -> Result<Option<ClippedEdges>, Never> {
     #[doc = "Beyond this distance, integer pixel boundaries lose precision in f32."]
     const MAX_PRECISE_EXTENT: f32 = 4_194_304.0;
 
@@ -461,7 +483,10 @@ fn split_quad(points: &[Point; 3], boundary: Boundary) -> Result<Option<[Point; 
     value
   });
   let Ok(target) = boundary.position();
-  let [a, b, c] = kurbo::bezier::quadratic_intercept_coefficients([start, control, end], target);
+  let Ok([a, b, c]) = console_core_curve_geometry::bezier::quadratic_intercept_coefficients(
+    [start, control, end],
+    console_core_curve_geometry::bezier::Intercept(target),
+  );
   let Ok(mut roots) = path_geometry::new_t_values();
   let Ok(count) = path_geometry::find_unit_quad_roots(a, b, c, &mut roots).and_then(fixed_index);
 
@@ -612,39 +637,68 @@ fn closest_cubic_parameter(
   let [start, ..] = axis;
   let Ok(position) = boundary.position();
   let target = position - start;
-  let [a, b, c] = kurbo::bezier::cubic_offset_coefficients(axis);
-  let mut sample = 0.5;
-  let mut best = sample;
-  let mut step = 0.25;
-  let mut closest = SCALAR_MAX;
+  let Ok([a, b, c]) = console_core_curve_geometry::bezier::cubic_offset_coefficients(axis);
+  let mut search = CubicSearch {
+    sample: Parameter(0.5),
+    best: Parameter(0.5),
+    step: Parameter(0.25),
+    closest: AxisOffset(SCALAR_MAX),
+  };
 
   for _ in 0..150 {
-    let location = kurbo::bezier::evaluate(a, [b, c], sample) * sample;
-    let distance = (location - target).abs();
+    let Parameter(previous) = search.sample;
+    let Ok(()) = search.advance([a, b, c], AxisOffset(target));
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(closest), &(distance)) {
-      Some(::core::cmp::Ordering::Greater) => {
-        closest = distance;
-        best = sample;
-      }
-      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-    }
-
-    let previous = sample;
-    sample += match ::core::cmp::PartialOrd::partial_cmp(&(location), &(target)) {
-      Some(::core::cmp::Ordering::Less) => step,
-      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => -step,
-    };
-    step *= 0.5;
-
-    match (closest.partial_cmp(&0.25), previous.partial_cmp(&sample)) {
+    match (
+      search.closest.0.partial_cmp(&0.25),
+      previous.partial_cmp(&search.sample.0),
+    ) {
       (Some(Ordering::Greater), Some(Ordering::Less | Ordering::Greater) | None) => {}
       _ => break,
     }
   }
 
+  let Parameter(best) = search.best;
+
   match NormalizedF32Exclusive::new(best) {
     Ok(Some(parameter)) => Ok(parameter),
     Ok(None) => NormalizedF32Exclusive::new_bounded(best),
+  }
+}
+
+struct CubicSearch {
+  sample: Parameter<f32>,
+  best: Parameter<f32>,
+  step: Parameter<f32>,
+  closest: AxisOffset<f32>,
+}
+
+impl CubicSearch {
+  fn advance(
+    &mut self,
+    [a, b, c]: [f32; 3],
+    AxisOffset(target): AxisOffset<f32>,
+  ) -> Result<(), Never> {
+    let Parameter(sample) = self.sample;
+    let Parameter(step) = self.step;
+    let Ok(factor) = console_core_curve_geometry::bezier::evaluate(a, [b, c], sample);
+    let location = factor * sample;
+    let distance = (location - target).abs();
+
+    match self.closest.0.partial_cmp(&distance) {
+      Some(::core::cmp::Ordering::Greater) => {
+        self.closest = AxisOffset(distance);
+        self.best = self.sample;
+      }
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+    }
+
+    self.sample.0 += match location.partial_cmp(&target) {
+      Some(::core::cmp::Ordering::Less) => step,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => -step,
+    };
+    self.step.0 *= 0.5;
+
+    Ok(())
   }
 }

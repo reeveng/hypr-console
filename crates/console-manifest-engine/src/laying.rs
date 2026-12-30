@@ -53,16 +53,6 @@ pub enum Back {
   Closed,
 }
 
-#[cfg(test)]
-impl From<bool> for Back {
-  fn from(retained: bool) -> Self {
-    match retained {
-      true => Self::Retained,
-      false => Self::Closed,
-    }
-  }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Install {
   pub at: String,
@@ -197,7 +187,7 @@ impl Deploy {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_iteration::reject::*;
+  use std::collections::BTreeSet;
 
   type Failure = Box<dyn std::error::Error>;
 
@@ -316,8 +306,10 @@ mod tests {
     )?;
     let copies: Vec<&str> = held
       .lines()
-      .reject(|line| line.trim_start().starts_with("//"))
-      .reject(|line| !line.contains("fs::copy"))
+      .flat_map(|line| match line.trim_start().strip_prefix("//") {
+        Some(_) => None,
+        None => line.find("fs::copy").map(|_| line),
+      })
       .collect();
 
     assert!(
@@ -334,10 +326,10 @@ mod tests {
     waiting: std::collections::BTreeMap<String, String>,
     aside: std::collections::BTreeMap<String, String>,
     noted: Vec<Install>,
-    wont_note: bool,
-    wont_stage: Vec<String>,
-    wont_swap: Vec<String>,
-    wont_put_back: Vec<String>,
+    recording: Recording,
+    wont_stage: BTreeSet<String>,
+    wont_swap: BTreeSet<String>,
+    wont_put_back: BTreeSet<String>,
     asked: Vec<String>,
   }
 
@@ -347,33 +339,26 @@ mod tests {
     }
   }
 
-  enum PaperOperation {
+  #[derive(Default)]
+  enum Recording {
     Denied,
+    #[default]
     Allowed,
-  }
-
-  impl From<bool> for PaperOperation {
-    fn from(refused: bool) -> Self {
-      match refused {
-        true => Self::Denied,
-        false => Self::Allowed,
-      }
-    }
   }
 
   impl Lays for Paper {
     fn stage(&mut self, from: &Path, live: &str) -> Result<(), Unapplied> {
       self.asked.push(format!("stage {live}"));
 
-      match PaperOperation::from(self.wont_stage.iter().any(|which| which == live)) {
-        PaperOperation::Denied => {
+      match self.wont_stage.get(live) {
+        Some(_) => {
           return Err(Unapplied::Staging(
             live.to_string(),
             "will not stage",
             std::io::Error::other("the paper machine"),
           ));
         }
-        PaperOperation::Allowed => {}
+        None => {}
       }
 
       let held = match from.file_name().and_then(std::ffi::OsStr::to_str) {
@@ -395,15 +380,15 @@ mod tests {
     fn swap(&mut self, live: &str) -> Result<Back, Unapplied> {
       self.asked.push(format!("swap {live}"));
 
-      match PaperOperation::from(self.wont_swap.iter().any(|which| which == live)) {
-        PaperOperation::Denied => {
+      match self.wont_swap.get(live) {
+        Some(_) => {
           return Err(Unapplied::Staging(
             live.to_string(),
             "will not go into place",
             std::io::Error::other("the paper machine"),
           ));
         }
-        PaperOperation::Allowed => {}
+        None => {}
       }
 
       Self::swap_continued_2(self, live)
@@ -412,11 +397,11 @@ mod tests {
     fn put_back(&mut self, laid: &Install) -> Result<(), Unapplied> {
       self.asked.push(format!("put back {}", laid.at));
 
-      match PaperOperation::from(self.wont_put_back.iter().any(|which| which == &laid.at)) {
-        PaperOperation::Denied => {
+      match self.wont_put_back.get(&laid.at) {
+        Some(_) => {
           return Err(Unapplied::NothingKept(laid.at.clone()));
         }
-        PaperOperation::Allowed => {}
+        None => {}
       }
 
       match laid.back {
@@ -447,20 +432,23 @@ mod tests {
     }
 
     fn presence(&self, live: &str) -> Back {
-      Back::from(self.on.contains_key(live))
+      match self.on.get(live) {
+        Some(_) => Back::Retained,
+        None => Back::Closed,
+      }
     }
 
     fn note(&mut self, laid: &[Install]) -> Result<(), Unapplied> {
       self.asked.push(format!("note {}", laid.len()));
 
-      match PaperOperation::from(self.wont_note) {
-        PaperOperation::Denied => {
+      match self.recording {
+        Recording::Denied => {
           return Err(Unapplied::Directory(
             PathBuf::from("the plan"),
             std::io::Error::other("the paper machine"),
           ));
         }
-        PaperOperation::Allowed => {}
+        Recording::Allowed => {}
       }
 
       self.noted = laid.to_vec();
@@ -529,7 +517,7 @@ mod tests {
   #[test]
   fn a_release_that_cannot_be_staged_whole_is_not_laid_down_at_all() -> Result<(), Failure> {
     let Ok(mut paper) = machine_with(&[("/bin/one", "old one"), ("/bin/two", "old two")]);
-    paper.wont_stage.push("/bin/two".to_string());
+    paper.wont_stage.insert("/bin/two".to_string());
     let mut deploy = Deploy::default();
 
     deploy.stage(&mut paper, Path::new("/source/new one"), "/bin/one")?;
@@ -555,7 +543,7 @@ mod tests {
   #[test]
   fn a_move_that_will_not_go_puts_back_the_ones_that_did() -> Result<(), Failure> {
     let Ok(mut paper) = machine_with(&[("/bin/one", "old one"), ("/bin/two", "old two")]);
-    paper.wont_swap.push("/bin/two".to_string());
+    paper.wont_swap.insert("/bin/two".to_string());
     let mut deploy = Deploy::default();
 
     deploy.stage(&mut paper, Path::new("/source/new one"), "/bin/one")?;
@@ -614,7 +602,7 @@ mod tests {
   #[test]
   fn a_file_that_will_not_go_back_does_not_keep_the_others_out_of_place() -> Result<(), Failure> {
     let Ok(mut paper) = machine_with(&[("/bin/one", "old one"), ("/bin/two", "old two")]);
-    paper.wont_put_back.push("/bin/two".to_string());
+    paper.wont_put_back.insert("/bin/two".to_string());
     let mut deploy = Deploy::default();
 
     deploy.stage(&mut paper, Path::new("/source/new one"), "/bin/one")?;
@@ -708,7 +696,7 @@ mod tests {
   #[test]
   fn a_swap_that_cannot_be_written_down_does_not_happen() -> Result<(), Failure> {
     let Ok(mut paper) = machine_with(&[("/bin/one", "old one")]);
-    paper.wont_note = true;
+    paper.recording = Recording::Denied;
     let mut deploy = Deploy::default();
 
     deploy.stage(&mut paper, Path::new("/source/new one"), "/bin/one")?;

@@ -18,11 +18,16 @@ use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer, fil
 use console_core_external_programs::{LocalPrograms, Programs};
 use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
-use console_input_bindings::moved::{Tasks, path_in};
+use console_core_schema::Codec;
+use console_input_bindings::moved::{Shortcuts, Tasks, path_in};
 use console_input_controller::actions::{MappedAction, Table, special_workspace_job};
 use console_input_gamepad::front::{DEVICES, Front, Read, capabilities_command};
 
 use crate::Unmapped;
+use crate::update::ShortcutStorage;
+use console_core_atomic_writes::Unwritten;
+use console_operating_system_unix::file_paths;
+use console_program_contract::FilePath;
 
 pub trait MappingServices {
   type Files: Reader + Writer + filesystem::FileSystem;
@@ -99,20 +104,14 @@ pub fn read<Dependency: MappingServices>() -> impl Effect<Tasks, Never, Dependen
 }
 
 fn read_with(services: &mut impl MappingServices) -> Result<Tasks, Never> {
-  let Ok(table_path) = at().run(services.places());
+  let Ok(home) = console_core_places::home().run(services.places());
 
-  let at = match table_path {
-    Some(path) => path,
-    None => return Ok(Tasks::default()),
-  };
-
-  Ok(match read_at(&at, services.files()) {
-    Ok(jobs) => jobs,
-    Err(fault) => {
-      console_core_logging::warn!("{fault}");
-      Tasks::default()
+  match home {
+    Some(directory) => {
+      console_input_configuration::bindings::for_home(&directory).run(services.files())
     }
-  })
+    None => Ok(Tasks::default()),
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -199,25 +198,45 @@ fn change_at<Value>(
 
   match change {
     Change::Save(value) => {
-      let Ok(contents) = jobs.serialize();
-      let saved = store(target, contents.as_bytes(), files);
-      saved?;
+      save_bindings(target, &jobs, files)?;
       Ok(value)
     }
     Change::Retain(value) => Ok(value),
   }
 }
 
-#[must_use = "this effect does nothing until it is run"]
-pub(crate) fn write_contents<Dependency: Writer + filesystem::FileSystem>(
-  path: &Path,
-  contents: &[u8],
-) -> impl Effect<(), Unmapped, Dependency> {
-  move |files: &mut Dependency| {
-    let lock = lock_at(path, files);
-    let _held = lock?;
+fn save_bindings(target: &Path, jobs: &Tasks, files: &mut impl Writer) -> Result<(), Unmapped> {
+  let contents = Shortcuts
+    .encode(jobs)
+    .map_err(|fault| Unmapped::Encoding(target.to_path_buf(), fault))?;
+  store(target, contents.as_bytes(), files)
+}
 
-    store(path, contents, files)
+impl ShortcutStorage for LocalFiles {
+  fn initialize(&mut self, at: &FilePath, contents: &str) -> Result<(), Unmapped> {
+    let Ok(path) = file_paths::decode(at);
+    let create =
+      console_core_atomic_writes::whole_in_new_file_with_folders(path, contents.as_bytes());
+
+    match create.run(self) {
+      Ok(()) => Ok(()),
+      Err(Unwritten::Moving(destination, fault)) => {
+        match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {
+          std::cmp::Ordering::Equal => Ok(()),
+          std::cmp::Ordering::Greater | std::cmp::Ordering::Less => {
+            Err(Unmapped::Writing(Unwritten::Moving(destination, fault)))
+          }
+        }
+      }
+      Err(fault) => Err(Unmapped::Writing(fault)),
+    }
+  }
+
+  fn restore(&mut self, at: &FilePath, contents: &str) -> Result<(), Unmapped> {
+    let Ok(path) = file_paths::decode(at);
+    let lock = lock_at(path, self);
+    let _held = lock?;
+    store(path, contents.as_bytes(), self)
   }
 }
 
@@ -333,6 +352,67 @@ fn utf8_output(arguments: &[&str], stdout: &[u8]) -> Result<String, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn opening_cannot_replace_a_file_and_reset_obeys_the_editor_lock()
+  -> Result<(), Box<dyn std::error::Error>> {
+    use crate::update::Defaults;
+
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("mapping-defaults"),
+    )?;
+    let file = root.join("settings").join("buttons.toml");
+    let Ok(at) = file_paths::encode(&file);
+    let first = Defaults::Initialize(at.clone());
+    let reset = Defaults::Restore(at);
+
+    LocalFiles::run(first.save())?;
+    let empty = read_at(&file, &mut LocalFiles)?;
+    assert_eq!(empty, Tasks::default());
+
+    let original = "[jobs]\nmenu = 'a'\n";
+    store(&file, original.as_bytes(), &mut LocalFiles)?;
+    LocalFiles::run(first.save())?;
+    let guard = lock_at(&file, &mut LocalFiles)?;
+    assert!(matches!(
+      LocalFiles::run(reset.save()),
+      Err(Unmapped::Locking(_, fault)) if fault.kind() == std::io::ErrorKind::WouldBlock
+    ));
+    let retained = LocalFiles::run(console_core_atomic_writes::read_text(&file))?;
+    assert_eq!(retained, original);
+
+    drop(guard);
+    LocalFiles::run(reset.save())?;
+    let restored = read_at(&file, &mut LocalFiles)?;
+    assert_eq!(restored, Tasks::default());
+    LocalFiles::run(filesystem::remove_folder_tree(root))?;
+    Ok(())
+  }
+
+  #[test]
+  fn invalid_shortcuts_are_rejected_before_replacing_the_file()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("mapping-validate"),
+    )?;
+    let file = root.join("buttons.toml");
+    let original = "[jobs]\nmenu = 'a'\n";
+    store(&file, original.as_bytes(), &mut LocalFiles)?;
+    let result = change_at(
+      &file,
+      |jobs| {
+        let Ok(invalid) = console_input_bindings::Binding::pad("not-a-button");
+        jobs.moved.insert("menu".to_owned(), vec![invalid]);
+        Ok(Change::Save(()))
+      },
+      &mut LocalFiles,
+    );
+    assert!(matches!(result, Err(Unmapped::Encoding(_, _))));
+    let held = LocalFiles::run(console_core_atomic_writes::read_text(&file))?;
+    assert_eq!(held, original);
+    LocalFiles::run(filesystem::remove_folder_tree(root))?;
+    Ok(())
+  }
 
   #[test]
   fn overlapping_edits_do_not_overwrite_the_shortcut_table()

@@ -58,10 +58,6 @@ const OWNERS: &[(&str, &[Program])] = &[
     "console-operating-system-linux-screen-capture",
     &[Program::Grim],
   ),
-  (
-    "console-operating-system-linux-calendar",
-    &[Program::Calendar],
-  ),
   ("console-bus", &[Program::Busctl, Program::Gdbus]),
 ];
 

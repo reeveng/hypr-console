@@ -2,6 +2,8 @@
 
 #![cfg(target_os = "linux")]
 
+use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
+use console_operating_system_unix::LocalFileDescriptors;
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
 use std::cmp::Ordering;
@@ -12,7 +14,7 @@ use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_actor::{Actor, Scope, boot};
 use console_concurrency::{HostWorkers, Workers};
@@ -20,7 +22,9 @@ use console_core_external_programs::Program;
 use console_core_geometry::Size;
 use console_core_iteration::{Step, iterate};
 use console_core_pixel_buffers::StridedPixels;
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{
+  EffectDependencies, Never, Queued, Service, SingleEffectMachine, SingleTransition,
+};
 use console_core_time::monotonic_time;
 use console_operating_system_process_supervision_local::{BoundToParent, LocalSupervision};
 use console_program_lifetime::supervision;
@@ -159,9 +163,7 @@ fn sources() -> io::Result<Vec<Source>> {
   )
 )]
 fn query(path: &Path, node: &str) -> io::Result<Option<String>> {
-  let fd = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::open_nonblocking_reader(path),
-  )?;
+  let fd = LocalFileDescriptors::run(open_nonblocking_read(path, LinkResolution::Follow))?;
   // SAFETY: VIDIOC_QUERYCAP initializes the full v4l2_capability represented by QueryCapabilities.
   let caps = unsafe { ioctl(fd, Getter::<QUERY_CAPABILITIES, QueryCapabilities>::new()) }?;
   let Ok(flags) = device_flags(&caps);
@@ -237,23 +239,35 @@ impl EffectDependencies for Receipt {
   }
 }
 
-struct Inbox;
+type Inbox = Queued<Received>;
 
-impl Machine for Inbox {
+#[doc = "Owner = The capture stream owns the latest frame and its terminal error."]
+#[doc = "Lifetime = 1 capture stream until the receiver is dropped"]
+#[doc = "Cost = 1 retained frame and one pending fault"]
+#[doc = "Failure = End records a fault behind the last buffered frame."]
+#[doc = "Recovery = Take drains each pending item once and a new stream starts empty."]
+#[doc = "Late events = Each offer replaces the previous frame within this stream only."]
+#[doc = "Authorize Initialize by capture stream -> none"]
+#[doc = "Authorize Offer by capture worker -> none"]
+#[doc = "Authorize End by capture worker -> none"]
+#[doc = "Authorize Take by stream reader -> Frame, Error"]
+impl SingleEffectMachine for Received {
   type Input = ();
-  type State = Received;
+  type State = Self;
   type Request = CameraRequest;
   type Effect = Receipt;
 
-  fn initialize(_: &(), _: Option<Received>, _: &mut Queue<Receipt>) -> Result<Received, Never> {
-    Ok(Received::default())
+  fn initialize(_: &(), _: Option<Self>) -> Result<SingleTransition<Self, Receipt>, Never> {
+    Ok(SingleTransition {
+      state: Self::default(),
+      effect: None,
+    })
   }
 
   fn handle(
     mut state: Received,
     request: CameraRequest,
-    effects: &mut Queue<Receipt>,
-  ) -> Result<Received, Never> {
+  ) -> Result<SingleTransition<Self, Receipt>, Never> {
     let effect = match request {
       CameraRequest::Offer(frame) => {
         state.frame = Some(frame);
@@ -269,8 +283,7 @@ impl Machine for Inbox {
       },
     };
 
-    let Ok(()) = effects.offer_all(effect);
-    Ok(state)
+    Ok(SingleTransition { state, effect })
   }
 }
 
@@ -487,9 +500,12 @@ mod tests {
     let Ok(()) = read_frames(input.as_slice(), &inbox.actor);
     let newest = inbox.actor.send(CameraRequest::Take);
     let terminal = inbox.actor.send(CameraRequest::Take);
+    let drained = inbox.actor.send(CameraRequest::Take);
     let Ok(()) = HostWorkers::run(inbox.scope.close());
     let last_frame = newest.map_err(io::Error::other)?;
     let ended = terminal.map_err(io::Error::other)?;
+    let remaining = drained.map_err(io::Error::other)?;
+    assert!(remaining.is_empty());
 
     check_last_frame(&last_frame, &ended)
   }

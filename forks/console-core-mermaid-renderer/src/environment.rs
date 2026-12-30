@@ -6,7 +6,7 @@ use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_arithmetic::WithinLimitsAdd;
 use crate::diagram_theme::{
-    DiagramTheme, FontCatalog, FontCatalogFingerprint, FontSourcePolicy, ResolvedThemeAdmission,
+    DiagramTheme, FontCatalogue, FontCatalogueFingerprint, FontSourcePolicy, ResolvedThemeAdmission,
     ThemeAdmissionError, ThemeAdmissionPolicy, ThemeHostAdmissionReport,
     ThemePortabilityRequirement, ThemeRecipeFingerprint, ThemeRecipeReport,
     ThemeResourceLimitExceeded, ThemeResourcePolicy, TrustedThemeLane, TrustedThemeLanes,
@@ -1739,7 +1739,7 @@ pub struct RenderEnvironment {
     icon_registry: Option<IconRegistry>,
     runtime_policy: RuntimePolicy,
     resource_policy: RenderResourcePolicy,
-    font_catalog: FontCatalog,
+    font_catalogue: FontCatalogue,
     font_source_policy: FontSourcePolicy,
     theme_admission_policy: ThemeAdmissionPolicy,
     theme_resource_ceiling: Arc<ThemeResourcePolicy>,
@@ -1759,7 +1759,7 @@ impl fmt::Debug for RenderEnvironment {
             .field("has_icon_registry", &self.icon_registry.is_some())
             .field("runtime_policy", &self.runtime_policy)
             .field("resource_policy", &self.resource_policy)
-            .field("font_catalog", &self.font_catalog.fingerprint())
+            .field("font_catalogue", &self.font_catalogue.fingerprint())
             .field("font_source_policy", &self.font_source_policy)
             .field("theme_admission_policy", &self.theme_admission_policy)
             .field("theme_resource_ceiling", &self.theme_resource_ceiling)
@@ -1779,7 +1779,7 @@ impl RenderEnvironment {
             icon_registry: None,
             runtime_policy: RuntimePolicy::deterministic(),
             resource_policy: RenderResourcePolicy::interactive(),
-            font_catalog: FontCatalog::system_fonts(),
+            font_catalogue: FontCatalogue::system_fonts(),
             font_source_policy: FontSourcePolicy::default(),
             theme_admission_policy: ThemeAdmissionPolicy::default(),
             theme_resource_ceiling: default_theme_resource_ceiling(),
@@ -1848,14 +1848,14 @@ impl RenderEnvironment {
     }
 
     #[must_use]
-    pub fn with_font_catalog(mut self, catalog: FontCatalog) -> Self {
-        self.font_catalog = catalog;
+    pub fn with_font_catalogue(mut self, catalogue: FontCatalogue) -> Self {
+        self.font_catalogue = catalogue;
         self
     }
 
     #[must_use]
-    pub const fn font_catalog(&self) -> &FontCatalog {
-        &self.font_catalog
+    pub const fn font_catalogue(&self) -> &FontCatalogue {
+        &self.font_catalogue
     }
 
     #[must_use]
@@ -1971,7 +1971,7 @@ impl RenderEnvironment {
     ) -> Result<ResolvedSessionThemeResources, RenderEnvironmentError> {
         Ok(ResolvedSessionThemeResources::new(
             SessionThemeResources::Environment {
-                font_catalog: self.font_catalog.clone(),
+                font_catalogue: self.font_catalogue.clone(),
                 font_source_policy: self.font_source_policy.clone(),
             },
             Arc::clone(&self.theme_resource_ceiling),
@@ -2055,7 +2055,7 @@ impl Default for RenderEnvironment {
 
 enum SessionThemeResources {
     Environment {
-        font_catalog: FontCatalog,
+        font_catalogue: FontCatalogue,
         font_source_policy: FontSourcePolicy,
     },
     Theme {
@@ -2074,10 +2074,10 @@ impl SessionThemeResources {
     }
 
     #[must_use]
-    fn font_catalog(&self) -> &FontCatalog {
+    fn font_catalogue(&self) -> &FontCatalogue {
         match self {
-            Self::Environment { font_catalog, .. } => font_catalog,
-            Self::Theme { theme, .. } => theme.font_catalog(),
+            Self::Environment { font_catalogue, .. } => font_catalogue,
+            Self::Theme { theme, .. } => theme.font_catalogue(),
         }
     }
 
@@ -2141,8 +2141,8 @@ impl ResolvedSessionThemeResources {
     }
 
     #[must_use]
-    fn font_catalog(&self) -> &FontCatalog {
-        self.resources.font_catalog()
+    fn font_catalogue(&self) -> &FontCatalogue {
+        self.resources.font_catalogue()
     }
 
     #[must_use]
@@ -2304,8 +2304,8 @@ impl RenderSession {
     }
 
     #[must_use]
-    pub fn font_catalog(&self) -> &FontCatalog {
-        self.resolved_theme_resources.font_catalog()
+    pub fn font_catalogue(&self) -> &FontCatalogue {
+        self.resolved_theme_resources.font_catalogue()
     }
 
     #[must_use]
@@ -2414,7 +2414,7 @@ impl RenderSession {
             theme_recipe_report: self.theme_recipe_report().cloned(),
             theme_host_admission_report: self.theme_host_admission_report(),
             portability_requirement: self.portability_requirement,
-            font_catalog_fingerprint: self.font_catalog().fingerprint(),
+            font_catalogue_fingerprint: self.font_catalogue().fingerprint(),
             font_source_policy: self.font_source_policy().clone(),
             trusted_theme_lanes: self.trusted_theme_lanes.clone(),
             used_trusted_theme_lanes: self.used_trusted_theme_lanes(),
@@ -2435,7 +2435,7 @@ pub struct RenderSessionReport {
     theme_recipe_report: Option<ThemeRecipeReport>,
     theme_host_admission_report: Option<ThemeHostAdmissionReport>,
     portability_requirement: ThemePortabilityRequirement,
-    font_catalog_fingerprint: FontCatalogFingerprint,
+    font_catalogue_fingerprint: FontCatalogueFingerprint,
     font_source_policy: FontSourcePolicy,
     trusted_theme_lanes: TrustedThemeLanes,
     used_trusted_theme_lanes: TrustedThemeLanes,
@@ -2510,8 +2510,8 @@ impl RenderSessionReport {
     }
 
     #[must_use]
-    pub const fn font_catalog_fingerprint(&self) -> FontCatalogFingerprint {
-        self.font_catalog_fingerprint
+    pub const fn font_catalogue_fingerprint(&self) -> FontCatalogueFingerprint {
+        self.font_catalogue_fingerprint
     }
 
     #[must_use]

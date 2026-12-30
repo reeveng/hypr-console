@@ -19,7 +19,7 @@ use console_core_state_machine::{
 };
 
 use super::{
-  Converted, Made, Purpose, made_one, music_candidate, notify, refresh_music_catalog,
+  Converted, Made, Purpose, made_one, music_candidate, notify, refresh_music_catalogue,
   visible_entry,
 };
 
@@ -47,6 +47,10 @@ pub(super) fn format(folder: &Path) -> Result<ExitCode, Never> {
     }
   });
 
+  exit_code(exit)
+}
+
+fn exit_code(exit: Exit<(), io::Error>) -> Result<ExitCode, Never> {
   Ok(match exit {
     Exit::Success(()) => ExitCode::SUCCESS,
     Exit::Failure(fault) => {
@@ -70,6 +74,16 @@ enum Claim {
 }
 
 fn claim((): &mut ()) -> io::Result<Claim> {
+  let file = open_claim()?;
+
+  match file.try_lock() {
+    Ok(()) => Ok(Claim::Acquired(file)),
+    Err(TryLockError::WouldBlock) => Ok(Claim::Busy),
+    Err(TryLockError::Error(fault)) => Err(fault),
+  }
+}
+
+fn open_claim() -> io::Result<File> {
   let Ok(configured_cache) = LocalPlaces::run(Base::Cache.ours());
   let cache =
     configured_cache.ok_or_else(|| io::Error::other("Music Library cache is unavailable"))?;
@@ -77,15 +91,9 @@ fn claim((): &mut ()) -> io::Result<Claim> {
   LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
     &directory,
   ))?;
-  let file = LocalFiles::run(console_core_atomic_writes::open_lock_file(
+  LocalFiles::run(console_core_atomic_writes::open_lock_file(
     &directory.join("conversion.lock"),
-  ))?;
-
-  match file.try_lock() {
-    Ok(()) => Ok(Claim::Acquired(file)),
-    Err(TryLockError::WouldBlock) => Ok(Claim::Busy),
-    Err(TryLockError::Error(fault)) => Err(fault),
-  }
+  ))
 }
 
 fn release(claim: Claim, _exit: &Exit<(), io::Error>) -> io::Result<()> {
@@ -124,13 +132,24 @@ impl EffectDependencies for Effect {
     Ok(match self {
       Self::Read => &[Service::FileSystem],
       Self::Convert(_) | Self::Refresh => &[Service::FileSystem, Service::Process],
-      Self::Notify(_) => &[Service::Notifications],
+      Self::Notify(_) => &[Service::Notifications, Service::Console],
     })
   }
 }
 
 type Turn = SingleTransition<State, Effect>;
 
+#[doc = "Owner = Music conversion worker"]
+#[doc = "Lifetime = 1 locked conversion run"]
+#[doc = "Cost = 1 batch of at most 32 entries per conversion step"]
+#[doc = "Failure = Directory entry failures count as skipped tracks. Worker failure ends the run."]
+#[doc = "Recovery = The lock is released on exit so the next run can retry."]
+#[doc = "Late events = Only responses matching the expected phase advance the conversion."]
+#[doc = "Authorize Initialize by conversion driver -> Read"]
+#[doc = "Authorize Read by directory walker -> Convert, Notify, Refresh"]
+#[doc = "Authorize Converted by batch worker -> Read"]
+#[doc = "Authorize Refreshed by catalogue updater -> Notify"]
+#[doc = "Authorize Notified by notification driver -> none"]
 impl SingleEffectMachine for Conversion {
   type Input = ();
   type State = State;
@@ -146,25 +165,9 @@ impl SingleEffectMachine for Conversion {
 
   fn handle(state: State, request: Request) -> Result<Turn, Never> {
     Ok(match (state, request) {
-      (State::Reading(converted), Request::Read(batch)) => match batch.as_slice() {
-        [_, ..] => Turn {
-          state: State::Converting(converted),
-          effect: Some(Effect::Convert(batch)),
-        },
-        [] => {
-          let Ok(single_transition) = Self::handle_made(converted);
-          single_transition
-        }
-      },
-      (State::Converting(mut converted), Request::Converted(batch)) => {
-        for result in batch.into_iter().flatten() {
-          let Ok(()) = converted.record(result);
-        }
-
-        Turn {
-          state: State::Reading(converted),
-          effect: Some(Effect::Read),
-        }
+      (State::Reading(converted), Request::Read(batch)) => return Self::read(converted, batch),
+      (State::Converting(converted), Request::Converted(batch)) => {
+        return Self::converted(converted, batch);
       }
       (State::Refreshing(converted), Request::Refreshed) => Turn {
         state: State::Notifying,
@@ -183,6 +186,27 @@ impl SingleEffectMachine for Conversion {
 }
 
 impl Conversion {
+  fn read(converted: Converted, batch: Vec<Entry>) -> Result<Turn, Never> {
+    match batch.as_slice() {
+      [_, ..] => Ok(Turn {
+        state: State::Converting(converted),
+        effect: Some(Effect::Convert(batch)),
+      }),
+      [] => Self::handle_made(converted),
+    }
+  }
+
+  fn converted(mut converted: Converted, batch: Vec<Option<Made>>) -> Result<Turn, Never> {
+    for result in batch.into_iter().flatten() {
+      let Ok(()) = converted.record(result);
+    }
+
+    Ok(Turn {
+      state: State::Reading(converted),
+      effect: Some(Effect::Read),
+    })
+  }
+
   fn handle_made(converted: Converted) -> Result<SingleTransition<State, Effect>, Never> {
     Ok(match converted.made {
       0 => Turn {
@@ -205,33 +229,17 @@ fn drive(folder: &Path) -> io::Result<()> {
       descend
     }));
   let Ok(turn) = Conversion::initialize(&(), None);
-  let Ok(batch_size) = console_core_number_conversion::index(BATCH_SIZE);
-  let Ok(cores) = Cores::one();
 
   iterate(
     (turn, entries),
     |(Turn { state, effect }, mut pending_entries)| {
-      let request = match effect {
-        Some(Effect::Read) => Request::Read(pending_entries.by_ref().take(batch_size).collect()),
-        Some(Effect::Convert(batch)) => match console_concurrency::map(cores, &batch, |entry| {
-          let Ok(result) = track(entry);
-
-          result
-        }) {
-          Ok(converted) => Request::Converted(converted),
-          Err(fault) => return Ok(Step::Halt(Err(io::Error::other(fault)))),
-        },
-        Some(Effect::Refresh) => {
-          let Ok(()) = refresh_music_catalog();
-
-          Request::Refreshed
-        }
-        Some(Effect::Notify(converted)) => {
-          let Ok(()) = notify(converted, &[folder.to_path_buf()]);
-
-          Request::Notified
-        }
+      let action = match effect {
+        Some(action) => action,
         None => return Ok(Step::Halt(Ok(()))),
+      };
+      let request = match perform(action, folder, &mut pending_entries) {
+        Ok(reply) => reply,
+        Err(fault) => return Ok(Step::Halt(Err(fault))),
       };
       let Ok(next) = Conversion::handle(state, request);
 
@@ -239,6 +247,38 @@ fn drive(folder: &Path) -> io::Result<()> {
     },
   )
   .map_err(io::Error::other)?
+}
+
+fn perform(
+  effect: Effect,
+  folder: &Path,
+  entries: &mut impl Iterator<Item = Entry>,
+) -> io::Result<Request> {
+  match effect {
+    Effect::Read => {
+      let Ok(batch_size) = console_core_number_conversion::index(BATCH_SIZE);
+      Ok(Request::Read(entries.take(batch_size).collect()))
+    }
+    Effect::Convert(batch) => convert(&batch),
+    Effect::Refresh => {
+      let Ok(()) = refresh_music_catalogue();
+      Ok(Request::Refreshed)
+    }
+    Effect::Notify(converted) => {
+      let Ok(()) = notify(converted, &[folder.to_path_buf()]);
+      Ok(Request::Notified)
+    }
+  }
+}
+
+fn convert(batch: &[Entry]) -> io::Result<Request> {
+  let Ok(cores) = Cores::one();
+  let converted = console_concurrency::map(cores, batch, |entry| {
+    let Ok(result) = track(entry);
+    result
+  })
+  .map_err(io::Error::other)?;
+  Ok(Request::Converted(converted))
 }
 
 fn track(entry: &Entry) -> Result<Option<Made>, Never> {
@@ -272,7 +312,7 @@ mod tests {
   use std::path::PathBuf;
 
   #[test]
-  fn a_conversion_refreshes_the_catalog_before_publishing_the_batch_totals() {
+  fn a_conversion_refreshes_the_catalogue_before_publishing_the_batch_totals() {
     let Ok(open) = Conversion::initialize(&(), None);
     assert!(matches!(open.effect, Some(Effect::Read)));
     let Ok(working) = Conversion::handle(

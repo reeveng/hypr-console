@@ -19,6 +19,7 @@ use console_input_keymaps::Group;
 use console_operating_system::descriptor_wait::{LocalPolling, Polling};
 use console_operating_system::file_changes::{Directories, LocalWatches};
 use console_operating_system::input::{self, LocalInput};
+use console_operating_system::keyboard::{self, Keyboard};
 use console_operating_system::program_runtime::commands::reap_in_background;
 use console_operating_system::shared_memory::LocalMemory;
 use console_operating_system::timer::{LinuxMonotonic, LocalTimers, Timers};
@@ -282,29 +283,15 @@ impl Services for LocalHost {
     NativeKms::open(card, settings, &mut self.input)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    expect(
-      explicit026_env_read_once,
-      reason = "the compositor reads these XKB defaults once when it creates a physical seat"
-    )
-  )]
   fn physical_seat(
     &mut self,
     position: Point<i32>,
     available: wl_seat::Capability,
   ) -> io::Result<Seat> {
-    let layout = match std::env::var("XKB_DEFAULT_LAYOUT") {
-      Ok(layout) => layout,
-      Err(std::env::VarError::NotPresent | std::env::VarError::NotUnicode(_)) => "us".to_owned(),
-    };
-    let variant = match std::env::var("XKB_DEFAULT_VARIANT") {
-      Ok(variant) => variant,
-      Err(std::env::VarError::NotPresent | std::env::VarError::NotUnicode(_)) => String::new(),
-    };
+    let Ok(layout) = keyboard::layout::configured().run(&mut Keyboard::default());
     let group = Group {
-      layout: &layout,
-      variant: &variant,
+      layout: &layout.name,
+      variant: &layout.variant,
     };
 
     let Ok(open) = Seat::open(position, available, group);

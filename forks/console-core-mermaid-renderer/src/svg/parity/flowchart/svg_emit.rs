@@ -776,7 +776,6 @@ mod integration_tests {
     #[test]
     fn elk_terminal_straightening_reaches_svg_and_preserves_ports() {
         use crate::model::{LayoutEdge, LayoutPoint};
-        use base64::Engine as _;
 
 
 
@@ -943,8 +942,9 @@ mod integration_tests {
                 .descendants()
                 .find(|n| n.attribute("data-points").is_some())
                 .unwrap();
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(path.attribute("data-points").unwrap())
+            let bytes = console_core_bytes::base64::decode_canonical(
+                path.attribute("data-points").unwrap().as_bytes(),
+            )
                 .unwrap();
             let points: Vec<LayoutPoint> = serde_json::from_slice(&bytes).unwrap();
             (

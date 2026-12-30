@@ -125,9 +125,20 @@ mod tests {
     });
     let source = root.join("personal-name.png");
     let original = tagged()?;
-    LocalFiles::run(create_private(&source, &original))?;
     let expected = pixels_only(&original)?;
-    let result: io::Result<()> = send_under(&root, &source, &mut (), |copy, ()| {
+    verify_handoff(&root, &source, &original, &expected)?;
+    root.remove()?;
+    Ok(())
+  }
+
+  fn verify_handoff(
+    root: &Path,
+    source: &Path,
+    original: &[u8],
+    expected: &[u8],
+  ) -> Result<(), Failure> {
+    LocalFiles::run(create_private(source, original))?;
+    let result: io::Result<()> = send_under(root, source, &mut (), |copy, ()| {
       assert_eq!(copy.file_name(), Some(std::ffi::OsStr::new("image.png")));
       let metadata = LocalFiles::run(filesystem::metadata(copy))?;
       assert_eq!(metadata.permissions().mode() & 0o077, 0);
@@ -136,14 +147,17 @@ mod tests {
       Err(io::Error::other("sender offline"))
     });
     assert!(matches!(result, Err(error) if error.to_string() == "sender offline"));
-    let unchanged = LocalFiles::run(filesystem::read(&source))?;
+    let unchanged = LocalFiles::run(filesystem::read(source))?;
     assert_eq!(unchanged, original);
-    let entries = LocalFiles::run(filesystem::read_directory(&root))?;
+    let entries = LocalFiles::run(filesystem::read_directory(root))?;
     assert_eq!(entries.count(), 1);
-    let copy = send_under(&root, &source, &mut (), |copy, ()| Ok(copy.to_path_buf()))?;
+    verify_sent_copy(root, source, expected)
+  }
+
+  fn verify_sent_copy(root: &Path, source: &Path, expected: &[u8]) -> Result<(), Failure> {
+    let copy = send_under(root, source, &mut (), |copy, ()| Ok(copy.to_path_buf()))?;
     let sent = LocalFiles::run(filesystem::read(copy))?;
     assert_eq!(sent, expected);
-    root.remove()?;
     Ok(())
   }
 }

@@ -7,6 +7,7 @@
 use std::process::ExitCode;
 
 use console_core_internal_programs::KEYBOARD_AUTOMATIC_SHOW;
+use console_core_state_machine::Queued;
 use console_default_applications::keyboard::{self, Automatic};
 use console_input_keyboard_client::remote::{Sending, Show};
 
@@ -25,7 +26,7 @@ fn main() -> ExitCode {
   }
 
   let Ok(code) = console_operating_system::Effect::run(
-    console_operating_system::program_runtime::run::<Show, Sending>("keyboard-show", &()),
+    console_operating_system::program_runtime::run::<Queued<Show>, Sending>("keyboard-show", &()),
     &mut Sending,
   );
 

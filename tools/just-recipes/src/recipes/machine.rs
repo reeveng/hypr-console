@@ -561,7 +561,7 @@ const MESSAGES: &[(&[u8], Mark)] = &[
     Mark::Finished,
   ),
   (
-    b"console-kernel: the browser page is on the panel",
+    b"console-kernel: the shared test frame is on the panel",
     Mark::Displayed,
   ),
   (

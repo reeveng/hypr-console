@@ -21,7 +21,7 @@
 //! What is here is the machine: the folders, the pictures on the disk, and
 //! whether a thing has already arrived. Where each tab is standing and what a
 //! press does about it is `crate::standing`, which is a
-//! `console_core_state_machine::Machine`. The actor is what makes that state
+//! `console_core_state_machine::MultiEffectMachine`. The actor is what makes that state
 //! reachable from a closure on GTK's thread; a press is handed to it with
 //! `send`, and the effects it answers with are carried out in the callback
 //! holding the surface.
@@ -35,7 +35,8 @@ use crate::looking::{self, Found, Looked};
 use crate::rows;
 use crate::searches::Searches;
 use crate::standing::{
-  Closes, Destination, Downloads, DownloadsEffect, DownloadsEvent, Standing, Tab, closes, media,
+  Closes, Destination, Downloads, DownloadsEffect, DownloadsEvent, Feedback, Output, Standing,
+  Tab, Transfer, closes, media,
 };
 use crate::store::{self, Kind};
 use console_actor::Actor;
@@ -47,7 +48,6 @@ use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, Page, Picture, Row, Rows, Showing,
 };
 use console_program_contract::background_job::Work;
-use console_program_contract::{Effect, Event};
 
 type Panel = Actor<Downloads>;
 
@@ -72,8 +72,8 @@ fn at(held: &Panel, tab: u32) -> Result<Tab, Never> {
   })
 }
 
-fn decided(held: &Panel, heard: DownloadsEvent) -> Result<Vec<Effect<DownloadsEffect>>, Never> {
-  Ok(match held.send(Event::Custom(heard)) {
+fn decided(held: &Panel, heard: DownloadsEvent) -> Result<Vec<DownloadsEffect>, Never> {
+  Ok(match held.send(heard) {
     Ok(effects) => effects,
     Err(_the_actor_has_gone) => {
       console_core_logging::warn!(
@@ -95,15 +95,30 @@ fn press(held: &Panel, heard: DownloadsEvent, showing: &dyn Showing) -> Result<(
   Ok(())
 }
 
-fn carry(effect: &Effect<DownloadsEffect>, showing: &dyn Showing) -> Result<(), Never> {
-  match effect {
-    Effect::Custom(DownloadsEffect::Replace(row)) => {
-      let Ok(row_2) = console_core_number_conversion::fitted(*row);
+fn carry(effect: &DownloadsEffect, showing: &dyn Showing) -> Result<(), Never> {
+  carry_output(Output::from(effect), showing)
+}
 
-      showing.replace(row_2)
+fn carry_output(output: Output<'_>, showing: &dyn Showing) -> Result<(), Never> {
+  match output {
+    Output::Feedback(feedback) => show_feedback(feedback, showing),
+    Output::SearchWork(_) => Ok(()),
+    Output::Transfer(Transfer::Background(action)) => showing.submit_background_job(Submission {
+      action: action.clone(),
+      application: console_notifications_client::Application("Downloads"),
+      failure: "Could not start download",
+    }),
+  }
+}
+
+fn show_feedback(feedback: Feedback<'_>, showing: &dyn Showing) -> Result<(), Never> {
+  match feedback {
+    Feedback::Replace(row) => {
+      let Ok(index) = console_core_number_conversion::fitted(*row);
+      showing.replace(index)
     }
-    Effect::Custom(DownloadsEffect::Refresh) => showing.refresh(),
-    Effect::Custom(DownloadsEffect::Notify(said)) => {
+    Feedback::Refresh => showing.refresh(),
+    Feedback::Notify(said) => {
       let Ok(()) = console_notifications_client::LocalNotifications::run(
         console_notifications_client::notify(
           console_notifications_client::Application("Downloads"),
@@ -112,34 +127,7 @@ fn carry(effect: &Effect<DownloadsEffect>, showing: &dyn Showing) -> Result<(), 
         ),
       );
     }
-    Effect::Custom(DownloadsEffect::ForgetTyping) => showing.forget_typing(),
-
-    Effect::Custom(
-      DownloadsEffect::Search { .. }
-      | DownloadsEffect::Cancel { .. }
-      | DownloadsEffect::Retain(_),
-    ) => {}
-
-    Effect::Custom(DownloadsEffect::Background(action)) => {
-      let Ok(()) = showing.submit_background_job(Submission {
-        action: action.clone(),
-        application: console_notifications_client::Application("Downloads"),
-        failure: "Could not start download",
-      });
-    }
-
-    Effect::Run(_)
-    | Effect::Stream(_)
-    | Effect::Fork(_)
-    | Effect::Interrupt(_)
-    | Effect::Prompt(_)
-    | Effect::Spawn(_)
-    | Effect::Subscribe(_)
-    | Effect::Unsubscribe(_)
-    | Effect::Write(_)
-    | Effect::Notify(_)
-    | Effect::Print(_)
-    | Effect::Stop(_) => {}
+    Feedback::ForgetTyping => showing.forget_typing(),
   }
 
   Ok(())
@@ -195,7 +183,7 @@ fn rows_of(
 ) -> Result<Vec<Row>, Never> {
   let Ok(Tab {
     typed,
-    asking,
+    search,
     onto,
     result,
     ..
@@ -216,16 +204,23 @@ fn rows_of(
       let downloaded = std::cell::OnceCell::new();
       let Ok(looking_for) = looking_for(held, tab, kind, searches);
 
+      let results = Results {
+        held,
+        tab,
+        kind,
+        cache: &cache_3,
+      };
       let Ok(wanted) = media(kind);
+      let Ok(asking) = search.pending();
       let Ok(rows) = rows::rows(
         &typed,
-        asking.as_ref().map(|query| query.word.as_str()),
+        asking.map(|query| query.word.as_str()),
         &looked,
         looking_for,
         &|at, found| {
           let active = background_job::find(jobs, |work| {
             matches!(work,
-              Work::Download(console_program_contract::background_job::DownloadJob::Media { media, url, .. }) if *media == wanted && *url == found.url
+              Work::Download(console_program_contract::background_job::DownloadJob::Media { media, url, .. }) if (media, url) == (&wanted, &found.url)
             )
           });
           let Ok(thing) = download_row(active, found, || {
@@ -235,7 +230,7 @@ fn rows_of(
               present
             });
             let Ok(have) = present.has(&found.id);
-            thing(held, tab, kind, Line(at), found, &cache_3, have)
+            results.row(Line(at), found, have)
           });
 
           thing
@@ -262,24 +257,25 @@ fn download_row(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Line(u32);
 
-fn thing(
-  held: &Panel,
+struct Results<'a> {
+  held: &'a Panel,
   tab: u32,
   kind: Kind,
-  at: Line,
-  found: &Found,
-  cache: &Path,
-  have: getting::Have,
-) -> Result<Row, Never> {
-  let Ok(aside) = looking::aside(kind, found, have);
-  let Ok(chose) = chose(held, tab, kind, found);
-  let Ok(picture) = picture(cache, found);
-  let Ok(offers) = offers(held, tab, found, at);
+  cache: &'a Path,
+}
 
-  let Ok(row) = Row::stacked_action(picture, &found.title, Aside(&aside), chose);
-  let Ok(keyed) = row.selectable(&found.id);
+impl Results<'_> {
+  fn row(&self, at: Line, found: &Found, have: getting::Have) -> Result<Row, Never> {
+    let Ok(aside) = looking::aside(self.kind, found, have);
+    let Ok(chose) = chose(self.held, self.tab, self.kind, found);
+    let Ok(picture) = picture(self.cache, found);
+    let Ok(offers) = offers(self.held, self.tab, found, at);
 
-  keyed.offering(offers)
+    let Ok(row) = Row::stacked_action(picture, &found.title, Aside(&aside), chose);
+    let Ok(keyed) = row.selectable(&found.id);
+
+    keyed.offering(offers)
+  }
 }
 
 fn chose(held: &Panel, tab: u32, kind: Kind, found: &Found) -> Result<Handler, Never> {
@@ -425,45 +421,47 @@ fn looking_for(
   let searches_2 = searches.clone();
 
   Handler::and_stay(move |showing| {
-    let Ok(effects) = decided(&held_2, DownloadsEvent::LookFor { tab, kind });
+    let Ok(()) = search_action(
+      &held_2,
+      &searches_2,
+      DownloadsEvent::LookFor { tab, kind },
+      showing,
+    );
+  })
+}
 
-    for effect in effects {
-      match effect {
-        Effect::Custom(DownloadsEffect::Search {
-          tab: tab_2,
-          kind: kind_2,
-          query,
-        }) => {
-          let Ok(()) = searches_2.start(&held_2, tab_2, kind_2, query);
-        }
-        Effect::Custom(DownloadsEffect::Cancel { tab: tab_3, id }) => {
-          let Ok(()) = searches_2.cancel(tab_3, id);
-        }
-        effect_2 @ (Effect::Custom(
-          DownloadsEffect::Background(_)
-          | DownloadsEffect::Replace(_)
-          | DownloadsEffect::Refresh
-          | DownloadsEffect::Notify(_)
-          | DownloadsEffect::ForgetTyping
-          | DownloadsEffect::Retain(_),
-        )
-        | Effect::Run(_)
-        | Effect::Stream(_)
-        | Effect::Fork(_)
-        | Effect::Interrupt(_)
-        | Effect::Prompt(_)
-        | Effect::Spawn(_)
-        | Effect::Subscribe(_)
-        | Effect::Unsubscribe(_)
-        | Effect::Write(_)
-        | Effect::Notify(_)
-        | Effect::Print(_)
-        | Effect::Stop(_)) => {
-          let Ok(()) = carry(&effect_2, showing);
-        }
+fn search_action(
+  held: &Panel,
+  searches: &Searches,
+  event: DownloadsEvent,
+  showing: &dyn Showing,
+) -> Result<(), Never> {
+  let Ok(effects) = decided(held, event);
+
+  for effect in effects {
+    match effect {
+      DownloadsEffect::Search {
+        tab: tab_2,
+        kind: kind_2,
+        query,
+      } => {
+        let Ok(()) = searches.start(held, tab_2, kind_2, query);
+      }
+      DownloadsEffect::Cancel { tab: tab_3, id } => {
+        let Ok(()) = searches.cancel(tab_3, id);
+      }
+      effect_2 @ (DownloadsEffect::Background(_)
+      | DownloadsEffect::Replace(_)
+      | DownloadsEffect::Refresh
+      | DownloadsEffect::Notify(_)
+      | DownloadsEffect::ForgetTyping
+      | DownloadsEffect::Retain(_)) => {
+        let Ok(()) = carry(&effect_2, showing);
       }
     }
-  })
+  }
+
+  Ok(())
 }
 
 fn pages(held: &Panel, searches: &Searches) -> Result<Vec<Page>, Never> {
@@ -511,11 +509,12 @@ fn page(held: &Panel, tab: u32, kind: Kind, searches: &Searches) -> Result<Page,
   let Ok(page_2) = page.selecting(DOWNLOAD, move |showing, keys| {
     let Ok(()) = fetched_together(&fetching, tab, kind, showing, keys);
   });
+  let cancelling = searches.clone();
   let Ok(page_3) = page_2.on_back(move |showing| {
     let Ok(at) = at(&backing, tab);
     let was = Standing { tabs: vec![at] };
 
-    let Ok(()) = press(&backing, DownloadsEvent::Back { tab }, showing);
+    let Ok(()) = search_action(&backing, &cancelling, DownloadsEvent::Back { tab }, showing);
 
     let Ok(closes) = closes(&was, 0);
 

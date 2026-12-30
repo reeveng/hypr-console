@@ -1,5 +1,6 @@
 use crate::explicit_answers::{Flag, Presence, Requirements};
 use alloc::vec::Vec;
+use console_core_font_reading::tables::layout::{ScriptSource, SelectedScript};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use core::ops::Range;
@@ -12,7 +13,7 @@ use super::ot_shape_plan::ShapePlan;
 use super::{Language, Script, Shaper, Tag, hb_mask_t, tag};
 
 pub struct hb_ot_map_t {
-  found_script: [bool; 2],
+  found_script: [Presence; 2],
   chosen_script: [Option<Tag>; 2],
   global_mask: hb_mask_t,
   features: Vec<feature_map_t>,
@@ -98,8 +99,7 @@ impl hb_ot_map_t {
   #[inline]
   #[must_use]
   pub fn found_script(&self, table_index: TableIndex) -> Result<Presence, Never> {
-    let Ok(found) = table_index.select(self.found_script);
-    Ok(Presence::from(found))
+    table_index.select(self.found_script)
   }
 
   #[inline]
@@ -207,7 +207,7 @@ pub const F_PER_SYLLABLE: u32 = 0x0040;
 
 pub struct hb_ot_map_builder_t<'a> {
   face: &'a Shaper<'a>,
-  found_script: [bool; 2],
+  found_script: [Presence; 2],
   script_index: [Option<u16>; 2],
   chosen_script: [Option<Tag>; 2],
   lang_index: [Option<u16>; 2],
@@ -251,7 +251,7 @@ impl<'a> hb_ot_map_builder_t<'a> {
       explicit_value
     };
 
-    let mut found_script = [false; 2];
+    let mut found_script = [Presence::Absent; 2];
     let mut script_index = [None; 2];
     let mut chosen_script = [None; 2];
     let mut lang_index = [None; 2];
@@ -263,7 +263,11 @@ impl<'a> hb_ot_map_builder_t<'a> {
       let Ok(explicit_value) = table.select_script(&script_tags);
 
       match explicit_value {
-        Some((found, idx, tag)) => {
+        Some(SelectedScript {
+          source,
+          index: idx,
+          tag,
+        }) => {
           {
             let Ok(slot) = table_index.select(chosen_script.each_mut());
             *slot = Some(tag);
@@ -271,7 +275,10 @@ impl<'a> hb_ot_map_builder_t<'a> {
 
           {
             let Ok(slot) = table_index.select(found_script.each_mut());
-            *slot = found;
+            *slot = match source {
+              ScriptSource::Requested => Presence::Present,
+              ScriptSource::Fallback => Presence::Absent,
+            };
           }
 
           {

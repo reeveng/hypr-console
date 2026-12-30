@@ -3,12 +3,12 @@
 use console_core_time::Duration;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::TrySendError;
 
+use console_core_effect::reconnect::Round;
 use console_core_effect::{Cause, LiveClock};
 use console_core_iteration::{Endless, Step, iterate};
-use console_core_reconnect::Round;
 use console_operating_system::file_changes::{TreeWatch, WatchControl, WatchRound};
 use console_operating_system::files::file_paths;
 use console_operating_system::latch::{Ready, wait};
@@ -28,35 +28,67 @@ pub(crate) fn watch<Dependency: console_operating_system::latch::Wakeups>(
 ) -> impl console_operating_system::Effect<Worker, io::Error, Dependency> {
   let event_group = EventGroup::Path(folder.clone());
 
+  watching(clock, folder, say, move |path| {
+    vec![Change {
+      event_group: event_group.clone(),
+      text: path.display().to_string(),
+    }]
+  })
+}
+
+#[must_use = "register a directory watch and project invalidations onto event groups"]
+pub(crate) fn watching<Dependency: console_operating_system::latch::Wakeups>(
+  clock: LiveClock,
+  folder: PathBuf,
+  say: Publisher,
+  mut changes: impl FnMut(&Path) -> Vec<Change> + Send + 'static,
+) -> impl console_operating_system::Effect<Worker, io::Error, Dependency> {
   let Ok(mut tree) = TreeWatch::new(folder.clone());
 
   sources::start(clock, move |stop| {
-    let watch = TreeWatch::watch(stop.as_fd(), |invalidation| {
+    let mapper = &mut changes;
+    let base = &folder;
+    let publisher = &say;
+    let watch = TreeWatch::watch(stop.as_fd(), move |invalidation| {
       let path: &std::path::Path = match &invalidation {
         FileInvalidation::Modified(changed) => {
           let Ok(decoded) = file_paths::decode(changed);
 
           decoded
         }
-        FileInvalidation::Rescan => &folder,
+        FileInvalidation::Rescan => base,
       };
-      publish(
-        &say,
-        stop.as_fd(),
-        Change {
-          event_group: event_group.clone(),
-          text: path.display().to_string(),
-        },
-      )
+      publish_changes(publisher, stop.as_fd(), mapper(path))
     });
     let ended = console_operating_system::Effect::run(watch, &mut tree).map_err(Cause::Fail)?;
 
-    match ended {
-      WatchRound::Retry => Ok(Round::Another),
-      WatchRound::Finished => Ok(Round::Finished),
-      WatchRound::Interrupted => Err(Cause::Interrupt),
-    }
+    watch_result(ended)
   })
+}
+
+fn publish_changes(
+  say: &Publisher,
+  stopped: BorrowedFd<'_>,
+  changes: Vec<Change>,
+) -> io::Result<WatchControl> {
+  for change in changes {
+    let control = publish(say, stopped, change)?;
+
+    match control {
+      WatchControl::Continue => {}
+      end @ (WatchControl::Stop | WatchControl::Interrupted) => return Ok(end),
+    }
+  }
+
+  Ok(WatchControl::Continue)
+}
+
+fn watch_result(ended: WatchRound) -> Result<Round, Cause<io::Error>> {
+  match ended {
+    WatchRound::Retry => Ok(Round::Another),
+    WatchRound::Finished => Ok(Round::Finished),
+    WatchRound::Interrupted => Err(Cause::Interrupt),
+  }
 }
 
 fn publish(say: &Publisher, stopped: BorrowedFd<'_>, change: Change) -> io::Result<WatchControl> {
@@ -65,15 +97,8 @@ fn publish(say: &Publisher, stopped: BorrowedFd<'_>, change: Change) -> io::Resu
       Ok(()) => Step::Halt(Ok(WatchControl::Continue)),
       Err(TrySendError::Disconnected(_change)) => Step::Halt(Ok(WatchControl::Stop)),
       Err(TrySendError::Full(pending)) => {
-        match console_operating_system::latch::LocalWakeups::run(wait(
-          stopped,
-          None,
-          Some(PUBLICATION_RETRY),
-        )) {
-          Ok(Ready::Stopped) => Step::Halt(Ok(WatchControl::Interrupted)),
-          Ok(Ready::Elapsed | Ready::Readable) => Step::Again(pending),
-          Err(fault) => Step::Halt(Err(fault)),
-        }
+        let Ok(next) = wait_for_space(stopped, pending);
+        next
       }
     })
   });
@@ -82,6 +107,23 @@ fn publish(say: &Publisher, stopped: BorrowedFd<'_>, change: Change) -> io::Resu
     Ok(listening) => listening,
     Err(Endless) => Err(io::Error::from(io::ErrorKind::TimedOut)),
   }
+}
+
+fn wait_for_space(
+  stopped: BorrowedFd<'_>,
+  pending: Change,
+) -> Result<Step<Change, io::Result<WatchControl>>, console_core_never::Never> {
+  Ok(
+    match console_operating_system::latch::LocalWakeups::run(wait(
+      stopped,
+      None,
+      Some(PUBLICATION_RETRY),
+    )) {
+      Ok(Ready::Stopped) => Step::Halt(Ok(WatchControl::Interrupted)),
+      Ok(Ready::Elapsed | Ready::Readable) => Step::Again(pending),
+      Err(fault) => Step::Halt(Err(fault)),
+    },
+  )
 }
 
 #[cfg(test)]
@@ -97,6 +139,14 @@ mod tests {
       console_operating_system::latch::pipe(),
     )?;
     let Ok((say, _receiver)) = crate::serving::publication_channel(wake.saying);
+    let pending = fill_queue(&say)?;
+    drop(stop.saying);
+    let outcome = publish(&say, stop.waiting.as_fd(), pending)?;
+    assert_eq!(outcome, WatchControl::Interrupted);
+    Ok(())
+  }
+
+  fn fill_queue(say: &Publisher) -> io::Result<Change> {
     let change = Change {
       event_group: EventGroup::Path(PathBuf::from("/watch")),
       text: "/watch".to_owned(),
@@ -105,13 +155,7 @@ mod tests {
     for _ in 0..1024 {
       match say.try_send(change.clone()) {
         Ok(()) => {}
-        Err(TrySendError::Full(pending)) => {
-          drop(stop.saying);
-          let outcome = publish(&say, stop.waiting.as_fd(), pending)?;
-          assert_eq!(outcome, WatchControl::Interrupted);
-
-          return Ok(());
-        }
+        Err(TrySendError::Full(pending)) => return Ok(pending),
         Err(TrySendError::Disconnected(_pending)) => {
           return Err(io::Error::from(io::ErrorKind::BrokenPipe));
         }

@@ -89,7 +89,7 @@ error: `std::time::SystemTime::elapsed` reaches the host wall clock outside its 
 LL |     let _ = SystemTime::UNIX_EPOCH.elapsed();
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: request `console_operating_system_wall_clock::wall_time` with a wall clock supplied by the caller. Hosted drivers can use `console_operating_system_wall_clock_local::SystemWallClock`
+   = help: request `console_operating_system_wall_clock::wall_time` with a wall clock supplied by the caller. Hosted drivers can use `console_operating_system::wall_clock::SystemWallClock`
 
 error: `std::thread::sleep` reaches host thread sleeping outside its owning boundary
   --> $DIR/consumer.rs:27:5

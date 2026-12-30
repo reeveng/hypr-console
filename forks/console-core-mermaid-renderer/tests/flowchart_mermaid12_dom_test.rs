@@ -121,7 +121,6 @@ fn flowchart_neo_animated_edges_keep_unoffset_markers() {
 #[cfg(feature = "layout-elk")]
 #[test]
 fn flowchart_elk_diamond_departures_stay_on_the_routed_axis() {
-    use base64::Engine as _;
     let svg = render_flowchart(include_str!("../../fixtures/flowchart/basic.mmd"));
     let document = roxmltree::Document::parse(&svg).unwrap();
     for id in ["L_B_C_0", "L_B_D_0"] {
@@ -131,8 +130,9 @@ fn flowchart_elk_diamond_departures_stay_on_the_routed_axis() {
                 node.attribute("data-id") == Some(id) && node.attribute("data-edge") == Some("true")
             })
             .unwrap();
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(edge.attribute("data-points").unwrap())
+        let decoded = console_core_bytes::base64::decode_canonical(
+            edge.attribute("data-points").unwrap().as_bytes(),
+        )
             .unwrap();
         let points: Vec<serde_json::Value> = serde_json::from_slice(&decoded).unwrap();
         assert_eq!(points.len(), 5);

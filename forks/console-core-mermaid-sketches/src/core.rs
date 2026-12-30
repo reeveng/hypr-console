@@ -1,7 +1,7 @@
 use euclid::default::Point2D;
 use euclid::Trig;
 use num_traits::{Float, FromPrimitive};
-use palette::Srgba;
+use console_core_color::Srgba;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
@@ -405,7 +405,7 @@ impl Default for OptionsBuilder {
             max_randomness_offset: Some(2.0),
             roughness: Some(1.0),
             bowing: Some(2.0),
-            stroke: Some(Srgba::new(0.0, 0.0, 0.0, 1.0)),
+            stroke: Some(Srgba::from([0.0, 0.0, 0.0, 1.0])),
             stroke_width: Some(1.0),
             curve_fitting: Some(0.95),
             curve_tightness: Some(0.0),

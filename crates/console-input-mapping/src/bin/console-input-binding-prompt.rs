@@ -38,12 +38,12 @@ use console_core_arithmetic::{
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
 use console_panel_user_interface::ui::theme::{LocalPalette, worn};
+use console_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::process::ExitCode;
-use std::time::Instant;
 
-use console_input_event_devices::{AbsoluteAxisCode, KeyCode};
+use console_input_event_devices::KeyCode;
 
 use console_core_arguments::{
   Command, CommandLine, NoSubcommand, Operands, Reason, ValidationError, read,
@@ -60,15 +60,15 @@ use console_draw_surface::{
 
 use console_core_iteration::{Endless, Step};
 use console_core_never::Never;
-use console_input_bindings::bound::{Binding, Input};
+use console_core_schema::Schema;
+use console_input_bindings::bound::{Binding, Input, Played, Shortcut};
 use console_input_bindings::keys;
 use console_input_bindings::moved::Moved;
 use console_input_controller::actions::Table;
 use console_input_controller::mode::INPUT_BINDING_PROMPT;
-use console_input_controller::reading::{Trigger, pulled};
-use console_input_focus::{CONTROLLER, Claim, ClaimError, DeviceKind, Direction, InputEvent};
-use console_input_gamepad::vocabulary::{button_name, spoken_for, trigger_spoken};
-use console_input_mapping::rows::{Part, Plays, aloud, every, parts, question};
+use console_input_focus::{CONTROLLER, Claim, ClaimError, DeviceKind};
+use console_input_mapping::capture::{Capture, Outcome};
+use console_input_mapping::rows::{Part, Plays, aloud, by_slug, every, parts, question};
 use console_input_mapping::table;
 use console_input_mapping::update::REGISTER_SPECIAL_WORKSPACE;
 use console_waiting::clock::SystemMonotonicClock;
@@ -78,8 +78,6 @@ const PATIENCE: Duration = Duration::from_secs(12);
 const READ_IT: Duration = Duration::from_millis(1400);
 
 const READ_BOTH: Duration = Duration::from_millis(2800);
-
-const UNSAID: (i32, i32) = (0, 1);
 
 const NO_WORD: &str = "Unknown button";
 
@@ -92,8 +90,7 @@ enum Action {
 
 struct Reading {
   claim: Claim,
-  span: (i32, i32),
-  held: Vec<String>,
+  capture: Capture,
 }
 
 impl Reading {
@@ -102,37 +99,6 @@ impl Reading {
       Ok(claim) => reading_from(claim),
       Err(refused) => claim_refused(complained, &refused),
     }
-  }
-
-  fn pressed(&mut self) -> Result<Option<Binding>, Never> {
-    let Ok(heard) = self.claim.receive();
-    let mut down: Option<String> = None;
-
-    for (which, event) in heard.events {
-      let Ok(said) = console_input_focus::translate(which, event.kind, event.code, event.value);
-      let Ok(next) = note_press(self, &said, down);
-
-      down = next;
-    }
-
-    chord_of(self, down)
-  }
-
-  fn handle_pull(&mut self, named: &str, value: i32) -> Result<(), Never> {
-    let Ok(pulled) = pulled(value, self.span);
-    let Ok(trigger) = trigger_spoken(named);
-
-    match (trigger, pulled) {
-      (Some(word), Trigger::Pressed) => {
-        let fresh = self.held.iter().all(|down| down != word);
-
-        self.held.extend(fresh.then(|| word.to_string()));
-      }
-      (Some(word), Trigger::Loose) => self.held.retain(|down| down != word),
-      (None, _) => {}
-    }
-
-    Ok(())
   }
 }
 
@@ -164,67 +130,9 @@ fn reading_from(claim: Claim) -> Result<Option<Reading>, Never> {
       Vec::new()
     }
   };
-  let span = told
-    .into_iter()
-    .find(|(axis, _)| *axis == AbsoluteAxisCode::ABS_Z)
-    .map_or(UNSAID, |(_, span)| span);
+  let Ok(capture) = Capture::new(&told);
 
-  Ok(Some(Reading {
-    claim,
-    span,
-    held: Vec::new(),
-  }))
-}
-
-fn note_press(
-  reading: &mut Reading,
-  said: &InputEvent,
-  down: Option<String>,
-) -> Result<Option<String>, Never> {
-  match said {
-    InputEvent::Pressed { button, direction } => pressed_down(reading, button, *direction, down),
-    InputEvent::Pulled { trigger, value } => {
-      let Ok(()) = reading.handle_pull(trigger, *value);
-
-      Ok(down)
-    }
-    InputEvent::Trigger { .. }
-    | InputEvent::Typed { .. }
-    | InputEvent::Unnamed { .. }
-    | InputEvent::None => Ok(down),
-  }
-}
-
-fn pressed_down(
-  reading: &mut Reading,
-  button: &str,
-  direction: Direction,
-  down: Option<String>,
-) -> Result<Option<String>, Never> {
-  let Ok(spoken) = spoken_for(button);
-
-  match direction {
-    Direction::Down => Ok(down.or_else(|| Some(spoken.to_string()))),
-    Direction::Up => {
-      reading.held.retain(|held| held != spoken);
-
-      Ok(down)
-    }
-  }
-}
-
-fn chord_of(reading: &mut Reading, down: Option<String>) -> Result<Option<Binding>, Never> {
-  match down {
-    Some(pressed) => {
-      let held: Vec<&str> = reading.held.iter().map(String::as_str).collect();
-      let Ok(binding) = Binding::chord(Input::Pad, &held, &pressed);
-
-      reading.held.push(pressed);
-
-      Ok(Some(binding))
-    }
-    None => Ok(None),
-  }
+  Ok(Some(Reading { claim, capture }))
 }
 
 enum ModifierKey {
@@ -341,21 +249,6 @@ fn kept(moved: Moved) -> Result<table::Change<Moved>, Never> {
   })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shares {
-  Yes,
-  No,
-}
-
-impl From<bool> for Shares {
-  fn from(shares: bool) -> Self {
-    match shares {
-      true => Self::Yes,
-      false => Self::No,
-    }
-  }
-}
-
 fn bare_press<'a>(bare: &mut BTreeSet<&'a str>, one: &'a Plays) -> Result<(), Never> {
   match one.binding.held.as_slice() {
     [] => {
@@ -433,10 +326,19 @@ impl Card {
     mut reading: Box<Reading>,
     clock: &impl MonotonicClock<Instant = Instant>,
   ) -> Result<Turned, Never> {
-    let Ok(heard) = reading.pressed();
+    let Ok(heard) = reading.capture.poll().run(&mut reading.claim);
 
-    self.effect = Action::Prompting(reading);
-    self.bound(heard, clock)
+    match heard {
+      Some(Outcome::Captured(binding)) => self.apply_known(&binding, clock),
+      Some(Outcome::Revoked) => {
+        self.effect = Action::Settling;
+        Ok(Turned::Again)
+      }
+      None => {
+        self.effect = Action::Prompting(reading);
+        Ok(Turned::Again)
+      }
+    }
   }
 
   fn keyed(
@@ -466,20 +368,19 @@ impl Card {
     binding: &Binding,
     mut clock: &impl MonotonicClock<Instant = Instant>,
   ) -> Result<Turned, Never> {
-    let Ok(known) = known(binding);
-
-    match known {
-      Known::Yes => {
-        let Ok((saying, under)) = self.moving(binding);
-        let Ok(replied) = monotonic_time().run(&mut clock);
-        let Ok(()) = self.set_prompt(&saying, Under(&under), replied);
-      }
-      Known::No => {
-        let Ok(replied) = monotonic_time().run(&mut clock);
-        let Ok(()) = self.set_prompt(NO_WORD, Under(""), replied);
-      }
-    }
-
+    let Ok(played) = binding.played();
+    let (saying, under) = match played {
+      Played::ByAPress => match Shortcut.check(binding) {
+        Ok(()) => {
+          let Ok(message) = self.moving(binding);
+          message
+        }
+        Err(_unrecognized_chord) => (NO_WORD.to_owned(), String::new()),
+      },
+      Played::ByNothing => (NO_WORD.to_owned(), String::new()),
+    };
+    let Ok(replied) = monotonic_time().run(&mut clock);
+    let Ok(()) = self.set_prompt(&saying, Under(&under), replied);
     Ok(Turned::Again)
   }
 
@@ -563,22 +464,17 @@ impl Card {
       let Ok(()) = bare_press(&mut bare, one);
     }
 
-    match Shares::from(bare.intersection(held).next().is_some()) {
-      Shares::Yes => still.push(part.does.clone()),
-      Shares::No => {}
+    match bare.intersection(held).next() {
+      Some(_) => still.push(part.does.clone()),
+      None => {}
     }
 
     Ok(())
   }
 
   fn does_of(&self, slug: &str) -> Result<String, Never> {
-    Ok(
-      self
-        .parts
-        .iter()
-        .find(|part| part.slug == slug)
-        .map_or_else(|| slug.to_string(), |part| part.does.clone()),
-    )
+    let Ok(found) = by_slug(&self.parts, slug);
+    Ok(found.map_or_else(|| slug.to_string(), |part| part.does.clone()))
   }
 
   fn set_prompt(
@@ -601,28 +497,6 @@ impl Card {
 
     Ok(())
   }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Known {
-  Yes,
-  No,
-}
-
-fn known(binding: &Binding) -> Result<Known, Never> {
-  let said = match binding.on {
-    Input::Pad => match button_name(&binding.pressed) {
-      Ok(_named) => Known::Yes,
-      Err(_unnamed) => Known::No,
-    },
-    Input::Keyboard => {
-      let Ok(code) = keys::code(&binding.pressed);
-
-      code.map_or(Known::No, |_| Known::Yes)
-    }
-  };
-
-  Ok(said)
 }
 
 const JOB: &str = "JOB";
@@ -714,7 +588,9 @@ fn open_prompt(slug: String, on: Input) -> Result<ExitCode, Never> {
   let Ok(front) = table::LocalMappings::run(table::front());
   let Ok(all) = parts(&table, &front, on);
 
-  match all.iter().find(|part| part.slug == slug).cloned() {
+  let Ok(found) = by_slug(&all, &slug);
+
+  match found.cloned() {
     Some(part) => show_prompt(part, all),
     None => Ok({
       eprintln!("console-input-binding-prompt: this desktop does nothing called {slug}");

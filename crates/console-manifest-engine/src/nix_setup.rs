@@ -152,16 +152,17 @@ fn configure_features(at: &Path, files: &mut (impl Reader + Writer)) -> Result<(
 }
 
 fn with_features(text: &str) -> Result<Option<String>, Never> {
-  let configured = text.trim_end().lines().next_back().map(str::trim) == Some(FEATURES);
+  match text.trim_end().lines().next_back().map(str::trim) {
+    Some(FEATURES) => return Ok(None),
+    Some(_) | None => {}
+  }
 
-  Ok((!configured).then(|| {
-    let separator = match text.as_bytes().last() {
-      Some(b'\n') | None => "",
-      Some(_) => "\n",
-    };
+  let separator = match text.as_bytes().last() {
+    Some(b'\n') | None => "",
+    Some(_) => "\n",
+  };
 
-    format!("{text}{separator}{FEATURES}\n")
-  }))
+  Ok(Some(format!("{text}{separator}{FEATURES}\n")))
 }
 
 fn checked(

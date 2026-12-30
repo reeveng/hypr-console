@@ -17,6 +17,7 @@ console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-external-programs.workspace = true
 console-core-never.workspace = true
+console-core-words.workspace = true
 console-core-processes.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]

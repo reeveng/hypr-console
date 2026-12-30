@@ -126,8 +126,9 @@ fn console_session(entry: &str, config: &Path) -> Result<()> {
   let command = launch
     .strip_prefix("Exec=")
     .ok_or("Missing session command")?;
-  (command == expected
-    || command.strip_suffix(" --native-kms /dev/dri/card0") == Some(expected.as_str()))
+  (command
+    .strip_prefix(expected.as_str())
+    .is_some_and(|suffix| matches!(suffix, "" | " --native-kms /dev/dri/card0")))
   .require("Review Console Wayland entry")
 }
 
@@ -136,7 +137,7 @@ fn original_manager(etc: &Path) -> Result<()> {
   (device == menu::Platform::Desktop).require("Use the handheld login profile")?;
   let installed = current(&etc.join(DM))?;
   let Ok(vendor) = file(Path::new(SDDM));
-  (installed == Entry::Link(PathBuf::from(SDDM)) && vendor == Presence::Present)
+  ((installed, vendor) == (Entry::Link(PathBuf::from(SDDM)), Presence::Present))
     .require("Expected the original SDDM link")
 }
 
@@ -160,7 +161,8 @@ fn programs(phase: Phase) -> Result<()> {
 
 fn executable(path: &Path) -> Result<()> {
   let meta = LocalFiles::run(filesystem::metadata(path))?;
-  (meta.is_file() && meta.mode() & 0o111 != 0).require(format!("Check {}", path.display()))
+  (matches!((meta.is_file(), meta.mode() & 0o111), (true, 1..)))
+    .require(format!("Check {}", path.display()))
 }
 
 fn check_files(etc: &Path) -> Result<()> {
@@ -229,16 +231,18 @@ fn graphics() -> Result<()> {
       .and_then(|s| s.strip_prefix("card"))
       .is_some_and(|s| s.parse::<u32>().is_ok_and(|_| true))
   });
-  (graphics && tty.is_some()).require("Missing graphics card or tty1")
+  (matches!((graphics, &tty), (true, Some(_)))).require("Missing graphics card or tty1")
 }
 
 fn login_ready(user: &Account) -> Result<()> {
   let pattern = LocalFiles::run(filesystem::link_metadata(user.config.join(PATTERN)))?;
-  (pattern.is_file()
-    && pattern.uid() == user.uid
-    && pattern.mode() & 0o077 == 0
-    && (1..=384).contains(&pattern.len()))
-  .require("Save a private login pattern first")
+  ((
+    pattern.is_file(),
+    pattern.uid(),
+    pattern.mode() & 0o077,
+    (1..=384).contains(&pattern.len()),
+  ) == (true, user.uid, 0, true))
+    .require("Save a private login pattern first")
 }
 
 fn boot() -> Result<()> {
@@ -307,7 +311,7 @@ fn review(user: &Account) -> Result<()> {
 fn original_link(saved: &Path, vendor: &Path) -> Result<()> {
   let link = text(saved.join("original-link"))?;
   let Ok(found) = file(vendor);
-  (found == Presence::Present && Path::new(&link) == vendor).require("Missing original SDDM unit")
+  ((found, Path::new(&link)) == (Presence::Present, vendor)).require("Missing original SDDM unit")
 }
 
 fn restore_manager(path: &Path, saved: &Path, vendor: &Path) -> Result<()> {

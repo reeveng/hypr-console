@@ -255,6 +255,77 @@ fn a_new_window_splits_the_focused_tile_and_closing_it_promotes_its_sibling()
 }
 
 #[test]
+fn aligned_resizes_follow_the_focused_side_and_stop_at_a_misaligned_row()
+-> Result<(), LayoutError> {
+  let mut workspace = two_rows()?;
+  let wider = BranchChange::ResizeAligned {
+    axis: SplitAxis::LeftRight,
+    pixels: 32,
+  };
+  workspace.adjust(Some(4), wider, SCREEN)?;
+  assert_eq!(
+    widths(&workspace),
+    Ok(vec![(1, 928), (3, 992), (2, 928), (4, 992)])
+  );
+  workspace.adjust(Some(1), BranchChange::ResizeWindow { x: 16, y: 0 }, SCREEN)?;
+  workspace.adjust(Some(4), wider, SCREEN)?;
+  assert_eq!(
+    widths(&workspace),
+    Ok(vec![(1, 944), (3, 976), (2, 896), (4, 1024)])
+  );
+  Ok(())
+}
+
+fn two_rows() -> Result<Workspace, LayoutError> {
+  let Ok(mut workspace) = Workspace::empty();
+  let Ok(()) = workspace.insert(1, None);
+  let Ok(()) = workspace.insert(2, Some(1));
+  workspace.adjust(Some(1), BranchChange::Toggle, SCREEN)?;
+  let Ok(()) = workspace.insert(3, Some(1));
+  let Ok(()) = workspace.insert(4, Some(2));
+  Ok(workspace)
+}
+
+fn widths(workspace: &Workspace) -> Result<Vec<(u64, i32)>, LayoutError> {
+  let arranged = workspace.arrange(SCREEN)?;
+  Ok(
+    arranged
+      .iter()
+      .map(|tile| {
+        let Ok(width) = console_core_number_conversion::whole_i32(tile.area.size.width);
+        (tile.window, width)
+      })
+      .collect(),
+  )
+}
+
+#[test]
+fn a_full_height_column_breaks_an_aligned_row() -> Result<(), LayoutError> {
+  let Ok(mut workspace) = Workspace::empty();
+  let Ok(()) = workspace.insert(1, None);
+  let Ok(()) = workspace.insert(2, Some(1));
+  let Ok(()) = workspace.insert(3, Some(2));
+  workspace.adjust(Some(2), BranchChange::Toggle, SCREEN)?;
+  let Ok(()) = workspace.insert(4, Some(1));
+  let Ok(()) = workspace.insert(5, Some(3));
+  let taller = BranchChange::ResizeAligned {
+    axis: SplitAxis::TopBottom,
+    pixels: 32,
+  };
+  workspace.adjust(Some(1), taller, SCREEN)?;
+  let arranged = workspace.arrange(SCREEN)?;
+  let heights: Vec<_> = arranged
+    .iter()
+    .map(|tile| {
+      let Ok(height) = console_core_number_conversion::whole_i32(tile.area.size.height);
+      (tile.window, height)
+    })
+    .collect();
+  assert_eq!(heights, [(1, 572), (4, 508), (2, 1080), (3, 540), (5, 540)]);
+  Ok(())
+}
+
+#[test]
 fn only_automatic_branches_follow_the_shape_of_their_new_area() -> Result<(), FixtureError> {
   let Ok(mut workspace) = Workspace::empty();
   let Ok(()) = workspace.insert(1, None);

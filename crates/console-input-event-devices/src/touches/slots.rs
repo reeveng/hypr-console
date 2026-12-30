@@ -71,6 +71,15 @@ impl EffectDependencies for SlotEffect {
   }
 }
 
+#[doc = "Owner = Touch device slot table"]
+#[doc = "Lifetime = 1 device slot from setup until device removal"]
+#[doc = "Cost = 1 contact update or report per request"]
+#[doc = "Failure = Lost releases become a replacement when the tracking ID changes."]
+#[doc = "Recovery = A report releases the previous ID before starting its replacement."]
+#[doc = "Late events = Only the current tracking state is published at a frame boundary."]
+#[doc = "Authorize Initialize by slot table -> none"]
+#[doc = "Authorize Update by device event decoder -> none"]
+#[doc = "Authorize Report by frame synchronizer -> Emit, Replace"]
 impl SingleEffectMachine for Slot {
   type Input = Point<i32>;
   type State = Self;
@@ -116,24 +125,32 @@ impl SingleEffectMachine for Slot {
 
 impl Contact {
   fn track(self, value: i32) -> Result<Self, Never> {
-    Ok(match (self, value.cmp(&0)) {
-      (Self::Vacant | Self::Started(_), Ordering::Less) => Self::Vacant,
-      (Self::Vacant | Self::Started(_), Ordering::Equal | Ordering::Greater) => {
-        Self::Started(value)
+    match value.cmp(&0) {
+      Ordering::Less => self.release(),
+      Ordering::Equal | Ordering::Greater => self.start(value),
+    }
+  }
+
+  fn release(self) -> Result<Self, Never> {
+    Ok(match self {
+      Self::Vacant | Self::Started(_) => Self::Vacant,
+      Self::Reported { id, .. } | Self::Released(id) | Self::Replaced { released: id, .. } => {
+        Self::Released(id)
       }
-      (Self::Reported { id, .. } | Self::Released(id), Ordering::Less)
-      | (Self::Replaced { released: id, .. }, Ordering::Less) => Self::Released(id),
-      (Self::Reported { id, at }, Ordering::Equal | Ordering::Greater) => match id.cmp(&value) {
+    })
+  }
+
+  fn start(self, value: i32) -> Result<Self, Never> {
+    Ok(match self {
+      Self::Vacant | Self::Started(_) => Self::Started(value),
+      Self::Reported { id, at } => match id.cmp(&value) {
         Ordering::Equal => Self::Reported { id, at },
         Ordering::Less | Ordering::Greater => Self::Replaced {
           released: id,
           started: value,
         },
       },
-      (
-        Self::Released(id) | Self::Replaced { released: id, .. },
-        Ordering::Equal | Ordering::Greater,
-      ) => Self::Replaced {
+      Self::Released(id) | Self::Replaced { released: id, .. } => Self::Replaced {
         released: id,
         started: value,
       },
@@ -256,33 +273,31 @@ impl Multitouch {
   }
 
   pub fn advance(&mut self, event: InputEvent) -> Result<Option<Vec<ContactChange>>, Never> {
-    match (
-      event.kind,
-      SynchronizationCode(event.code),
-      AbsoluteAxisCode(event.code),
-    ) {
-      (EventType::SYNCHRONIZATION, SynchronizationCode::SYN_REPORT, _) => {
+    match (event.kind, SynchronizationCode(event.code)) {
+      (EventType::SYNCHRONIZATION, SynchronizationCode::SYN_REPORT) => {
         let Ok(changes) = self.report();
-
-        return Ok(Some(changes));
+        Ok(Some(changes))
       }
-      (EventType::ABSOLUTE, _, AbsoluteAxisCode::ABS_MT_SLOT) => {
-        let Ok(selected) = selection(&self.slots, event.value);
-        self.selected = selected;
+      (EventType::ABSOLUTE, _) => {
+        let Ok(()) = self.absolute(AbsoluteAxisCode(event.code), event.value);
+        Ok(None)
       }
-      (EventType::ABSOLUTE, _, AbsoluteAxisCode::ABS_MT_TRACKING_ID) => {
-        let Ok(()) = self.update_selected(SlotUpdate::Track(event.value));
-      }
-      (EventType::ABSOLUTE, _, AbsoluteAxisCode::ABS_MT_POSITION_X) => {
-        let Ok(()) = self.update_selected(SlotUpdate::PositionX(event.value));
-      }
-      (EventType::ABSOLUTE, _, AbsoluteAxisCode::ABS_MT_POSITION_Y) => {
-        let Ok(()) = self.update_selected(SlotUpdate::PositionY(event.value));
-      }
-      _ => {}
+      _ => Ok(None),
     }
+  }
 
-    Ok(None)
+  fn absolute(&mut self, axis: AbsoluteAxisCode, value: i32) -> Result<(), Never> {
+    match axis {
+      AbsoluteAxisCode::ABS_MT_SLOT => {
+        let Ok(selected) = selection(&self.slots, value);
+        self.selected = selected;
+        Ok(())
+      }
+      AbsoluteAxisCode::ABS_MT_TRACKING_ID => self.update_selected(SlotUpdate::Track(value)),
+      AbsoluteAxisCode::ABS_MT_POSITION_X => self.update_selected(SlotUpdate::PositionX(value)),
+      AbsoluteAxisCode::ABS_MT_POSITION_Y => self.update_selected(SlotUpdate::PositionY(value)),
+      _ => Ok(()),
+    }
   }
 
   fn update_selected(&mut self, update: SlotUpdate) -> Result<(), Never> {

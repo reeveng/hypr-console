@@ -102,7 +102,7 @@ impl<'a> Feat<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Feat::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Feat::MIN_SIZE;
 
 impl Default for Feat<'_> {
     fn default() -> Self {
@@ -156,13 +156,13 @@ pub struct FeatureName {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<FeatureName>() == 12);
-  assert!(core::mem::align_of::<FeatureName>() == 1);
-  assert!(core::mem::offset_of!(FeatureName, feature) == 0);
-  assert!(core::mem::offset_of!(FeatureName, n_settings) == 2);
-  assert!(core::mem::offset_of!(FeatureName, setting_table_offset) == 4);
-  assert!(core::mem::offset_of!(FeatureName, feature_flags) == 8);
-  assert!(core::mem::offset_of!(FeatureName, name_index) == 10);
+  let _: [(); 12] = [(); core::mem::size_of::<FeatureName>()];
+  let _: [(); 1] = [(); core::mem::align_of::<FeatureName>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(FeatureName, feature)];
+  let _: [(); 2] = [(); core::mem::offset_of!(FeatureName, n_settings)];
+  let _: [(); 4] = [(); core::mem::offset_of!(FeatureName, setting_table_offset)];
+  let _: [(); 8] = [(); core::mem::offset_of!(FeatureName, feature_flags)];
+  let _: [(); 10] = [(); core::mem::offset_of!(FeatureName, name_index)];
 };
 
 impl FeatureName {
@@ -287,9 +287,7 @@ impl<'a> SettingNameArray<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    SettingNameArray::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - SettingNameArray::MIN_SIZE;
 
 impl Default for SettingNameArray<'_> {
     fn default() -> Self {
@@ -339,10 +337,10 @@ pub struct SettingName {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<SettingName>() == 4);
-  assert!(core::mem::align_of::<SettingName>() == 1);
-  assert!(core::mem::offset_of!(SettingName, setting) == 0);
-  assert!(core::mem::offset_of!(SettingName, name_index) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<SettingName>()];
+  let _: [(); 1] = [(); core::mem::align_of::<SettingName>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(SettingName, setting)];
+  let _: [(); 2] = [(); core::mem::offset_of!(SettingName, name_index)];
 };
 
 impl SettingName {

@@ -10,23 +10,39 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, mpsc};
 
 use super::inbox::Inbox;
-use super::lifecycle::Running;
+use super::lifecycle::{Lifecycle, Running};
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
-use crate::HostWorkers;
+use crate::{Effect, Failed, Worker, Workers};
 
 type Task = Box<dyn FnOnce() + Send>;
 
 const QUEUED_PICTURES: u32 = 2;
 
 pub struct FifoPool {
-  jobs: mpsc::SyncSender<Task>,
+  lifecycle: Lifecycle<Task, Vec<Worker>>,
 }
 
 impl FifoPool {
+  /// The calling parser occupies one slot. Keep two additional queued pictures.
+  pub fn with_workers(name: &str, host: &impl Workers) -> Result<(Option<Self>, u32), Never> {
+    let Ok(limit) = host.parallelism();
+
+    match limit.get() {
+      0 | 1 => Ok((None, 1)),
+      width => {
+        let Ok(started) = Self::start(name, width.wrapping_sub(1), host);
+        Ok(match started {
+          Some(pool) => (Some(pool), width),
+          None => (None, 1),
+        })
+      }
+    }
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit081_no_shared_ownership",
     expect(
@@ -34,17 +50,12 @@ impl FifoPool {
       reason = "persistent workers must claim jobs from one FIFO receiver; the decoder owns its only sender and closing it ends every worker"
     )
   )]
-  pub fn for_threads(name: &str, width: u32) -> Result<Option<Self>, Never> {
-    match width {
-      0 | 1 => return Ok(None),
-      _ => {}
-    }
-
+  fn start(name: &str, width: u32, mut host: &impl Workers) -> Result<Option<Self>, Never> {
     let Ok(capacity) = index(QUEUED_PICTURES);
     let (jobs, receive) = mpsc::sync_channel(capacity);
     let queue = Arc::new(Inbox::new(receive));
 
-    let started = Running::acquire(&HostWorkers::default(), jobs, name, width, || {
+    let acquisition = Running::acquire(jobs, name, width, || {
       let worker_queue = Arc::clone(&queue);
       move || match serve(&worker_queue) {
         Ok(()) => {}
@@ -52,22 +63,43 @@ impl FifoPool {
       }
     });
 
-    Ok(match started {
-      Ok(pool) => {
-        drop(pool.workers);
-        Some(Self { jobs: pool.input })
-      }
+    Ok(match acquisition.run(&mut host) {
+      Ok(pool) => Some(Self {
+        lifecycle: Lifecycle::Running(pool),
+      }),
       Err(_could_not_start_pool) => None,
     })
   }
 
   pub fn submit(&self, job: impl FnOnce() + Send + 'static) -> Result<(), Never> {
-    match self.jobs.send(Box::new(job)) {
+    let jobs = match &self.lifecycle {
+      Lifecycle::Running(pool) => &pool.input,
+      Lifecycle::Closed => {
+        job();
+        return Ok(());
+      }
+    };
+
+    match jobs.send(Box::new(job)) {
       Ok(()) => {}
       Err(unsent) => unsent.0(),
     }
 
     Ok(())
+  }
+
+  pub fn close(mut self, host: &impl Workers) -> Result<(), Failed> {
+    self.lifecycle.drain(host)
+  }
+}
+
+impl Drop for FifoPool {
+  fn drop(&mut self) {
+    // Even an abandoned decoder owns the handles. Their join callbacks
+    // are sufficient when the original executor is no longer borrowed.
+    let _closed = self
+      .lifecycle
+      .drain(&console_core_parallel_execution::Serial);
   }
 }
 
@@ -99,10 +131,10 @@ mod tests {
   use super::*;
   use console_core_time::Duration;
 
-  #[test]
-  fn older_jobs_can_run_concurrently_and_queued_jobs_survive_drop()
-  -> Result<(), Box<dyn std::error::Error>> {
-    let Ok(started_pool) = FifoPool::for_threads("fifo-test", 2);
+  type Occupied = (FifoPool, Vec<mpsc::SyncSender<()>>);
+
+  fn occupied_pool(deadline: Duration) -> Result<Occupied, Box<dyn std::error::Error>> {
+    let Ok(started_pool) = FifoPool::start("fifo-test", 2, &crate::HostWorkers::default());
     let pool = match started_pool {
       Some(pool) => pool,
       None => {
@@ -112,8 +144,6 @@ mod tests {
       }
     };
     let (started, running) = mpsc::sync_channel(2);
-    let (done, finished) = mpsc::sync_channel(2);
-    let deadline = Duration::from_secs(5);
     let mut releases = Vec::new();
 
     for _ in 0..2 {
@@ -130,6 +160,16 @@ mod tests {
       running.recv_timeout(deadline)?;
     }
 
+    Ok((pool, releases))
+  }
+
+  #[test]
+  fn older_jobs_can_run_concurrently_and_close_drains_queued_jobs()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let deadline = Duration::from_secs(5);
+    let (pool, mut releases) = occupied_pool(deadline)?;
+    let (done, finished) = mpsc::sync_channel(2);
+
     for index in 0_u32..2 {
       let completed = done.clone();
       let Ok(()) = pool.submit(move || {
@@ -137,7 +177,6 @@ mod tests {
       });
     }
 
-    drop(pool);
     drop(releases.pop());
 
     for index in 0_u32..2 {
@@ -145,6 +184,9 @@ mod tests {
 
       assert_eq!(completed, index);
     }
+
+    drop(releases);
+    drop(pool);
 
     Ok(())
   }

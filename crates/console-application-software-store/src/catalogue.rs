@@ -1,7 +1,8 @@
 //! A small desktop-first catalogue alongside Nixpkgs search.
 
-use console_core_iteration::reject::*;
+use console_core_schema::{Effect, first_by_key};
 
+use console_package_manager::catalogue::PackageFilter;
 pub use console_package_manager::catalogue::{Package, Source};
 use console_package_manager::user::Installable;
 
@@ -103,43 +104,28 @@ pub fn featured() -> Result<Vec<Package>, core::convert::Infallible> {
 
 #[must_use]
 pub fn suggested(query: &str) -> core::result::Result<Vec<Package>, core::convert::Infallible> {
-  let terms: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
+  let Ok(filter) = PackageFilter::new(query);
   let Ok(packages) = featured();
 
   Ok(
     packages
       .into_iter()
-      .reject(|item| {
-        let Ok(selected) = matching(item, &terms);
-        selected.is_none()
+      .flat_map(|item| {
+        let Ok(selected) = filter.matching(item);
+        selected
       })
       .collect(),
-  )
-}
-
-pub fn matching<'a>(
-  package: &'a Package,
-  terms: &[String],
-) -> Result<Option<&'a Package>, core::convert::Infallible> {
-  match terms {
-    [] => return Ok(Some(package)),
-    [_, ..] => {}
-  }
-
-  let Ok(name) = package.source.name();
-  let searchable = format!("{name} {} {}", package.title, package.description).to_lowercase();
-  Ok(
-    terms
-      .iter()
-      .all(|word| searchable.contains(word.as_str()))
-      .then_some(package),
   )
 }
 
 #[must_use]
 pub fn present(mut package: Package) -> Result<Package, core::convert::Infallible> {
   let feature = match &package.source {
-    Source::Nix(item) => FEATURED.iter().find(|row| row.attribute == item.attribute),
+    Source::Nix(item) => {
+      let Ok(found) =
+        first_by_key(FEATURED, item.attribute.as_str(), |row| row.attribute).run(&mut ());
+      found
+    }
     Source::Pacman(_) | Source::Aur(_) | Source::Flatpak(_) | Source::Mise { .. } => None,
   };
 

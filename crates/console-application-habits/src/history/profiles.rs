@@ -7,19 +7,12 @@ use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_never::Never;
 use console_operating_system::Effect;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, console_core_words::Words)]
 pub(super) enum Family {
+  #[words(filename = "places.sqlite")]
   Gecko,
+  #[words(filename = "History")]
   Chromium,
-}
-
-impl Family {
-  fn filename(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Gecko => "places.sqlite",
-      Self::Chromium => "History",
-    })
-  }
 }
 
 pub(super) struct Profile {
@@ -82,7 +75,7 @@ fn discover_roots(
   files: &mut impl FileSystem,
 ) -> Result<Vec<Profile>, Never> {
   let flatpak = home.join(".var/app");
-  let standard_config = home.join(".config");
+  let Ok(standard_config) = console_core_places::Base::Configuration.under(home);
   let roots = GECKO_HOME
     .iter()
     .map(|root| (Family::Gecko, home.join(root)))
@@ -130,15 +123,10 @@ fn discover(
     let Ok(()) = insert(&profile.path(), family, found, files);
   }
 
-  match family {
-    Family::Gecko => {
-      let Ok(paths) = registered(root, files);
+  let Ok(paths) = registered_for(family, root, files);
 
-      for profile in paths {
-        let Ok(()) = insert(&profile, family, found, files);
-      }
-    }
-    Family::Chromium => {}
+  for profile in paths {
+    let Ok(()) = insert(&profile, family, found, files);
   }
 
   Ok(())
@@ -173,6 +161,17 @@ fn insert(
   }
 
   Ok(())
+}
+
+fn registered_for(
+  family: Family,
+  root: &Path,
+  files: &mut impl FileSystem,
+) -> Result<Vec<PathBuf>, Never> {
+  match family {
+    Family::Gecko => registered(root, files),
+    Family::Chromium => Ok(Vec::new()),
+  }
 }
 
 fn registered(root: &Path, files: &mut impl FileSystem) -> Result<Vec<PathBuf>, Never> {

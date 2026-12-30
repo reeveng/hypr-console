@@ -3,7 +3,8 @@
 //! channel settles every outstanding receipt as delivered or withdrawn.
 
 use console_core_computer_concepts::{ByteCount, BytePosition};
-use console_core_effect::portable::Effect;
+use console_core_effect::platform_error::{Classify, SystemError};
+use console_core_effect::portable::{Effect, Never};
 use console_core_state_machine::identity::{Context, Grant, Operation, Program};
 use console_core_time::Duration;
 use core::num::NonZeroU32;
@@ -18,6 +19,21 @@ pub enum Fault {
   Closed,
   Unsupported,
   DeviceLost,
+}
+
+impl Classify for Fault {
+  fn classify(&self) -> Result<SystemError, Never> {
+    Ok(match self {
+      Self::Denied => SystemError::PermissionDenied,
+      Self::Stale => SystemError::Stale,
+      Self::Closed => SystemError::Closed,
+      Self::DeviceLost => SystemError::DeviceLost,
+      Self::OutOfRange => SystemError::OutOfRange,
+      Self::Busy => SystemError::Busy,
+      Self::Exhausted => SystemError::Exhausted,
+      Self::Unsupported => SystemError::Unsupported,
+    })
+  }
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]

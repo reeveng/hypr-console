@@ -324,7 +324,7 @@ fn run(options: Options, host: &mut impl Services) -> Result<(), Failure> {
     Output::NativeKms(_) => {}
   }
 
-  let Ok(()) = desktop.register_outputs(&display.handle());
+  desktop.register_outputs(&display.handle())?;
   let xwayland = match options.xwayland {
     Compatibility::Xwayland => {
       let Ok(mut startup_clock) = host.clock();

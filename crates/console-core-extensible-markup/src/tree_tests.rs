@@ -158,14 +158,7 @@ fn deeply_nested_elements_walk_and_drop_without_recursion()
       .stack_size(131_072usize)
       .spawn_scoped(scope, move || drop(doc))
       .map_err(|_| crate::test_support::Failure::UnexpectedError { line: line!() })?;
-    #[cfg_attr(
-      dylint_lib = "explicit057_no_unbounded_wait",
-      expect(
-        explicit057_no_unbounded_wait,
-        reason = "the worker drops a fixed in-memory tree with no I/O or locks, and the test must collect the destructor's result"
-      )
-    )]
-    let dropped = worker.join();
+    let dropped = console_program_lifetime::threads::join_scoped(worker);
     dropped.map_err(|_| crate::test_support::Failure::UnexpectedError { line: line!() })
   })?;
 

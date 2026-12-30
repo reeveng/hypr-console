@@ -27,6 +27,7 @@ console-core-atomic-writes.workspace = true
 console-core-directory-listing.workspace = true
 console-core-external-programs.workspace = true
 console-core-never.workspace = true
+console-core-words.workspace = true
 console-core-state-machine.workspace = true
 console-repository.workspace = true
 

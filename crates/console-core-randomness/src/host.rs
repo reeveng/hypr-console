@@ -2,6 +2,7 @@ use super::{Claim, Delivery, IssueError, Randomness, Uuid};
 use console_core_never::Never;
 use console_core_synchronization::nonpoison::Mutex;
 use console_core_universally_unique_identifiers::Batch;
+use console_operating_system_randomness::stream_owner;
 use std::collections::{HashMap, hash_map::Entry};
 use std::io;
 
@@ -50,7 +51,7 @@ impl SharedRegistry {
     count: u64,
     delivery: Delivery,
   ) -> Result<impl std::iter::FusedIterator<Item = io::Result<Uuid<Kind>>>, Never> {
-    let owner = std::process::id();
+    let Ok(owner) = stream_owner();
     let Ok(ids) = Uuid::stream(
       count,
       delivery,
@@ -60,9 +61,13 @@ impl SharedRegistry {
     let mut stream = ids.map(hosted);
     Ok(
       (0..count)
-        .map_while(move |_| match owner.cmp(&std::process::id()) {
-          std::cmp::Ordering::Equal => stream.next(),
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => None,
+        .map_while(move |_| {
+          let Ok(current) = stream_owner();
+
+          match owner.cmp(&current) {
+            std::cmp::Ordering::Equal => stream.next(),
+            std::cmp::Ordering::Less | std::cmp::Ordering::Greater => None,
+          }
         })
         .fuse(),
     )
@@ -87,7 +92,7 @@ impl SharedRegistry {
   }
 
   pub fn identifiers<Kind, const N: usize>(&self) -> io::Result<Identifiers<Kind, N>> {
-    let owner = std::process::id();
+    let Ok(owner) = stream_owner();
     let batch = hosted(Batch::reserve(
       |bytes| SystemRandomness.fill(bytes),
       move |id| self.reserve_local(id),
@@ -123,7 +128,9 @@ impl<Kind, const N: usize> Iterator for Identifiers<Kind, N> {
   type Item = Uuid<Kind>;
 
   fn next(&mut self) -> Option<Self::Item> {
-    match self.owner.cmp(&std::process::id()) {
+    let Ok(current) = stream_owner();
+
+    match self.owner.cmp(&current) {
       std::cmp::Ordering::Equal => self.batch.next(),
       std::cmp::Ordering::Less | std::cmp::Ordering::Greater => None,
     }
@@ -162,7 +169,7 @@ mod tests {
     let mut ids = SharedRegistry::default().identifiers::<(), 16>()?;
     let unique: HashSet<_> = ids.by_ref().take(15).collect();
     assert_eq!(unique.len(), 15);
-    ids.owner = std::process::id().wrapping_add(1);
+    ids.owner = ids.owner.wrapping_add(1);
     assert_eq!(ids.next(), None);
     Ok(())
   }

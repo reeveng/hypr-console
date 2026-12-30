@@ -4,7 +4,9 @@
 use std::marker::PhantomData;
 use std::path::PathBuf;
 
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 
 use crate::{Unapplied, build::Programs, manifest::BuildName};
 
@@ -48,7 +50,16 @@ pub(crate) enum Report {
 pub(crate) struct ProgramStaging<'a>(PhantomData<&'a ()>);
 
 #[doc = "Reject unknown services."]
-impl<'a> Machine for ProgramStaging<'a> {
+#[doc = "Owner = the staging job owns the prepared programs"]
+#[doc = "Lifetime = 1 turn per staging report"]
+#[doc = "Cost = 1 build or prebuilt selection per job"]
+#[doc = "Failure = stop before staging on preparation failure"]
+#[doc = "Recovery = start again with a fresh program list"]
+#[doc = "Late events = discard reports outside the matching phase"]
+#[doc = "Authorize Initialize by manifest driver -> Build, UsePrebuilt"]
+#[doc = "Authorize Prepared by artifact provider -> Stage"]
+#[doc = "Authorize Staged by staging driver -> none"]
+impl<'a> SingleEffectMachine for ProgramStaging<'a> {
   type Input = Input<'a>;
   type State = State;
   type Request = Report;
@@ -57,36 +68,40 @@ impl<'a> Machine for ProgramStaging<'a> {
   fn initialize(
     input: &Input<'a>,
     _previous: Option<State>,
-    effects: &mut Queue<Effect<'a>>,
-  ) -> Result<State, Never> {
-    match input.names {
-      [] => Ok(State::Finished(Ok(Vec::new()))),
-      names => {
-        let prepare = match input.programs {
-          Programs::Compile => Effect::Build(names),
-          Programs::Prebuilt => Effect::UsePrebuilt(names),
-        };
-        let Ok(()) = effects.offer(prepare);
-
-        Ok(State::Preparing)
+  ) -> Result<SingleTransition<State, Effect<'a>>, Never> {
+    let names = match input.names {
+      [] => {
+        return Ok(SingleTransition {
+          state: State::Finished(Ok(Vec::new())),
+          effect: None,
+        });
       }
-    }
+      requested => requested,
+    };
+    let prepare = match input.programs {
+      Programs::Compile => Effect::Build(names),
+      Programs::Prebuilt => Effect::UsePrebuilt(names),
+    };
+
+    Ok(SingleTransition {
+      state: State::Preparing,
+      effect: Some(prepare),
+    })
   }
 
-  fn handle(
-    state: State,
-    reply: Report,
-    effects: &mut Queue<Effect<'a>>,
-  ) -> Result<State, Never> {
-    Ok(match (state, reply) {
+  fn handle(state: State, reply: Report) -> Result<SingleTransition<State, Effect<'a>>, Never> {
+    let (next, effect) = match (state, reply) {
       (State::Preparing, Report::Prepared(Ok(artifacts))) => {
-        let Ok(()) = effects.offer(Effect::Stage(artifacts));
-
-        State::Staging
+        (State::Staging, Some(Effect::Stage(artifacts)))
       }
-      (State::Preparing, Report::Prepared(Err(fault))) => State::Finished(Err(fault)),
-      (State::Staging, Report::Staged(result)) => State::Finished(result),
-      (unchanged, _) => unchanged,
+      (State::Preparing, Report::Prepared(Err(fault))) => (State::Finished(Err(fault)), None),
+      (State::Staging, Report::Staged(result)) => (State::Finished(result), None),
+      (unchanged, _) => (unchanged, None),
+    };
+
+    Ok(SingleTransition {
+      state: next,
+      effect,
     })
   }
 }
@@ -101,7 +116,7 @@ mod tests {
     let names = [name];
 
     for programs in [Programs::Compile, Programs::Prebuilt] {
-      let Ok(first) = ProgramStaging::initial_transition(
+      let Ok(first) = ProgramStaging::initialize(
         &Input {
           programs,
           names: &names,
@@ -109,20 +124,19 @@ mod tests {
         None,
       );
       assert!(matches!(
-        (programs, first.effects.as_slice()),
-        (Programs::Compile, [Effect::Build(_)]) | (Programs::Prebuilt, [Effect::UsePrebuilt(_)])
+        (programs, first.effect),
+        (Programs::Compile, Some(Effect::Build(_)))
+          | (Programs::Prebuilt, Some(Effect::UsePrebuilt(_)))
       ));
 
       let artifacts = vec![Artifact {
         built: PathBuf::from("target/release/console"),
         live: "/usr/local/bin/console".to_string(),
       }];
-      let Ok(prepared) = ProgramStaging::transition(first.state, Report::Prepared(Ok(artifacts)));
-      assert!(
-        matches!(prepared.effects.as_slice(), [Effect::Stage(staged)] if staged.len() == 1)
-      );
+      let Ok(prepared) = ProgramStaging::handle(first.state, Report::Prepared(Ok(artifacts)));
+      assert!(matches!(prepared.effect, Some(Effect::Stage(staged)) if staged.len() == 1));
 
-      let Ok(complete) = ProgramStaging::transition(
+      let Ok(complete) = ProgramStaging::handle(
         prepared.state,
         Report::Staged(Ok(vec!["/usr/local/bin/console".to_string()])),
       );
@@ -135,10 +149,25 @@ mod tests {
   }
 
   #[test]
+  fn no_builds_finish_without_preparing_or_staging() {
+    let input = Input {
+      programs: Programs::Compile,
+      names: &[],
+    };
+    let Ok(empty) = ProgramStaging::initialize(&input, None);
+    assert!(matches!(empty.state, State::Finished(Ok(ref written)) if written.is_empty()));
+    assert!(empty.effect.is_none());
+
+    let Ok(late) = ProgramStaging::handle(empty.state, Report::Prepared(Ok(Vec::new())));
+    assert!(matches!(late.state, State::Finished(Ok(written)) if written.is_empty()));
+    assert!(late.effect.is_none());
+  }
+
+  #[test]
   fn a_failed_build_cannot_stage_artifacts() -> Result<(), Unapplied> {
     let name = BuildName::parse("console")?;
     let names = [name];
-    let Ok(first) = ProgramStaging::initial_transition(
+    let Ok(first) = ProgramStaging::initialize(
       &Input {
         programs: Programs::Compile,
         names: &names,
@@ -146,9 +175,9 @@ mod tests {
       None,
     );
     let Ok(failed) =
-      ProgramStaging::transition(first.state, Report::Prepared(Err(Unapplied::CargoRefused)));
+      ProgramStaging::handle(first.state, Report::Prepared(Err(Unapplied::CargoRefused)));
 
-    assert!(failed.effects.is_empty());
+    assert!(failed.effect.is_none());
     assert!(matches!(
       failed.state,
       State::Finished(Err(Unapplied::CargoRefused))

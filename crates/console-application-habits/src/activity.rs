@@ -1,16 +1,15 @@
 //! Sample one focused, visible window and account for elapsed time between samples.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_computer_concepts::Equality;
 use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
+use console_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use console_applications::entry::{self, DesktopEntry, Worth};
 use console_compositor::socket;
@@ -92,12 +91,15 @@ fn body<T: DeserializeOwned>(
 struct FocusedReply {
   address: Option<String>,
   pid: Option<i64>,
-  mapped: Option<bool>,
-  hidden: Option<bool>,
+  visibility: Visibility,
+  identity: Identity,
+  monitor: Option<i64>,
+}
+
+struct Identity {
   class: Option<String>,
   initial_class: Option<String>,
   title: Option<String>,
-  monitor: Option<i64>,
 }
 
 type Properties = Map<String, Value>;
@@ -113,21 +115,66 @@ impl FocusedReply {
   fn readings(mut properties: Properties) -> Result<Self> {
     let address = property(&mut properties, "address")?;
     let pid = property(&mut properties, "pid")?;
-    let mapped = property(&mut properties, "mapped")?;
-    let hidden = property(&mut properties, "hidden")?;
-    let class = property(&mut properties, "class")?;
-    let initial_class = property(&mut properties, "initialClass")?;
-    let title = property(&mut properties, "title")?;
+    let visibility = Visibility::read(&mut properties)?;
+    let identity = Identity::read(&mut properties)?;
     let monitor = property(&mut properties, "monitor")?;
     Ok(Self {
       address,
       pid,
-      mapped,
-      hidden,
+      visibility,
+      identity,
+      monitor,
+    })
+  }
+}
+
+enum Visibility {
+  Visible,
+  Hidden,
+}
+
+impl Visibility {
+  fn read(properties: &mut Properties) -> Result<Self> {
+    let mapped = property(properties, "mapped")?;
+    let hidden = property(properties, "hidden")?;
+
+    Ok(match (mapped, hidden) {
+      (Some(true), Some(false)) => Self::Visible,
+      (Some(false) | None, _) | (Some(true), Some(true) | None) => Self::Hidden,
+    })
+  }
+}
+
+impl Identity {
+  fn read(properties: &mut Properties) -> Result<Self> {
+    let class = property(properties, "class")?;
+    let initial_class = property(properties, "initialClass")?;
+    let title = property(properties, "title")?;
+    Ok(Self {
       class,
       initial_class,
       title,
-      monitor,
+    })
+  }
+
+  fn tracked(&self) -> core::result::Result<Option<&str>, Never> {
+    let name = self
+      .initial_class
+      .as_deref()
+      .reject(|class| class.trim().is_empty())
+      .or(self.class.as_deref())
+      .map(str::trim);
+    let excluded = [APP_ID, "habits", "console-lock-screen"];
+    let title = self
+      .title
+      .as_deref()
+      .and_then(|text| text.strip_prefix("Habits \u{b7} Foreground activity"));
+
+    Ok(match (name, title) {
+      (None | Some(""), _) | (_, Some(_)) => None,
+      (Some(class), None) => {
+        Some(class).reject(|value| excluded.iter().any(|app| value.eq_ignore_ascii_case(app)))
+      }
     })
   }
 }
@@ -166,55 +213,30 @@ pub fn focused<Dependency: socket::Connection>()
 fn window(
   reply: &FocusedReply,
 ) -> core::result::Result<Option<Window>, console_core_never::Never> {
-  match (reply.mapped, reply.hidden) {
-    (Some(true), Some(false)) => {}
-    (Some(false) | None, _) | (Some(true), Some(true) | None) => return Ok(None),
+  match reply.visibility {
+    Visibility::Visible => {}
+    Visibility::Hidden => return Ok(None),
   }
 
-  Ok(
-    reply
-      .initial_class
-      .as_deref()
-      .reject(|class| class.trim().is_empty())
-      .or(reply.class.as_deref())
-      .and_then(|class| {
-        let class_name = class.trim();
-        let title = match reply.title.as_deref() {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => "",
-        };
+  let Ok(tracked) = reply.identity.tracked();
+  Ok(tracked.and_then(|class_name| {
+    let pid = reply
+      .pid
+      .and_then(|pid| u32::try_from(pid).map_or_else(|_outside_integer_range| None, Some));
+    let address = reply.address.as_ref()?;
+    let monitor = reply.monitor?;
 
-        let excluded = [APP_ID, "habits", "console-lock-screen"]
-          .iter()
-          .any(|app| class_name.eq_ignore_ascii_case(app));
-
-        match (
-          class_name,
-          Equality::from(excluded),
-          title.strip_prefix("Habits \u{b7} Foreground activity"),
-        ) {
-          ("", _, _) | (_, Equality::Equal, _) | (_, _, Some(_)) => return None,
-          (_, Equality::Unequal, None) => {}
-        }
-
-        let pid = reply
-          .pid
-          .and_then(|pid| u32::try_from(pid).map_or_else(|_outside_integer_range| None, Some));
-        let address = reply.address.as_ref()?;
-        let monitor = reply.monitor?;
-
-        Some(Window {
-          address: address.clone(),
-          pid,
-          class: class_name
-            .chars()
-            .reject(|character| character.is_control())
-            .take(128)
-            .collect(),
-          monitor,
-        })
-      }),
-  )
+    Some(Window {
+      address: address.clone(),
+      pid,
+      class: class_name
+        .chars()
+        .reject(|character| character.is_control())
+        .take(128)
+        .collect(),
+      monitor,
+    })
+  }))
 }
 
 #[must_use]
@@ -281,33 +303,60 @@ fn observe(
   at: u64,
 ) -> Result<(Option<Activity>, &'static str)> {
   let mut compositor = console_compositor::LocalCompositor::default();
-  let mut lock = body::<Properties>("j/locked", &mut compositor)?;
+  let reason = paused(&mut compositor, idle)?;
+
+  match reason {
+    Some(status) => return Ok((None, status)),
+    None => {}
+  }
+
+  let focused = focused().run(&mut compositor)?;
+  observe_window(&mut compositor, focused, sites, names, at)
+}
+
+fn observe_window(
+  compositor: &mut impl socket::Connection,
+  focused: Option<Window>,
+  sites: &Sites,
+  names: &BTreeMap<String, String>,
+  at: u64,
+) -> Result<(Option<Activity>, &'static str)> {
+  let window = match focused {
+    Some(found) => found,
+    None => return Ok((None, "No tracked window in focus")),
+  };
+
+  let power = display_power(compositor, &window)?;
+  activity_for(power, window, sites, names, at)
+}
+
+fn paused(compositor: &mut impl socket::Connection, idle: &Idle) -> Result<Option<&'static str>> {
+  let mut lock = body::<Properties>("j/locked", compositor)?;
   let locked = property(&mut lock, "locked")?;
 
   match locked {
-    Some(true) => return Ok((None, "Screen locked")),
+    Some(true) => return Ok(Some("Screen locked")),
     Some(false) => {}
     None => return Err(Box::from("Hyprland did not report its lock state")),
   }
 
+  seat_pause(idle)
+}
+
+fn seat_pause(idle: &Idle) -> Result<Option<&'static str>> {
   let Ok(status) = idle.status();
+  Ok(match status {
+    SeatState::Idle => Some("Idle"),
+    SeatState::Active => None,
+    SeatState::Unavailable => Some("Waiting for the Wayland idle monitor"),
+  })
+}
 
-  match status {
-    SeatState::Idle => return Ok((None, "Idle")),
-    SeatState::Active => {}
-    SeatState::Unavailable => return Ok((None, "Waiting for the Wayland idle monitor")),
-  }
-
-  let window = {
-    let optional_window = focused().run(&mut compositor)?;
-
-    match optional_window {
-      Some(matched_window) => matched_window,
-      None => return Ok((None, "No tracked window in focus")),
-    }
-  };
-
-  let outputs = body::<Vec<Properties>>("j/monitors", &mut compositor)?;
+fn display_power(
+  compositor: &mut impl socket::Connection,
+  window: &Window,
+) -> Result<DisplayPower> {
+  let outputs = body::<Vec<Properties>>("j/monitors", compositor)?;
   let monitors = outputs
     .into_iter()
     .map(MonitorPower::readings)
@@ -315,8 +364,17 @@ fn observe(
   let on_screen = monitors
     .iter()
     .any(|monitor| (&monitor.id, &monitor.enabled) == (&Some(window.monitor), &Some(true)));
+  Ok(DisplayPower::from(on_screen))
+}
 
-  match DisplayPower::from(on_screen) {
+fn activity_for(
+  power: DisplayPower,
+  window: Window,
+  sites: &Sites,
+  names: &BTreeMap<String, String>,
+  at: u64,
+) -> Result<(Option<Activity>, &'static str)> {
+  match power {
     DisplayPower::On => {}
     DisplayPower::Off => return Ok((None, "Display off")),
   }
@@ -490,22 +548,26 @@ struct Sample {
   activity: Option<Activity>,
 }
 
+fn elapsed_times(
+  previous: &Sample,
+  current: &Sample,
+) -> core::result::Result<Option<(u64, u64)>, Never> {
+  let wall = current.wall.checked_sub(previous.wall);
+  let clock = current.monotonic.checked_duration_since(previous.monotonic);
+  Ok(wall.zip(clock.map(|duration| duration.as_secs())))
+}
+
 #[must_use]
 fn between(
   previous: Sample,
   current: &Sample,
   interval: u64,
 ) -> core::result::Result<Option<Span>, console_core_never::Never> {
-  let elapsed = match current.wall.checked_sub(previous.wall) {
-    Some(explicit_value) => explicit_value,
+  let Ok(timing) = elapsed_times(&previous, current);
+  let (elapsed, monotonic) = match timing {
+    Some(pair) => pair,
     None => return Ok(None),
   };
-  let monotonic = (match current.monotonic.checked_duration_since(previous.monotonic) {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  })
-  .as_secs();
-
   let gap = elapsed.cmp(&interval.within_limits_add(5));
   let drift = elapsed.abs_diff(monotonic).cmp(&2);
 
@@ -514,14 +576,16 @@ fn between(
     (_, Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => {}
   }
 
-  Ok(match (previous.activity, current.activity.as_ref()) {
-    (Some(activity), Some(_)) => Some(Span {
-      start: previous.wall,
-      end: current.wall,
-      activity,
-    }),
-    (None, _) | (_, None) => None,
-  })
+  Ok(
+    previous
+      .activity
+      .zip(current.activity.as_ref())
+      .map(|(activity, _)| Span {
+        start: previous.wall,
+        end: current.wall,
+        activity,
+      }),
+  )
 }
 
 pub trait RecorderServices: PrivateDirectories {
@@ -572,8 +636,8 @@ pub fn record<Dependency: RecorderServices>(
 
 #[doc = "Uses no services."]
 mod sampling;
-use console_core_state_machine::Machine;
-use sampling::{Request, Sampling, Work};
+use console_core_state_machine::MultiEffectMachine;
+use sampling::{Capture, Operation, Report, Request, Sampling};
 
 struct Recording {
   sites: Sites,
@@ -627,45 +691,70 @@ impl Recording {
     let mut reply = None;
 
     for effect in turn.effects {
-      match effect {
-        Work::RefreshNames => {
-          let Ok(names) = app_names();
-          self.names = names;
+      match Operation::from(effect) {
+        Operation::Capture(action) => {
+          let observed = self.capture(paths, idle, action)?;
+          reply = observed.or(reply);
         }
-        Work::Observe(wall) => {
-          let result =
-            observe(&self.sites, idle, &self.names, wall).map_err(|fault| fault.to_string());
-          let Ok(at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
-          reply = Some(Request::Observed { at, result });
-        }
-        Work::Warn(message) => console_core_logging::warn!("Foreground monitor: {message}"),
-        Work::Retain(span) => self.history.keep(paths, span)?,
-        Work::Publish(recorder) => report::publish(paths, &recorder)?,
-        Work::Wait(started) => receive_before_next_sample(paths, &mut self.sites, started)?,
+        Operation::Report(record) => self.report(paths, record)?,
       }
     }
 
     Ok(reply)
   }
+
+  fn report(&mut self, paths: &Paths, record: Report) -> Result<()> {
+    match record {
+      Report::Warn(message) => {
+        console_core_logging::warn!("Foreground monitor: {message}");
+        Ok(())
+      }
+      Report::Retain(span) => self.history.keep(paths, span),
+      Report::Publish(recorder) => report::publish(paths, &recorder),
+    }
+  }
+
+  fn capture(&mut self, paths: &Paths, idle: &Idle, action: Capture) -> Result<Option<Request>> {
+    match action {
+      Capture::RefreshNames => {
+        let Ok(names) = app_names();
+        self.names = names;
+      }
+      Capture::Observe(wall) => {
+        let result =
+          observe(&self.sites, idle, &self.names, wall).map_err(|fault| fault.to_string());
+        let Ok(at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
+        return Ok(Some(Request::Observed { at, result }));
+      }
+      Capture::Wait(started) => receive_before_next_sample(paths, &mut self.sites, started)?,
+    }
+
+    Ok(None)
+  }
 }
 
 fn receive_before_next_sample(paths: &Paths, sites: &mut Sites, started: Instant) -> Result<()> {
   iterate(sites, |sites_2| -> core::result::Result<_, Never> {
-    let interval = match LocalFiles::run(paths.interval()) {
-      Ok(interval) => Duration::from_secs(interval),
-      Err(fault) => return Ok(Step::Halt(Err(fault))),
-    };
-
-    let Ok(at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
-
-    match at.time_since_or_zero(started).cmp(&interval) {
-      std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Ok(Step::Halt(Ok(()))),
-      std::cmp::Ordering::Less => Ok(match sites_2.wait_for_signal().run(&mut LocalInputWait) {
-        Ok(()) => Step::Again(sites_2),
-        Err(fault) => Step::Halt(Err(fault)),
-      }),
-    }
+    Ok(match wait_for_sample(paths, sites_2, started) {
+      Ok(Step::Again(())) => Step::Again(sites_2),
+      Ok(Step::Halt(())) => Step::Halt(Ok(())),
+      Err(fault) => Step::Halt(Err(fault)),
+    })
   })?
+}
+
+fn wait_for_sample(paths: &Paths, sites: &mut Sites, started: Instant) -> Result<Step<(), ()>> {
+  let seconds = LocalFiles::run(paths.interval())?;
+  let interval = Duration::from_secs(seconds);
+  let Ok(at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
+
+  match at.time_since_or_zero(started).cmp(&interval) {
+    Ordering::Equal | Ordering::Greater => Ok(Step::Halt(())),
+    Ordering::Less => {
+      sites.wait_for_signal().run(&mut LocalInputWait)?;
+      Ok(Step::Again(()))
+    }
+  }
 }
 
 #[cfg(test)]
@@ -746,7 +835,7 @@ mod tests {
     let Ok(found) = window(&reply);
     let observed = found.ok_or("visible window is missing")?;
     assert_eq!(observed.class, "foot");
-    reply.hidden = Some(true);
+    reply.visibility = Visibility::Hidden;
     let Ok(hidden) = window(&reply);
     assert!(hidden.is_none());
     Ok(())

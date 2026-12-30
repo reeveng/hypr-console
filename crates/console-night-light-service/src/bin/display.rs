@@ -430,7 +430,7 @@ impl Display {
     Ok(match work {
       Some(Work::Resolve(now)) => {
         let Ok(temperature) = schedule::temperature(&self.fallback, now).run(location);
-        let Ok(commit) = self.outputs.update(Request::Resolved(temperature));
+        let Ok(commit) = self.outputs.update(Request::ScheduledTemperature(temperature));
 
         commit
       }

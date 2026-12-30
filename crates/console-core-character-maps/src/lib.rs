@@ -45,7 +45,6 @@ mod parse;
 #[cfg(feature = "embed-cmaps")]
 pub use crate::bcmap::load_embedded;
 
-
 use console_core_never::Never;
 use console_core_postscript_tokens::ScanError;
 

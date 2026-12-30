@@ -4,12 +4,13 @@
 
 use super::{
   Disk, EMPTY, Error, FIRST_SECTOR, RECORD_SECTOR, SELECTOR_SECTOR, Transfer, Volume,
-  read_header, read_program, record,
+  read_header, read_program,
 };
 use crate::virtio_block::LocalBlockStorage;
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
 use console_core_state_machine::portable::Effect;
+use console_operating_system_consoleos::publication;
 
 const INSTALL: [u8; 8] = *b"CONS-IN1";
 const INSTALLED: [u8; 8] = *b"CONS-OS1";
@@ -25,7 +26,7 @@ pub(crate) fn mount(approved: &[u8]) -> impl Effect<(Volume, Vec<u8>), Error, Lo
     let mut disk = open(approved)?;
     let program = read_program(&mut disk, approved)?;
     let checked = validate(program, approved)?;
-    Ok((record::Volume(disk), checked))
+    Ok((publication::Volume(disk), checked))
   }
 }
 
@@ -64,7 +65,7 @@ fn write_program(disk: &mut Disk, approved: &[u8]) -> Result<(), Error> {
     let _written = disk.transfer(Transfer::Write(number), sector)?;
   }
 
-  let _empty = disk.transfer(Transfer::Write(SELECTOR_SECTOR), record::VACANT)?;
+  let _empty = disk.transfer(Transfer::Write(SELECTOR_SECTOR), publication::VACANT)?;
   let _installed = disk.transfer(Transfer::Flush, EMPTY)?;
   Ok(())
 }

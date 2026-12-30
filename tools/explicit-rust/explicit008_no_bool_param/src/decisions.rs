@@ -1,7 +1,6 @@
 //! A configuration names the enum and every signature that shares a decision.
 
 use console_core_iteration::reject::*;
-use super::bool_enum_conversion;
 use clippy_utils::visitors::for_each_expr_without_closures;
 use rustc_abi::ExternAbi;
 use rustc_hir::{
@@ -246,14 +245,6 @@ fn path_binding(expr: &Expr<'_>) -> Option<HirId> {
     }
 }
 
-fn boolean_value_path(expr: &Expr<'_>) -> bool {
-    path_binding(expr).is_some()
-        || matches!(
-            expr.kind,
-            ExprKind::Path(QPath::Resolved(_, path))
-                if matches!(path.res, Res::Def(DefKind::ConstParam, _))
-        )
-}
 
 fn single_macro_rule(source: &str, argument: &str) -> bool {
     let words = significant_tokens(source)
@@ -742,17 +733,6 @@ impl Family {
         let replacement = match source.as_str() {
             "true" => self.variant(true),
             "false" => self.variant(false),
-            _ if boolean_value_path(argument) && identifier(&source)
-                && !cx.tcx.hir_is_inside_const_context(call.hir_id)
-                && bool_enum_conversion::has_outcomes(
-                    cx, plan.enum_id, &self.when_true, &self.when_false,
-                ) =>
-            {
-                format!(
-                    "<{} as ::core::convert::From<::core::primitive::bool>>::from({source})",
-                    self.enum_path,
-                )
-            }
             _ => return None,
         };
         plan.edits.push((authored(argument.span), replacement));

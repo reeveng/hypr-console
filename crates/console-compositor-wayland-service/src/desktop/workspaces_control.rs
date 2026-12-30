@@ -52,6 +52,7 @@ pub enum DesktopAction {
     x: i32,
     y: i32,
   },
+  ResizeAligned(console_compositor_commands::RequestedDirection),
   Close(Target),
   ToggleFullscreen(Target),
   ToggleFloating(Target),
@@ -190,6 +191,7 @@ impl Desktop {
         .map_err(|_| ActionError::UnknownWindow)?;
         return Ok(());
       }
+      DesktopAction::ResizeAligned(direction) => return self.resize_aligned(direction),
       DesktopAction::Resize { target, x, y } => {
         let window = self.target_window(target)?;
         let Ok(floating) = self.workspaces.floating(window);
@@ -378,6 +380,37 @@ impl Desktop {
     let Ok(fitted) = display.fit(area);
     let placement = workspaces::WindowPlacement::Floating(fitted);
     Ok(workspaces::Request::SetPlacement { window, placement })
+  }
+
+  fn resize_aligned(
+    &mut self,
+    direction: console_compositor_commands::RequestedDirection,
+  ) -> Result<(), ActionError> {
+    use console_compositor_layout::SplitAxis;
+
+    let Ok(lock) = self.lock_status();
+    let Ok(workspace) = self.workspaces.foreground();
+    let Ok(fullscreen) = self.workspaces.fullscreen(workspace);
+
+    match (lock, fullscreen) {
+      (LockStatus::Unlocked, None) => {}
+      (LockStatus::Locked, _) | (LockStatus::Unlocked, Some(_)) => return Ok(()),
+    }
+
+    let window = self.target_window(Target::Focused)?;
+    let Ok((x, y)) = direction.resize_delta();
+    let (axis, pixels) = match x {
+      0 => (SplitAxis::TopBottom, y),
+      _ => (SplitAxis::LeftRight, x),
+    };
+    let Ok(display) = self.window_display(window);
+    let Ok(area) = self.work_area_on(display);
+    let Ok(()) = self.adjust_branch_in(
+      Some(window),
+      BranchChange::ResizeAligned { axis, pixels },
+      area,
+    );
+    Ok(())
   }
 
   fn target_window(&self, target: Target) -> Result<u64, ActionError> {

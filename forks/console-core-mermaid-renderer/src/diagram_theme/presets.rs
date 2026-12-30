@@ -2,10 +2,10 @@ use merman_theme_contract::{
     ThemePresetFamilyDesignV1, ThemePresetMetadataV1, ThemePresetQualifiedCellV1,
 };
 
-use super::{DiagramThemeCompiler, FontCatalogError, ThemeCompileError, ThemeDesignCompileError};
+use super::{DiagramThemeCompiler, FontCatalogueError, ThemeCompileError, ThemeDesignCompileError};
 
 mod brutalist;
-mod catalog;
+mod catalogue;
 mod cyberpunk;
 mod design;
 mod ghibli;
@@ -31,17 +31,17 @@ pub enum ThemePreset {
 impl ThemePreset {
     #[must_use]
     pub const fn id(self) -> &'static str {
-        catalog::entry_at(self as usize).id()
+        catalogue::entry_at(self as usize).id()
     }
 
     #[must_use]
     pub const fn is_dark(self) -> bool {
-        catalog::entry_at(self as usize).is_dark()
+        catalogue::entry_at(self as usize).is_dark()
     }
 
     pub fn from_id(id: &str) -> Result<Self, ThemePresetParseError> {
-        catalog::entry_for_id(id)
-            .map(catalog::PresetCatalogEntry::preset)
+        catalogue::entry_for_id(id)
+            .map(catalogue::PresetCatalogueEntry::preset)
             .ok_or_else(|| ThemePresetParseError { id: id.to_string() })
     }
 }
@@ -106,18 +106,18 @@ impl ThemePresetQualifiedCell {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThemePresetDescriptor {
-    catalog_index: u8,
+    catalogue_index: u8,
 }
 
 impl ThemePresetDescriptor {
     #[must_use]
-    pub(super) const fn from_catalog_index(catalog_index: u8) -> Self {
-        Self { catalog_index }
+    pub(super) const fn from_catalogue_index(catalogue_index: u8) -> Self {
+        Self { catalogue_index }
     }
 
     #[must_use]
-    const fn entry(self) -> &'static catalog::PresetCatalogEntry {
-        catalog::entry_at(self.catalog_index as usize)
+    const fn entry(self) -> &'static catalogue::PresetCatalogueEntry {
+        catalogue::entry_at(self.catalogue_index as usize)
     }
 
     #[must_use]
@@ -206,7 +206,7 @@ impl ThemePresetDescriptor {
 
 #[must_use]
 pub const fn theme_preset_descriptors() -> &'static [ThemePresetDescriptor] {
-    catalog::descriptors()
+    catalogue::descriptors()
 }
 
 #[must_use]
@@ -237,19 +237,19 @@ fn theme_preset_unavailability_reason(error: &ThemeDesignCompileError) -> &'stat
             "theme-preset.resource-policy-rejected"
         }
         ThemeDesignCompileError::Compilation(ThemeCompileError::ResourceLimit(_))
-        | ThemeDesignCompileError::Compilation(ThemeCompileError::FontCatalog(
-            FontCatalogError::ResourceLimit(_),
+        | ThemeDesignCompileError::Compilation(ThemeCompileError::FontCatalogue(
+            FontCatalogueError::ResourceLimit(_),
         )) => "theme-preset.resource-policy-rejected",
         _ => "theme-preset.recipe-unavailable",
     }
 }
 
-pub(super) use catalog::build_design;
-pub(crate) use catalog::materialize_spec_wire;
+pub(super) use catalogue::build_design;
+pub(crate) use catalogue::materialize_spec_wire;
 
 #[cfg(test)]
-fn preset_palette(preset: ThemePreset) -> catalog::PresetPalette {
-    catalog::entry_for_preset(preset).palette()
+fn preset_palette(preset: ThemePreset) -> catalogue::PresetPalette {
+    catalogue::entry_for_preset(preset).palette()
 }
 
 #[cfg(test)]
@@ -266,7 +266,7 @@ mod tests {
     };
 
     #[test]
-    fn preset_discovery_preserves_catalog_claims_when_resource_policy_rejects_recipes() {
+    fn preset_discovery_preserves_catalogue_claims_when_resource_policy_rejects_recipes() {
         let default = describe_theme_presets(&DiagramThemeCompiler::new());
         let policy = ThemeResourcePolicy::interactive()
             .with_limit(ThemeResourceLimitId::MaxThemeEncodedBytes, 1)
@@ -459,7 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn preset_catalog_is_the_complete_unique_enum_projection() {
+    fn preset_catalogue_is_the_complete_unique_enum_projection() {
         const EXPECTED_PRESETS: [ThemePreset; 11] = [
             ThemePreset::EditorLight,
             ThemePreset::EditorDark,
@@ -500,7 +500,7 @@ mod tests {
     #[test]
     fn alpha_preset_metadata_starts_unqualified_and_fail_closed() {
         for descriptor in theme_preset_descriptors() {
-            let entry = catalog::entry_for_preset(descriptor.preset());
+            let entry = catalogue::entry_for_preset(descriptor.preset());
             assert_eq!(descriptor.maturity(), "alpha");
             assert!(descriptor.qualified_cells().is_empty());
             assert_eq!(descriptor.export_kind(), "design");
@@ -516,8 +516,8 @@ mod tests {
     #[test]
     fn discovery_guidance_keeps_design_intent_and_explicit_config_separate() {
         let compiler = DiagramThemeCompiler::new();
-        let catalog = describe_theme_presets(&compiler);
-        let brutalist = catalog
+        let catalogue = describe_theme_presets(&compiler);
+        let brutalist = catalogue
             .iter()
             .find(|preset| preset.id == "brutalist")
             .unwrap();
@@ -531,7 +531,7 @@ mod tests {
             (ThemePreset::Brutalist, "flowchart-basic-shadows"),
             (ThemePreset::Cyberpunk, "flowchart-basic-glow"),
         ] {
-            let descriptor = catalog
+            let descriptor = catalogue
                 .iter()
                 .find(|entry| entry.id == preset.id())
                 .unwrap();
@@ -550,7 +550,7 @@ mod tests {
                 None
             );
         }
-        let ghibli = catalog.iter().find(|preset| preset.id == "ghibli").unwrap();
+        let ghibli = catalogue.iter().find(|preset| preset.id == "ghibli").unwrap();
         assert_eq!(
             ghibli.family_designs,
             [ThemePresetFamilyDesignV1 {
@@ -599,7 +599,7 @@ mod tests {
             let theme = compiler.compile_preset(preset).unwrap();
             assert_eq!(theme.spec().canvas().layers().len(), expected_grid_layers);
             let recipe =
-                catalog::materialize_spec_wire(preset, &ThemeResourcePolicy::interactive())
+                catalogue::materialize_spec_wire(preset, &ThemeResourcePolicy::interactive())
                     .unwrap();
             if preset == ThemePreset::Brutalist {
                 let effects = recipe.effects.as_ref().unwrap();
@@ -696,12 +696,12 @@ mod tests {
     }
 
     #[test]
-    fn all_catalog_recipes_round_trip_as_editable_designs() {
+    fn all_catalogue_recipes_round_trip_as_editable_designs() {
         for descriptor in theme_preset_descriptors() {
             let compiler = DiagramThemeCompiler::new();
             let recipe = compiler
                 .export_preset(descriptor.preset())
-                .expect("catalog preset exports");
+                .expect("catalogue preset exports");
             let merman_theme_contract::ThemeRecipeV1::Design { design } = &recipe else {
                 panic!("presets must retain explicit authored bindings")
             };
@@ -880,7 +880,7 @@ mod tests {
             "#123456"
         );
 
-        let spec = catalog::materialize_spec_wire(
+        let spec = catalogue::materialize_spec_wire(
             ThemePreset::Cyberpunk,
             &ThemeResourcePolicy::interactive(),
         )
@@ -979,7 +979,7 @@ mod tests {
         };
         let compiler = DiagramThemeCompiler::new();
         let recipe = compiler.export_preset(ThemePreset::Cyberpunk).unwrap();
-        let complete_spec = catalog::materialize_spec_wire(
+        let complete_spec = catalogue::materialize_spec_wire(
             ThemePreset::Cyberpunk,
             &ThemeResourcePolicy::interactive(),
         )
@@ -1215,7 +1215,7 @@ mod tests {
         };
         let compiler = DiagramThemeCompiler::new();
         let original = compiler.compile_preset(ThemePreset::Cyberpunk).unwrap();
-        let mut complete_spec = catalog::materialize_spec_wire(
+        let mut complete_spec = catalogue::materialize_spec_wire(
             ThemePreset::Cyberpunk,
             &ThemeResourcePolicy::interactive(),
         )
@@ -1290,7 +1290,7 @@ mod tests {
         let merman_theme_contract::ThemeRecipeV1::Design { design } = recipe else {
             unreachable!()
         };
-        let complete_spec = catalog::materialize_spec_wire(
+        let complete_spec = catalogue::materialize_spec_wire(
             ThemePreset::Cyberpunk,
             &ThemeResourcePolicy::interactive(),
         )

@@ -52,6 +52,20 @@ impl<S> EffectDependencies for Work<S> {
   }
 }
 
+#[doc = "Owner = The event subscription owns its group set and established writer."]
+#[doc = "Lifetime = 1 subscription session through stop"]
+#[doc = "Cost = 1 set entry per distinct group and at most one writer action per turn"]
+#[doc = "Failure = Connection loss retires the established writer."]
+#[doc = "Recovery = Reconnection replays the groups before installing a writer."]
+#[doc = "Late events = A replay outside reconnection shuts down the returned writer."]
+#[doc = "Authorize Initialize by event client -> none"]
+#[doc = "Authorize Subscribe by event client -> Start, Send"]
+#[doc = "Authorize Unsubscribe by event client -> Send"]
+#[doc = "Authorize Started by connection worker -> none"]
+#[doc = "Authorize Connected by connection worker -> Replay"]
+#[doc = "Authorize Replayed by connection worker -> Shutdown"]
+#[doc = "Authorize Lost by connection monitor -> Shutdown"]
+#[doc = "Authorize Stop by event client -> Shutdown"]
 impl<S> SingleEffectMachine for State<S> {
   type State = Self;
   type Input = ();
@@ -71,12 +85,11 @@ impl<S> SingleEffectMachine for State<S> {
   ) -> Result<SingleTransition<Self, Work<S>>, Never> {
     let effect = match request {
       Request::Subscribe(group) => {
-        let added = state.groups.insert(group.clone());
-
-        match (&state.connection, added) {
+        match (&state.connection, state.groups.insert(group.clone())) {
           (Connection::Dormant, _) => Some(Work::Start),
           (Connection::Established(_), true) => Some(Work::Send(Message::Subscribe(group))),
-          _ => None,
+          (Connection::Established(_), false)
+          | (Connection::Reconnecting | Connection::Closed, _) => None,
         }
       }
       Request::Unsubscribe(group) => match (state.groups.take(&group), &state.connection) {

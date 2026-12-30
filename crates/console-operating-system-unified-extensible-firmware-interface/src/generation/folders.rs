@@ -8,8 +8,12 @@ use crate::transfer::{Part, Progress};
 use crate::virtio_network::{Link, Resource};
 use crate::xhci::volume::{Command, Notice};
 use console_core_state_machine::portable::Effect;
-use console_operating_system_consoleos::files::directory::Update;
+use console_operating_system_consoleos::files::directory::{self, Update};
 use console_program_contract::configuration::Error;
+
+pub(super) type Failure = console_operating_system_consoleos::filesystem::folders::Failure<
+  console_operating_system_consoleos::files::versioned::Error,
+>;
 
 const ORIGINAL: &str = "home/café.txt";
 const RENAMED: &str = "home/été.txt";
@@ -30,12 +34,12 @@ impl Edit {
 impl<S: SessionFiles> Session<'_, S> {
   pub(super) fn folders(&mut self, action: FileAction) -> Result<(), Never> {
     match self.file_action(action) {
-      Err(fault) => line(format_args!("Files: {fault}. V: Reopen")),
+      Err(fault) => line(format_args!("Files: {fault:?}. V: Reopen")),
       Ok(()) => Ok(()),
     }
   }
 
-  fn file_action(&mut self, action: FileAction) -> Result<(), Error> {
+  fn file_action(&mut self, action: FileAction) -> Result<(), Failure> {
     match action {
       FileAction::OpenVolume => self.volume(Command::Open),
       FileAction::CopyPart => self.volume(Command::Copy),
@@ -43,20 +47,13 @@ impl<S: SessionFiles> Session<'_, S> {
       FileAction::List => self.list_files(),
       FileAction::Edit(edit) => {
         let Ok(change) = edit.update();
-        self.edit_files(change)
+        directory::stage(change).run(&mut self.runtime.configuration)
       }
     }
   }
 
-  fn edit_files(&mut self, change: Update<'_>) -> Result<(), Error> {
-    let files = self.configuration.directory()?;
-    let next = files.apply(change)?;
-    self.configuration.commit(next)?;
-    self.list_files()
-  }
-
-  fn list_files(&mut self) -> Result<(), Error> {
-    let files = self.configuration.directory()?;
+  fn list_files(&mut self) -> Result<(), Failure> {
+    let files = directory::read().run(&mut self.runtime.configuration)?;
     let Ok(items) = files.entries();
     let Ok(()) = line(format_args!(
       "B: Download part | E: Extract | N: Rename | O: Copy | M: Move | J: Delete"
@@ -75,7 +72,7 @@ impl<S: SessionFiles> Session<'_, S> {
     Ok(())
   }
 
-  fn volume(&mut self, command: Command) -> Result<(), Error> {
+  fn volume(&mut self, command: Command) -> Result<(), Failure> {
     match self.removable.apply(command) {
       Ok(notice) => self.volume_notice(notice),
       Err(error) => {
@@ -85,7 +82,7 @@ impl<S: SessionFiles> Session<'_, S> {
     }
   }
 
-  fn volume_notice(&mut self, notice: Notice) -> Result<(), Error> {
+  fn volume_notice(&mut self, notice: Notice) -> Result<(), Failure> {
     let Ok(()) = match notice {
       Notice::Attached(id) => line(format_args!("USB volume {id} opened read-only")),
       Notice::AlreadyOpen => line(format_args!("USB volume already open")),
@@ -98,7 +95,7 @@ impl<S: SessionFiles> Session<'_, S> {
     Ok(())
   }
 
-  fn download(&mut self) -> Result<(), Error> {
+  fn download(&mut self) -> Result<(), Failure> {
     let read = self.download.advance(|link: &mut Link, part| {
       let resource = match part {
         Part::First => Resource::First,
@@ -116,7 +113,7 @@ impl<S: SessionFiles> Session<'_, S> {
     }
   }
 
-  fn publish_transfer(&mut self, progress: Progress, pending: &str) -> Result<(), Error> {
+  fn publish_transfer(&mut self, progress: Progress, pending: &str) -> Result<(), Failure> {
     match progress {
       Progress::Pending => {
         let Ok(()) = line(format_args!("{pending}"));
@@ -127,7 +124,7 @@ impl<S: SessionFiles> Session<'_, S> {
           .as_flattened()
           .try_into()
           .map_err(|_size| Error::InvalidData)?;
-        self.edit_files(Update::Download(archive))
+        directory::stage(Update::Download(archive)).run(&mut self.runtime.configuration)
       }
     }
   }

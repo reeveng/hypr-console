@@ -16,7 +16,9 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, Transition,
+};
 use console_program_contract::{Effect, Event, Exit};
 
 use crate::reached::Scope;
@@ -98,7 +100,23 @@ pub enum Run {
   PanelTest(String),
 }
 
-impl Machine for Ready {
+#[doc = "Owner = the readiness run owns the pending check list"]
+#[doc = "Lifetime = 1 turn per check response"]
+#[doc = "Cost = 1 active check at a time"]
+#[doc = "Failure = stop on failed check or cancellation"]
+#[doc = "Recovery = inspect the checkout again before recording a pass"]
+#[doc = "Late events = ignore replies outside the expected step"]
+#[doc = "Authorize Initialize by task runner -> Custom, Stop"]
+#[doc = "Authorize Chosen by runtime -> none"]
+#[doc = "Authorize Custom by check driver -> Custom, Print, Stop"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Opened by runtime -> none"]
+#[doc = "Authorize Replied by runtime -> none"]
+#[doc = "Authorize Stopping by runtime -> Stop"]
+#[doc = "Authorize Tick by runtime -> none"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Forbid Fork, Interrupt, Notify, Prompt, Run, Spawn, Stream, Subscribe, Unsubscribe, Write"]
+impl MultiEffectMachine for Ready {
   type Input = Run;
   type State = State;
   type Request = Event<ReadyEvent>;
@@ -107,7 +125,7 @@ impl Machine for Ready {
   fn initialize(
     input: &Run,
     _previous: Option<State>,
-    effects: &mut Queue<Self::Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<State, Never> {
     let Ok(turn) = match input {
       Run::Deploy => Transition::new(
@@ -130,7 +148,7 @@ impl Machine for Ready {
   fn handle(
     state: State,
     event: Self::Request,
-    effects: &mut Queue<Self::Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<State, Never> {
     let Ok(turn) = decide(state, event);
 

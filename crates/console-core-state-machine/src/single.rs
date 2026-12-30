@@ -5,6 +5,8 @@ use core::borrow::Borrow;
 
 use crate::{EffectDependencies, Never, portable::Effect};
 
+#[doc = "Initialization and each request return the next state and at most one effect."]
+#[doc = "Each reply can trigger another effect in a new transition."]
 pub trait SingleEffectMachine {
   type Input;
   type State;
@@ -149,6 +151,19 @@ pub struct SingleTransition<S, E> {
   pub effect: Option<E>,
 }
 
+impl<S, E> SingleTransition<S, E> {
+  #[doc = "Check the proposed effect against the resulting state before committing either."]
+  #[doc = "A silent transition needs no permission. A denial discards the whole transition."]
+  pub fn authorize<F>(self, policy: impl FnOnce(&S, &E) -> Result<(), F>) -> Result<Self, F> {
+    match &self.effect {
+      Some(effect) => policy(&self.state, effect)?,
+      None => {}
+    }
+
+    Ok(self)
+  }
+}
+
 #[doc = "Machines whose saved state identifies all outstanding work. Only these"]
 #[doc = "machines can safely checkpoint at a budget boundary without saving the"]
 #[doc = "separate effect. Initialization owns the recovery policy on the next run."]
@@ -189,6 +204,14 @@ mod tests {
     }
   }
 
+  #[doc = "Owner = The test driver owns the current countdown."]
+  #[doc = "Lifetime = 1 countdown until zero"]
+  #[doc = "Cost = 1 decrement per nonzero value"]
+  #[doc = "Failure = Zero leaves no outstanding work."]
+  #[doc = "Recovery = Initialize from the supplied count."]
+  #[doc = "Late events = The synchronous test driver feeds back only the preceding decrement."]
+  #[doc = "Authorize Initialize by test driver -> Decrement"]
+  #[doc = "Authorize Request by decrement provider -> Decrement"]
   impl SingleEffectMachine for Countdown {
     type Input = u8;
     type State = u8;
@@ -217,6 +240,57 @@ mod tests {
       state: left,
       effect,
     })
+  }
+
+  #[test]
+  fn a_queued_child_can_fill_one_slot_per_turn() {
+    use crate::{EffectCollector, MultiEffectMachine, Queued};
+
+    struct Slot(Option<Decrement>);
+
+    impl EffectCollector<Decrement> for Slot {
+      fn offer(&mut self, effect: Decrement) -> Result<(), Never> {
+        assert_eq!(self.0.replace(effect), None);
+        Ok(())
+      }
+    }
+
+    let mut slot = Slot(None);
+    let Ok(start) = Queued::<Countdown>::initialize(&2, None, &mut slot);
+    assert_eq!(slot.0.take(), Some(Decrement(2)));
+    let Ok(done) = Queued::<Countdown>::handle(start, 0, &mut slot);
+    assert_eq!(done, 0);
+    assert_eq!(slot.0, None);
+  }
+
+  #[cfg(feature = "alloc")]
+  #[test]
+  fn a_queued_child_appends_work_to_the_host_queue_in_order() {
+    use crate::{MultiEffectMachine, Queue, Queued};
+
+    let Ok(mut queue) = Queue::unbounded();
+    let Ok(start) = Queued::<Countdown>::initialize(&2, None, &mut queue);
+    let Ok(next) = Queued::<Countdown>::handle(start, 1, &mut queue);
+    let Ok(done) = Queued::<Countdown>::handle(next, 0, &mut queue);
+    let Ok(work) = queue.take_all();
+    assert_eq!(done, 0);
+    assert_eq!(work, [Decrement(2), Decrement(1)]);
+  }
+
+  #[test]
+  fn authorization_checks_only_pending_work_against_the_new_state() {
+    let Ok(silent) = Countdown::handle(1, 0);
+    assert_eq!(
+      silent.authorize(|_, _| Err(Decrement(0))),
+      Ok(SingleTransition {
+        state: 0,
+        effect: None,
+      })
+    );
+
+    let Ok(turn) = Countdown::handle(3, 2);
+    let denied = turn.authorize(|state, effect| Err((*state, Decrement(effect.0))));
+    assert_eq!(denied, Err((2, Decrement(2))));
   }
 
   #[test]

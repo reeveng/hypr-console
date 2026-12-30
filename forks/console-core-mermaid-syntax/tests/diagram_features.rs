@@ -382,7 +382,7 @@ fn mermaid_12_families_preserve_identity_and_select_only_their_implementation() 
 }
 
 #[test]
-fn canonical_parsing_and_catalog_follow_selected_families_without_presentation() {
+fn canonical_parsing_and_catalogue_follow_selected_families_without_presentation() {
     let parser = SemanticParser::new();
     for (family, source, enabled) in [
         (

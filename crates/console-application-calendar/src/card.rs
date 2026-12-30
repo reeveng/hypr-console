@@ -46,8 +46,13 @@ pub fn card_with(source: impl Source + Clone + Send + Sync + 'static) -> Result<
 #[doc = "Only the host retains the three localized grids surrounding today's"]
 #[doc = "month. Each opening asks for today's date and creates fresh pages."]
 #[derive(Default)]
-pub struct Months {
-  finished: Option<Receiver<Grids>>,
+pub struct Months(GridCache);
+
+#[derive(Default)]
+enum GridCache {
+  #[default]
+  Empty,
+  Drawing(Receiver<Grids>),
 }
 
 #[derive(Default)]
@@ -76,24 +81,42 @@ impl Months {
       }
       None => return unavailable(),
     };
-    let Ok(before) = at.before();
-    let Ok(after) = at.after();
-    let mut grids = match self.finished.take().map(|last| last.try_recv()) {
-      Some(Ok(grids)) => grids,
-      None | Some(Err(TryRecvError::Disconnected | TryRecvError::Empty)) => Grids::default(),
-    };
-    grids
-      .0
-      .retain(|(month, _)| [before, at, after].contains(month));
-
+    let Ok(mut grids) = self.grids_around(at);
     let Ok(opening) = grids.page(at, now, &source);
     let current = match opening {
       Some(page) => page,
       None => return unavailable(),
     };
+    self.build_card(at, current, grids, source)
+  }
+
+  fn grids_around(&mut self, at: Month) -> Result<Grids, Never> {
+    let Ok(before) = at.before();
+    let Ok(after) = at.after();
+    let mut grids = match std::mem::take(&mut self.0) {
+      GridCache::Empty => Grids::default(),
+      GridCache::Drawing(receiver) => match receiver.try_recv() {
+        Ok(completed) => completed,
+        Err(TryRecvError::Disconnected | TryRecvError::Empty) => Grids::default(),
+      },
+    };
+
+    grids
+      .0
+      .retain(|(month, _)| [before, at, after].contains(month));
+    Ok(grids)
+  }
+
+  fn build_card(
+    &mut self,
+    at: Month,
+    current: Page,
+    mut grids: Grids,
+    source: impl Source + Clone + Send + Sync + 'static,
+  ) -> Result<Card, Never> {
     let title = current.title.clone();
     let (save, finished) = mpsc::sync_channel(1);
-    self.finished = Some(finished);
+    self.0 = GridCache::Drawing(finished);
     let Ok(card) = Card::new(move || {
       let Ok(previous) = grids.adjacent(at, Neighbor::Before, &source);
       let Ok(next) = grids.adjacent(at, Neighbor::After, &source);
@@ -121,7 +144,7 @@ impl Grids {
       Neighbor::After => at.after(),
     };
 
-    match (month.year > 0 && month != at).then_some(month) {
+    match (matches!((month.year, month != at), (1.., true))).then_some(month) {
       Some(available) => self.page(available, None, source),
       None => Ok(None),
     }

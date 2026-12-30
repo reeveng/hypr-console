@@ -53,6 +53,16 @@ impl<Callback, Lock, Feedback> Delivery<Callback, Lock, Feedback> {
   }
 }
 
+#[doc = "Owner = frame delivery queue"]
+#[doc = "Lifetime = 1 submitted frame until invalidated or presented"]
+#[doc = "Cost = 1 frame delivery per presentation"]
+#[doc = "Failure = Return callbacks to waiting on invalidation"]
+#[doc = "Recovery = Submit a replacement frame"]
+#[doc = "Late events = Ignore presentations without a submitted frame"]
+#[doc = "Authorize Initialize by compositor -> none"]
+#[doc = "Authorize Invalidate by output owner -> none"]
+#[doc = "Authorize Presented by presentation driver -> Frame"]
+#[doc = "Authorize Submit by renderer -> none"]
 impl<Callback, Lock, Feedback> SingleEffectMachine for Delivery<Callback, Lock, Feedback> {
   type Input = ();
   type State = Self;

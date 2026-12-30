@@ -29,7 +29,9 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service,
+};
 use console_core_text_boundaries::previous_word_start;
 
 use crate::notes::{self, Mark, Note, Popup, Scope, Spot, Stroke};
@@ -146,22 +148,30 @@ pub enum Typed {
   Finished,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AnnotationEvent {
-  Loaded(Vec<Note>),
-  Pressed { rail: Rail, page: Visible },
-  Walked,
-  Picked { way: Turn, page: Visible },
-  Touched(Touch),
-  Moved(Touch),
-  Made(Made),
-  Dropped,
-  Left,
-  Opened(Spot),
-  Closed(Spot),
-  Tapped(Spot),
-  Typed(Typed),
-  Backed(Visible),
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum AnnotationEvent => enum Interaction {
+    Editing {
+      Loaded(notes: Vec<Note>),
+      Tapped(at: Spot),
+      Typed(input: Typed),
+      Backed(page: Visible),
+    },
+    Navigation {
+      Pressed { rail: Rail, page: Visible },
+      Walked,
+      Picked { way: Turn, page: Visible },
+      Opened(at: Spot),
+      Closed(at: Spot),
+    },
+    Drawing {
+      Touched(touch: Touch),
+      Moved(touch: Touch),
+      Made(mark: Made),
+      Dropped,
+      Left,
+    },
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,8 +209,6 @@ impl From<bool> for Typing {
 
 pub struct Annotating;
 
-type Effects = Queue<AnnotationEffect>;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Here {
   Yes,
@@ -237,7 +245,28 @@ impl Annotations {
   }
 }
 
-impl Machine for Annotating {
+#[doc = "Owner = Book reader"]
+#[doc = "Lifetime = 1 annotation session for one open book"]
+#[doc = "Cost = 1 active gesture with up to two note snapshots per event"]
+#[doc = "Failure = A missing note or stroke cannot be edited."]
+#[doc = "Recovery = Finish writing before navigating and keep undo history for committed changes."]
+#[doc = "Late events = Loading another set clears the draft. Typing without a writer is ignored."]
+#[doc = "Authorize Initialize by reader -> none"]
+#[doc = "Authorize Loaded by annotation loader -> HideKeyboard"]
+#[doc = "Authorize Pressed by page controls -> Save, HideKeyboard"]
+#[doc = "Authorize Walked by page controls -> Save, HideKeyboard"]
+#[doc = "Authorize Picked by page controls -> Save, HideKeyboard"]
+#[doc = "Authorize Touched by page controls -> Save, HideKeyboard"]
+#[doc = "Authorize Moved by page controls -> Save, HideKeyboard"]
+#[doc = "Authorize Dropped by page controls -> Save, HideKeyboard"]
+#[doc = "Authorize Left by page controls -> Save, HideKeyboard"]
+#[doc = "Authorize Opened by page controls -> Save, HideKeyboard"]
+#[doc = "Authorize Closed by page controls -> Save, HideKeyboard"]
+#[doc = "Authorize Made by page gesture handler -> Save, ShowKeyboard, HideKeyboard"]
+#[doc = "Authorize Tapped by page gesture handler -> Save, ShowKeyboard, HideKeyboard"]
+#[doc = "Authorize Typed by note editor -> Save, HideKeyboard"]
+#[doc = "Authorize Backed by reader navigation -> Save, HideKeyboard, Back"]
+impl MultiEffectMachine for Annotating {
   type Input = ();
   type State = Annotations;
   type Request = AnnotationEvent;
@@ -246,7 +275,7 @@ impl Machine for Annotating {
   fn initialize(
     _input: &(),
     _previous: Option<Annotations>,
-    _effects: &mut Effects,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Annotations, Never> {
     Annotations::empty()
   }
@@ -254,57 +283,19 @@ impl Machine for Annotating {
   fn handle(
     state: Annotations,
     event: AnnotationEvent,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Annotations, Never> {
     let was_writing = state.writing.is_some();
-    let Ok(state_2) = match &event {
-      AnnotationEvent::Typed(_)
-      | AnnotationEvent::Tapped(_)
-      | AnnotationEvent::Backed(_)
-      | AnnotationEvent::Loaded(_) => Ok(state),
-      AnnotationEvent::Pressed { .. }
-      | AnnotationEvent::Walked
-      | AnnotationEvent::Picked { .. }
-      | AnnotationEvent::Touched(_)
-      | AnnotationEvent::Moved(_)
-      | AnnotationEvent::Made(_)
-      | AnnotationEvent::Dropped
-      | AnnotationEvent::Left
-      | AnnotationEvent::Opened(_)
-      | AnnotationEvent::Closed(_) => finished(state, effects),
-    };
-
-    let Ok(updated) = match event {
-      AnnotationEvent::Loaded(notes) => {
-        let Ok(empty) = Annotations::empty();
-
-        Ok(Annotations {
-          notes,
-          tool: state_2.tool,
-          scope: state_2.scope,
-          ..empty
-        })
+    let Ok(updated) = match Interaction::from(event) {
+      Interaction::Editing(input) => edit_note(state, input, effects),
+      Interaction::Navigation(command) => {
+        let Ok(ready) = finished(state, effects);
+        navigate(ready, command, effects)
       }
-      AnnotationEvent::Pressed { rail, page } => pressed(state_2, rail, &page, effects),
-      AnnotationEvent::Walked => walked(state_2),
-      AnnotationEvent::Picked { way, page } => picked(state_2, way, &page),
-      AnnotationEvent::Touched(touch) => touched(state_2, touch, effects),
-      AnnotationEvent::Moved(touch) => moved(state_2, touch, effects),
-      AnnotationEvent::Made(made) => made_one(state_2, made, effects),
-      AnnotationEvent::Dropped => Ok(Annotations {
-        gesture: Gesture::None,
-        ..state_2
-      }),
-      AnnotationEvent::Left => Ok(Annotations {
-        gesture: Gesture::None,
-        cursor: None,
-        ..state_2
-      }),
-      AnnotationEvent::Opened(at) => popped(state_2, at, Popup::Open, effects),
-      AnnotationEvent::Closed(at) => popped(state_2, at, Popup::Closed, effects),
-      AnnotationEvent::Tapped(at) => tapped(state_2, at, effects),
-      AnnotationEvent::Typed(typed) => typed_into(state_2, typed, effects),
-      AnnotationEvent::Backed(page) => backed(state_2, &page, effects),
+      Interaction::Drawing(gesture) => {
+        let Ok(ready) = finished(state, effects);
+        draw(ready, gesture, effects)
+      }
     };
 
     match (was_writing, &updated.writing) {
@@ -318,7 +309,66 @@ impl Machine for Annotating {
   }
 }
 
-fn saved(state: Annotations, effects: &mut Effects) -> Result<Annotations, Never> {
+fn edit_note(
+  state: Annotations,
+  input: Editing,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
+) -> Result<Annotations, Never> {
+  match input {
+    Editing::Loaded(notes) => {
+      let Ok(empty) = Annotations::empty();
+      Ok(Annotations {
+        notes,
+        tool: state.tool,
+        scope: state.scope,
+        ..empty
+      })
+    }
+    Editing::Tapped(at) => tapped(state, at, effects),
+    Editing::Typed(typed) => typed_into(state, typed, effects),
+    Editing::Backed(page) => backed(state, &page, effects),
+  }
+}
+
+fn navigate(
+  state: Annotations,
+  command: Navigation,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
+) -> Result<Annotations, Never> {
+  match command {
+    Navigation::Pressed { rail, page } => pressed(state, rail, &page, effects),
+    Navigation::Walked => walked(state),
+    Navigation::Picked { way, page } => picked(state, way, &page),
+    Navigation::Opened(at) => popped(state, at, Popup::Open, effects),
+    Navigation::Closed(at) => popped(state, at, Popup::Closed, effects),
+  }
+}
+
+fn draw(
+  state: Annotations,
+  gesture: Drawing,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
+) -> Result<Annotations, Never> {
+  match gesture {
+    Drawing::Touched(touch) => touched(state, touch, effects),
+    Drawing::Moved(touch) => moved(state, touch, effects),
+    Drawing::Made(made) => made_one(state, made, effects),
+    Drawing::Dropped => Ok(Annotations {
+      gesture: Gesture::None,
+      ..state
+    }),
+    Drawing::Left => Ok(Annotations {
+      gesture: Gesture::None,
+      cursor: None,
+      ..state
+    }),
+  }
+}
+
+fn saved(
+  state: Annotations,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
+) -> Result<Annotations, Never> {
   let Ok(()) = effects.offer(AnnotationEffect::Save(state.notes.clone()));
 
   Ok(state)
@@ -331,16 +381,20 @@ fn recorded(mut state: Annotations, edit: Edit) -> Result<Annotations, Never> {
   Ok(state)
 }
 
-fn text_position(notes: &[Note], at: Spot) -> Result<Option<u32>, Never> {
-  let found = notes
-    .iter()
-    .position(|note| match note.mark {
-      Mark::Text { .. } => note.spot == at,
-      Mark::Highlight { .. } | Mark::Handwriting { .. } => false,
-    })
-    .map(fitted::<_, u32>);
-
-  Ok(found.map(|Ok(at_2)| at_2))
+fn text_entry(notes: &[Note], at: Spot) -> Result<Option<(u32, &Note)>, Never> {
+  Ok(
+    notes
+      .iter()
+      .enumerate()
+      .find(|(_, note)| match note.mark {
+        Mark::Text { .. } => note.spot == at,
+        Mark::Highlight { .. } | Mark::Handwriting { .. } => false,
+      })
+      .map(|(position, note)| {
+        let Ok(number) = fitted::<_, u32>(position);
+        (number, note)
+      }),
+  )
 }
 
 fn note_at(notes: &[Note], at: u32) -> Result<Option<&Note>, Never> {
@@ -381,78 +435,97 @@ fn with_text(mut note: Note, now: String) -> Result<Note, Never> {
   Ok(note)
 }
 
-fn finished(mut state: Annotations, effects: &mut Effects) -> Result<Annotations, Never> {
+fn finished(
+  mut state: Annotations,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
+) -> Result<Annotations, Never> {
   let writing = match state.writing.take() {
     Some(writing) => writing,
     None => return Ok(state),
   };
 
-  let Ok(found) = text_position(&state.notes, writing.at);
-  let Ok((note, now)) = finished_note(&state, found);
-  let empty = now.as_deref().map(|text| text.trim().is_empty());
+  let Ok(found) = text_entry(&state.notes, writing.at);
+  let (at, entry) = match found {
+    Some((position, note)) => (position, note.clone()),
+    None => return Ok(state),
+  };
+  finish_text(state, writing, at, entry, effects)
+}
 
-  match (found, note, writing.was, now, empty) {
-    (Some(at), Some(_), None, _, Some(true)) => {
-      let Ok(_left_empty) = taken(&mut state.notes, at);
+fn finish_text(
+  mut state: Annotations,
+  writing: Writing,
+  at: u32,
+  note: Note,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
+) -> Result<Annotations, Never> {
+  let Ok(text) = text_of(&note);
+  let now = match text {
+    Some(value) => value,
+    None => return Ok(state),
+  };
 
-      saved(state, effects)
+  match (now.trim().len(), writing.was) {
+    (0, original) => {
+      let Ok(_removed) = taken(&mut state.notes, at);
+      removed_text(state, note, original, effects)
     }
-    (Some(_), Some(note_3), None, _, Some(false)) => recorded(state, Edit::Added(note_3)),
-    (Some(at), Some(note_4), Some(was), _, Some(true)) => {
-      let Ok(_emptied) = taken(&mut state.notes, at);
-      let Ok(note_5) = with_text(note_4, was);
-      let Ok(state_2) = recorded(state, Edit::Removed(note_5));
-
-      saved(state_2, effects)
-    }
-    (Some(_), Some(_), Some(was), Some(now_2), Some(false)) => match was.cmp(&now_2) {
-      core::cmp::Ordering::Equal => Ok(state),
-      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => recorded(
-        state,
-        Edit::Rewritten {
-          at: writing.at,
-          was,
-          now: now_2,
-        },
-      ),
-    },
-    (None, _, _, _, _)
-    | (_, None, _, _, _)
-    | (_, _, _, _, None)
-    | (Some(_), Some(_), Some(_), None, Some(false)) => Ok(state),
+    (1.., None) => recorded(state, Edit::Added(note)),
+    (1.., Some(was)) => rewritten(state, writing.at, was, now),
   }
 }
 
-fn finished_note(
-  state: &Annotations,
-  found: Option<u32>,
-) -> Result<(Option<Note>, Option<String>), Never> {
-  let Ok(note) = match found {
-    Some(at) => note_at(&state.notes, at).map(|note| note.cloned()),
-    None => Ok(None),
+fn removed_text(
+  state: Annotations,
+  note: Note,
+  original: Option<String>,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
+) -> Result<Annotations, Never> {
+  let Ok(updated) = match original {
+    Some(previous) => {
+      let Ok(before) = with_text(note, previous);
+      recorded(state, Edit::Removed(before))
+    }
+    None => Ok(state),
   };
-  let Ok(now) = match &note {
-    Some(note_2) => text_of(note_2).map(|text| text.map(str::to_string)),
-    None => Ok(None),
-  };
-  Ok((note, now))
+  saved(updated, effects)
+}
+
+fn rewritten(state: Annotations, at: Spot, was: String, now: &str) -> Result<Annotations, Never> {
+  match was.as_str().cmp(now) {
+    core::cmp::Ordering::Equal => Ok(state),
+    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => recorded(
+      state,
+      Edit::Rewritten {
+        at,
+        was,
+        now: now.to_owned(),
+      },
+    ),
+  }
+}
+
+impl Scope {
+  fn next(self) -> Result<Self, Never> {
+    Ok(match self {
+      Self::Page => Self::Paragraph,
+      Self::Paragraph => Self::Page,
+    })
+  }
 }
 
 fn pressed(
   state: Annotations,
   rail: Rail,
   page: &Visible,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   let Ok(state_2) = match rail {
     Rail::Tool(tool) => Ok(Annotations { tool, ..state }),
-    Rail::Scope => Ok(Annotations {
-      scope: match state.scope {
-        Scope::Page => Scope::Paragraph,
-        Scope::Paragraph => Scope::Page,
-      },
-      ..state
-    }),
+    Rail::Scope => {
+      let Ok(scope) = state.scope.next();
+      Ok(Annotations { scope, ..state })
+    }
     Rail::Undo => undone(state, page, effects),
     Rail::Redo => redone(state, page, effects),
   };
@@ -518,7 +591,7 @@ fn picked(state: Annotations, way: Turn, page: &Visible) -> Result<Annotations, 
 fn touched(
   state: Annotations,
   touch: Touch,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   match touch {
     Touch::Selecting(spot) => Ok(Annotations {
@@ -546,7 +619,7 @@ fn touched(
 fn moved(
   mut state: Annotations,
   touch: Touch,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   let gesture = std::mem::replace(&mut state.gesture, Gesture::None);
 
@@ -629,7 +702,7 @@ struct EraseStrokeArguments {
 fn erased(
   mut state: Annotations,
   target: Option<Target>,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   let edit = match target {
     None => None,
@@ -645,7 +718,8 @@ fn erased(
       gone.map(Edit::Removed)
     }
     Some(Target::Note(spot)) => {
-      let Ok(found) = text_position(&state.notes, spot);
+      let Ok(entry) = text_entry(&state.notes, spot);
+      let found = entry.map(|(position, _)| position);
       let Ok(gone) = take_note(&mut state.notes, found);
 
       gone.map(Edit::Removed)
@@ -664,7 +738,7 @@ fn take_note(notes: &mut Vec<Note>, found: Option<u32>) -> Result<Option<Note>, 
 
 fn save_erasure(
   state: Annotations,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
   edit: Option<Edit>,
 ) -> Result<Annotations, Never> {
   match edit {
@@ -680,7 +754,7 @@ fn save_erasure(
 fn made_one(
   mut state: Annotations,
   made: Made,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   state.gesture = Gesture::None;
 
@@ -695,7 +769,7 @@ fn toggle_highlight(
   mut state: Annotations,
   tapped: Option<Spot>,
   note: Note,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   let Ok(found) = match tapped {
     Some(at) => notes::highlight_at(&state.notes, at),
@@ -710,7 +784,7 @@ fn add_handwriting(
   mut state: Annotations,
   joining: Option<Stroke>,
   note: Note,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   let joined = match (joining, state.notes.last_mut()) {
     (
@@ -743,7 +817,7 @@ fn save_mark(
   mut state: Annotations,
   note: Note,
   change: Option<Edit>,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   let edit = match change {
     Some(edit) => edit,
@@ -774,7 +848,7 @@ fn existing_text(notes: &[Note], note: &Note) -> Result<Option<Spot>, Never> {
 fn start_writing(
   mut state: Annotations,
   note: Note,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   let Ok(existing) = existing_text(&state.notes, &note);
   let Ok(updated) = match existing {
@@ -818,7 +892,7 @@ fn popped(
   mut state: Annotations,
   at: Spot,
   now: Popup,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   let selected =
     state
@@ -839,7 +913,11 @@ fn popped(
   }
 }
 
-fn tapped(state: Annotations, at: Spot, effects: &mut Effects) -> Result<Annotations, Never> {
+fn tapped(
+  state: Annotations,
+  at: Spot,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
+) -> Result<Annotations, Never> {
   match state.writing.as_ref().map(|writing| writing.at == at) {
     Some(true) => return Ok(state),
     Some(false) | None => {}
@@ -861,7 +939,7 @@ fn tapped(state: Annotations, at: Spot, effects: &mut Effects) -> Result<Annotat
 fn typed_into(
   mut state: Annotations,
   typed: Typed,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   let writing = state.writing.as_ref().map(|writing| writing.at);
 
@@ -871,38 +949,50 @@ fn typed_into(
     (None, _) => return Ok(state),
   };
 
-  let text = state
-    .notes
-    .iter_mut()
-    .find_map(|note| match (note.spot == at, &mut note.mark) {
-      (true, Mark::Text { text, .. }) => Some(text),
-      (false, _) | (true, Mark::Highlight { .. } | Mark::Handwriting { .. }) => None,
-    });
+  let Ok(text) = editable_text(&mut state.notes, at);
 
-  match (typed, text) {
-    (Typed::Finished, _) => return Ok(state),
-    (Typed::Letter(letter), Some(text_2)) => text_2.push(letter),
-    (Typed::Newline, Some(text_3)) => text_3.push('\n'),
-    (Typed::Backspace, Some(text_4)) => {
-      let _taken = text_4.pop();
+  match text {
+    Some(value) => {
+      let Ok(()) = apply_typing(value, typed);
+      saved(state, effects)
     }
-    (Typed::BackspaceWord, Some(edited)) => {
-      let Ok(from) = previous_word_start(edited);
+    None => Ok(state),
+  }
+}
+
+fn editable_text(notes: &mut [Note], at: Spot) -> Result<Option<&mut String>, Never> {
+  Ok(
+    notes
+      .iter_mut()
+      .find_map(|note| match (note.spot == at, &mut note.mark) {
+        (true, Mark::Text { text, .. }) => Some(text),
+        (false, _) | (true, Mark::Highlight { .. } | Mark::Handwriting { .. }) => None,
+      }),
+  )
+}
+
+fn apply_typing(text: &mut String, typed: Typed) -> Result<(), Never> {
+  match typed {
+    Typed::Finished => {}
+    Typed::Letter(letter) => text.push(letter),
+    Typed::Newline => text.push('\n'),
+    Typed::Backspace => {
+      let _taken = text.pop();
+    }
+    Typed::BackspaceWord => {
+      let Ok(from) = previous_word_start(text);
       let Ok(start) = index(from);
-      edited.truncate(start);
-    }
-    (Typed::Letter(_) | Typed::Newline | Typed::Backspace | Typed::BackspaceWord, None) => {
-      return Ok(state);
+      text.truncate(start);
     }
   }
 
-  saved(state, effects)
+  Ok(())
 }
 
 fn backed(
   mut state: Annotations,
   page: &Visible,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   match Typing::from(state.writing.is_some()) {
     Typing::Yes => return finished(state, effects),
@@ -997,73 +1087,81 @@ fn edit_here(notes: &[Note], edit: &Edit, page: &Visible) -> Result<Here, Never>
 }
 
 fn put(mut state: Annotations, edit: &Edit, way: Way) -> Result<Annotations, Never> {
-  let adds = match (edit, way) {
-    (Edit::Added(_) | Edit::Stroked { .. } | Edit::Rewritten { .. }, Way::Forward)
-    | (Edit::Removed(_) | Edit::Erased { .. }, Way::Back) => true,
-    (Edit::Added(_) | Edit::Stroked { .. } | Edit::Rewritten { .. }, Way::Back)
-    | (Edit::Removed(_) | Edit::Erased { .. }, Way::Forward) => false,
+  let notes = &mut state.notes;
+  let Ok(()) = match (edit, way) {
+    (Edit::Added(note), Way::Forward) | (Edit::Removed(note), Way::Back) => {
+      put_note(notes, note, Way::Forward)
+    }
+    (Edit::Added(note), Way::Back) | (Edit::Removed(note), Way::Forward) => {
+      put_note(notes, note, Way::Back)
+    }
+    (Edit::Stroked { at, stroke }, Way::Forward) | (Edit::Erased { at, stroke }, Way::Back) => {
+      put_stroke(notes, *at, stroke, Way::Forward)
+    }
+    (Edit::Stroked { at, stroke }, Way::Back) | (Edit::Erased { at, stroke }, Way::Forward) => {
+      put_stroke(notes, *at, stroke, Way::Back)
+    }
+    (Edit::Rewritten { at, was: text, .. }, Way::Back)
+    | (Edit::Rewritten { at, now: text, .. }, Way::Forward) => put_text(notes, *at, text),
   };
 
-  match (edit, adds) {
-    (Edit::Added(note) | Edit::Removed(note), true) => state.notes.push(note.clone()),
-    (Edit::Added(note) | Edit::Removed(note), false) => {
-      let found = state
-        .notes
-        .iter()
-        .position(|kept| {
+  Ok(state)
+}
+
+fn put_note(notes: &mut Vec<Note>, note: &Note, way: Way) -> Result<(), Never> {
+  match way {
+    Way::Forward => notes.push(note.clone()),
+    Way::Back => {
+      let _removed = notes
+        .extract_if(.., |kept| {
           (&kept.spot, std::mem::discriminant(&kept.mark))
             == (&note.spot, std::mem::discriminant(&note.mark))
         })
-        .map(fitted::<_, u32>);
-
-      match found {
-        Some(Ok(at)) => {
-          let Ok(_taken) = taken(&mut state.notes, at);
-        }
-        None => {}
-      }
-    }
-    (Edit::Stroked { at, stroke } | Edit::Erased { at, stroke }, adds_2) => {
-      match (
-        state
-          .notes
-          .iter_mut()
-          .find(|note| note.spot == *at)
-          .map(|note| &mut note.mark),
-        adds_2,
-      ) {
-        (Some(Mark::Handwriting { strokes, .. }), true) => strokes.push(stroke.clone()),
-        (Some(Mark::Handwriting { strokes, .. }), false) => {
-          let Ok(_taken) = last_taken(strokes, |kept| kept == stroke);
-        }
-        (Some(Mark::Highlight { .. } | Mark::Text { .. }) | None, _) => {}
-      }
-    }
-    (Edit::Rewritten { at, was, now }, _) => {
-      let chosen = match way {
-        Way::Forward => now,
-        Way::Back => was,
-      };
-
-      match state
-        .notes
-        .iter_mut()
-        .find(|note| note.spot == *at)
-        .map(|note| &mut note.mark)
-      {
-        Some(Mark::Text { text, .. }) => *text = chosen.clone(),
-        Some(Mark::Highlight { .. } | Mark::Handwriting { .. }) | None => {}
-      }
+        .next();
     }
   }
 
-  Ok(state)
+  Ok(())
+}
+
+fn mark_at(notes: &mut [Note], at: Spot) -> Result<Option<&mut Mark>, Never> {
+  Ok(
+    notes
+      .iter_mut()
+      .find(|note| note.spot == at)
+      .map(|note| &mut note.mark),
+  )
+}
+
+fn put_stroke(notes: &mut [Note], at: Spot, stroke: &Stroke, way: Way) -> Result<(), Never> {
+  let Ok(mark) = mark_at(notes, at);
+
+  match (mark, way) {
+    (Some(Mark::Handwriting { strokes, .. }), Way::Forward) => strokes.push(stroke.clone()),
+    (Some(Mark::Handwriting { strokes, .. }), Way::Back) => {
+      let Ok(_taken) = last_taken(strokes, |kept| kept == stroke);
+    }
+    (Some(Mark::Highlight { .. } | Mark::Text { .. }) | None, _) => {}
+  }
+
+  Ok(())
+}
+
+fn put_text(notes: &mut [Note], at: Spot, chosen: &str) -> Result<(), Never> {
+  let Ok(mark) = mark_at(notes, at);
+
+  match mark {
+    Some(Mark::Text { text, .. }) => chosen.clone_into(text),
+    Some(Mark::Highlight { .. } | Mark::Handwriting { .. }) | None => {}
+  }
+
+  Ok(())
 }
 
 fn undone(
   mut state: Annotations,
   page: &Visible,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   let Ok(done) = last_taken(&mut state.done, |edit| {
     edit_here(&state.notes, edit, page) == Ok(Here::Yes)
@@ -1092,7 +1190,7 @@ fn undone(
 fn redone(
   mut state: Annotations,
   page: &Visible,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<AnnotationEffect>,
 ) -> Result<Annotations, Never> {
   let Ok(removed) = last_taken(&mut state.undone, |edit| {
     edit_here(&state.notes, edit, page) == Ok(Here::Yes)

@@ -166,7 +166,7 @@ impl<'a> Stat<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Stat::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Stat::MIN_SIZE;
 
 impl Default for Stat<'_> {
     fn default() -> Self {
@@ -235,11 +235,11 @@ pub struct AxisRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<AxisRecord>() == 8);
-  assert!(core::mem::align_of::<AxisRecord>() == 1);
-  assert!(core::mem::offset_of!(AxisRecord, axis_tag) == 0);
-  assert!(core::mem::offset_of!(AxisRecord, axis_name_id) == 4);
-  assert!(core::mem::offset_of!(AxisRecord, axis_ordering) == 6);
+  let _: [(); 8] = [(); core::mem::size_of::<AxisRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<AxisRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(AxisRecord, axis_tag)];
+  let _: [(); 4] = [(); core::mem::offset_of!(AxisRecord, axis_name_id)];
+  let _: [(); 6] = [(); core::mem::offset_of!(AxisRecord, axis_ordering)];
 };
 
 impl AxisRecord {
@@ -352,7 +352,7 @@ impl<'a> AxisValueArray<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(AxisValueArray::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - AxisValueArray::MIN_SIZE;
 
 impl Default for AxisValueArray<'_> {
     fn default() -> Self {
@@ -636,9 +636,7 @@ impl<'a> AxisValueFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    AxisValueFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - AxisValueFormat1::MIN_SIZE;
 
 impl Default for AxisValueFormat1<'_> {
     fn default() -> Self {
@@ -1155,10 +1153,10 @@ pub struct AxisValueRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<AxisValueRecord>() == 6);
-  assert!(core::mem::align_of::<AxisValueRecord>() == 1);
-  assert!(core::mem::offset_of!(AxisValueRecord, axis_index) == 0);
-  assert!(core::mem::offset_of!(AxisValueRecord, value) == 2);
+  let _: [(); 6] = [(); core::mem::size_of::<AxisValueRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<AxisValueRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(AxisValueRecord, axis_index)];
+  let _: [(); 2] = [(); core::mem::offset_of!(AxisValueRecord, value)];
 };
 
 impl AxisValueRecord {

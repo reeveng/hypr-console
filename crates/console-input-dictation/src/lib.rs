@@ -13,14 +13,10 @@
 //! Nothing in this file touches a device or starts a program, so what would be
 //! run can be asked for and looked at without a microphone in the room.
 
-use console_core_arithmetic::{
-  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
-};
-use console_core_iteration::reject::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply};
 pub mod comparing;
 pub mod languages;
 
-use console_core_computer_concepts::Equality;
 use console_core_places::LocalPlaces;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -31,6 +27,7 @@ use console_core_external_programs::Program;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_schema::{Identity, Schema};
 
 pub const FETCH: Flag = Flag {
   spelling: "--fetch",
@@ -338,50 +335,48 @@ fn level_with_loud(middle: Option<f32>, loud: Option<f32>) -> Result<Level, Neve
 }
 
 fn data(wav: &[u8]) -> Result<Option<&[u8]>, Never> {
-  match (wav.get(..4), wav.get(8..12)) {
-    (Some(b"RIFF"), Some(b"WAVE")) => {}
-    (Some(_) | None, _) => return Ok(None),
-  }
+  let rest = match (wav.get(..4), wav.get(8..12), wav.get(12..)) {
+    (Some(b"RIFF"), Some(b"WAVE"), Some(chunks)) => chunks,
+    _ => return Ok(None),
+  };
 
-  let Ok(header) = index(RIFF_HEADER);
-
-  Ok(wav.get(header..).and_then(|rest| {
-    let found = console_core_iteration::iterate(rest, |rest_2| {
-      let (kind, size, body) = match rest_2.split_first_chunk::<4>().and_then(|(kind, rest_3)| {
-        rest_3
-          .split_first_chunk::<4>()
-          .map(|(size, body)| (kind, u32::from_le_bytes(*size), body))
-      }) {
-        Some(chunk) => chunk,
-        None => return Ok(Step::Halt(None)),
-      };
-
-      let Ok(long) = index(size);
-
-      Ok(match Equality::from(kind == b"data") {
-        Equality::Equal => Step::Halt(Some(match body.get(..long) {
-          Some(chunk) => chunk,
-          None => body,
-        })),
-        Equality::Unequal => {
-          let Ok(padded) = index(size.within_limits_add(size & 1));
-
-          match body.get(padded..) {
-            Some(rest_4) => Step::Again(rest_4),
-            None => Step::Halt(None),
-          }
-        }
-      })
-    });
-
-    match found {
-      Ok(found_2) => found_2,
-      Err(_endless) => None,
-    }
-  }))
+  Ok(match console_core_iteration::iterate(rest, wave_chunk) {
+    Ok(found) => found,
+    Err(_endless) => None,
+  })
 }
 
-const RIFF_HEADER: u32 = 12;
+fn wave_chunk(rest: &[u8]) -> Result<Step<&[u8], Option<&[u8]>>, Never> {
+  let (header, body) = match rest.split_first_chunk::<8>() {
+    Some(chunk) => chunk,
+    None => return Ok(Step::Halt(None)),
+  };
+  let [_, _, _, _, a, b, c, d] = *header;
+  let size = u32::from_le_bytes([a, b, c, d]);
+
+  match header {
+    [b'd', b'a', b't', b'a', ..] => samples(size, body),
+    _ => skip_chunk(size, body),
+  }
+}
+
+fn samples(size: u32, body: &[u8]) -> Result<Step<&[u8], Option<&[u8]>>, Never> {
+  let Ok(long) = index(size);
+
+  Ok(Step::Halt(Some(match body.get(..long) {
+    Some(chunk) => chunk,
+    None => body,
+  })))
+}
+
+fn skip_chunk(size: u32, body: &[u8]) -> Result<Step<&[u8], Option<&[u8]>>, Never> {
+  let Ok(padded) = index(size.within_limits_add(size & 1));
+
+  Ok(match body.get(padded..) {
+    Some(rest) => Step::Again(rest),
+    None => Step::Halt(None),
+  })
+}
 
 const ENOUGH: u32 = 10;
 
@@ -390,13 +385,8 @@ pub const SPEAKS: f32 = 2.5;
 pub const LOUD: f32 = 0.20;
 
 pub fn detect_speech(wav: &[u8]) -> Result<VoiceActivity, Never> {
-  let Ok(Level {
-    middle: Amplitude(middle),
-    loud: Amplitude(loud),
-  }) = level(wav);
-  let spoke = (loud > 0.0 && loud >= middle * SPEAKS) || middle >= LOUD;
-
-  Ok(VoiceActivity::from(spoke))
+  let Ok(measured) = level(wav);
+  measured.activity()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -405,188 +395,120 @@ pub enum VoiceActivity {
   Silence,
 }
 
-impl From<bool> for VoiceActivity {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::Speech,
-      false => Self::Silence,
-    }
+impl Level {
+  fn activity(self) -> Result<VoiceActivity, Never> {
+    let Amplitude(middle) = self.middle;
+    let Amplitude(loud) = self.loud;
+
+    Ok(
+      match (loud > 0.0, loud >= middle * SPEAKS, middle >= LOUD) {
+        (true, true, _) | (_, _, true) => VoiceActivity::Speech,
+        _ => VoiceActivity::Silence,
+      },
+    )
   }
 }
 
 pub fn tidy(heard: &str) -> Result<String, Never> {
-  let words: Vec<&str> = heard
+  let words: Vec<_> = heard
     .lines()
     .map(str::trim)
-    .reject(|line| line.is_empty())
-    .reject(|line| {
-      let Ok(noise) = is_a_noise(line);
-
-      noise != Line::Spoken
-    })
+    .flat_map(
+      |line| match (line.chars().next(), line.chars().next_back()) {
+        (None, _) | (Some('['), Some(']')) | (Some('('), Some(')')) | (Some('*'), Some('*')) => {
+          None
+        }
+        _ => Some(line),
+      },
+    )
+    .flat_map(str::split_whitespace)
     .collect();
 
-  plainly(
-    &words
-      .join(" ")
-      .split_whitespace()
-      .collect::<Vec<&str>>()
-      .join(" "),
-  )
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Line {
-  TheRoom,
-  Spoken,
-}
-
-impl From<bool> for Line {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::TheRoom,
-      false => Self::Spoken,
-    }
-  }
-}
-
-fn is_a_noise(line: &str) -> Result<Line, Never> {
-  let bracketed = |open: char, close: char| {
-    line
-      .strip_prefix(open)
-      .is_some_and(|_| line.ends_with(close))
-  };
-
-  Ok(match Line::from(bracketed('[', ']')) {
-    Line::TheRoom => Line::TheRoom,
-    Line::Spoken => match Line::from(bracketed('(', ')')) {
-      Line::TheRoom => Line::TheRoom,
-      Line::Spoken => Line::from(bracketed('*', '*')),
-    },
-  })
+  plainly(&words.join(" "))
 }
 
 pub const SHORT: u32 = 6;
 
 pub fn plainly(said: &str) -> Result<String, Never> {
-  let Ok(spoken) = count_words(said);
+  use std::cmp::Ordering;
 
-  match ::core::cmp::PartialOrd::partial_cmp(&(spoken), &(SHORT)) {
-    Some(::core::cmp::Ordering::Greater) => return Ok(said.to_string()),
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+  let Ok(spoken) = count_words(said);
+  let Ok(length) = Identity::<u32>::SCHEMA.compare(&spoken, &SHORT);
+
+  match length {
+    Ordering::Greater => return Ok(said.to_owned()),
+    Ordering::Less | Ordering::Equal => {}
   }
 
-  let letters: Vec<char> = said.chars().collect();
-  let bare: String = letters
-    .iter()
-    .enumerate()
-    .map(|(at, one)| {
-      let Ok(at_2) = fitted(at);
-      let Ok(letter) = is_a_word(*one, &letters, at_2);
+  let mut bare = String::with_capacity(said.len());
+  let mut previous = Neighbor::Boundary;
+  let mut following = said.chars().skip(1).peekable();
 
-      match letter {
-        Letter::OfAWord => *one,
-        Letter::AMark => ' ',
+  for current in said.chars() {
+    let next = following.next();
+    let Ok(position) = Neighbor::of(Some(current));
+    let cleaned = match current {
+      '\'' | '\u{2019}' | '-' => {
+        let Ok(joiner) = previous.joiner(current, next, following.peek().copied());
+        joiner
       }
-    })
-    .collect();
+      '\u{0e31}'..='\u{0e3a}' | '\u{0e47}'..='\u{0e4e}' => current,
+      _ => match position {
+        Neighbor::Alphabetic | Neighbor::Numeric => current,
+        Neighbor::Boundary => ' ',
+      },
+    };
+    bare.push(cleaned);
+    previous = position;
+  }
 
   Ok(bare.split_whitespace().collect::<Vec<&str>>().join(" "))
 }
 
-fn is_a_word(one: char, said: &[char], at: u32) -> Result<Letter, Never> {
-  let Ok(upon) = is_upon_a_letter(one);
+#[derive(Clone, Copy)]
+enum Neighbor {
+  Alphabetic,
+  Numeric,
+  Boundary,
+}
 
-  let ordinarily_kept = one.is_alphanumeric() || one.is_whitespace() || upon == Letter::OfAWord;
-
-  match Letter::from(ordinarily_kept) {
-    Letter::OfAWord => return Ok(Letter::OfAWord),
-    Letter::AMark => {}
+impl Neighbor {
+  fn of(character: Option<char>) -> Result<Self, Never> {
+    Ok(match character {
+      None => Self::Boundary,
+      Some(one) => match (one.is_alphabetic(), one.is_numeric()) {
+        (true, _) => Self::Alphabetic,
+        (false, true) => Self::Numeric,
+        (false, false) => Self::Boundary,
+      },
+    })
   }
 
-  is_a_word_starts_a_word(one, said, at)
-}
+  #[doc = "Keep marks inside a word and before a single letter, as in Dutch 's or 't."]
+  fn joiner(self, mark: char, next: Option<char>, beyond: Option<char>) -> Result<char, Never> {
+    let Ok(after) = Self::of(next);
+    let Ok(end) = Self::of(beyond);
 
-fn is_a_word_starts_a_word(one: char, said: &[char], at: u32) -> Result<Letter, Never> {
-  let letter = |one_2: Option<&char>| one_2.is_some_and(|one_3| one_3.is_alphanumeric());
-  let Ok(before) = index(at.within_limits_subtract(1));
-  let Ok(after) = index(at.within_limits_add(1));
-  let inside_a_word = at > 0 && letter(said.get(before)) && letter(said.get(after));
-  let Ok(starts) = starts_a_word(said, at);
-  let kept =
-    matches!(one, '\'' | '\u{2019}' | '-') && (inside_a_word || starts == Letter::OfAWord);
-
-  Ok(Letter::from(kept))
-}
-
-fn starts_a_word(said: &[char], at: u32) -> Result<Letter, Never> {
-  let boundary = |one: Option<&char>| one.is_none_or(|one_2| !one_2.is_alphanumeric());
-  let Ok(before) = index(at.within_limits_subtract(1));
-  let Ok(after) = index(at.within_limits_add(1));
-  let Ok(beyond) = index(at.within_limits_add(2));
-  let opens = boundary(said.get(before).reject(|_| at <= 0))
-    && said.get(after).is_some_and(|one| one.is_alphabetic())
-    && boundary(said.get(beyond));
-
-  Ok(Letter::from(opens))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Letter {
-  OfAWord,
-  AMark,
-}
-
-impl From<bool> for Letter {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::OfAWord,
-      false => Self::AMark,
-    }
+    Ok(match (self, after, end) {
+      (Self::Alphabetic | Self::Numeric, Self::Alphabetic | Self::Numeric, _)
+      | (Self::Boundary, Self::Alphabetic, Self::Boundary) => mark,
+      _ => ' ',
+    })
   }
-}
-
-fn is_upon_a_letter(one: char) -> Result<Letter, Never> {
-  let upon = ['\u{0e31}'..='\u{0e3a}', '\u{0e47}'..='\u{0e4e}']
-    .into_iter()
-    .any(|bounds| bounds.contains(&one));
-
-  Ok(Letter::from(upon))
 }
 
 fn count_words(said: &str) -> Result<u32, Never> {
-  Ok(
-    said
-      .split_whitespace()
-      .map(|word| {
-        let Ok(counted) = fitted::<_, u32>(
-          word
-            .chars()
-            .reject(|one| {
-              let Ok(script) = unspaced(one);
+  let mut spoken = 0u32;
 
-              script != Script::Unspaced
-            })
-            .count(),
-        );
+  for word in said.split_whitespace() {
+    let unspaced = word.chars().fold(0u32, |count, one| match one {
+      '\u{0e00}'..='\u{0e7f}' => count.within_limits_add(1),
+      _ => count,
+    });
+    spoken = spoken.within_limits_add(unspaced.max(1));
+  }
 
-        counted.max(1)
-      })
-      .fold(0, u32::within_limits_add),
-  )
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Script {
-  Unspaced,
-  Spaced,
-}
-
-fn unspaced(one: &char) -> Result<Script, Never> {
-  Ok(match *one {
-    '\u{0e00}'..='\u{0e7f}' => Script::Unspaced,
-    _ => Script::Spaced,
-  })
+  Ok(spoken)
 }
 
 #[cfg(test)]
@@ -610,23 +532,23 @@ mod tests {
   fn the_hearing_is_told_the_model_the_file_and_to_say_nothing_else() {
     let (whisper, model) = (Path::new("/keep/whisper-cli"), Path::new("/keep/model.bin"));
     let Ok(arguments) = whisper_arguments(whisper, model, Path::new("/run/said.wav"), "auto");
-    assert!(
-      arguments
-        .first()
-        .is_some_and(|word| word == "/keep/whisper-cli")
+    assert_eq!(
+      arguments,
+      [
+        "/keep/whisper-cli",
+        "--model",
+        "/keep/model.bin",
+        "--file",
+        "/run/said.wav",
+        "--language",
+        "auto",
+        "--threads",
+        THREADS,
+        "--no-timestamps",
+        "--no-prints",
+      ]
+      .map(OsString::from)
     );
-    assert!(
-      arguments
-        .windows(2)
-        .any(|pair| pair == ["--model", "/keep/model.bin"])
-    );
-    assert!(
-      arguments
-        .windows(2)
-        .any(|pair| pair == ["--file", "/run/said.wav"])
-    );
-    assert!(arguments.iter().any(|word| word == "--no-timestamps"));
-    assert!(arguments.iter().any(|word| word == "--no-prints"));
   }
 
   #[test]
@@ -634,10 +556,9 @@ mod tests {
     for language in &languages::EVERY {
       let Ok(arguments) =
         whisper_arguments(Path::new("w"), Path::new("m"), Path::new("s"), language.key);
-      assert!(
-        arguments
-          .windows(2)
-          .any(|pair| pair == ["--language", language.key]),
+      assert_eq!(
+        arguments.get(5..7),
+        Some([OsString::from("--language"), OsString::from(language.key)].as_slice()),
         "{} was not asked for",
         language.says
       );
@@ -672,6 +593,20 @@ mod tests {
     assert_eq!(tidy("Settings."), Ok("Settings".to_string()));
     assert_eq!(tidy("Blåhaj, please?"), Ok("Blåhaj please".to_string()));
     assert_eq!(tidy("\"Where is it?\""), Ok("Where is it".to_string()));
+  }
+
+  #[test]
+  fn punctuation_uses_the_original_neighbors_and_preserves_a_single_leading_letter() {
+    assert_eq!(tidy("'s ’t -a -1"), Ok("'s ’t -a 1".to_string()));
+    assert_eq!(
+      tidy("a2-3 4’5 pre--fix"),
+      Ok("a2-3 4’5 pre fix".to_string())
+    );
+    assert_eq!(
+      tidy("[noise]\n  *cough*\n(Silence)\n hi!"),
+      Ok("hi".to_string())
+    );
+    assert_eq!(tidy("a b c d e f g!"), Ok("a b c d e f g!".to_string()));
   }
 
   #[test]
@@ -783,6 +718,14 @@ mod tests {
   fn the_marks_for_what_is_not_speech_are_not_words() {
     assert_eq!(tidy("[BLANK_AUDIO]"), Ok("".to_string()));
     assert_eq!(tidy("(wind)\nHello\n*laughs*"), Ok("Hello".to_string()));
+  }
+
+  #[test]
+  fn wave_reader_skips_odd_chunks_and_accepts_unfinished_recordings() {
+    let chunks = b"RIFF....WAVEJUNK\x01\0\0\0x\0data\xff\xff\xff\xffab";
+    assert_eq!(data(chunks), Ok(Some(b"ab".as_slice())));
+    assert_eq!(data(b"RIFF....WAVEJUNK\x03\0\0\0xyz"), Ok(None));
+    assert_eq!(data(b"RIFF....WAVEdata\x02"), Ok(None));
   }
 
   fn a_wav(samples: &[i16]) -> Result<Vec<u8>, Never> {
@@ -909,23 +852,21 @@ mod tests {
   #[test]
   fn the_hearing_is_built_for_the_card_this_machine_has() {
     let Ok(arguments) = configuring(Path::new("/run/whisper.cpp"));
-    assert!(arguments.iter().any(|word| word == "-DGGML_VULKAN=ON"));
-    assert!(
-      arguments
-        .iter()
-        .any(|word| word == "-DBUILD_SHARED_LIBS=OFF")
-    );
+    assert!(arguments.contains(&OsString::from("-DGGML_VULKAN=ON")));
+    assert!(arguments.contains(&OsString::from("-DBUILD_SHARED_LIBS=OFF")));
   }
 
   #[test]
   fn the_source_of_the_hearing_is_pinned() {
     let Ok(arguments) = cloning(Path::new("/run/whisper.cpp"));
-    assert!(
-      arguments
-        .windows(2)
-        .any(|pair| pair == ["--branch", WHISPER_AT])
+    assert_eq!(
+      arguments.get(5..8),
+      Some(
+        ["--branch", WHISPER_AT, WHISPER_FROM]
+          .map(OsString::from)
+          .as_slice()
+      )
     );
-    assert!(arguments.iter().any(|word| word == WHISPER_FROM));
     assert!(WHISPER_AT.starts_with('v'), "a tag, not a branch");
   }
 

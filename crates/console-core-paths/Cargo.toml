@@ -35,8 +35,8 @@ repository = "https://github.com/linebender/tiny-skia/tree/master/path"
 
 [features]
 default = ["std"]
-no-std-float = ["libm", "console-core-curve-geometry/libm"]
-std = ["console-core-curve-geometry/std"]
+no-std-float = ["libm"]
+std = []
 
 [lib]
 name = "console_core_paths"
@@ -47,9 +47,6 @@ console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-geometry.workspace = true
-
-[dependencies.bytemuck]
-version = "1.24"
 
 [dependencies.console-core-application-programming-interface-compatibility]
 path = "../console-core-application-programming-interface-compatibility"

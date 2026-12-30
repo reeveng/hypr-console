@@ -1,0 +1,43 @@
+warning: `within_limits_subtract` can hide accounting failure or reuse an identity
+  --> $DIR/main.rs:6:5
+   |
+LL |     value.within_limits_subtract(1)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: check arithmetic and the quota before committing the transition, and leave the reservation unchanged on failure
+   = note: `#[warn(explicit115_no_lossy_accounting)]` on by default
+
+warning: `saturating_add` can hide accounting failure or reuse an identity
+  --> $DIR/main.rs:11:13
+   |
+LL |     let _ = quota.saturating_add(5);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: check arithmetic and the quota before committing the transition, and leave the reservation unchanged on failure
+
+warning: `wrapping_sub` can hide accounting failure or reuse an identity
+  --> $DIR/main.rs:12:13
+   |
+LL |     let _ = u64::wrapping_sub(quota, 1);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: check arithmetic and the quota before committing the transition, and leave the reservation unchanged on failure
+
+warning: `within_limits_subtract` can hide accounting failure or reuse an identity
+  --> $DIR/main.rs:13:13
+   |
+LL |     let _ = WithinLimitsSubtract::within_limits_subtract(quota, 1);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: check arithmetic and the quota before committing the transition, and leave the reservation unchanged on failure
+
+warning: `wrapping_add` can hide accounting failure or reuse an identity
+  --> $DIR/main.rs:15:22
+   |
+LL |     let generation = used.wrapping_add(1);
+   |                      ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: check arithmetic and the quota before committing the transition, and leave the reservation unchanged on failure
+
+warning: 5 warnings emitted
+

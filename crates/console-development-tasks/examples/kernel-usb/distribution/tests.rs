@@ -2,6 +2,22 @@ use super::*;
 use disk::{Action, SESSION, put};
 
 #[test]
+fn checksum_reads_until_eof_across_partial_blocks() -> Result<()> {
+  let input = [0x5a; 193];
+  let Ok(expected) = sha256::of(&input);
+
+  for capacity in [1, 63, 64, 65, 256] {
+    let mut reader = io::BufReader::with_capacity(capacity, input.as_slice());
+    let hash = console_core_atomic_writes::Effect::run(hash_contents(), &mut reader)?;
+    let Ok(actual) = hash.finalize();
+    assert_eq!(actual, expected);
+    assert!(reader.get_ref().is_empty());
+  }
+
+  Ok(())
+}
+
+#[test]
 fn ipc_trials_allow_extra_counters_but_require_all_seven_measurements() -> Result<()> {
   let mut log = String::new();
   for i in 0..7 {
@@ -125,7 +141,12 @@ fn sparse_publication_keeps_late_data_and_rejects_nonblank_templates() -> Result
 
 #[test]
 fn interrupted_provisioning_preserves_the_original_keys() -> Result<()> {
-  for after_disk in [false, true] {
+  enum Interruption {
+    BeforeDisk,
+    AfterDisk,
+  }
+
+  for interrupted in [Interruption::BeforeDisk, Interruption::AfterDisk] {
     scratch(|work| {
       let blank = template(work)?;
       let dir = work.join("accounts");
@@ -139,23 +160,27 @@ fn interrupted_provisioning_preserves_the_original_keys() -> Result<()> {
       let owner = disk::verifiers(original)?;
       let mut corrupted = owner;
       corrupted[511] ^= 1;
-      for invalid in [disk::public()?, corrupted] {
+      let public = disk::public()?;
+
+      for invalid in [public, corrupted] {
         assert!(disk::provision(&dir, &blank, &invalid, None).is_err());
         assert!(!dir.join(SESSION).exists());
       }
-      let installed = if after_disk {
-        disk::provision(&dir, &blank, &owner, None)?;
-        let current = disk::read(&dir.join(SESSION))?;
-        fs::write(
-          &pending,
-          b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncccccccccccccccccccccccccccccccc\n",
-        )?;
-        assert!(disk::accounts(&dir, &blank, Some(&current), &|_| {}).is_err());
-        assert!(!keys.exists());
-        fs::write(&pending, original)?;
-        Some(current)
-      } else {
-        None
+
+      let installed = match interrupted {
+        Interruption::BeforeDisk => None,
+        Interruption::AfterDisk => {
+          disk::provision(&dir, &blank, &owner, None)?;
+          let current = disk::read(&dir.join(SESSION))?;
+          fs::write(
+            &pending,
+            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncccccccccccccccccccccccccccccccc\n",
+          )?;
+          assert!(disk::accounts(&dir, &blank, Some(&current), &|_| {}).is_err());
+          assert!(!keys.exists());
+          fs::write(&pending, original)?;
+          Some(current)
+        }
       };
       disk::accounts(&dir, &blank, installed.as_deref(), &|_| {})?;
       let current = disk::read(&dir.join(SESSION))?;
@@ -181,15 +206,22 @@ fn update_and_rollback_preserve_the_latest_home_and_refuse_loss() -> Result<()> 
     let path = template(work)?;
     let mut old = disk::template(&path)?;
     let mut next = old.clone();
+    disk::seed_volumes(&mut next)?;
     next[8192] ^= 1;
     disk::register(work, &next)?;
     old[4096] = 7;
+    let Ok(volumes) = console_core_number_conversion::indices(disk::VOLUMES);
+    for sector in [81, 87, 88, 344, 599] {
+      put(&mut old, sector * 512, b"prior")?;
+    }
     disk::publish(&work.join(SESSION), &old, &|_| {})?;
     disk::activate(work, next, Some(&old), Action::Update, &|_| {})?;
     let mut current = disk::read(&work.join(SESSION))?;
     assert_eq!(current[4096], 7);
+    assert_eq!(current.get(volumes.clone()), old.get(volumes.clone()));
     current[4096] = 9;
     current[19000] = 1;
+    put(&mut current, 599 * 512, b"later")?;
     disk::publish(&work.join(SESSION), &current, &|_| {})?;
     let mut legacy = old.clone();
     put(&mut legacy, 1024, b"APPS0003")?;
@@ -200,6 +232,7 @@ fn update_and_rollback_preserve_the_latest_home_and_refuse_loss() -> Result<()> 
     let restored = disk::read(&work.join(SESSION))?;
     assert_eq!(restored[4096], 9);
     assert_eq!(restored[19000], 1);
+    assert_eq!(restored.get(volumes.clone()), current.get(volumes));
     assert_eq!(disk::identifier(&restored)?, disk::identifier(&old)?);
     Ok(())
   })
@@ -213,7 +246,7 @@ fn checkpoint_binds_the_machine_disk_and_memory() -> Result<()> {
     let key = json!({"machine":"tcg"});
     let build = (b"clean".to_vec(), Some(1));
     let calls = std::cell::Cell::new(0);
-    let save = |_: &[u8], path: &Path| -> Result<()> {
+    let save = |_: &mut [u8], path: &Path| -> Result<()> {
       calls.set(calls.get() + 1);
       fs::write(path, b"ready")?;
       Ok(())
@@ -263,7 +296,8 @@ fn probe_has_one_checked_slot() -> Result<()> {
     let sector = &data[25 * 512..26 * 512];
     assert_eq!(&sector[..8], b"CONF-001");
     assert_eq!(&sector[18..27], &payload);
-    assert_eq!(&sector[480..], Sha256::digest(&sector[..480]).as_slice());
+    let Ok(expected) = sha256::of(&sector[..480]);
+    assert_eq!(&sector[480..], expected);
     assert!(
       data[..25 * 512]
         .iter()
@@ -334,33 +368,186 @@ fn timed_evidence_needs_ten_ordered_receipts_and_elapsed_time() -> Result<()> {
 #[test]
 fn acceptance_status_uses_all_required_suites() {
   assert_eq!(acceptance::CASES.len(), 18);
+
   for status in [json!("pending"), Value::Null, json!(""), json!(1)] {
     let Ok(result) =
       acceptance::record(&json!({"installed":{"status":status}}), &["installed"], "");
     assert_eq!(result["status"], "fail");
   }
-  for mut scenario in 0..3_usize.pow(8) {
-    let mut suites = json!({});
-    for (name, _) in acceptance::MARKERS {
-      match scenario % 3 {
-        1 => suites[*name] = json!({"status":"pass"}),
-        2 => suites[*name] = json!({"status":"fail"}),
-        _ => {}
-      }
-      scenario /= 3;
-    }
+
+  for scenario in 0..3_u32.pow(8) {
+    let Ok(suites) = suite_statuses(scenario);
+
     for &(_, needed, gap) in acceptance::CASES {
-      let expected = if needed.iter().any(|name| suites[*name]["status"] == "fail") {
-        "fail"
-      } else if needed.iter().any(|name| suites.get(*name).is_none()) {
-        "blocked"
-      } else if gap.is_empty() {
-        "pass"
-      } else {
-        "unsupported"
-      };
+      let Ok(expected) = expected_status(&suites, needed, gap);
       let Ok(result) = acceptance::record(&suites, needed, gap);
       assert_eq!(result["status"], expected);
     }
   }
+}
+
+fn suite_statuses(mut scenario: u32) -> std::result::Result<Value, Never> {
+  let mut suites = json!({});
+
+  for (name, _) in acceptance::MARKERS {
+    match scenario.rem_euclid(3) {
+      1 => suites[*name] = json!({"status":"pass"}),
+      2 => suites[*name] = json!({"status":"fail"}),
+      _ => {}
+    }
+
+    scenario = scenario.div_euclid(3);
+  }
+
+  Ok(suites)
+}
+
+fn expected_status(
+  suites: &Value,
+  needed: &[&str],
+  gap: &str,
+) -> std::result::Result<&'static str, Never> {
+  let failed = needed.iter().any(|name| suites[*name]["status"] == "fail");
+  let missing = needed.iter().any(|name| suites.get(*name).is_none());
+  Ok(match (failed, missing, gap) {
+    (true, _, _) => "fail",
+    (false, true, _) => "blocked",
+    (false, false, "") => "pass",
+    (false, false, _) => "unsupported",
+  })
+}
+
+#[test]
+fn release_import_requires_an_idle_session_and_a_clean_template() -> Result<()> {
+  scratch(|work| {
+    let path = template(work)?;
+    let template = disk::template(&path)?;
+    let mut active = template.clone();
+    put(&mut active, disk::PRIVATE.start, b"draft")?;
+    let installed = work.join(SESSION);
+    disk::publish(&installed, &active, &|_| {})?;
+    let mut replacement = template;
+    put(&mut replacement, 8192, b"another")?;
+    let guard = lock(&work.join("session.lock"))?;
+    assert!(disk::install_release(work, replacement.clone()).is_err());
+    drop(guard);
+    assert!(disk::install_release(work, active.clone()).is_err());
+    assert_eq!(disk::read(&installed)?, active);
+    disk::install_release(work, replacement)?;
+    assert_eq!(disk::read(&work.join(disk::BACKUP))?, active);
+    let next = disk::read(&installed)?;
+    assert_eq!(next.get(4096..4101), Some(b"draft".as_slice()));
+    assert_eq!(next.get(8192..8199), Some(b"another".as_slice()));
+    Ok(())
+  })
+}
+
+#[test]
+fn the_volume_prefix_is_checked_and_only_the_private_range_is_unregistered() -> Result<()> {
+  let mut image = image::disk_image(&firmware()?, b"calculator")?;
+  disk::validate_template(&image)?;
+  let id = disk::identifier(&image)?;
+  let Ok(area) = console_core_number_conversion::indices(disk::VOLUMES);
+  let region = image.get(area).ok_or("missing volumes")?;
+  let (prefix, rest) = region.split_first_chunk::<512>().ok_or("no prefix")?;
+  let (payload, checksum) = prefix.split_last_chunk::<32>().ok_or("no checksum")?;
+  let Ok(hash) = sha256::of(payload);
+  assert_eq!(checksum, &hash);
+  assert!(payload.starts_with(b"COSVOL01"));
+  assert_ne!(payload.get(8..16), Some([0; 8].as_slice()));
+  assert!(rest.iter().all(|byte| *byte == 0));
+  put(&mut image, 80 * 512, b"damaged!")?;
+  assert!(disk::validate_template(&image).is_err());
+  disk::seed_volumes(&mut image)?;
+  for sector in [81, 87, 88, 343, 344, 599] {
+    put(&mut image, sector * 512, b"private")?;
+    assert!(disk::validate_template(&image).is_err());
+  }
+  assert_eq!(disk::identifier(&image)?, id);
+  for sector in [40, 64, 79, 600] {
+    put(&mut image, sector * 512, b"!")?;
+    assert_ne!(disk::identifier(&image)?, id);
+    put(&mut image, sector * 512, &[0])?;
+  }
+  Ok(())
+}
+
+#[test]
+fn upgrading_a_legacy_install_issues_an_origin_and_refuses_a_lossy_rollback() -> Result<()> {
+  scratch(|work| {
+    let path = template(work)?;
+    let template = disk::template(&path)?;
+    let mut legacy = template.clone();
+    put(&mut legacy, disk::FORMAT.start, b"APPS0004")?;
+    put(&mut legacy, disk::VOLUMES.start, &[0; 512])?;
+    disk::register(work, &legacy)?;
+    put(&mut legacy, 39 * 512, b"legacy")?;
+    disk::publish(&work.join(SESSION), &legacy, &|_| {})?;
+    disk::activate(
+      work,
+      template.clone(),
+      Some(&legacy),
+      Action::Update,
+      &|_| {},
+    )?;
+    let mut current = disk::read(&work.join(SESSION))?;
+    assert_ne!(
+      current.get(80 * 512..81 * 512),
+      template.get(80 * 512..81 * 512)
+    );
+    assert_eq!(
+      current.get(39 * 512..39 * 512 + 6),
+      Some(b"legacy".as_slice())
+    );
+    assert_eq!(disk::read(&work.join(disk::BACKUP))?, legacy);
+    put(&mut current, 599 * 512, b"new data")?;
+    disk::publish(&work.join(SESSION), &current, &|_| {})?;
+    assert!(disk::activate(work, legacy, Some(&current), Action::Rollback, &|_| {}).is_err());
+    assert_eq!(disk::read(&work.join(SESSION))?, current);
+    Ok(())
+  })
+}
+
+#[test]
+fn checkpoint_reuses_the_mounted_disk_and_protects_the_gaps() -> Result<()> {
+  use console_core_computer_concepts::Equality;
+  scratch(|work| {
+    let cache = work.join("cache");
+    fs::create_dir(&cache)?;
+    let key = json!({"machine":"tcg"});
+    let input = image::disk_image(&firmware()?, b"calculator")?;
+    let mut fresh = input.clone();
+    disk::seed_volumes(&mut fresh)?;
+    let matched = disk::matches_transition(&input, &fresh, disk::Transition::Installation)?;
+    assert_eq!(matched, Equality::Equal);
+    let save = |bytes: &mut [u8], target: &Path| -> Result<()> {
+      for sector in [81, 82, 88, 343, 344, 599] {
+        put(bytes, sector * 512, b"initialized")?;
+      }
+      fs::write(target, b"memory")?;
+      Ok(())
+    };
+    let (mut mounted, _) =
+      vm::checkpoint(&cache, work, key.clone(), Some((input.clone(), None)), save)?;
+    let matched = disk::matches_transition(&input, &mounted, disk::Transition::FirstBoot)?;
+    assert_eq!(matched, Equality::Equal);
+    drop(input);
+    let matched = disk::matches_transition(&fresh, &mounted, disk::Transition::FirstBoot)?;
+    assert_eq!(matched, Equality::Unequal);
+    let never = |_: &mut [u8], _: &Path| -> Result<()> { Err("unexpected recapture".into()) };
+    let second = vm::checkpoint(
+      &cache,
+      work,
+      key.clone(),
+      Some((fresh.clone(), None)),
+      never,
+    )?;
+    assert_eq!(second.0, mounted);
+    assert_eq!(vm::checkpoint(&cache, work, key, None, never)?.0, mounted);
+    put(&mut mounted, 83 * 512, b"unexpected")?;
+    let matched =
+      disk::matches_transition(&fresh, &mounted, disk::Transition::DisposableRebuild)?;
+    assert_eq!(matched, Equality::Unequal);
+    Ok(())
+  })
 }

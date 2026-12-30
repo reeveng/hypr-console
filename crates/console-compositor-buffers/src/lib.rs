@@ -58,29 +58,25 @@ impl SealedSource {
     const LIMIT: u64 = 16 * 1024 * 1024;
     let bytes = u64::from(buffer.stride).within_limits_multiply(u64::from(buffer.size.height));
 
-    let equality = match Equality::from(buffer.offset == 0) {
-      Equality::Equal => match Equality::from(
-        buffer.stride == buffer.size.width.within_limits_multiply(PIXEL_BYTES),
-      ) {
-        Equality::Equal => Equality::from(bytes <= LIMIT),
-        Equality::Unequal => Equality::Unequal,
-      },
-      Equality::Unequal => Equality::Unequal,
-    };
+    let packed = buffer.size.width.within_limits_multiply(PIXEL_BYTES);
 
-    match equality {
-      Equality::Unequal => return Ok(None),
-      Equality::Equal => {}
+    match (buffer.offset, buffer.stride == packed, bytes) {
+      (0, true, ..=LIMIT) => {}
+      _ => return Ok(None),
     }
 
-    match Equality::from(matches!(
-      console_operating_system_descriptors::memory::protection(&buffer.file),
-      Ok(console_operating_system_descriptors::memory::Protection::Immutable)
-    )) {
-      Equality::Unequal => return Ok(None),
-      Equality::Equal => {}
-    }
+    use console_operating_system_descriptors::memory::{self, Protection};
 
+    match memory::protection(&buffer.file) {
+      Ok(Protection::Immutable) => Self::identify_extent(buffer, bytes),
+      Ok(Protection::Resizable | Protection::WritableFixedSize | Protection::NoNewWriters) => {
+        Ok(None)
+      }
+      Err(_protection_unknown) => Ok(None),
+    }
+  }
+
+  fn identify_extent(buffer: &Buffer, bytes: u64) -> Result<Option<Self>, Never> {
     let metadata = match run_shared(filesystem::file_metadata(), &buffer.file) {
       Ok(info) => info,
       Err(_unknown_extent) => return Ok(None),
@@ -359,13 +355,8 @@ impl Buffer {
     use console_core_screen_orientation::PictureTransform;
 
     let Size { width, height } = self.size;
-    let stride = self.write_stride(frame, width)?;
+    let (stride, rows, mut scratch) = self.scaling_buffer(frame)?;
 
-    let rows = 131_072_u32.wrapping_div(stride.max(1)).max(1).min(height);
-    let mut scratch = frame_pixels(Size {
-      width,
-      height: rows,
-    })?;
     let image = CompositeSource {
       pixels: &frame.pixels,
       size: frame.size,
@@ -412,9 +403,21 @@ impl Buffer {
     Ok(())
   }
 
+  fn scaling_buffer(&self, frame: &Frame) -> io::Result<(u32, u32, Vec<u8>)> {
+    let Size { width, height } = self.size;
+    let stride = self.write_stride(frame, width)?;
+    let rows = 131_072_u32.wrapping_div(stride.max(1)).max(1).min(height);
+    let scratch = frame_pixels(Size {
+      width,
+      height: rows,
+    })?;
+    Ok((stride, rows, scratch))
+  }
+
   fn write_stride(&self, frame: &Frame, width: u32) -> io::Result<u32> {
     let stride = width.within_limits_multiply(PIXEL_BYTES);
-    let valid = (&self.stride, &frame.format) == (&stride, &PixelFormat::Opaque) && stride > 0;
+    let valid =
+      (&self.stride, &frame.format, stride > 0) == (&stride, &PixelFormat::Opaque, true);
 
     match Equality::from(valid) {
       Equality::Equal => {}
@@ -724,7 +727,13 @@ fn checked_length(file: &File, raw_size: i32) -> Result<u64, BufferError> {
   let length = u64::try_from(raw_size).map_err(|_| BufferError::Bounds)?;
   let description = run_shared(filesystem::file_metadata(), file).map_err(BufferError::File)?;
 
-  let valid = description.is_file() && (1..=description.len()).contains(&length);
+  let valid = matches!(
+    (
+      description.is_file(),
+      (1..=description.len()).contains(&length)
+    ),
+    (true, true)
+  );
   valid.then_some(length).ok_or(BufferError::Bounds)
 }
 
@@ -815,6 +824,18 @@ mod tests {
     Ok(())
   }
 
+  fn record_sample<T>(
+    sample: io::Result<T>,
+    failure: &std::cell::Cell<Option<io::Error>>,
+  ) -> Result<(), Never> {
+    match sample {
+      Ok(value) => drop(std::hint::black_box(value)),
+      Err(fault) => failure.set(Some(fault)),
+    }
+
+    Ok(())
+  }
+
   #[test]
   #[ignore = "opt-in Criterion benchmark of first-frame shared memory imports"]
   #[cfg_attr(
@@ -848,15 +869,13 @@ mod tests {
       let mut spare = benchmark_panel_buffer_for_height(&buffer)?;
       let failure = std::cell::Cell::new(None);
       let _fresh = group.bench_function(BenchmarkId::new("fresh", name), |bench| {
-        bench.iter(|| match buffer.read() {
-          Ok(frame) => drop(black_box(frame)),
-          Err(fault) => failure.set(Some(fault)),
+        bench.iter(|| {
+          let Ok(()) = record_sample(buffer.read(), &failure);
         })
       });
       let _sealed = group.bench_function(BenchmarkId::new("sealed", name), |bench| {
-        bench.iter(|| match reuse(black_box(&buffer), &mut spare) {
-          Ok(()) => {}
-          Err(fault) => failure.set(Some(fault)),
+        bench.iter(|| {
+          let Ok(()) = record_sample(reuse(black_box(&buffer), &mut spare), &failure);
         })
       });
 

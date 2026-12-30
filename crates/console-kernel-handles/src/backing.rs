@@ -7,9 +7,8 @@
 
 use alloc::alloc::Layout;
 use alloc::vec::Vec;
-use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_arithmetic::{WithinLimitsSubtract, checked_in};
 use console_core_computer_concepts::Equality;
-use console_core_iteration::reject::*;
 
 use console_core_number_conversion::{checked_index, fixed_index, index};
 
@@ -104,10 +103,9 @@ impl Backing {
       }
     }
 
-    let end = start
-      .checked_add(length)
-      .reject(|end| *end > self.byte_limit.0)
-      .ok_or(HandleError::NoResources)?;
+    let limit = start.checked_add(length).ok_or(HandleError::NoResources)?;
+    let end = checked_in(limit, ..=self.byte_limit.0)
+      .map_err(|_outside_reserve| HandleError::NoResources)?;
     let span = Span { start, end };
     self.claim_with_span(before, span)
   }

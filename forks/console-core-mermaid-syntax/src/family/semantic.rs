@@ -1,4 +1,4 @@
-//! Canonical parser callbacks bound by the family catalog.
+//! Canonical parser callbacks bound by the family catalogue.
 
 #[cfg(feature = "diagram-class")]
 pub(super) fn canonical_class(

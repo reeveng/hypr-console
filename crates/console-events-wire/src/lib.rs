@@ -6,10 +6,8 @@
 //! Versioned requests and snapshots also use the newline as their delimiter.
 //!
 //! An event group is one token, which is what makes `publish <event group> <the
-//! line>` unambiguous. The only event group with anything in it is a path, and
-//! a path may contain a space, so it is escaped -- and that escaping is the
-//! whole reason this module has tests rather than being three `format!`s at the
-//! call sites.
+//! line>` unambiguous. Paths are escaped. A defaults key is a single bounded
+//! identifier, so settings cannot insert spaces or additional frames.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -64,38 +62,21 @@ pub fn decoded(line: &str) -> Result<Option<Message>, Never> {
     None => return Ok(None),
   };
 
-  Ok(match verb {
-    "subscribe" => {
-      let requested = match event_group(rest) {
-        Ok(Some(requested)) => requested,
-        Ok(None) | Err(_) => return Ok(None),
-      };
-
-      Some(Message::Subscribe(requested))
-    }
-    "unsubscribe" => {
-      let requested = match event_group(rest) {
-        Ok(Some(requested)) => requested,
-        Ok(None) | Err(_) => return Ok(None),
-      };
-
-      Some(Message::Unsubscribe(requested))
-    }
+  match verb {
+    "subscribe" => event_group(rest).map(|group| group.map(Message::Subscribe)),
+    "unsubscribe" => event_group(rest).map(|group| group.map(Message::Unsubscribe)),
     "publish" => {
       let Ok((spelled, text)) = decoded_spelled(rest);
-
-      let requested = match event_group(spelled) {
-        Ok(Some(requested)) => requested,
-        Ok(None) | Err(_) => return Ok(None),
-      };
-
-      Some(Message::Publish(Change {
-        event_group: requested,
-        text: text.to_string(),
+      let Ok(group) = event_group(spelled);
+      Ok(group.map(|event_group| {
+        Message::Publish(Change {
+          event_group,
+          text: text.to_string(),
+        })
       }))
     }
-    _ => None,
-  })
+    _ => Ok(None),
+  }
 }
 
 fn decoded_spelled(rest: &str) -> Result<(&str, &str), Never> {
@@ -105,17 +86,37 @@ fn decoded_spelled(rest: &str) -> Result<(&str, &str), Never> {
   })
 }
 
+const COMPOSITOR: &str = "compositor";
+const SOUND: &str = "sound";
+const NETWORK: &str = "network";
+const WIFI: &str = "wifi";
+const BLUETOOTH: &str = "bluetooth";
+const BATTERY: &str = "battery";
+const NOTIFICATIONS: &str = "notifications";
+const UNITS: &str = "units";
+const PLAYER: &str = "player";
+const KEYBOARD_SHORTCUTS: &str = "keyboard-shortcuts";
+
 pub fn token(event_group: &EventGroup) -> Result<String, Never> {
   Ok(match event_group {
-    EventGroup::Compositor => "compositor".to_string(),
-    EventGroup::Sound => "sound".to_string(),
-    EventGroup::Network => "network".to_string(),
-    EventGroup::Wifi => "wifi".to_string(),
-    EventGroup::Bluetooth => "bluetooth".to_string(),
-    EventGroup::Battery => "battery".to_string(),
-    EventGroup::Notifications => "notifications".to_string(),
-    EventGroup::Units => "units".to_string(),
-    EventGroup::Player => "player".to_string(),
+    EventGroup::Compositor => COMPOSITOR.to_string(),
+    EventGroup::Sound => SOUND.to_string(),
+    EventGroup::Network => NETWORK.to_string(),
+    EventGroup::Wifi => WIFI.to_string(),
+    EventGroup::Bluetooth => BLUETOOTH.to_string(),
+    EventGroup::Battery => BATTERY.to_string(),
+    EventGroup::Notifications => NOTIFICATIONS.to_string(),
+    EventGroup::Units => UNITS.to_string(),
+    EventGroup::Player => PLAYER.to_string(),
+    EventGroup::KeyboardShortcuts => KEYBOARD_SHORTCUTS.to_string(),
+    EventGroup::Default(key) => {
+      let Ok(valid) = default_key(key);
+
+      match valid {
+        Some(name) => format!("default:{name}"),
+        None => "default:".to_string(),
+      }
+    }
     #[cfg(feature = "std")]
     EventGroup::Path(at) => {
       let Ok(escaped) = escaped(&at.display().to_string());
@@ -125,29 +126,45 @@ pub fn token(event_group: &EventGroup) -> Result<String, Never> {
   })
 }
 
+fn default_key(name: &str) -> Result<Option<&str>, Never> {
+  match name.len() {
+    1..=128 => Ok(name.bytes().try_fold(name, |key, byte| match byte {
+      b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' => Some(key),
+      _ => None,
+    })),
+    _ => Ok(None),
+  }
+}
+
 pub fn event_group(token: &str) -> Result<Option<EventGroup>, Never> {
-  Ok(match token {
-    "compositor" => Some(EventGroup::Compositor),
-    "sound" => Some(EventGroup::Sound),
-    "network" => Some(EventGroup::Network),
-    "wifi" => Some(EventGroup::Wifi),
-    "bluetooth" => Some(EventGroup::Bluetooth),
-    "battery" => Some(EventGroup::Battery),
-    "notifications" => Some(EventGroup::Notifications),
-    "units" => Some(EventGroup::Units),
-    "player" => Some(EventGroup::Player),
-    #[cfg(feature = "std")]
-    _ => {
-      let at = match token.strip_prefix("path:") {
-        Some(at) => at,
-        None => return Ok(None),
-      };
-
-      let Ok(plain) = plain(at);
-
-      Some(EventGroup::Path(PathBuf::from(plain)))
+  match token.strip_prefix("default:") {
+    Some(name) => {
+      let Ok(valid) = default_key(name);
+      return Ok(valid.map(|key| EventGroup::Default(key.to_string())));
     }
-    #[cfg(not(feature = "std"))]
+    None => {}
+  }
+
+  #[cfg(feature = "std")]
+  match token.strip_prefix("path:") {
+    Some(at) => {
+      let Ok(unescaped) = plain(at);
+      return Ok(Some(EventGroup::Path(PathBuf::from(unescaped))));
+    }
+    None => {}
+  }
+
+  Ok(match token {
+    COMPOSITOR => Some(EventGroup::Compositor),
+    SOUND => Some(EventGroup::Sound),
+    NETWORK => Some(EventGroup::Network),
+    WIFI => Some(EventGroup::Wifi),
+    BLUETOOTH => Some(EventGroup::Bluetooth),
+    BATTERY => Some(EventGroup::Battery),
+    NOTIFICATIONS => Some(EventGroup::Notifications),
+    UNITS => Some(EventGroup::Units),
+    PLAYER => Some(EventGroup::Player),
+    KEYBOARD_SHORTCUTS => Some(EventGroup::KeyboardShortcuts),
     _ => None,
   })
 }
@@ -208,6 +225,23 @@ mod tests {
   }
 
   #[test]
+  fn default_keys_accept_only_one_to_128_ascii_identifier_bytes() {
+    let longest = "A0-_".repeat(32);
+    assert_eq!(default_key(&longest), Ok(Some(longest.as_str())));
+    assert_eq!(default_key(&format!("{longest}a")), Ok(None));
+    assert_eq!(default_key("."), Ok(Some(".")));
+    assert_eq!(default_key("aé"), Ok(None));
+  }
+
+  #[test]
+  fn invalid_default_names_cannot_create_another_frame() {
+    for name in ["", "a b", "a\npublish sound hello", "a/b"] {
+      let message = Message::Subscribe(EventGroup::Default(name.to_string()));
+      assert_eq!(round(&message), Ok(None));
+    }
+  }
+
+  #[test]
   fn every_event_group_survives_the_journey() {
     for event_group in [
       EventGroup::Compositor,
@@ -219,12 +253,34 @@ mod tests {
       EventGroup::Notifications,
       EventGroup::Units,
       EventGroup::Player,
+      EventGroup::Default("pointer-speed".to_string()),
+      EventGroup::KeyboardShortcuts,
     ] {
       assert_eq!(
         round(&Message::Subscribe(event_group.clone())),
         Ok(Some(Message::Subscribe(event_group)))
       );
     }
+  }
+
+  #[test]
+  fn keyboard_shortcut_notifications_keep_the_wire_spelling() {
+    let group = EventGroup::KeyboardShortcuts;
+    let message = Message::Unsubscribe(group);
+    assert_eq!(
+      encoded(&message),
+      Ok("unsubscribe keyboard-shortcuts".to_string())
+    );
+    assert_eq!(decoded("unsubscribe keyboard-shortcuts"), Ok(Some(message)));
+    assert_eq!(decoded("subscribe keyboard-shortcuts extra"), Ok(None));
+    let Ok(changed) = decoded("publish keyboard-shortcuts");
+    assert_eq!(
+      changed,
+      Some(Message::Publish(Change {
+        event_group: EventGroup::KeyboardShortcuts,
+        text: String::new()
+      }))
+    );
   }
 
   #[cfg(feature = "std")]

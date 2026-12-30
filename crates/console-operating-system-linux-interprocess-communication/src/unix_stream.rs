@@ -12,7 +12,7 @@ use std::net::Shutdown;
 use std::os::fd::BorrowedFd;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::path::Path;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_core_bounded_reads::{Line, LinePart, ReadError};
 use console_core_never::Never;

@@ -1,0 +1,35 @@
+warning: transition `Begin` is not authorized to produce `Refund`
+  --> $DIR/contract.rs:22:31
+   |
+LL |             Request::Begin => Work::Refund,
+   |                               ^^^^^^^^^^^^
+   |
+   = help: remove the effect or review the initiator and update the transition's permitted effects
+   = note: `#[warn(explicit121_transition_contract)]` on by default
+
+warning: incomplete transition contract (unknown effect Write, Cost, Failure, Late events, Lifetime, Owner, Recovery, authorize Cancel, unassigned effect Refund)
+  --> $DIR/contract.rs:31:1
+   |
+LL | impl MultiEffectMachine for Owner {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: declare the owner, finite lifetime and cost, failure, recovery and late events, then authorize initialization and each request with its permitted effects
+
+warning: transition contract forbids `Refund`
+  --> $DIR/contract.rs:54:9
+   |
+LL |         Work::Refund
+   |         ^^^^^^^^^^^^
+   |
+   = help: remove the forbidden effect or authorize it for the specific request
+
+warning: incomplete transition contract (authorized forbidden effect Refund)
+  --> $DIR/contract.rs:67:1
+   |
+LL | impl MultiEffectMachine for Restricted {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: declare the owner, finite lifetime and cost, failure, recovery and late events, then authorize initialization and each request with its permitted effects
+
+warning: 4 warnings emitted
+

@@ -7,7 +7,7 @@ use console_core_time::DurationArithmetic;
 use console_core_time::ElapsedTime;
 use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_core_iteration::{Step, iterate};
 use console_core_number_conversion::index;

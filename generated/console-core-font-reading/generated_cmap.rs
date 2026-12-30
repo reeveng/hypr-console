@@ -88,7 +88,7 @@ impl<'a> Cmap<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Cmap::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Cmap::MIN_SIZE;
 
 impl Default for Cmap<'_> {
     fn default() -> Self {
@@ -140,11 +140,11 @@ pub struct EncodingRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<EncodingRecord>() == 8);
-  assert!(core::mem::align_of::<EncodingRecord>() == 1);
-  assert!(core::mem::offset_of!(EncodingRecord, platform_id) == 0);
-  assert!(core::mem::offset_of!(EncodingRecord, encoding_id) == 2);
-  assert!(core::mem::offset_of!(EncodingRecord, subtable_offset) == 4);
+  let _: [(); 8] = [(); core::mem::size_of::<EncodingRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<EncodingRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(EncodingRecord, platform_id)];
+  let _: [(); 2] = [(); core::mem::offset_of!(EncodingRecord, encoding_id)];
+  let _: [(); 4] = [(); core::mem::offset_of!(EncodingRecord, subtable_offset)];
 };
 
 impl EncodingRecord {
@@ -534,7 +534,7 @@ impl<'a> Cmap0<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Cmap0::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Cmap0::MIN_SIZE;
 
 impl Default for Cmap0<'_> {
     fn default() -> Self {
@@ -708,12 +708,12 @@ pub struct SubHeader {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<SubHeader>() == 8);
-  assert!(core::mem::align_of::<SubHeader>() == 1);
-  assert!(core::mem::offset_of!(SubHeader, first_code) == 0);
-  assert!(core::mem::offset_of!(SubHeader, entry_count) == 2);
-  assert!(core::mem::offset_of!(SubHeader, id_delta) == 4);
-  assert!(core::mem::offset_of!(SubHeader, id_range_offset) == 6);
+  let _: [(); 8] = [(); core::mem::size_of::<SubHeader>()];
+  let _: [(); 1] = [(); core::mem::align_of::<SubHeader>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(SubHeader, first_code)];
+  let _: [(); 2] = [(); core::mem::offset_of!(SubHeader, entry_count)];
+  let _: [(); 4] = [(); core::mem::offset_of!(SubHeader, id_delta)];
+  let _: [(); 6] = [(); core::mem::offset_of!(SubHeader, id_range_offset)];
 };
 
 impl SubHeader {
@@ -940,9 +940,7 @@ impl<'a> Cmap4<'a> {
 
     pub fn reserved_pad_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.end_code_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u16>(previous.end)
     }
 
     pub fn start_code_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -1268,9 +1266,7 @@ impl<'a> Cmap8<'a> {
 
     pub fn reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u16>(previous.end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -1361,11 +1357,11 @@ pub struct SequentialMapGroup {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<SequentialMapGroup>() == 12);
-  assert!(core::mem::align_of::<SequentialMapGroup>() == 1);
-  assert!(core::mem::offset_of!(SequentialMapGroup, start_char_code) == 0);
-  assert!(core::mem::offset_of!(SequentialMapGroup, end_char_code) == 4);
-  assert!(core::mem::offset_of!(SequentialMapGroup, start_glyph_id) == 8);
+  let _: [(); 12] = [(); core::mem::size_of::<SequentialMapGroup>()];
+  let _: [(); 1] = [(); core::mem::align_of::<SequentialMapGroup>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(SequentialMapGroup, start_char_code)];
+  let _: [(); 4] = [(); core::mem::offset_of!(SequentialMapGroup, end_char_code)];
+  let _: [(); 8] = [(); core::mem::offset_of!(SequentialMapGroup, start_glyph_id)];
 };
 
 impl SequentialMapGroup {
@@ -1496,9 +1492,7 @@ impl<'a> Cmap10<'a> {
 
     pub fn reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u16>(previous.end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -1653,9 +1647,7 @@ impl<'a> Cmap12<'a> {
 
     pub fn reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u16>(previous.end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -1810,9 +1802,7 @@ impl<'a> Cmap13<'a> {
 
     pub fn reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u16>(previous.end)
     }
 
     pub fn length_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -1889,11 +1879,11 @@ pub struct ConstantMapGroup {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<ConstantMapGroup>() == 12);
-  assert!(core::mem::align_of::<ConstantMapGroup>() == 1);
-  assert!(core::mem::offset_of!(ConstantMapGroup, start_char_code) == 0);
-  assert!(core::mem::offset_of!(ConstantMapGroup, end_char_code) == 4);
-  assert!(core::mem::offset_of!(ConstantMapGroup, glyph_id) == 8);
+  let _: [(); 12] = [(); core::mem::size_of::<ConstantMapGroup>()];
+  let _: [(); 1] = [(); core::mem::align_of::<ConstantMapGroup>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(ConstantMapGroup, start_char_code)];
+  let _: [(); 4] = [(); core::mem::offset_of!(ConstantMapGroup, end_char_code)];
+  let _: [(); 8] = [(); core::mem::offset_of!(ConstantMapGroup, glyph_id)];
 };
 
 impl ConstantMapGroup {
@@ -2072,11 +2062,11 @@ pub struct VariationSelector {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<VariationSelector>() == 11);
-  assert!(core::mem::align_of::<VariationSelector>() == 1);
-  assert!(core::mem::offset_of!(VariationSelector, var_selector) == 0);
-  assert!(core::mem::offset_of!(VariationSelector, default_uvs_offset) == 3);
-  assert!(core::mem::offset_of!(VariationSelector, non_default_uvs_offset) == 7);
+  let _: [(); 11] = [(); core::mem::size_of::<VariationSelector>()];
+  let _: [(); 1] = [(); core::mem::align_of::<VariationSelector>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(VariationSelector, var_selector)];
+  let _: [(); 3] = [(); core::mem::offset_of!(VariationSelector, default_uvs_offset)];
+  let _: [(); 7] = [(); core::mem::offset_of!(VariationSelector, non_default_uvs_offset)];
 };
 
 impl VariationSelector {
@@ -2200,7 +2190,7 @@ impl<'a> DefaultUvs<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(DefaultUvs::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - DefaultUvs::MIN_SIZE;
 
 impl Default for DefaultUvs<'_> {
     fn default() -> Self {
@@ -2312,7 +2302,7 @@ impl<'a> NonDefaultUvs<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(NonDefaultUvs::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - NonDefaultUvs::MIN_SIZE;
 
 impl Default for NonDefaultUvs<'_> {
     fn default() -> Self {
@@ -2362,10 +2352,10 @@ pub struct UvsMapping {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<UvsMapping>() == 5);
-  assert!(core::mem::align_of::<UvsMapping>() == 1);
-  assert!(core::mem::offset_of!(UvsMapping, unicode_value) == 0);
-  assert!(core::mem::offset_of!(UvsMapping, glyph_id) == 3);
+  let _: [(); 5] = [(); core::mem::size_of::<UvsMapping>()];
+  let _: [(); 1] = [(); core::mem::align_of::<UvsMapping>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(UvsMapping, unicode_value)];
+  let _: [(); 3] = [(); core::mem::offset_of!(UvsMapping, glyph_id)];
 };
 
 impl UvsMapping {
@@ -2405,10 +2395,10 @@ pub struct UnicodeRange {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<UnicodeRange>() == 4);
-  assert!(core::mem::align_of::<UnicodeRange>() == 1);
-  assert!(core::mem::offset_of!(UnicodeRange, start_unicode_value) == 0);
-  assert!(core::mem::offset_of!(UnicodeRange, additional_count) == 3);
+  let _: [(); 4] = [(); core::mem::size_of::<UnicodeRange>()];
+  let _: [(); 1] = [(); core::mem::align_of::<UnicodeRange>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(UnicodeRange, start_unicode_value)];
+  let _: [(); 3] = [(); core::mem::offset_of!(UnicodeRange, additional_count)];
 };
 
 impl UnicodeRange {

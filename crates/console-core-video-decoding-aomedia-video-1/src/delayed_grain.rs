@@ -44,6 +44,15 @@ impl EffectDependencies for Effect {
   }
 }
 
+#[doc = "Owner = The frame worker owns the grain preparation and row counter."]
+#[doc = "Lifetime = 1 frame through preparation failure or row application"]
+#[doc = "Cost = 1 scheduling or wake action per request"]
+#[doc = "Failure = Preparation failure wakes the caller without submitting any rows."]
+#[doc = "Recovery = Restore the phase without submitting duplicate work."]
+#[doc = "Late events = Only the preparing phase accepts the one frame-local preparation result."]
+#[doc = "Authorize Initialize by frame driver -> none"]
+#[doc = "Authorize Submit by frame driver -> SchedulePreparation"]
+#[doc = "Authorize Prepared by preparation worker -> ScheduleRows, WakeCaller"]
 impl SingleEffectMachine for DelayedGrain {
   type Input = ();
   type State = State;

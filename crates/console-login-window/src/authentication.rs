@@ -24,10 +24,13 @@ pub enum Verification {
   Denied,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, console_core_words::Words)]
 pub(crate) enum PamService {
+  #[words(name = "console-fingerprint")]
   Fingerprint,
+  #[words(name = "console-lock-password")]
   Password,
+  #[words(name = "console-lock-password-long")]
   LongPassword,
 }
 
@@ -44,14 +47,6 @@ impl LocalAuthenticationFiles {
 }
 
 impl PamService {
-  pub(crate) fn name(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Fingerprint => "console-fingerprint",
-      Self::Password => "console-lock-password",
-      Self::LongPassword => "console-lock-password-long",
-    })
-  }
-
   #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn availability<Dependency: AuthenticationFiles>(
     self,

@@ -85,6 +85,18 @@ pub struct Control;
 
 type Turn = SingleTransition<State, Action>;
 
+#[doc = "Owner = The input router owns one attachment and its pending destination."]
+#[doc = "Lifetime = 1 lease through release acknowledgement or blocked cleanup"]
+#[doc = "Cost = 1 attach or release request per transition"]
+#[doc = "Failure = A refused attachment owns no channel and failed release blocks reuse."]
+#[doc = "Recovery = Restart by releasing the previous attachment before returning to local input."]
+#[doc = "Late events = Match attachment operations and grants before accepting replies or revocation."]
+#[doc = "Authorize Initialize by input router -> Release"]
+#[doc = "Authorize Select by controller owner -> Attach, Release"]
+#[doc = "Authorize Attached by attachment provider -> none"]
+#[doc = "Authorize Released by attachment provider -> Attach"]
+#[doc = "Authorize Disconnected by device monitor -> Release"]
+#[doc = "Authorize Revoked by grant owner -> Release"]
 impl SingleEffectMachine for Control {
   type Input = ();
   type State = State;

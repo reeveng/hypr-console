@@ -13,7 +13,7 @@ use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_shapes::Pixels;
 use console_core_state_machine::refresh::{Effect, Policy, Publish, Refresh, Request, State};
-use console_core_state_machine::{Machine, Service};
+use console_core_state_machine::{MultiEffectMachine, Service};
 use console_draw_painting::Frame;
 use console_draw_surface::{Surface, standing::PreparedFrame};
 use console_operating_system::{latch, run_shared};
@@ -97,6 +97,15 @@ impl Task {
       Equality::Unequal => {}
     }
 
+    self.paint(wearing, metrics, pictures)
+  }
+
+  fn paint(
+    self,
+    wearing: &Wearing,
+    metrics: &CachedMetrics,
+    pictures: BTreeMap<String, Pixels>,
+  ) -> Result<Answer, Never> {
     let scene = Scene {
       overview: &self.laid,
       front: self.front,
@@ -143,6 +152,18 @@ impl Answer {
       } => (task, pictures, painted),
     };
 
+    task.apply(showing, frame, ready, painted)
+  }
+}
+
+impl Task {
+  fn apply(
+    self,
+    showing: &mut Showing,
+    frame: Option<Frame>,
+    ready: BTreeMap<String, Pixels>,
+    painted: PreparedFrame,
+  ) -> Result<Option<PreparedFrame>, Never> {
     match showing {
       Showing::Edge { .. } => Ok(None),
       Showing::Open {
@@ -152,7 +173,7 @@ impl Answer {
         touch,
         choosing,
       } => {
-        let same = (&(*laid), &(*front), &frame) == (&task.laid, &task.front, &Some(task.frame));
+        let same = (&(*laid), &(*front), &frame) == (&self.laid, &self.front, &Some(self.frame));
 
         match Equality::from(same) {
           Equality::Unequal => return Ok(None),
@@ -184,6 +205,15 @@ pub(super) struct Previews {
   pub(super) wake: OwnedFd,
 }
 
+fn signal_ready(wake: &std::fs::File) -> Result<(), Never> {
+  match run_shared(latch::signal(), wake) {
+    Ok(()) => {}
+    Err(fault) => console_core_logging::warn!("waking overview: {fault}"),
+  }
+
+  Ok(())
+}
+
 impl Previews {
   pub(super) fn start(wearing: Wearing) -> io::Result<Self> {
     let pipe = latch::LocalWakeups::run(latch::pipe())?;
@@ -195,10 +225,9 @@ impl Previews {
         let Ok(result) = task.prepare(&wearing, &metrics);
 
         match send.try_send(result) {
-          Ok(()) => match run_shared(latch::signal(), &pipe.saying) {
-            Ok(()) => {}
-            Err(fault) => console_core_logging::warn!("waking overview: {fault}"),
-          },
+          Ok(()) => {
+            let Ok(()) = signal_ready(&pipe.saying);
+          }
           Err(fault) => console_core_logging::debug!("delivering previews: {fault}"),
         }
 
@@ -351,7 +380,7 @@ mod tests {
     let resized_answer = answer()?;
     let Ok(resized) = resized_answer.publish(&mut opened(Touch::Lifted), None);
     let hidden_answer = answer()?;
-    let Ok(hidden) = hidden_answer.publish(&mut Showing::Edge { from: None }, Some(frame));
+    let Ok(hidden) = hidden_answer.publish(&mut Showing::default(), Some(frame));
     let idle_answer = answer()?;
     let Ok(idle) = idle_answer.publish(&mut opened(Touch::Lifted), Some(frame));
     assert!(matches!((&dragging, &resized, &hidden), (None, None, None)));

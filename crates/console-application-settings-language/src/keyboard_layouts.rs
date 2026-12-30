@@ -1,10 +1,9 @@
 use console_core_computer_concepts::Equality;
 use std::fmt;
 
-use console_core_controls::Switch;
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
-use console_default_applications::keyboard::{Automatic, AutomaticAction};
+use console_default_applications::keyboard::AutomaticAction;
 use console_input_alphabets::Alphabet;
 
 use console_panel_user_interface::page::{Aside, Handler, NOW, Row, Showing};
@@ -30,64 +29,106 @@ pub fn rows_with<P: crate::LanguageSettings>(
   back: impl Chosen,
   open: impl Fn(KeyboardMenu, &dyn Showing) + Clone + Send + Sync + 'static,
 ) -> Result<Vec<Row>, Never> {
-  let (parent, title) = match menu {
-    KeyboardMenu::Closed => (Word::Language, Word::Keyboards),
-    KeyboardMenu::Open => (Word::Keyboards, Word::Keyboards),
-    KeyboardMenu::Install => (Word::Keyboards, Word::InstallKeyboardLayout),
-    KeyboardMenu::Remove => (Word::Keyboards, Word::RemoveKeyboardLayout),
-  };
-  let Ok(parent_2) = LocalLocale::run(text(&parent));
-  let Ok(title_2) = LocalLocale::run(text(&title));
-  let Ok(way_back) = Row::back(&parent_2, back);
-  let Ok(heading) = Row::naming(title_2.trim_end_matches('…'), Aside(""));
-  let mut rows = vec![way_back, heading];
+  let Ok(mut rows) = menu_header(menu, back);
 
   match menu {
     KeyboardMenu::Closed | KeyboardMenu::Open => {
-      let (next, arrow) = match menu {
-        KeyboardMenu::Closed => (KeyboardMenu::Open, "▾"),
-        KeyboardMenu::Open | KeyboardMenu::Install | KeyboardMenu::Remove => {
-          (KeyboardMenu::Closed, "▴")
-        }
-      };
-      let Ok(chooses) = opening(next, open.clone());
-      let Ok(layout) = LocalLocale::run(text(&Word::KeyboardLayout));
-      let Ok(dropdown) = Row::new(&layout, Aside(&format!("{} {arrow}", active.says)), chooses);
-      rows.push(dropdown);
-
-      match menu {
-        KeyboardMenu::Open => {
-          let Ok(available) = installed_rows::<P>(installed, active, open.clone());
-          rows.extend(available);
-        }
-        KeyboardMenu::Closed | KeyboardMenu::Install | KeyboardMenu::Remove => {}
-      }
-
-      for action in [AutomaticAction::Open, AutomaticAction::Close] {
-        let Ok(automatic) = automatic_keyboard::<P>(action, menu, open.clone());
-        rows.push(automatic);
-      }
+      let Ok(choices) = keyboard_choices::<P>(menu, installed, active, open);
+      rows.extend(choices);
     }
-    KeyboardMenu::Install | KeyboardMenu::Remove => {
-      for alphabet in &console_input_alphabets::EVERY {
-        let present = installed.iter().any(|other| other.key == alphabet.key);
-        let action: fn(&Alphabet) -> Result<(), LayoutFault> = match (
-          menu,
-          present,
-          alphabet.key == console_input_alphabets::LATIN,
-        ) {
-          (KeyboardMenu::Install, false, _) => P::install,
-          (KeyboardMenu::Remove, true, false) => P::remove,
-          _unavailable => continue,
-        };
-        let close = open.clone();
-        let Ok(handler) = Handler::and_stay(move |showing| {
-          let Ok(()) = finish(action(alphabet), showing, &close);
-        });
-        let Ok(row) = Row::new(alphabet.says, Aside(""), handler);
-        rows.push(row);
-      }
+    KeyboardMenu::Install => {
+      let Ok(choices) = layout_actions::<P>(installed, LayoutAction::Install, open);
+      rows.extend(choices);
     }
+    KeyboardMenu::Remove => {
+      let Ok(choices) = layout_actions::<P>(installed, LayoutAction::Remove, open);
+      rows.extend(choices);
+    }
+  }
+
+  Ok(rows)
+}
+
+fn menu_header(menu: KeyboardMenu, back: impl Chosen) -> Result<Vec<Row>, Never> {
+  let Ok(keyboards) = LocalLocale::run(text(&Word::Keyboards));
+  let (parent, title) = match menu {
+    KeyboardMenu::Closed => {
+      let Ok(language) = console_application_settings_controls::rows::the_language();
+      (language, keyboards)
+    }
+    KeyboardMenu::Open => (keyboards.clone(), keyboards),
+    KeyboardMenu::Install => {
+      let Ok(install) = LocalLocale::run(text(&Word::InstallKeyboardLayout));
+      (keyboards, install)
+    }
+    KeyboardMenu::Remove => {
+      let Ok(remove) = LocalLocale::run(text(&Word::RemoveKeyboardLayout));
+      (keyboards, remove)
+    }
+  };
+  let Ok(way_back) = Row::back(&parent, back);
+  let Ok(heading) = Row::naming(title.trim_end_matches('…'), Aside(""));
+  Ok(vec![way_back, heading])
+}
+
+fn keyboard_choices<P: crate::LanguageSettings>(
+  menu: KeyboardMenu,
+  installed: &[&'static Alphabet],
+  active: &Alphabet,
+  open: impl Fn(KeyboardMenu, &dyn Showing) + Clone + Send + Sync + 'static,
+) -> Result<Vec<Row>, Never> {
+  let (next, arrow, choices) = match menu {
+    KeyboardMenu::Closed => (KeyboardMenu::Open, "▾", Vec::new()),
+    KeyboardMenu::Open => {
+      let Ok(available) = installed_rows::<P>(installed, active, open.clone());
+      (KeyboardMenu::Closed, "▴", available)
+    }
+    KeyboardMenu::Install | KeyboardMenu::Remove => return Ok(Vec::new()),
+  };
+  let Ok(chooses) = opening(next, open.clone());
+  let Ok(layout) = LocalLocale::run(text(&Word::KeyboardLayout));
+  let Ok(dropdown) = Row::new(&layout, Aside(&format!("{} {arrow}", active.says)), chooses);
+  let mut rows = vec![dropdown];
+  rows.extend(choices);
+
+  for action in AutomaticAction::EVERY {
+    let Ok(automatic) = automatic_keyboard::<P>(action, menu, open.clone());
+    rows.push(automatic);
+  }
+
+  Ok(rows)
+}
+
+#[derive(Clone, Copy)]
+enum LayoutAction {
+  Install,
+  Remove,
+}
+
+fn layout_actions<P: crate::LanguageSettings>(
+  installed: &[&'static Alphabet],
+  change: LayoutAction,
+  open: impl Fn(KeyboardMenu, &dyn Showing) + Clone + Send + Sync + 'static,
+) -> Result<Vec<Row>, Never> {
+  let mut rows = Vec::new();
+
+  for alphabet in &console_input_alphabets::EVERY {
+    let present = installed.iter().any(|other| other.key == alphabet.key);
+    let action: fn(&Alphabet) -> Result<(), LayoutFault> = match (
+      change,
+      present,
+      alphabet.key == console_input_alphabets::LATIN,
+    ) {
+      (LayoutAction::Install, false, _) => P::install,
+      (LayoutAction::Remove, true, false) => P::remove,
+      _unavailable => continue,
+    };
+    let close = open.clone();
+    let Ok(handler) = Handler::and_stay(move |showing| {
+      let Ok(()) = finish(action(alphabet), showing, &close);
+    });
+    let Ok(row) = Row::new(alphabet.says, Aside(""), handler);
+    rows.push(row);
   }
 
   Ok(rows)
@@ -99,20 +140,15 @@ fn automatic_keyboard<P: crate::LanguageSettings>(
   open: impl Fn(KeyboardMenu, &dyn Showing) + Clone + Send + Sync + 'static,
 ) -> Result<Row, Never> {
   let Ok(automatic) = P::automatic(action);
-  let (state, next) = match automatic {
-    Automatic::On => (Switch::On, Automatic::Off),
-    Automatic::Off => (Switch::Off, Automatic::On),
-  };
-  let Ok(change) = Handler::and_stay(move |showing| {
-    let Ok(()) = P::set_automatic(action, next);
-    open(menu, showing);
-  });
-  let label = match action {
-    AutomaticAction::Open => "Open the on-screen keyboard automatically",
-    AutomaticAction::Close => "Close the on-screen keyboard automatically",
-  };
-  let Ok(row) = Row::new(label, Aside(""), change);
-  row.switched(state)
+  let Ok(schema) = action.schema();
+  console_application_settings_general::preferences::toggle(
+    schema,
+    automatic,
+    move |showing, next| {
+      let Ok(()) = P::set_automatic(action, next);
+      open(menu, showing);
+    },
+  )
 }
 
 fn installed_rows<P: crate::LanguageSettings>(
@@ -136,11 +172,19 @@ fn installed_rows<P: crate::LanguageSettings>(
     rows.push(row);
   }
 
-  match ::core::cmp::PartialOrd::partial_cmp(
-    &(installed.len()),
-    &(console_input_alphabets::EVERY.len()),
-  ) {
-    Some(::core::cmp::Ordering::Less) => {
+  let Ok(actions) = management_links(installed, open);
+  rows.extend(actions);
+  Ok(rows)
+}
+
+fn management_links(
+  installed: &[&'static Alphabet],
+  open: impl Fn(KeyboardMenu, &dyn Showing) + Clone + Send + Sync + 'static,
+) -> Result<Vec<Row>, Never> {
+  let mut rows = Vec::new();
+
+  match installed.len().cmp(&console_input_alphabets::EVERY.len()) {
+    std::cmp::Ordering::Less => {
       let Ok(row) = link(
         Word::InstallKeyboardLayout,
         KeyboardMenu::Install,
@@ -148,20 +192,16 @@ fn installed_rows<P: crate::LanguageSettings>(
       );
       rows.push(row);
     }
-    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
   }
 
-  let Ok(removal) = installed
+  let removable = installed
     .iter()
-    .find(|alphabet| alphabet.key != console_input_alphabets::LATIN)
-    .map(|_removable| link(Word::RemoveKeyboardLayout, KeyboardMenu::Remove, open))
+    .any(|alphabet| alphabet.key != console_input_alphabets::LATIN);
+  let Ok(removal) = removable
+    .then(|| link(Word::RemoveKeyboardLayout, KeyboardMenu::Remove, open))
     .transpose();
-
-  match removal {
-    Some(row) => rows.push(row),
-    None => {}
-  }
-
+  rows.extend(removal);
   Ok(rows)
 }
 

@@ -24,6 +24,8 @@ use console_kernel::interrupts::{Address, KERNEL_DATA, USER_CODE, USER_DATA, USE
 
 pub(super) use paging::IdentityMappedFrames;
 pub use paging::Reserved;
+#[cfg(feature = "installed-generation")]
+pub(super) use paging::validate_controls;
 use paging::{
   CODE_ADDRESS, FRAME_ADDRESS, FRAME_ALIAS, PagingError, PreparedEntry, STACK_TOP, Task, UserCall,
 };
@@ -271,6 +273,7 @@ impl From<HandleError> for Error {
   }
 }
 
+// SAFETY REVIEW: owner=kernel image | bounds=SysV64 entry and paired program labels | lifetime=resident code for whole boot | synchronization=only the current processor enters with prepared mappings
 unsafe extern "sysv64" {
   fn console_enter_user(
     root: u64,
@@ -305,6 +308,7 @@ unsafe extern "sysv64" {
   static read_zero_end: u8;
 }
 
+// SAFETY REVIEW: owner=processor privilege boundary | bounds=fixed register save area and reserved trap stack | lifetime=through trap and return | synchronization=restore kernel CR3 before returning to Rust
 global_asm!(
   ".global console_probe_user",
   "console_probe_user:",
@@ -562,6 +566,7 @@ impl Program {
       .ok_or(Error::InvalidProgram)?;
 
     // SAFETY: each start and end label delimits the bytes of its position-independent program in the resident kernel image.
+    // SAFETY REVIEW: owner=built-in program loader | bounds=initialized bytes between each start and end label | lifetime=kernel image lifetime | synchronization=immutable text copied before dispatch
     let code = unsafe {
       core::slice::from_raw_parts(
         core::ptr::with_exposed_provenance(start.expose_provenance()),

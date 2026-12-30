@@ -18,7 +18,7 @@ path = "src/bin/books.rs"
 
 [[bin]]
 name = "books-catalog"
-path = "src/bin/books-catalog.rs"
+path = "src/bin/books-catalogue.rs"
 
 [dependencies]
 console-core-failures.workspace = true
@@ -32,6 +32,7 @@ console-operating-system.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-file-names.workspace = true
 console-core-atomic-writes.workspace = true
+console-core-checksums.workspace = true
 console-core-color.workspace = true
 console-core-fonts.workspace = true
 console-core-external-programs.workspace = true

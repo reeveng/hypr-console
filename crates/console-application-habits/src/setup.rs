@@ -2,7 +2,6 @@
 
 mod installation;
 
-use std::env;
 use std::fs::File;
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -12,6 +11,7 @@ use std::process::{ExitStatus, Stdio};
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::filesystem::{self, AppendFile};
 use console_core_external_programs::{Effect, Program};
+use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_iteration::RejectSome;
 use console_program_lifetime::{let_go, wait_for_exit};
 
@@ -72,7 +72,7 @@ impl RecorderLauncher for LocalLauncher {
   }
 
   fn current_executable(&mut self) -> io::Result<PathBuf> {
-    env::current_exe()
+    LocalInternalPrograms.current_executable()
   }
 
   fn start(&mut self, command: &mut Command) -> io::Result<()> {
@@ -117,6 +117,12 @@ fn managed_recorder(
     }
   }
 
+  probe_recorder(launcher)
+}
+
+fn probe_recorder(
+  launcher: &mut impl RecorderLauncher,
+) -> std::result::Result<RecorderService, console_core_never::Never> {
   let Ok(mut probe) = Program::Systemctl.command();
   probe.args(["--user", "is-active", "--quiet", "habits.service"]);
 
@@ -150,10 +156,12 @@ fn start_recorder(paths: &Paths, launcher: &mut impl RecorderLauncher) -> Result
   let Ok(service) = managed_recorder(launcher);
 
   match service {
-    RecorderService::Running => return Ok(()),
-    RecorderService::UseStandalone => {}
+    RecorderService::Running => Ok(()),
+    RecorderService::UseStandalone => standalone_recorder(paths, launcher),
   }
+}
 
+fn standalone_recorder(paths: &Paths, launcher: &mut impl RecorderLauncher) -> Result<()> {
   private_directory(&paths.runtime).run(launcher)?;
   let log = launcher.log(&paths.runtime.join("recorder.log"))?;
   let executable = executable().run(launcher)?;

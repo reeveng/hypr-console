@@ -44,6 +44,7 @@ fn named(first: &OsString, rest: &[OsString], arguments: &[OsString]) -> Result<
 
 fn dispatch(name: &str, rest: &[OsString], arguments: &[OsString]) -> Result<ExitCode, Never> {
   match (name, rest) {
+    ("--migrate-defaults", []) => migrate_defaults(),
     ("--desktop", options) => report(desktop::start(options).run(&mut LocalPlaces)),
     (switching_compositor::REQUEST, []) => report(
       switching_compositor::request()
@@ -69,7 +70,27 @@ fn report(result: Result<(), Box<dyn std::error::Error>>) -> Result<ExitCode, Ne
 }
 
 #[must_use]
+fn migrate_defaults() -> Result<ExitCode, Never> {
+  let Ok(folder) = LocalPlaces::run(console_core_places::Base::Configuration.ours());
+  let directory = match folder {
+    Some(directory) => directory,
+    None => return Ok(ExitCode::SUCCESS),
+  };
+  let migration = console_defaults::input::DESKTOP.migrate(&directory);
+
+  Ok(match console_defaults::LocalDefaults::run(migration) {
+    Ok(_) => ExitCode::SUCCESS,
+    Err(fault) => {
+      console_core_logging::warn!("session-start: importing preferences: {fault}");
+      ExitCode::FAILURE
+    }
+  })
+}
+
+#[must_use]
 fn legacy_startup() -> Result<ExitCode, Never> {
+  let Ok(_reported) = migrate_defaults();
+
   match console_operating_system_palette::wear::here() {
     Ok(()) => {}
     Err(fault) => {

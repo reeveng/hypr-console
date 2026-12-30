@@ -83,6 +83,13 @@ fn language_tab<P: crate::LanguageSettings>(
     (Reading::Fresh, Under::Language | Under::Configuration | Under::Wallpaper) => {}
   }
 
+  language_destination::<P>(looking, onto)
+}
+
+fn language_destination<P: crate::LanguageSettings>(
+  looking: &Navigation,
+  onto: Destination,
+) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
   match onto {
     Destination::Languages => {
       let Ok(back) = back_up(looking);
@@ -100,24 +107,7 @@ fn language_tab<P: crate::LanguageSettings>(
         )
       })
     }
-    Destination::Language(deeper) => {
-      let Ok(back) = back_up(looking);
-      let Ok(spoken) = P::supported();
-      let Ok(names) = P::names();
-      let Ok(lang) = P::language();
-      let Ok(standing) = languages::current_locale(spoken, lang.as_deref());
-      let Ok(generated) = P::generated();
-
-      let language = match spoken
-        .iter()
-        .find(|language| language.language == deeper.name)
-      {
-        Some(language) => language,
-        None => return language_top::<P>(looking),
-      };
-
-      place_rows_with::<P>(language, names, &generated, standing.as_ref(), back)
-    }
+    Destination::Language(deeper) => language_places::<P>(looking, deeper),
     Destination::Alphabets(menu) => {
       let Ok(back) = back_up(looking);
       let Ok(chosen) = P::layouts();
@@ -157,6 +147,28 @@ fn language_tab<P: crate::LanguageSettings>(
   }
 }
 
+fn language_places<P: crate::LanguageSettings>(
+  looking: &Navigation,
+  deeper: Deeper,
+) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
+  let Ok(back) = back_up(looking);
+  let Ok(spoken) = P::supported();
+  let Ok(names) = P::names();
+  let Ok(lang) = P::language();
+  let Ok(standing) = languages::current_locale(spoken, lang.as_deref());
+  let Ok(generated) = P::generated();
+
+  let language = match spoken
+    .iter()
+    .find(|language| language.language == deeper.name)
+  {
+    Some(found) => found,
+    None => return language_top::<P>(looking),
+  };
+
+  place_rows_with::<P>(language, names, &generated, standing.as_ref(), back)
+}
+
 pub fn page(title: &str, looking: &Navigation) -> Result<Page, Never> {
   page_with::<console_application_settings_controls::Linux>(title, looking)
 }
@@ -168,5 +180,24 @@ pub fn page_with<P: crate::LanguageSettings>(
   let drawing = looking.clone();
   let Ok(page) = previewed(title, move |reading| language_tab::<P>(&drawing, reading));
 
-  backed(page, looking)
+  let automatic = console_default_applications::keyboard::AutomaticAction::EVERY
+    .into_iter()
+    .map(|action| {
+      let Ok(schema) = action.schema();
+      schema.key
+    });
+  let mut watching = page;
+
+  for key in [crate::DICTATION.key, console_input_alphabets::SETTING]
+    .into_iter()
+    .chain(automatic)
+  {
+    let Ok(updated) = watching.with_subscription(
+      console_program_contract::EventGroup::Default(key.to_owned()),
+      console_events_client::again::always,
+    );
+    watching = updated;
+  }
+
+  backed(watching, looking)
 }

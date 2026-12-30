@@ -1,0 +1,35 @@
+warning: replacing one percent escape can miss other spellings or decode twice
+  --> $DIR/decode.rs:10:13
+   |
+LL |     let _ = path.replace(SPACE, " ");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for a percent-encoded component use `console_core_percent_decoding::decoded` once on its bytes. Use `escaped_byte` after the percent sign when the format selects which escapes to decode
+   = note: `#[warn(explicit138_owned_decoding)]` on by default
+
+warning: replacing one percent escape can miss other spellings or decode twice
+  --> $DIR/decode.rs:11:13
+   |
+LL |     let _ = str::replace(path, "%2f", "/");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for a percent-encoded component use `console_core_percent_decoding::decoded` once on its bytes. Use `escaped_byte` after the percent sign when the format selects which escapes to decode
+
+warning: converting each byte to a character assumes Latin-1
+  --> $DIR/decode.rs:18:21
+   |
+LL |     let _: String = bytes.iter().copied().map(char::from).collect();
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for unlabelled text use `console_core_text_encodings::decode` on a complete unit for UTF-8 with Windows-1252 fallback, or `decode_file` for a file with a possible byte-order mark. Keep strict Latin-1 where required by the format
+
+warning: converting each byte to a character assumes Latin-1
+  --> $DIR/decode.rs:19:13
+   |
+LL |     let _ = bytes.iter().cloned().map(char::from).collect::<String>();
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for unlabelled text use `console_core_text_encodings::decode` on a complete unit for UTF-8 with Windows-1252 fallback, or `decode_file` for a file with a possible byte-order mark. Keep strict Latin-1 where required by the format
+
+warning: 4 warnings emitted
+

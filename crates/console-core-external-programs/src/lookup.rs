@@ -31,10 +31,10 @@ impl<'a> ProgramName<'a> {
   fn new(program: &'a OsStr) -> Result<Self, InvalidProgramName> {
     match program.as_encoded_bytes() {
       b"" | b"." | b".." => Err(InvalidProgramName),
-      bytes => match bytes
-        .iter()
-        .find(|&&byte| byte == 0 || std::path::is_separator(char::from(byte)))
-      {
+      bytes => match bytes.iter().find(|&&byte| match byte {
+        0 => true,
+        _ => std::path::is_separator(char::from(byte)),
+      }) {
         Some(_separator) => Err(InvalidProgramName),
         None => Ok(Self(program)),
       },

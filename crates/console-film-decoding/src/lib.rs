@@ -32,6 +32,8 @@
 
 use console_core_arithmetic::WithinLimitsAdd;
 mod colour;
+#[cfg(feature = "soundtrack")]
+mod soundtrack;
 mod tracks;
 
 use std::cmp::Ordering;

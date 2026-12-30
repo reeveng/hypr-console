@@ -1124,8 +1124,9 @@ pub(crate) fn render_block_diagram_svg_model_with_theme(
         };
 
         let edge_points = block_render_edge_points(e, le, &shape_geometries_by_id);
-        let data_points = base64::engine::general_purpose::STANDARD
-            .encode(json_stringify_points(&edge_points.data_points));
+        let Ok(data_points) = console_core_bytes::base64::encode(
+            json_stringify_points(&edge_points.data_points),
+        );
         let (d, path_bounds) =
             super::super::curve::curve_basis_path_d_and_bounds(&edge_points.rendered_points);
 

@@ -42,7 +42,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, SendError, SyncSender, TrySendError, sync_channel};
 
 use console_concurrency::{Effect, HostWorkers, Worker, Workers};
 use console_core_atomic_writes::{LocalFiles, filesystem};
@@ -130,6 +130,10 @@ fn flush_queue() -> Result<(), Never> {
     None => return Ok(()),
   };
 
+  flush_writer(say)
+}
+
+fn flush_writer(say: &SyncSender<Message>) -> Result<(), Never> {
   let (told, back) = sync_channel(0);
 
   match say.send(Message::Flush(told)) {
@@ -232,28 +236,35 @@ fn keep(
       reason = "the dedicated background writer accepts events for the lifetime of the process and stops when its senders disconnect"
     )
   )]
-  'messages: for told in heard {
-    match told {
-      Message::Line(said) => {
-        let Ok(chosen) = asked();
-
-        match chosen {
-          Measuring::On => {
-            let Ok(held) = append(store, at, &said);
-
-            store = held;
-          }
-          Measuring::Off => store = None,
-        }
-      }
-      Message::Flush(told_2) => match told_2.send(()) {
-        Ok(()) => {}
-        Err(_flusher_disconnected) => continue 'messages,
-      },
-    }
+  for told in heard {
+    let Ok(next) = told.apply(store, at, asked);
+    store = next;
   }
 
   Ok(())
+}
+
+impl Message {
+  fn apply(
+    self,
+    store: Option<Store>,
+    at: &Path,
+    asked: fn() -> Result<Measuring, Never>,
+  ) -> Result<Option<Store>, Never> {
+    match self {
+      Self::Line(said) => {
+        let Ok(chosen) = asked();
+
+        match chosen {
+          Measuring::On => append(store, at, &said),
+          Measuring::Off => Ok(None),
+        }
+      }
+      Self::Flush(receipt) => match receipt.send(()) {
+        Ok(()) | Err(SendError(())) => Ok(store),
+      },
+    }
+  }
 }
 
 struct Store {
@@ -262,38 +273,40 @@ struct Store {
 }
 
 fn append(store: Option<Store>, at: &Path, said: &str) -> Result<Option<Store>, Never> {
-  let mut store_3 = match store {
-    Some(store_2) => store_2,
-    None => {
-      let Ok(held) = opened(at);
-
-      match held {
-        Some(held_2) => held_2,
-        None => return Ok(None),
-      }
-    }
+  let Ok(current) = match store {
+    Some(held) => Ok(Some(held)),
+    None => opened(at),
   };
 
-  match store_3.file.write_all(said.as_bytes()) {
-    Ok(()) => {}
-    Err(fault) => {
-      console_core_logging::warn!("console-response-times: {}: {fault}", at.display());
-
-      return Ok(None);
-    }
+  match current {
+    Some(held) => held.write(at, said),
+    None => Ok(None),
   }
+}
 
-  let Ok(long) = fitted(said.len());
+impl Store {
+  fn write(mut self, at: &Path, said: &str) -> Result<Option<Self>, Never> {
+    match self.file.write_all(said.as_bytes()) {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::warn!("console-response-times: {}: {fault}", at.display());
 
-  store_3.long = store_3.long.within_limits_add(long);
-
-  match ::core::cmp::PartialOrd::partial_cmp(&(store_3.long), &(CAP)) {
-    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-      let Ok(()) = set_aside(at);
-
-      Ok(None)
+        return Ok(None);
+      }
     }
-    Some(::core::cmp::Ordering::Less) | None => Ok(Some(store_3)),
+
+    let Ok(long) = fitted(said.len());
+
+    self.long = self.long.within_limits_add(long);
+
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.long), &(CAP)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+        let Ok(()) = set_aside(at);
+
+        Ok(None)
+      }
+      Some(::core::cmp::Ordering::Less) | None => Ok(Some(self)),
+    }
   }
 }
 
@@ -310,6 +323,10 @@ fn opened(at: &Path) -> Result<Option<Store>, Never> {
     None => {}
   }
 
+  open_journal(at)
+}
+
+fn open_journal(at: &Path) -> Result<Option<Store>, Never> {
   #[cfg_attr(
     dylint_lib = "explicit040_no_torn_write",
     allow(
@@ -439,15 +456,12 @@ mod tests {
     let at = somewhere("held")?;
     let Ok(store) = append(None, &at, "one\n");
 
-    assert!(store.is_some(), "the first line did not open the file");
+    let opened = store.ok_or("the first line did not open the file")?;
 
-    let Ok(after_second_line) = append(store, &at, "two\n");
+    let Ok(after_second_line) = append(Some(opened), &at, "two\n");
     let written = LocalFiles::run(console_core_atomic_writes::read_prefix(&at, FIXTURE_BYTES))?;
 
-    assert!(
-      after_second_line.is_some(),
-      "the second line let go of the file"
-    );
+    let _held = after_second_line.ok_or("the second line let go of the file")?;
     assert_eq!(written, b"one\ntwo\n");
 
     console_core_atomic_writes::LocalFiles::run(
@@ -464,8 +478,8 @@ mod tests {
     let Ok(store) = append(None, &at, "written on the thread that timed it\n");
     let written = LocalFiles::run(console_core_atomic_writes::read_prefix(&at, FIXTURE_BYTES))?;
 
-    assert!(store.is_some());
-    assert!(written.ends_with(b"\n"));
+    let _held = store.ok_or("the writer closed the store")?;
+    assert_eq!(written, b"written on the thread that timed it\n");
 
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::remove_file(&at),
@@ -480,15 +494,8 @@ mod tests {
     let at = somewhere("queue")?;
     let (say, heard) = sync_channel(8);
     let worker = HostWorkers::run(start_writer(heard, at.clone(), on))?;
-    let (told, back) = sync_channel(0);
-
-    say
-      .send(Message::Line("one\n".to_string()))
-      .map_err(|_| "the queue had no room in it")?;
-    say
-      .send(Message::Flush(told))
-      .map_err(|_| "the queue had no room in it")?;
-    let written = check_recv_timeout(&at, &back)?;
+    queue_line_and_flush(&say)?;
+    let written = LocalFiles::run(console_core_atomic_writes::read_prefix(&at, FIXTURE_BYTES))?;
 
     assert_eq!(written, b"one\n");
 
@@ -497,17 +504,18 @@ mod tests {
     check_worker(&at, worker)
   }
 
-  #[cfg(test)]
-  fn check_recv_timeout(
-    at: &PathBuf,
-    back: &Receiver<()>,
-  ) -> Result<std::vec::Vec<u8>, Box<dyn Error>> {
+  fn queue_line_and_flush(say: &SyncSender<Message>) -> Result<(), Box<dyn Error>> {
+    let (told, back) = sync_channel(0);
+    say
+      .send(Message::Line("one\n".to_string()))
+      .map_err(|_| "the queue had no room in it")?;
+    say
+      .send(Message::Flush(told))
+      .map_err(|_| "the queue had no room in it")?;
     back
       .recv_timeout(WAIT_FOR_WRITER)
       .map_err(|_| "the thread never said it had caught up")?;
-
-    let written = LocalFiles::run(console_core_atomic_writes::read_prefix(at, FIXTURE_BYTES))?;
-    Ok(written)
+    Ok(())
   }
 
   #[cfg(test)]
@@ -526,30 +534,15 @@ mod tests {
     let at = somewhere("off")?;
     let (say, heard) = sync_channel(8);
     let worker = HostWorkers::run(start_writer(heard, at.clone(), off))?;
-    let (told, back) = sync_channel(0);
-
-    say
-      .send(Message::Line("one\n".to_string()))
-      .map_err(|_| "the queue had no room in it")?;
-    say
-      .send(Message::Flush(told))
-      .map_err(|_| "the queue had no room in it")?;
-    back
-      .recv_timeout(WAIT_FOR_WRITER)
-      .map_err(|_| "the thread never said it had caught up")?;
-
-    let absent = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&at),
-    ) {
-      Ok(_unexpected_journal) => false,
-      Err(fault) => fault.kind() == ErrorKind::NotFound,
-    };
-    assert!(absent, "a line was written with measuring off");
+    queue_line_and_flush(&say)?;
 
     drop(say);
-
     joined(worker)?;
 
+    let journal = LocalFiles::run(filesystem::metadata(&at))
+      .map(|_| ())
+      .map_err(|fault| fault.kind());
+    assert_eq!(journal, Err(ErrorKind::NotFound));
     Ok(())
   }
 

@@ -97,7 +97,9 @@ use std::path::{Path, PathBuf};
 use console_core_arguments::{CommandLine, Flag, NoSubcommand, Operands, Presence, Takes};
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, Transition,
+};
 use console_program_contract::{Choice, Command, Effect, Event, Exit, ExitStatus, Prompt};
 use console_session::reaching;
 
@@ -319,7 +321,23 @@ impl From<bool> for Alive {
 
 pub struct Deploy;
 
-impl Machine for Deploy {
+#[doc = "Owner = the deployment run owns its target and deployment lock"]
+#[doc = "Lifetime = 1 turn per deployment event"]
+#[doc = "Cost = 1 command step per response"]
+#[doc = "Failure = stop on lock contention or unsuccessful commands"]
+#[doc = "Recovery = inspect the lock holder before retrying acquisition"]
+#[doc = "Late events = route replies only to their active step"]
+#[doc = "Authorize Initialize by runtime -> none"]
+#[doc = "Authorize Chosen by operator -> Run, Print, Stream, Stop"]
+#[doc = "Authorize Custom by lock handler -> Run, Print, Stop, Custom"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Opened by deployment driver -> Run, Stop"]
+#[doc = "Authorize Replied by command driver -> Run, Stream, Custom, Print, Stop, Prompt"]
+#[doc = "Authorize Stopping by runtime -> none"]
+#[doc = "Authorize Tick by runtime -> none"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Forbid Fork, Interrupt, Notify, Spawn, Subscribe, Unsubscribe, Write"]
+impl MultiEffectMachine for Deploy {
   type Input = Deployment;
   type State = Deploying;
   type Request = Event<DeployingEvent>;
@@ -328,7 +346,7 @@ impl Machine for Deploy {
   fn initialize(
     deployment: &Deployment,
     _previous: Option<Deploying>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Deploying, Never> {
     let Ok(opening) = initial(deployment);
 
@@ -338,15 +356,13 @@ impl Machine for Deploy {
   fn handle(
     state: Deploying,
     event: Event<DeployingEvent>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Deploying, Never> {
     let Ok(decided) = decide(&state, &event);
 
     decided.offered(effects)
   }
 }
-
-type Effects = Queue<Effect<DeployingEffect>>;
 
 fn initial(
   deployment: &Deployment,
@@ -1794,7 +1810,7 @@ mod tests {
       .copied()
       .reject(|runs| runs.program == Executable::External(Program::Ssh))
       .reject(|runs| {
-        runs.program == Executable::External(Program::Env) && runs.arguments.get(1) == Some(&at)
+        matches!((&runs.program, runs.arguments.get(1)), (Executable::External(Program::Env), Some(argument)) if argument == &at)
       })
       .collect();
 
@@ -2166,8 +2182,13 @@ mod tests {
         .iter()
         .flat_map(|runs| runs.arguments.iter())
         .any(|line| {
-          line.contains("device-confirm Accept 'Accept the update sent to this device?'")
-            && line.starts_with("runuser -u someone -- ")
+          matches!(
+            (
+              line.contains("device-confirm Accept 'Accept the update sent to this device?'"),
+              line.starts_with("runuser -u someone -- ")
+            ),
+            (true, true)
+          )
         })
     );
   }

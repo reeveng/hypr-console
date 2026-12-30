@@ -2130,7 +2130,7 @@ mod tests {
         );
         let html = flowchart_label_html_source("head<img", "html", &config);
         let xhtml = merman_markup::sanitize::sanitize_xhtml(&html, config.as_config());
-        let document = roxmltree::Document::parse(&xhtml)
+        let document = crate::xml_dom::Document::parse(&xhtml)
             .expect("HTML5 recovery closes the paragraph after discarding the incomplete image");
         assert!(!document.descendants().any(|node| node.has_tag_name("img")));
         assert_eq!(document.root_element().text(), Some("head"));

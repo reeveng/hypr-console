@@ -58,6 +58,19 @@ impl<Endpoint> EffectDependencies for Check<Endpoint> {
 
 type Turn<Endpoint> = SingleTransition<Switching, Check<Endpoint>>;
 
+#[doc = "Owner = session switch coordinator"]
+#[doc = "Lifetime = 1 switch attempt"]
+#[doc = "Cost = 1 protection or control operation per reply"]
+#[doc = "Failure = Decline the switch on failure"]
+#[doc = "Recovery = Restart with a session lock check"]
+#[doc = "Late events = Terminal decisions ignore further replies"]
+#[doc = "Authorize Initialize by session host -> SessionLock"]
+#[doc = "Authorize Control by endpoint provider -> StopWhenUnlocked"]
+#[doc = "Authorize Failed by driver -> none"]
+#[doc = "Authorize Protection by compositor -> none"]
+#[doc = "Authorize SessionBlocked by session guard -> none"]
+#[doc = "Authorize SessionReady by session guard -> Protection, Control"]
+#[doc = "Authorize Stopped by compositor -> none"]
 impl<Endpoint> SingleEffectMachine for SwitchRequest<Endpoint> {
   type Input = Strategy;
   type State = Switching;

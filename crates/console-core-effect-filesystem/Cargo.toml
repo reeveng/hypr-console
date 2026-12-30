@@ -1,0 +1,20 @@
+[package]
+name = "console-core-effect-filesystem"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+host = ["console-core-effect-platform-error/host", "dep:console-core-filesystem-contract", "dep:console-core-bounded-reads"]
+
+[dependencies]
+console-core-bounded-reads = { workspace = true, optional = true }
+console-core-effect-path = { path = "../console-core-effect-path" }
+console-core-effect-platform-error = { path = "../console-core-effect-platform-error" }
+console-core-filesystem-contract = { path = "../console-core-filesystem-contract", optional = true }
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-computer-concepts.workspace = true
+
+[lints]
+workspace = true

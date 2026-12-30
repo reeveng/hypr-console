@@ -35,17 +35,25 @@ console_core_failures::failure! {
   }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Error {
-  Unreachable(String),
-  Pair { name: String, reason: Reason },
-  Trust { name: String, reason: Reason },
-  PairedNotConnected { name: String, reason: Reason },
-  Connect { name: String, reason: Reason },
-  Disconnect { name: String, reason: Reason },
-  Forget { name: String, reason: Reason },
-  Power { power: Power, reason: Reason },
-  Search { reason: Reason },
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum Error => pub(crate) enum Failure<'a> {
+    ServiceFailure<'a> {
+      Unreachable(why:String),
+      Power {power:Power,reason:Reason},
+      Search {reason:Reason},
+    },
+    PairingFailure<'a> {
+      Pair {name:String,reason:Reason},
+      Trust {name:String,reason:Reason},
+      PairedNotConnected {name:String,reason:Reason},
+    },
+    DeviceFailure<'a> {
+      Connect {name:String,reason:Reason},
+      Disconnect {name:String,reason:Reason},
+      Forget {name:String,reason:Reason},
+    },
+  }
 }
 
 fn turned(power: Power) -> Result<&'static str, Never> {
@@ -57,24 +65,48 @@ fn turned(power: Power) -> Result<&'static str, Never> {
 
 impl fmt::Display for Error {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match Failure::from(self) {
+      Failure::ServiceFailure(fault) => fault.fmt(to),
+      Failure::PairingFailure(fault) => fault.fmt(to),
+      Failure::DeviceFailure(fault) => fault.fmt(to),
+    }
+  }
+}
+
+impl fmt::Display for ServiceFailure<'_> {
+  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
-      Error::Unreachable(why) => write!(to, "bluez could not be asked: {why}"),
-      Error::Pair { name, reason } => write!(to, "{name} would not pair: {reason}"),
-      Error::Trust { name, reason } => {
-        write!(to, "{name} paired and would not be trusted: {reason}")
-      }
-      Error::PairedNotConnected { name, reason } => {
-        write!(to, "{name} paired and would not connect: {reason}")
-      }
-      Error::Connect { name, reason } => write!(to, "{name} would not connect: {reason}"),
-      Error::Disconnect { name, reason } => write!(to, "{name} would not disconnect: {reason}"),
-      Error::Forget { name, reason } => write!(to, "{name} could not be forgotten: {reason}"),
-      Error::Power { power, reason } => {
-        let Ok(way) = turned(*power);
+      Self::Unreachable(why) => write!(to, "bluez could not be asked: {why}"),
+      Self::Power { power, reason } => {
+        let Ok(way) = turned(**power);
 
         write!(to, "Bluetooth would not turn {way}: {reason}")
       }
-      Error::Search { reason } => write!(to, "Bluetooth would not search: {reason}"),
+      Self::Search { reason } => write!(to, "Bluetooth would not search: {reason}"),
+    }
+  }
+}
+
+impl fmt::Display for PairingFailure<'_> {
+  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Pair { name, reason } => write!(to, "{name} would not pair: {reason}"),
+      Self::Trust { name, reason } => {
+        write!(to, "{name} paired and would not be trusted: {reason}")
+      }
+      Self::PairedNotConnected { name, reason } => {
+        write!(to, "{name} paired and would not connect: {reason}")
+      }
+    }
+  }
+}
+
+impl fmt::Display for DeviceFailure<'_> {
+  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Connect { name, reason } => write!(to, "{name} would not connect: {reason}"),
+      Self::Disconnect { name, reason } => write!(to, "{name} would not disconnect: {reason}"),
+      Self::Forget { name, reason } => write!(to, "{name} could not be forgotten: {reason}"),
     }
   }
 }

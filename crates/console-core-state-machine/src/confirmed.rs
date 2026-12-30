@@ -44,6 +44,16 @@ pub struct Confirmed<Id, Key, Work>(PhantomData<(Id, Key, Work)>);
 
 type Turn<Id, Key, Work> = SingleTransition<State<Id, Key>, Tagged<Id, Work>>;
 
+#[doc = "Owner = The setting controller retains one comparison key and one outstanding operation."]
+#[doc = "Lifetime = 1 provider attempt until the matching outcome or session teardown"]
+#[doc = "Cost = 1 comparison and at most one tagged operation per offer"]
+#[doc = "Failure = Rejection preserves the previous key and uncertainty clears it."]
+#[doc = "Recovery = Restart unknown and resample with fresh identities after invalidation."]
+#[doc = "Late events = Only the pending ID can settle and invalidated replies cannot confirm a key."]
+#[doc = "Authorize Initialize by setting controller -> none"]
+#[doc = "Authorize Offer by setting controller -> Tagged"]
+#[doc = "Authorize Invalidate by device monitor -> none"]
+#[doc = "Authorize Finished by setting provider -> none"]
 impl<Id: Copy + Eq, Key: Eq, Work: EffectDependencies> SingleEffectMachine
   for Confirmed<Id, Key, Work>
 {

@@ -143,7 +143,11 @@ mod hosted {
         reason = "the test reader delegates only to an in-memory Cursor, which cannot wait on an I/O device"
       )
     )]
-    fn read(&mut self, into: &mut [u8]) -> io::Result<console_core_application_programming_interface_compatibility::NativeSize> {
+    fn read(
+      &mut self,
+      into: &mut [u8],
+    ) -> io::Result<console_core_application_programming_interface_compatibility::NativeSize>
+    {
       self.reads = self.reads.within_limits_add(1);
 
       let read_fault = match self.reads {

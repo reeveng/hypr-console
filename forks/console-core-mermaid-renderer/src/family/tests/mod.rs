@@ -335,9 +335,7 @@ fn decode_data_points(svg: &str) -> Vec<(String, Vec<(f64, f64)>)> {
             .nth(1)
             .and_then(|rest| rest.split('"').next())
             .expect("edge path carries data-points");
-        use base64::Engine as _;
-        let raw = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
+        let raw = console_core_bytes::base64::decode_canonical(encoded.as_bytes())
             .expect("data-points is base64");
         let points: Vec<serde_json::Value> =
             serde_json::from_slice(&raw).expect("data-points is JSON");
@@ -739,7 +737,7 @@ fn flowchart_node_radius_theme(family: DiagramFamilyId, radius: f32) -> DiagramT
         .expect("compile Flowchart Node radius theme")
 }
 
-fn flowchart_node_label_font_size_theme_without_catalog(family: DiagramFamilyId) -> DiagramTheme {
+fn flowchart_node_label_font_size_theme_without_catalogue(family: DiagramFamilyId) -> DiagramTheme {
     DiagramThemeCompiler::new()
         .compile(
             DiagramThemeSpec::new().with_styles(
@@ -758,7 +756,7 @@ fn flowchart_node_label_font_size_theme_without_catalog(family: DiagramFamilyId)
                 ),
             ),
         )
-        .expect("compile Flowchart NodeLabel font-size theme without a font catalog")
+        .expect("compile Flowchart NodeLabel font-size theme without a font catalogue")
 }
 
 fn flowchart_node_wrapper<'a, 'input>(
@@ -1608,7 +1606,7 @@ fn root_theme_evidence_preserves_distinct_layers_with_equal_capabilities() {
     assert_eq!(report.required_count(), 2);
     assert_eq!(report.applied_count(), 2);
     assert_eq!(report.residual_count(), 0);
-    let document = roxmltree::Document::parse(rendered.svg()).expect("valid SVG document");
+    let document = crate::xml_dom::Document::parse(rendered.svg()).expect("valid SVG document");
     let layers = document
         .descendants()
         .flat_map(|node| {
@@ -2795,8 +2793,8 @@ fn sequence_oversized_base_font_stack_is_proved_by_terminal_svg() {
 }
 
 #[test]
-fn flowchart_node_label_font_size_uses_prepared_text_without_a_font_catalog() {
-    let theme = flowchart_node_label_font_size_theme_without_catalog(DiagramFamilyId::FLOWCHART);
+fn flowchart_node_label_font_size_uses_prepared_text_without_a_font_catalogue() {
+    let theme = flowchart_node_label_font_size_theme_without_catalogue(DiagramFamilyId::FLOWCHART);
     let source = r#"---
 config:
   htmlLabels: false
@@ -8872,7 +8870,7 @@ fn state_spacing_without_prepared_text_is_suppressed_and_reported() {
         &LayoutOptions::default(),
         crate::environment::RenderEnvironment::deterministic()
             .begin_session_with_theme(&theme)
-            .expect("begin themed session without a custom font catalog"),
+            .expect("begin themed session without a custom font catalogue"),
     )
     .expect("best-effort State spacing preparation")
     .render_svg(&SvgRenderOptions::default(), &SvgDebugOptions::default())

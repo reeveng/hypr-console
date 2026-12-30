@@ -11,7 +11,7 @@ use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u32;
 use console_core_parallel_execution::Workers;
 use console_core_time::Effect;
-use console_draw_painting::text::{FontCatalog, FontEnvironment};
+use console_draw_painting::text::{FontCatalogue, FontEnvironment};
 use console_input_keyboard_service::configuration::Configuration;
 use console_operating_system::wayland::buffer::PreparedFrame;
 use console_operating_system::wayland::scale::Scale;
@@ -45,7 +45,7 @@ pub(super) enum Opening {
 pub(super) struct Ready {
   view: KeyboardState,
   pub(super) pixels: PreparedFrame,
-  pub(super) fonts: FontCatalog,
+  pub(super) fonts: FontCatalogue,
 }
 
 pub(super) struct PaintOpening {
@@ -158,7 +158,7 @@ impl PaintOpening {
     self,
   ) -> impl Effect<Ready, io::Error, Dependency> {
     move |environment: &mut Dependency| {
-      let Ok((fonts, painted)) = FontCatalog::discover_with(|| {
+      let Ok((fonts, painted)) = FontCatalogue::discover_with(|| {
         PreparedFrame::paint(self.device, |pixels| {
           self.view.paint(&self.configuration, pixels, self.device)
         })

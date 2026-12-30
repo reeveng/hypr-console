@@ -234,13 +234,11 @@ fn number_width(source: &str) -> Result<u64, Never> {
       .zip(source.bytes().skip(1).chain([0]))
       .scan(0, |previous, (byte, next)| {
         let exponent_sign =
-          decimal && matches!(*previous, b'e' | b'E') && matches!(byte, b'+' | b'-');
+          matches!((decimal, *previous, byte), (true, b'e' | b'E', b'+' | b'-'));
         *previous = byte;
-        let decimal_point = byte == b'.' && next != b'.';
+        let decimal_point = matches!((byte, next), (b'.', other) if other != b'.');
         bool::then_some(
-          matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
-            || decimal_point
-            || exponent_sign,
+          matches!((byte, decimal_point, exponent_sign), (b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_', _, _) | (_, true, _) | (_, _, true)),
           (),
         )
       })

@@ -14,19 +14,12 @@ pub const CANCEL: &str = "Cancel";
 pub const CORNER_CONTROLS: &str =
   "Arrows / D-pad move. Enter / A picks.\nTab / Y toggles fine mode. Esc / B cancels.";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, console_core_words::Words)]
 pub enum Purpose {
+  #[words(instruction = "Drag over the text")]
   Text,
+  #[words(instruction = "Drag over an area")]
   Screenshot,
-}
-
-impl Purpose {
-  pub fn instruction(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Text => "Drag over the text",
-      Self::Screenshot => "Drag over an area",
-    })
-  }
 }
 
 #[derive(Debug, Clone, Copy)]

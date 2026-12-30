@@ -1,4 +1,5 @@
 use console_core_computer_concepts::Equality;
+use console_core_curve_geometry::bezier;
 use console_core_fixed_capacity_vectors::FixedVec;
 use console_core_geometry::Point;
 use console_core_never::Never;
@@ -6,11 +7,11 @@ use console_core_paths::ScalarProximity;
 use core::cmp::Ordering;
 use core::f64::consts::PI;
 use core::num::FpCategory;
-use kurbo::{CubicBez, bezier};
 
 use super::axis::{AxisIntercept, SearchAxis};
 use super::quad64::{self, Parameters, RealRoot, RealRoots};
 use super::{BoundsCheck, CubeRootArgument, Parameter, Scalar64, cube_root};
+use crate::path_geometry::AxisOffset;
 
 #[cfg(all(not(feature = "std"), feature = "no-std-float"))]
 use console_core_paths::NoStdFloat;
@@ -33,7 +34,7 @@ impl Cubic64 {
   }
 
   pub fn point_at(&self, Parameter(t): Parameter) -> Result<Point<f64>, Never> {
-    let [start, first, second, end] = self.points;
+    let [start, _, _, end] = self.points;
 
     match (t.classify(), t.to_bits() == 1.0_f64.to_bits()) {
       (FpCategory::Zero, _) => return Ok(start),
@@ -41,14 +42,13 @@ impl Cubic64 {
       _ => {}
     }
 
-    let curve = CubicBez::new(start, first, second, end);
-    Ok(Point::from(bezier::evaluate_cubic_bernstein(curve, t)))
+    bezier::evaluate_cubic_bernstein(self.points, bezier::Parameter(t))
   }
 
   pub fn search_roots(&self, intercept: AxisIntercept) -> Result<Parameters, Never> {
     let Ok(axis) = self.axis_coordinates(intercept.axis);
-    let Ok(extrema) =
-      quad64::roots_valid_t(bezier::cubic_derivative_coefficients(axis, 2.0, 3.0));
+    let Ok(coefficients) = bezier::cubic_derivative_coefficients(axis, 2.0, 3.0);
+    let Ok(extrema) = quad64::roots_valid_t(coefficients);
     let Ok(inflections) = self.inflections();
     let mut samples = FixedVec::<Parameter, 6>::new();
     samples.extend(extrema);
@@ -57,12 +57,7 @@ impl Cubic64 {
     let Ok(mut roots) = Self::search_roots_sort_by(&mut samples);
 
     for &[min, max] in samples.array_windows::<2>() {
-      match min.0.partial_cmp(&max.0) {
-        Some(Ordering::Equal) => continue,
-        Some(Ordering::Less | Ordering::Greater) | None => {}
-      }
-
-      let Ok(candidate) = self.binary_search([min, max], intercept);
+      let Ok(candidate) = self.search_interval([min, max], intercept);
 
       match candidate {
         Some(root) => match roots.try_push(root) {
@@ -74,6 +69,19 @@ impl Cubic64 {
     }
 
     Ok(roots)
+  }
+
+  fn search_interval(
+    &self,
+    [min, max]: [Parameter; 2],
+    intercept: AxisIntercept,
+  ) -> Result<Option<Parameter>, Never> {
+    match min.0.partial_cmp(&max.0) {
+      Some(Ordering::Equal) => Ok(None),
+      Some(Ordering::Less | Ordering::Greater) | None => {
+        self.binary_search([min, max], intercept)
+      }
+    }
   }
 
   fn search_roots_sort_by(
@@ -91,7 +99,8 @@ impl Cubic64 {
   fn inflections(&self) -> Result<Parameters, Never> {
     let Ok(x) = self.axis_coordinates(SearchAxis::X);
     let Ok(y) = self.axis_coordinates(SearchAxis::Y);
-    quad64::roots_valid_t(bezier::cubic_inflection_coefficients(x, y, 2.0, 3.0))
+    let Ok(coefficients) = bezier::cubic_inflection_coefficients(x, y, 2.0, 3.0);
+    quad64::roots_valid_t(coefficients)
   }
 
   #[doc = "The parameter step is halved each iteration until it reaches f64 precision."]
@@ -102,74 +111,97 @@ impl Cubic64 {
   ) -> Result<Option<Parameter>, Never> {
     let mut t = (min + max) / 2.0;
     let mut step = (t - min) / 2.0;
+
     let Ok(mut point) = self.point_at(Parameter(t));
     let Ok(position) = intercept.axis.coordinate(point);
     let mut distance = position - intercept.position;
 
     for _ in 0..1076 {
-      let previous = min.max(t - step);
-      let Ok(earlier) = self.point_at(Parameter(previous));
-
-      let Ok(proximity) = proximity([earlier, point]);
-
-      match proximity {
-        ScalarProximity::WithinTolerance => return Ok(None),
-        ScalarProximity::OutsideTolerance => {}
-      }
-
-      let Ok(earlier_position) = intercept.axis.coordinate(earlier);
-      let earlier_distance = earlier_position - intercept.position;
-      let prior_step = step;
+      let Ok(next) = self.choose_move(
+        [
+          Parameter(min.max(t - step)),
+          Parameter(t + step),
+          Parameter(max),
+        ],
+        intercept,
+        point,
+        AxisOffset(distance),
+      );
       step /= 2.0;
-      let Ok(next) = match (
-        distance.partial_cmp(&0.0),
-        distance.partial_cmp(&earlier_distance),
-      ) {
-        (Some(Ordering::Greater), Some(Ordering::Greater))
-        | (Some(Ordering::Less | Ordering::Equal) | None, Some(Ordering::Less)) => {
-          Ok(SearchMove::Use(Parameter(previous)))
+
+      let Ok(progress) = self.apply_move(next, intercept);
+
+      match progress {
+        SearchProgress::ReduceStep => continue,
+        SearchProgress::Finished(root) => return Ok(root),
+        SearchProgress::Sample(parameter, sample, AxisOffset(offset)) => {
+          t = parameter.0;
+          point = sample;
+          distance = offset;
         }
-        _ => self.try_later(
-          [Parameter(t + prior_step), Parameter(max)],
-          point,
-          intercept,
-          distance,
-        ),
-      };
-
-      match next {
-        SearchMove::Use(Parameter(value)) => t = value,
-        SearchMove::ReduceStep => continue,
-        SearchMove::Unreachable => return Ok(None),
-      }
-
-      let Ok(sample) = self.point_at(Parameter(t));
-      point = sample;
-      let Ok(current) = intercept.axis.coordinate(point);
-      distance = current - intercept.position;
-
-      match current.approximately_equal(intercept.position) {
-        ScalarProximity::WithinTolerance => return Ok(Some(Parameter(t))),
-        ScalarProximity::OutsideTolerance => {}
       }
     }
 
     Ok(None)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "distance is the signed difference in path coordinate units"
-    )
-  )]
+  fn apply_move(
+    &self,
+    next: SearchMove,
+    intercept: AxisIntercept,
+  ) -> Result<SearchProgress, Never> {
+    let parameter = match next {
+      SearchMove::Use(value) => value,
+      SearchMove::ReduceStep => return Ok(SearchProgress::ReduceStep),
+      SearchMove::Unreachable => return Ok(SearchProgress::Finished(None)),
+    };
+    let Ok(sample) = self.point_at(parameter);
+    let Ok(position) = intercept.axis.coordinate(sample);
+    Ok(match position.approximately_equal(intercept.position) {
+      ScalarProximity::WithinTolerance => SearchProgress::Finished(Some(parameter)),
+      ScalarProximity::OutsideTolerance => {
+        SearchProgress::Sample(parameter, sample, AxisOffset(position - intercept.position))
+      }
+    })
+  }
+
+  fn choose_move(
+    &self,
+    [previous, next, max]: [Parameter; 3],
+    intercept: AxisIntercept,
+    point: Point<f64>,
+    AxisOffset(distance): AxisOffset<f64>,
+  ) -> Result<SearchMove, Never> {
+    let Ok(earlier) = self.point_at(previous);
+
+    let Ok(proximity) = proximity([earlier, point]);
+
+    match proximity {
+      ScalarProximity::WithinTolerance => return Ok(SearchMove::Unreachable),
+      ScalarProximity::OutsideTolerance => {}
+    }
+
+    let Ok(earlier_position) = intercept.axis.coordinate(earlier);
+    let earlier_distance = earlier_position - intercept.position;
+
+    match (
+      distance.partial_cmp(&0.0),
+      distance.partial_cmp(&earlier_distance),
+    ) {
+      (Some(Ordering::Greater), Some(Ordering::Greater))
+      | (Some(Ordering::Less | Ordering::Equal) | None, Some(Ordering::Less)) => {
+        Ok(SearchMove::Use(previous))
+      }
+      _ => self.try_later([next, max], point, intercept, AxisOffset(distance)),
+    }
+  }
+
   fn try_later(
     &self,
     [next, max]: [Parameter; 2],
     current: Point<f64>,
     intercept: AxisIntercept,
-    distance: f64,
+    AxisOffset(distance): AxisOffset<f64>,
   ) -> Result<SearchMove, Never> {
     match ::core::cmp::PartialOrd::partial_cmp(&(next.0), &(max.0)) {
       Some(::core::cmp::Ordering::Greater) => return Ok(SearchMove::Unreachable),
@@ -187,6 +219,13 @@ impl Cubic64 {
 
     let Ok(position) = intercept.axis.coordinate(later);
     let later_distance = position - intercept.position;
+    Self::later_move(next, [distance, later_distance])
+  }
+
+  fn later_move(
+    next: Parameter,
+    [distance, later_distance]: [f64; 2],
+  ) -> Result<SearchMove, Never> {
     Ok(
       match (
         distance.partial_cmp(&0.0),
@@ -224,6 +263,12 @@ fn proximity([first, second]: [Point<f64>; 2]) -> Result<ScalarProximity, Never>
   })
 }
 
+enum SearchProgress {
+  ReduceStep,
+  Finished(Option<Parameter>),
+  Sample(Parameter, Point<f64>, AxisOffset<f64>),
+}
+
 enum SearchMove {
   Use(Parameter),
   ReduceStep,
@@ -231,10 +276,10 @@ enum SearchMove {
 }
 
 fn split_coordinates(points: [f64; 4], Parameter(t): Parameter) -> Result<[f64; 7], Never> {
-  Ok(match Equality::from(t.to_bits() == 0.5_f64.to_bits()) {
+  match Equality::from(t.to_bits() == 0.5_f64.to_bits()) {
     Equality::Equal => bezier::split_cubic_in_half(points),
     Equality::Unequal => bezier::split_cubic(points, |left, right| left + (right - left) * t),
-  })
+  }
 }
 
 pub(super) fn unit_roots(coefficients: [f64; 4]) -> Result<Parameters, Never> {
@@ -242,27 +287,32 @@ pub(super) fn unit_roots(coefficients: [f64; 4]) -> Result<Parameters, Never> {
   let Ok(mut roots) = quad64::unit_parameters(&candidates);
 
   for &RealRoot(value) in &candidates {
-    match (
-      value.approximately_one_or_less(),
-      value.approximately_zero_or_more(),
-    ) {
-      (BoundsCheck::Outside, _) => match value.between([1.0, 1.00005]) {
-        BoundsCheck::Within => {
-          let Ok(()) = quad64::add_parameter(&mut roots, Parameter(1.0));
-        }
-        BoundsCheck::Outside => {}
-      },
-      (_, BoundsCheck::Outside) => match value.between([-0.00005, 0.0]) {
-        BoundsCheck::Within => {
-          let Ok(()) = quad64::add_parameter(&mut roots, Parameter(0.0));
-        }
-        BoundsCheck::Outside => {}
-      },
-      _ => {}
+    let Ok(endpoint) = nearby_endpoint(RealRoot(value));
+
+    match endpoint {
+      Some(parameter) => {
+        let Ok(()) = quad64::add_parameter(&mut roots, parameter);
+      }
+      None => {}
     }
   }
 
   Ok(roots)
+}
+
+fn nearby_endpoint(RealRoot(value): RealRoot) -> Result<Option<Parameter>, Never> {
+  let (bounds, endpoint) = match (
+    value.approximately_one_or_less(),
+    value.approximately_zero_or_more(),
+  ) {
+    (BoundsCheck::Outside, _) => ([1.0, 1.00005], Parameter(1.0)),
+    (_, BoundsCheck::Outside) => ([-0.00005, 0.0], Parameter(0.0)),
+    (BoundsCheck::Within, BoundsCheck::Within) => return Ok(None),
+  };
+  Ok(match value.between(bounds) {
+    BoundsCheck::Within => Some(endpoint),
+    BoundsCheck::Outside => None,
+  })
 }
 
 fn roots_real([a, b, c, d]: [f64; 4]) -> Result<RealRoots, Never> {
@@ -301,6 +351,10 @@ fn roots_real([a, b, c, d]: [f64; 4]) -> Result<RealRoots, Never> {
     _ => {}
   }
 
+  solve_cubic([a, b, c, d])
+}
+
+fn solve_cubic([a, b, c, d]: [f64; 4]) -> Result<RealRoots, Never> {
   match (a + b + c + d).approximately_zero() {
     ScalarProximity::WithinTolerance => {
       let Ok(mut roots) = quad64::roots_real([a, a + b, -d]);
@@ -353,19 +407,7 @@ fn solve_normalized([a, b, c]: [f64; 3]) -> Result<RealRoots, Never> {
       );
     }
     Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-      let Ok(root) = cube_root(CubeRootArgument(r.abs() + discriminant.sqrt()));
-      let mut signed = match ::core::cmp::PartialOrd::partial_cmp(&(r), &(0.0)) {
-        Some(::core::cmp::Ordering::Greater) => -root,
-        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => root,
-      };
-
-      match signed.classify() {
-        FpCategory::Zero => {}
-        FpCategory::Nan | FpCategory::Infinite | FpCategory::Subnormal | FpCategory::Normal => {
-          signed += q / signed;
-        }
-      }
-
+      let Ok(RealRoot(signed)) = signed_radical([r, q, discriminant]);
       let first = signed - adiv3;
       roots.push(RealRoot(first));
 
@@ -379,6 +421,23 @@ fn solve_normalized([a, b, c]: [f64; 3]) -> Result<RealRoots, Never> {
   }
 
   Ok(roots)
+}
+
+fn signed_radical([r, q, discriminant]: [f64; 3]) -> Result<RealRoot, Never> {
+  let Ok(root) = cube_root(CubeRootArgument(r.abs() + discriminant.sqrt()));
+  let mut signed = match ::core::cmp::PartialOrd::partial_cmp(&(r), &(0.0)) {
+    Some(::core::cmp::Ordering::Greater) => -root,
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => root,
+  };
+
+  match signed.classify() {
+    FpCategory::Zero => {}
+    FpCategory::Nan | FpCategory::Infinite | FpCategory::Subnormal | FpCategory::Normal => {
+      signed += q / signed;
+    }
+  }
+
+  Ok(RealRoot(signed))
 }
 
 fn push_distinct(roots: &mut RealRoots, candidate: RealRoot) -> Result<(), Never> {

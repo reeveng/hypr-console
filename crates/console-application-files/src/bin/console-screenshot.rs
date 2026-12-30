@@ -136,10 +136,8 @@ fn selection_file(
   let folder = LocalTemporaryDirectories::run(private("console-text"))
     .map_err(|fault| io::Error::other(fault.to_string()))?;
   let path = folder.join("selection.png");
-  let _stored = console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-    &path, &picture,
-  ))
-  .map_err(io::Error::other)?;
+  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&path, &picture))
+    .map_err(io::Error::other)?;
 
   Ok(path)
 }
@@ -213,7 +211,7 @@ fn write_clipboard(input: Option<ChildStdin>, said: &str) -> io::Result<()> {
 }
 
 fn finish_copy(written: io::Result<()>, status: ExitStatus) -> io::Result<()> {
-  let _written = written?;
+  written?;
 
   match status.code() {
     Some(0) => Ok(()),
@@ -277,38 +275,6 @@ fn extent(said: &OsString) -> io::Result<i64> {
   match size {
     1.. => Ok(size),
     _ => Err(io::Error::other("a selection needs a width and a height")),
-  }
-}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn a_selection_is_four_edges() -> io::Result<()> {
-    let words = ["10", "20", "30", "40"]
-      .into_iter()
-      .map(OsString::from)
-      .collect::<Vec<_>>();
-    let selected = region(&words)?;
-
-    assert_eq!(
-      selected,
-      Rectangle {
-        origin: Point { x: 10, y: 20 },
-        size: Size {
-          width: 30,
-          height: 40,
-        },
-      }
-    );
-
-    match region(&[]) {
-      Err(fault) => assert_eq!(fault.kind(), io::ErrorKind::Other),
-      Ok(_) => return Err(io::Error::other("accepted an empty selection")),
-    }
-
-    Ok(())
   }
 }
 
@@ -417,5 +383,37 @@ fn launch_sender(path: &Path, sharing: &mut impl ScreenshotSharing) -> io::Resul
     Some(_) | None => Err(io::Error::other(format!(
       "LocalSend launch exited with {status}"
     ))),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_selection_is_four_edges() -> io::Result<()> {
+    let words = ["10", "20", "30", "40"]
+      .into_iter()
+      .map(OsString::from)
+      .collect::<Vec<_>>();
+    let selected = region(&words)?;
+
+    assert_eq!(
+      selected,
+      Rectangle {
+        origin: Point { x: 10, y: 20 },
+        size: Size {
+          width: 30,
+          height: 40,
+        },
+      }
+    );
+
+    match region(&[]) {
+      Err(fault) => assert_eq!(fault.kind(), io::ErrorKind::Other),
+      Ok(_) => return Err(io::Error::other("accepted an empty selection")),
+    }
+
+    Ok(())
   }
 }

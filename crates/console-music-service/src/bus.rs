@@ -46,18 +46,19 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_places::Locations;
 use console_core_randomness::Randomness;
+use console_operating_system::recovery::Outcome;
 use console_response_times::{Wait, Waiting};
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use crate::answers::{self, Reply, Song, Status};
-use crate::bookmark::{self, Bookmark};
+use crate::bookmark::{self, Bookmark, PositionSaved, QueueSaved};
 use crate::library;
 use crate::playlist::{Context, Moved, Order, Playlist, SavedQueue};
 use crate::queue;
 use crate::sounding::{Sounding, Wanted};
 use crate::{art, tags};
-use console_core_state_machine::Machine;
+use console_core_state_machine::SingleEffectMachine;
 
 pub use services::{LocalPlayer, PlayerServices};
 
@@ -452,7 +453,7 @@ impl PlayerState {
 
           self.moved(moved, services)
         }
-        PlaybackRequest::SavePosition => return self.remember_position(services),
+        PlaybackRequest::SavePosition => return self.remember_position(services).map(drop),
       };
 
       self.remember(services)
@@ -461,17 +462,31 @@ impl PlayerState {
 
   fn remember(&mut self, services: &mut impl PlayerServices) -> Result<(), Never> {
     self.queue_revision = self.queue_revision.wrapping_add(1);
-    let Ok(pending) = self.list.pending_checkpoint();
+    self.checkpoint().run(services).map(drop)
+  }
 
-    match pending {
-      Some(queue) => {
-        let Ok(saved) = bookmark::write_queue(queue).run(services);
-        let Ok(()) = self.list.recorded(saved);
+  #[doc = "Flush the queue and current playhead without invalidating outstanding queue selections."]
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn checkpoint<Dependency: PlayerServices>(
+    &mut self,
+  ) -> impl Effect<Outcome, Never, Dependency> {
+    move |services: &mut Dependency| {
+      let Ok(pending) = self.list.pending_checkpoint();
+      let queue_saved = match pending {
+        Some(queue) => {
+          let Ok(saved) = bookmark::write_queue(queue).run(services);
+          let Ok(()) = self.list.recorded(saved);
+          saved
+        }
+        None => QueueSaved::Yes,
+      };
+      let Ok(position) = self.remember_position(services);
+
+      match (queue_saved, position) {
+        (QueueSaved::Yes, PositionSaved::Yes) => Ok(Outcome::Current),
+        (QueueSaved::No, _) | (_, PositionSaved::No) => Ok(Outcome::AtRisk),
       }
-      None => {}
     }
-
-    self.remember_position(services)
   }
 
   fn edit_queue(
@@ -479,8 +494,7 @@ impl PlayerState {
     request: queue::Request,
     services: &mut impl PlayerServices,
   ) -> Result<(), Never> {
-    let Ok(result) = queue::PlaybackQueue::transition(std::mem::take(&mut self.list), request);
-    self.list = result.state;
+    let Ok(effect) = queue::PlaybackQueue::apply_to(&mut self.list, request);
     let Ok(context) = self.list.context();
 
     match context {
@@ -488,26 +502,28 @@ impl PlayerState {
       Context::Album => {}
     }
 
-    for effect in result.effects {
-      match effect {
-        queue::Effect::Start => self.started(services)?,
-      }
+    match effect {
+      Some(queue::Effect::Start) => self.started(services)?,
+      None => {}
     }
 
     self.remember(services)
   }
 
-  fn remember_position(&self, services: &mut impl PlayerServices) -> Result<(), Never> {
+  fn remember_position(
+    &self,
+    services: &mut impl PlayerServices,
+  ) -> Result<PositionSaved, Never> {
     let Ok(song) = self.list.song();
 
     let song_3 = match song {
       Some(song_2) => song_2.to_path_buf(),
-      None => return Ok(()),
+      None => return Ok(PositionSaved::Yes),
     };
 
     let Ok(at) = self.sounding.position();
 
-    bookmark::write(&song_3, crate::Seconds(at)).run(services)
+    bookmark::write_position(&song_3, crate::Seconds(at)).run(services)
   }
 
   fn opened_sequence(
@@ -646,8 +662,11 @@ fn selected_songs(
   services: &mut impl PlayerServices,
 ) -> Result<Vec<PathBuf>, Never> {
   match crate::selection::Selection::load().run(services.paths()) {
-    Ok(selection) => songs.retain(|song| {
-      song == at || selection.visibility(song) == Ok(crate::selection::Visibility::Included)
+    Ok(selection) => songs.retain(|song| match song.as_path().cmp(at) {
+      std::cmp::Ordering::Equal => true,
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        selection.visibility(song) == Ok(crate::selection::Visibility::Included)
+      }
     }),
     Err(fault) => {
       console_core_logging::warn!("could not read Music Library selections: {fault}")
@@ -1065,7 +1084,7 @@ fn player_told(
 
 fn shuffling(value: &Value) -> Result<Order, Never> {
   let Ok(wrapped) = Value::variant("b", Value::Truth(Truth::Yes));
-  let asked = *value == wrapped || *value == Value::Truth(Truth::Yes);
+  let asked = [wrapped, Value::Truth(Truth::Yes)].contains(value);
 
   Ok(Order::from(asked))
 }
@@ -1407,15 +1426,38 @@ fn answer(
     }
   };
 
-  match (on, member) {
-    (queue::INTERFACE, _) => queue_member(held, message, member, services),
-    (LOOKING, "Introspect") => introspect_reply(message),
+  let method = Method {
+    interface: on,
+    member,
+  };
+  dispatch_call(held, message, method, services)
+}
+
+struct Method<'a> {
+  interface: &'a str,
+  member: &'a str,
+}
+
+fn dispatch_call(
+  held: &mut PlayerState,
+  message: &Message,
+  method: Method<'_>,
+  services: &mut impl PlayerServices,
+) -> Result<Turn, Never> {
+  match (method.interface, method.member) {
+    (queue::INTERFACE, member) => queue_member(held, message, member, services),
     (SESSION, "Checkpoint") => checkpoint_reply(held, message, services),
-    (PEER, "Ping") => ping_reply(message),
-    (CHANGED, _) => properties_member(held, message, member, services),
-    (answers::ROOT, "Raise" | "Quit") => empty_answer(message),
-    (answers::PLAYER, method) => player_call(held, message, method, services),
-    (_, _) => unknown_method(message),
+    (CHANGED, member) => properties_member(held, message, member, services),
+    (answers::PLAYER, member) => player_call(held, message, member, services),
+    _ => service_reply(message, method),
+  }
+}
+
+fn service_reply(message: &Message, method: Method<'_>) -> Result<Turn, Never> {
+  match (method.interface, method.member) {
+    (LOOKING, "Introspect") => introspect_reply(message),
+    (PEER, "Ping") | (answers::ROOT, "Raise" | "Quit") => empty_answer(message),
+    _ => unknown_method(message),
   }
 }
 
@@ -1464,10 +1506,6 @@ fn checkpoint_reply(
 ) -> Result<Turn, Never> {
   let Ok(()) = held.remember(services);
 
-  empty_answer(message)
-}
-
-fn ping_reply(message: &Message) -> Result<Turn, Never> {
   empty_answer(message)
 }
 
@@ -1728,6 +1766,33 @@ mod tests {
     assert_eq!(turn.say, Some(reply));
     assert_eq!(turn.changed, Modified::No);
     assert_eq!(player.queue_revision, revision.wrapping_add(1));
+    let Ok(retry) = player.list.pending_checkpoint();
+    assert!(retry.is_some());
+    let Ok(result) = player.checkpoint().run(&mut services);
+    assert_eq!(result, Outcome::AtRisk);
+    assert_eq!(player.queue_revision, revision.wrapping_add(1));
+    let Ok(still_pending) = player.list.pending_checkpoint();
+    assert!(still_pending.is_some());
+  }
+
+  #[test]
+  fn an_unwritten_playhead_is_at_risk_even_when_the_queue_was_saved() {
+    let mut services = TestPlayer {
+      paths: (NoState, LocalFiles),
+      timing: LocalTiming,
+      playback: LocalPlayback::default(),
+      randomness: FixedSeed,
+    };
+    let Ok(sounding) = Sounding::new(|_| Ok(())).run(&mut services.playback);
+    let Ok(mut player) = PlayerState::new(sounding, None).run(&mut services);
+    let Ok(()) = player.list.recorded(QueueSaved::Yes);
+    let Ok(idle) = player.checkpoint().run(&mut services);
+    assert_eq!(idle, Outcome::Current);
+    let Ok(list) = Playlist::of(vec![PathBuf::from("/music/track.opus")]);
+    player.list = list;
+    let Ok(()) = player.list.recorded(QueueSaved::Yes);
+    let Ok(missing) = player.checkpoint().run(&mut services);
+    assert_eq!(missing, Outcome::AtRisk);
     assert_eq!(player.list.pending_checkpoint(), Ok(None));
   }
 

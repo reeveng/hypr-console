@@ -5,9 +5,9 @@ use std::fs::File;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
-use std::sync::{Mutex, TryLockError};
 use std::thread::Builder;
 
+use console_core_effect::synchronized_reference::Mutex;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_program_lifetime::threads::{LocalThreads, let_go, spawn};
@@ -76,13 +76,7 @@ impl LocalReaper {
 
 fn register_with_worker(child: Detached) -> Result<Option<Detached>, Never> {
   let Ok(patience) = Schedule::asking_every(Duration::from_secs(2), Duration::from_millis(10));
-  let Ok(available) = LiveClock::run(until_some(patience, || {
-    Ok(match REAPER.try_lock() {
-      Ok(held) => Some(held),
-      Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
-      Err(TryLockError::WouldBlock) => None,
-    })
-  }));
+  let Ok(available) = LiveClock::run(until_some(patience, || Ok(REAPER.try_lock())));
   let mut held = match available {
     Some(acquired) => acquired,
     None => return Ok(Some(child)),
@@ -197,12 +191,12 @@ fn serve(incoming: &Receiver<Detached>, wake: &OwnedFd) -> Result<(), Never> {
       children.push(child);
     }
 
-    children.retain_mut(|child| matches!(running(&mut child.handle), Ok(ChildState::Running)));
+    let Ok(active) = still_running(children, |child| &mut child.handle);
 
     let mut descriptors = vec![PollFd::new(wake, PollFlags::IN)];
     let mut timeout = None;
 
-    for child in &children {
+    for child in &active {
       match &child.ready {
         Some(ready) => descriptors.push(PollFd::new(ready, PollFlags::IN)),
         None => timeout = Some(&CHECK_WITHOUT_PIDFD),
@@ -213,11 +207,11 @@ fn serve(incoming: &Receiver<Detached>, wake: &OwnedFd) -> Result<(), Never> {
     drop(descriptors);
 
     Ok(match ready {
-      Ok(()) => Step::Again(children),
-      Err(Errno::INTR) => Step::Again(children),
+      Ok(()) => Step::Again(active),
+      Err(Errno::INTR) => Step::Again(active),
       Err(fault) => {
         console_core_logging::warn!("could not poll child reaper: {fault}");
-        Step::Halt(children.into_iter().map(|child| child.handle).collect())
+        Step::Halt(active.into_iter().map(|child| child.handle).collect())
       }
     })
   });
@@ -242,15 +236,15 @@ fn serve_without_pidfds(
   incoming: &Receiver<Detached>,
   children: Vec<Detached>,
 ) -> Result<(), Never> {
-  let waited = iterate(children, |mut pending| {
-    pending.retain_mut(|child| matches!(running(child), Ok(ChildState::Running)));
+  let waited = iterate(children, |pending| {
+    let Ok(mut active) = still_running(pending, |child| child);
 
     Ok(match incoming.recv_timeout(Duration::from_millis(100)) {
       Ok(child) => {
-        pending.push(child);
-        Step::Again(pending)
+        active.push(child);
+        Step::Again(active)
       }
-      Err(RecvTimeoutError::Timeout) => Step::Again(pending),
+      Err(RecvTimeoutError::Timeout) => Step::Again(active),
       Err(RecvTimeoutError::Disconnected) => Step::Halt(()),
     })
   });
@@ -266,6 +260,25 @@ fn serve_without_pidfds(
 enum ChildState {
   Running,
   Reaped,
+}
+
+fn still_running<T>(
+  children: Vec<T>,
+  handle: impl Fn(&mut T) -> &mut Detached,
+) -> Result<Vec<T>, Never> {
+  Ok(
+    children
+      .into_iter()
+      .flat_map(|mut child| {
+        let Ok(state) = running(handle(&mut child));
+
+        match state {
+          ChildState::Running => Some(child),
+          ChildState::Reaped => None,
+        }
+      })
+      .collect(),
+  )
 }
 
 fn running(child: &mut Detached) -> Result<ChildState, Never> {

@@ -124,9 +124,7 @@ impl<'a> TupleVariationHeader<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    TupleVariationHeader::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - TupleVariationHeader::MIN_SIZE;
 
 impl Default for TupleVariationHeader<'_> {
     fn default() -> Self {
@@ -331,9 +329,7 @@ impl<'a> DeltaSetIndexMapFormat0<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    DeltaSetIndexMapFormat0::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - DeltaSetIndexMapFormat0::MIN_SIZE;
 
 impl Default for DeltaSetIndexMapFormat0<'_> {
     fn default() -> Self {
@@ -469,9 +465,7 @@ impl<'a> DeltaSetIndexMapFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    DeltaSetIndexMapFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - DeltaSetIndexMapFormat1::MIN_SIZE;
 
 impl Default for DeltaSetIndexMapFormat1<'_> {
     fn default() -> Self {
@@ -975,9 +969,7 @@ impl<'a> VariationRegionList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    VariationRegionList::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - VariationRegionList::MIN_SIZE;
 
 impl Default for VariationRegionList<'_> {
     fn default() -> Self {
@@ -1100,11 +1092,11 @@ pub struct RegionAxisCoordinates {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<RegionAxisCoordinates>() == 6);
-  assert!(core::mem::align_of::<RegionAxisCoordinates>() == 1);
-  assert!(core::mem::offset_of!(RegionAxisCoordinates, start_coord) == 0);
-  assert!(core::mem::offset_of!(RegionAxisCoordinates, peak_coord) == 2);
-  assert!(core::mem::offset_of!(RegionAxisCoordinates, end_coord) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<RegionAxisCoordinates>()];
+  let _: [(); 1] = [(); core::mem::align_of::<RegionAxisCoordinates>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(RegionAxisCoordinates, start_coord)];
+  let _: [(); 2] = [(); core::mem::offset_of!(RegionAxisCoordinates, peak_coord)];
+  let _: [(); 4] = [(); core::mem::offset_of!(RegionAxisCoordinates, end_coord)];
 };
 
 impl RegionAxisCoordinates {
@@ -1254,9 +1246,7 @@ impl<'a> ItemVariationStore<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ItemVariationStore::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ItemVariationStore::MIN_SIZE;
 
 impl Default for ItemVariationStore<'_> {
     fn default() -> Self {
@@ -1409,9 +1399,7 @@ impl<'a> ItemVariationData<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ItemVariationData::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ItemVariationData::MIN_SIZE;
 
 impl Default for ItemVariationData<'_> {
     fn default() -> Self {

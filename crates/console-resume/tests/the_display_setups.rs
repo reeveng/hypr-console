@@ -416,14 +416,16 @@ fn watch_from_an_undocked_login(setups: &Path, desktop: &Mutex<Desktop>) -> io::
 
   eventually(|| {
     desktop.try_lock().is_ok_and(|current| {
-      current.external
-        == Some(Display {
-          connector: "DP-3",
-          id: 9,
-          x: SAVED_POSITION,
-          layout: Layout::Extended,
-        })
-        && current.workspace_output == "DP-3"
+      (current.external, current.workspace_output)
+        == (
+          Some(Display {
+            connector: "DP-3",
+            id: 9,
+            x: SAVED_POSITION,
+            layout: Layout::Extended,
+          }),
+          "DP-3",
+        )
     })
   })
 }
@@ -502,10 +504,16 @@ fn recall_mirrored_display(setups: &Path, desktop: &Mutex<Desktop>) -> io::Resul
 
   eventually(|| {
     desktop.try_lock().is_ok_and(|current| {
-      current
-        .external
-        .is_some_and(|display| display.layout == Layout::Mirrored)
-        && current.workspace_output == "eDP-1"
+      matches!(
+        (current.external, current.workspace_output),
+        (
+          Some(Display {
+            layout: Layout::Mirrored,
+            ..
+          }),
+          "eDP-1"
+        )
+      )
     })
   })
 }
@@ -514,13 +522,17 @@ fn in_session(
   name: &str,
   check: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> Result<(), Box<dyn Error>> {
-  let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+  let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::fresh(name),
+  )?;
+  let at = root.join("run");
+  console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::create_private(&at),
   )?;
   let instance = socket::instance_directory(&at, SIGNATURE)?;
   let checked = check(&at, &instance);
   console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_folder_tree(at),
+    console_core_atomic_writes::filesystem::remove_folder_tree(root),
   )?;
   checked?;
 

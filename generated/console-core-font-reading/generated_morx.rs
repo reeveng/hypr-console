@@ -92,7 +92,7 @@ impl<'a> Morx<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Morx::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Morx::MIN_SIZE;
 
 impl Default for Morx<'_> {
     fn default() -> Self {
@@ -258,7 +258,7 @@ impl<'a> Chain<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Chain::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Chain::MIN_SIZE;
 
 impl Default for Chain<'_> {
     fn default() -> Self {
@@ -320,12 +320,12 @@ pub struct Feature {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<Feature>() == 12);
-  assert!(core::mem::align_of::<Feature>() == 1);
-  assert!(core::mem::offset_of!(Feature, feature_type) == 0);
-  assert!(core::mem::offset_of!(Feature, feature_settings) == 2);
-  assert!(core::mem::offset_of!(Feature, enable_flags) == 4);
-  assert!(core::mem::offset_of!(Feature, disable_flags) == 8);
+  let _: [(); 12] = [(); core::mem::size_of::<Feature>()];
+  let _: [(); 1] = [(); core::mem::align_of::<Feature>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(Feature, feature_type)];
+  let _: [(); 2] = [(); core::mem::offset_of!(Feature, feature_settings)];
+  let _: [(); 4] = [(); core::mem::offset_of!(Feature, enable_flags)];
+  let _: [(); 8] = [(); core::mem::offset_of!(Feature, disable_flags)];
 };
 
 impl Feature {
@@ -464,7 +464,7 @@ impl<'a> Subtable<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Subtable::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Subtable::MIN_SIZE;
 
 impl Default for Subtable<'_> {
     fn default() -> Self {
@@ -508,10 +508,10 @@ pub struct ContextualEntryData {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<ContextualEntryData>() == 4);
-  assert!(core::mem::align_of::<ContextualEntryData>() == 1);
-  assert!(core::mem::offset_of!(ContextualEntryData, mark_index) == 0);
-  assert!(core::mem::offset_of!(ContextualEntryData, current_index) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<ContextualEntryData>()];
+  let _: [(); 1] = [(); core::mem::align_of::<ContextualEntryData>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(ContextualEntryData, mark_index)];
+  let _: [(); 2] = [(); core::mem::offset_of!(ContextualEntryData, current_index)];
 };
 
 impl ContextualEntryData {
@@ -551,10 +551,10 @@ pub struct InsertionEntryData {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<InsertionEntryData>() == 4);
-  assert!(core::mem::align_of::<InsertionEntryData>() == 1);
-  assert!(core::mem::offset_of!(InsertionEntryData, current_insert_index) == 0);
-  assert!(core::mem::offset_of!(InsertionEntryData, marked_insert_index) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<InsertionEntryData>()];
+  let _: [(); 1] = [(); core::mem::align_of::<InsertionEntryData>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(InsertionEntryData, current_insert_index)];
+  let _: [(); 2] = [(); core::mem::offset_of!(InsertionEntryData, marked_insert_index)];
 };
 
 impl InsertionEntryData {

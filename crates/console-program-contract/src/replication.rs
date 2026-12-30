@@ -14,17 +14,7 @@ pub use console_core_state_machine::handoff::{
 pub use console_core_state_machine::identity::{Device, Operation};
 use console_core_state_machine::{Never, RestorableMachine, Service};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct File {
-  pub namespace: u128,
-  pub identity: [u8; 16],
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Version {
-  pub file: File,
-  pub revision: [u8; 32],
-}
+pub use console_core_effect::filesystem::{File, Version};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Replica {

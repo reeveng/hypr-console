@@ -4,10 +4,6 @@
 #![feature(rustc_private)]
 #![forbid(unsafe_code)]
 
-#[path = "../crates/console-core-iteration/src/reject.rs"]
-mod reject;
-use reject::Reject;
-
 extern crate rustc_driver;
 extern crate rustc_lexer;
 
@@ -35,6 +31,7 @@ type Inventory = BTreeMap<(String, String), usize>;
 type Failure = Box<dyn Error>;
 
 const BASELINE: &str = "tools/unsafe-rust-baseline.txt";
+const KERNEL_BASELINE: &str = "tools/unsafe-rust-kernel-baseline.txt";
 const VULKAN_BASELINE: &str = "tools/unsafe-rust-vulkan-baseline.txt";
 const VULKAN_ADAPTER: &str = "crates/console-operating-system-linux-vulkan/";
 
@@ -52,7 +49,9 @@ impl AuditServices for LocalAudit {
   fn git(&mut self, arguments: &[&str]) -> io::Result<Vec<u8>> {
     let output = Command::new("git").args(arguments).output()?;
     if !output.status.success() {
-      return Err(io::Error::other(String::from_utf8_lossy(&output.stderr).into_owned()));
+      return Err(io::Error::other(
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+      ));
     }
 
     Ok(output.stdout)
@@ -79,17 +78,19 @@ fn tracked_sources(services: &mut impl AuditServices) -> Result<BTreeSet<String>
   Ok(
     files
       .split_terminator('\0')
-      .reject(|path| !path.ends_with(".rs"))
-      .reject(|path| {
-        path.starts_with("crates/console-kernel/")
-          || path.starts_with("crates/console-operating-system-unified-extensible-firmware-interface/")
-      })
-      .map(str::to_owned)
+      .flat_map(|path| path.ends_with(".rs").then(|| path.to_owned()))
       .collect(),
   )
 }
 
-fn sites(source: &str) -> Vec<String> {
+fn kernel_source(path: &str) -> bool {
+  path.starts_with("crates/console-kernel/")
+    || path.starts_with("crates/console-operating-system-unified-extensible-firmware-interface/")
+    || path.starts_with("tools/explicit-rust/explicit118_no_unowned_device_access/ui/")
+    || path.starts_with("tools/explicit-rust/explicit120_no_unreviewed_kernel_unsafe/ui/")
+}
+
+fn sites(source: &str, kernel: bool) -> Vec<String> {
   let mut offset = 0;
   let mut lines: Vec<Vec<&str>> = vec![Vec::new()];
   let mut matches = Vec::new();
@@ -128,26 +129,46 @@ fn sites(source: &str) -> Vec<String> {
       {
         matches.push((line, attribute_depth > 0));
       }
-      if spelling == "!" && matches!(previous.0, "global_asm" | "naked_asm") {
+      if spelling == "!"
+        && (matches!(previous.0, "global_asm" | "naked_asm") || (kernel && previous.0 == "asm"))
+      {
         matches.push((previous.1, false));
+      }
+      if kernel && matches!(spelling, "read_volatile" | "write_volatile") {
+        matches.push((line, false));
       }
       previous = (spelling, line);
       lines[line].push(spelling);
     }
 
-    lines.extend(
-      spelling
-        .bytes()
-        .reject(|byte| *byte != b'\n')
-        .map(|_| Vec::new()),
-    );
+    lines.extend(spelling.matches('\n').map(|_| Vec::new()));
   }
 
   matches
     .into_iter()
     .map(|(line, attribute)| {
       let mut anchor = lines[line].join(" ");
-      if attribute || anchor.ends_with('{') || anchor.ends_with("unsafe") {
+      if kernel && !attribute {
+        // Keep the entire block or assembly invocation. A change to a later
+        // instruction must invalidate the entry even when its first line stays.
+        let mut depth = 0i64;
+        for (index, tokens) in lines.iter().enumerate().skip(line) {
+          if index != line {
+            anchor.push_str(" | ");
+            anchor.push_str(&tokens.join(" "));
+          }
+          for token in tokens {
+            match *token {
+              "{" | "[" | "(" => depth += 1,
+              "}" | "]" | ")" => depth -= 1,
+              _ => {}
+            }
+          }
+          if depth <= 0 {
+            break;
+          }
+        }
+      } else if attribute || anchor.ends_with('{') || anchor.ends_with("unsafe") {
         if let Some(next) = lines[line + 1..]
           .iter()
           .find(|tokens| !tokens.is_empty() && (!attribute || tokens.first() != Some(&"#")))
@@ -168,7 +189,7 @@ fn inventory(services: &mut impl AuditServices) -> Result<Inventory, Failure> {
     if !services.regular_file(at) {
       continue;
     }
-    for anchor in sites(&services.read_text(at)?) {
+    for anchor in sites(&services.read_text(at)?, kernel_source(&file)) {
       *found.entry((file.clone(), anchor)).or_default() += 1;
     }
   }
@@ -177,7 +198,10 @@ fn inventory(services: &mut impl AuditServices) -> Result<Inventory, Failure> {
 
 fn baseline(text: &str) -> Result<Inventory, Box<dyn Error>> {
   let mut entries = Inventory::new();
-  for line in text.lines().reject(|line| line.starts_with('#')) {
+  for line in text.lines() {
+    if line.starts_with('#') {
+      continue;
+    }
     let [file, count, anchor] = line.splitn(3, '\t').collect::<Vec<_>>()[..] else {
       return Err(io::Error::other(format!("invalid baseline entry: {line}")).into());
     };
@@ -308,12 +332,16 @@ fn audit(
   out: &mut impl Write,
   services: &mut impl AuditServices,
 ) -> Result<bool, Failure> {
-  let (vulkan, general): (Inventory, Inventory) = inventory(services)?
+  let (kernel, other): (Inventory, Inventory) = inventory(services)?
+    .into_iter()
+    .partition(|((file, _), _)| kernel_source(file));
+  let (vulkan, general): (Inventory, Inventory) = other
     .into_iter()
     .partition(|((file, _), _)| file.starts_with(VULKAN_ADAPTER));
   match arguments {
-    [mode] if matches!(mode.as_str(), "--inventory" | "--inventory-vulkan") => {
+    [mode] if matches!(mode.as_str(), "--inventory" | "--inventory-vulkan" | "--inventory-kernel") => {
       let sites = match mode.as_str() {
+        "--inventory-kernel" => kernel,
         "--inventory-vulkan" => vulkan,
         _ => general,
       };
@@ -330,27 +358,32 @@ fn audit(
     [] | [_] => {
       let expected = baseline(&services.read_text(Path::new(BASELINE))?)?;
       let expected_vulkan = baseline(&services.read_text(Path::new(VULKAN_BASELINE))?)?;
+      let expected_kernel = baseline(&services.read_text(Path::new(KERNEL_BASELINE))?)?;
       let within_budget = compare(&general, &expected, "new unsafe Rust")
+        & compare(&kernel, &expected_kernel, "new kernel unsafe Rust")
         & compare(&vulkan, &expected_vulkan, "new Vulkan unsafe Rust");
       let current = compare(&expected, &general, "remove stale baseline entry")
+        & compare(&expected_kernel, &kernel, "remove stale kernel baseline entry")
         & compare(&expected_vulkan, &vulkan, "remove stale Vulkan baseline entry");
       let shrink_only = match arguments.first() {
         Some(base) => {
           let renamed = renamed_sources(base, services)?;
           let general_ok = unchanged_budget(base, BASELINE, &expected, &renamed, services)?;
           let vulkan_ok = unchanged_budget(base, VULKAN_BASELINE, &expected_vulkan, &renamed, services)?;
-          general_ok && vulkan_ok
+          let kernel_ok = unchanged_budget(base, KERNEL_BASELINE, &expected_kernel, &renamed, services)?;
+          general_ok && vulkan_ok && kernel_ok
         }
         None => true,
       };
       if within_budget && current && shrink_only {
         let count: usize = general.values().sum();
         let vulkan_count: usize = vulkan.values().sum();
-        writeln!(out, "{count} unsafe Rust sites across {} source anchors and {vulkan_count} sites in the Linux Vulkan adapter", general.len())?;
+        let kernel_count: usize = kernel.values().sum();
+        writeln!(out, "{count} unsafe Rust sites across {} source anchors, {vulkan_count} sites in the Linux Vulkan adapter and {kernel_count} kernel and fixture sites", general.len())?;
       }
       Ok(within_budget && current && shrink_only)
     }
-    _ => Err(io::Error::other("usage: unsafe-rust [--inventory | --inventory-vulkan | BASE-REVISION]").into()),
+    _ => Err(io::Error::other("usage: unsafe-rust [--inventory | --inventory-vulkan | --inventory-kernel | BASE-REVISION]").into()),
   }
 }
 
@@ -384,6 +417,20 @@ mod tests {
             core::arch::global_asm!("");
         "##;
 
-    assert_eq!(sites(source).len(), 5);
+    assert_eq!(sites(source, false).len(), 5);
+  }
+
+  #[test]
+  fn kernel_review_covers_later_operations_and_inactive_assembly() {
+    let source = "#[cfg(any())]\nunsafe {\n first();\n p.write_volatile(1);\n asm!(\"nop\");\n}";
+    let before = sites(source, true);
+    assert_eq!(before.len(), 3);
+    let after = sites(&source.replace("1", "2"), true);
+    assert_ne!(before, after);
+    assert!(
+      after
+        .iter()
+        .any(|entry| entry.contains("first") && entry.contains("2"))
+    );
   }
 }

@@ -6,7 +6,7 @@ use super::{
   Change, Document, Drawing, Error, Fields, Operation, Record, object, optional, required,
 };
 use crate::gesture::{Draft, Pointer};
-use crate::{Path, Selection, Style};
+use crate::{Grouping, Marker, Mutation, Path, Scope, Selection, SelectionCommand, Style};
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_geometry::Point;
 use console_core_number_conversion::{fitted, index};
@@ -175,10 +175,20 @@ impl Document {
   pub(crate) fn edit(
     &mut self,
     slots: &mut BTreeSet<u32>,
-    command: Selection,
+    selection: Selection,
   ) -> Result<Option<Change>, Error> {
-    match (command, slots.len()) {
-      (Selection::All, _) => {
+    match (SelectionCommand::from(selection), slots.len()) {
+      (SelectionCommand::Scope(scope), _) => self.set_scope(slots, scope),
+      (_, 0) => Ok(None),
+      (SelectionCommand::Grouping(command), _) => self.grouping(slots, command),
+      (SelectionCommand::Mutation(command), _) => self.mutate(slots, command),
+      (SelectionCommand::Marker(command), _) => self.mark(slots, command),
+    }
+  }
+
+  fn set_scope(&self, slots: &mut BTreeSet<u32>, scope: Scope) -> Result<Option<Change>, Error> {
+    match scope {
+      Scope::All => {
         let Ok(all) = self.enclosed([
           Point {
             x: i32::MIN,
@@ -192,28 +202,51 @@ impl Document {
         *slots = all;
         Ok(None)
       }
-      (Selection::Clear, _) => {
+      Scope::Clear => {
         slots.clear();
         Ok(None)
       }
-      (_, 0) | (Selection::Group, 1) | (Selection::Nudge(ORIGIN), _) => Ok(None),
-      (Selection::Nudge(delta), _) => {
-        let edits = self.related(slots.clone(), Operation::Move([ORIGIN, delta]))?;
-        Ok(Some(Change::Replace(edits)))
-      }
-      (Selection::Delete, _) => {
-        let edits = self.related(slots.clone(), Operation::Erase)?;
+    }
+  }
+
+  fn mutate(
+    &mut self,
+    slots: &mut BTreeSet<u32>,
+    command: Mutation,
+  ) -> Result<Option<Change>, Error> {
+    match command {
+      Mutation::Nudge(ORIGIN) => Ok(None),
+      Mutation::Nudge(delta) => self
+        .replace(slots.clone(), Operation::Move([ORIGIN, delta]))
+        .map(Some),
+      Mutation::Delete => {
+        let change = self.replace(slots.clone(), Operation::Erase)?;
         slots.clear();
-        Ok(Some(Change::Replace(edits)))
+        Ok(Some(change))
       }
-      (Selection::Group, _) => {
+      Mutation::Duplicate => self.duplicate(slots),
+    }
+  }
+
+  fn grouping(
+    &mut self,
+    slots: &BTreeSet<u32>,
+    command: Grouping,
+  ) -> Result<Option<Change>, Error> {
+    match (command, slots.len()) {
+      (Grouping::Group, 1) => Ok(None),
+      (Grouping::Group, _) => {
         let serial = self.fresh()?;
         self.regroup(slots, Some(format!("legion-{serial}")))
       }
-      (Selection::Ungroup, _) => self.regroup(slots, None),
-      (Selection::StartArrowhead(head), _) => self.marker(slots, "startArrowhead", head),
-      (Selection::EndArrowhead(head), _) => self.marker(slots, "endArrowhead", head),
-      (Selection::Duplicate, _) => self.duplicate(slots),
+      (Grouping::Ungroup, _) => self.regroup(slots, None),
+    }
+  }
+
+  fn mark(&self, slots: &BTreeSet<u32>, command: Marker) -> Result<Option<Change>, Error> {
+    match command {
+      Marker::StartArrowhead(head) => self.marker(slots, "startArrowhead", head),
+      Marker::EndArrowhead(head) => self.marker(slots, "endArrowhead", head),
     }
   }
 
@@ -222,23 +255,27 @@ impl Document {
     let mut edits = Vec::new();
 
     for (slot, record) in records {
-      let mut fields = object(record.raw.get())?;
-      let mut groups = record.links.groups.clone();
-
-      match &new {
-        Some(id) => groups.push(id.clone()),
-        None => match groups.pop() {
-          Some(_removed) => {}
-          None => continue,
-        },
-      }
-
-      set(&mut fields, "groupIds", &groups)?;
-      let revised = Record::revised(fields)?;
-      edits.push((slot, revised));
+      let group = Self::change_group(record, new.as_ref())?;
+      edits.extend(group.map(|revised| (slot, revised)));
     }
 
     Ok((!edits.is_empty()).then_some(Change::Replace(edits)))
+  }
+
+  fn change_group(record: &Record, new: Option<&String>) -> Result<Option<Record>, Error> {
+    let mut fields = object(record.raw.get())?;
+    let mut groups = record.links.groups.clone();
+
+    match (new, groups.len()) {
+      (Some(id), _) => groups.push(id.clone()),
+      (None, 0) => return Ok(None),
+      (None, _) => {
+        let _ = groups.pop();
+      }
+    }
+
+    set(&mut fields, "groupIds", &groups)?;
+    Record::revised(fields).map(Some)
   }
 
   pub(crate) fn restyle(
@@ -251,21 +288,25 @@ impl Document {
     let mut edits = Vec::new();
 
     for (slot, record) in records {
-      let mut fields = object(record.raw.get())?;
-      let mut changes = Self::restyle_for_record(previous, style)?;
-
-      changes.retain(|key, value| fields.get(key).map(|prior| prior.get()) != Some(value.get()));
-
-      match changes.len() {
-        0 => continue,
-        _ => fields.append(&mut changes),
-      }
-
-      let revised = Record::revised(fields)?;
-      edits.push((slot, revised));
+      let styled = Self::restyled(record, previous, style)?;
+      edits.extend(styled.map(|revised| (slot, revised)));
     }
 
     Ok((!edits.is_empty()).then_some(Change::Replace(edits)))
+  }
+
+  fn restyled(record: &Record, previous: Style, style: Style) -> Result<Option<Record>, Error> {
+    let mut fields = object(record.raw.get())?;
+    let mut changes = Self::restyle_for_record(previous, style)?;
+    changes.retain(|key, value| fields.get(key).map(|prior| prior.get()) != Some(value.get()));
+
+    match changes.len() {
+      0 => Ok(None),
+      _ => {
+        fields.append(&mut changes);
+        Record::revised(fields).map(Some)
+      }
+    }
   }
 
   fn restyle_for_record(
@@ -452,6 +493,20 @@ fn extent<'a>(paths: impl Iterator<Item = &'a Path>) -> Result<Option<[Point<i32
 }
 
 fn remap(fields: &mut Fields, ids: &BTreeMap<String, String>) -> Result<(), Error> {
+  remap_parents(fields, ids)?;
+
+  for key in ["startBinding", "endBinding"] {
+    let binding = optional::<Option<Fields>>(fields, key)?;
+
+    for link in binding.into_iter() {
+      remap_binding(fields, key, link, ids)?;
+    }
+  }
+
+  remap_bound_elements(fields, ids)
+}
+
+fn remap_parents(fields: &mut Fields, ids: &BTreeMap<String, String>) -> Result<(), Error> {
   for key in ["containerId", "frameId"] {
     let old = optional::<Option<String>>(fields, key)?;
 
@@ -461,37 +516,52 @@ fn remap(fields: &mut Fields, ids: &BTreeMap<String, String>) -> Result<(), Erro
     }
   }
 
-  for key in ["startBinding", "endBinding"] {
-    let binding = optional::<Option<Fields>>(fields, key)?;
-    let mut link = match binding {
-      Some(link) => link,
-      None => continue,
-    };
-    let id = required::<String>(&link, "elementId")?;
+  Ok(())
+}
 
-    match ids.get(&id) {
-      Some(target) => {
-        set(&mut link, "elementId", target)?;
-        set(fields, key, &link)?;
-      }
-      None => set(fields, key, &())?,
+fn remap_binding(
+  fields: &mut Fields,
+  key: &str,
+  mut link: Fields,
+  ids: &BTreeMap<String, String>,
+) -> Result<(), Error> {
+  let id = required::<String>(&link, "elementId")?;
+
+  match ids.get(&id) {
+    Some(target) => {
+      set(&mut link, "elementId", target)?;
+      set(fields, key, &link)
     }
+    None => set(fields, key, &()),
   }
+}
 
+fn remap_bound_elements(
+  fields: &mut Fields,
+  ids: &BTreeMap<String, String>,
+) -> Result<(), Error> {
   let references = optional::<Option<Vec<Fields>>>(fields, "boundElements")?;
   let mut copied = Vec::new();
 
-  for mut link in references.into_iter().flatten() {
-    let id = required::<String>(&link, "id")?;
-
-    match ids.get(&id) {
-      Some(target) => {
-        set(&mut link, "id", target)?;
-        copied.push(link);
-      }
-      None => {}
-    }
+  for link in references.into_iter().flatten() {
+    let reference = remap_reference(link, ids)?;
+    copied.extend(reference);
   }
 
   set(fields, "boundElements", &copied)
+}
+
+fn remap_reference(
+  mut link: Fields,
+  ids: &BTreeMap<String, String>,
+) -> Result<Option<Fields>, Error> {
+  let id = required::<String>(&link, "id")?;
+
+  match ids.get(&id) {
+    Some(target) => {
+      set(&mut link, "id", target)?;
+      Ok(Some(link))
+    }
+    None => Ok(None),
+  }
 }

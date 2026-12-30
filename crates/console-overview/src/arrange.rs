@@ -167,6 +167,11 @@ pub(super) fn marker_drop(
     Some((closest, _)) => closest,
     None => return Ok(None),
   };
+  let Ok(placement) = place_at(marker, moving);
+  Ok(Some(placement))
+}
+
+fn place_at(marker: &Marker<'_>, moving: &str) -> Result<Drop, Never> {
   let mut remaining = marker.column.iter().reject(|tile| tile.address == moving);
   let candidate = match marker.side {
     Side::Below => remaining.next_back(),
@@ -174,18 +179,25 @@ pub(super) fn marker_drop(
   };
   let anchor = match candidate {
     Some(tile) => tile,
-    None => return Ok(Some(Drop::Back)),
+    None => return Ok(Drop::Back),
   };
-  let below = match marker.side {
-    Side::Left | Side::Right => remaining.map(|tile| tile.address.clone()).collect(),
-    Side::Above | Side::Below => Vec::new(),
-  };
+  let Ok(below) = stacked_below(marker.side, remaining);
 
-  Ok(Some(Drop::Beside {
+  Ok(Drop::Beside {
     window: anchor.address.clone(),
     side: marker.side,
     below,
-  }))
+  })
+}
+
+fn stacked_below<'a>(
+  side: Side,
+  remaining: impl Iterator<Item = &'a Tile>,
+) -> Result<Vec<String>, Never> {
+  Ok(match side {
+    Side::Left | Side::Right => remaining.map(|tile| tile.address.clone()).collect(),
+    Side::Above | Side::Below => Vec::new(),
+  })
 }
 
 fn box_at(point: Point<f64>, size: Size<f64>) -> Result<Frame, Never> {

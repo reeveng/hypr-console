@@ -1,9 +1,13 @@
 //! Package changes and inventory reads run independently and settle through worker replies.
 
-use console_core_operation_slots::{InsertError, OperationSlot, SlotEntry};
+use console_core_operation_slots::{
+  InsertError, OperationSlot, ReplyStatus, SerialOperation, SlotEntry,
+};
 use std::io;
 
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service,
+};
 
 use crate::catalogue::{Package, Source};
 use crate::packages::{Local, sources};
@@ -25,10 +29,14 @@ pub struct Pending {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct ReadTicket(u64);
+pub struct ReadTicket {
+  generation: u64,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct ChangeTicket(u64);
+pub struct ChangeTicket {
+  generation: u64,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum InventoryRead {
@@ -41,23 +49,19 @@ pub enum PackageChange {
   Idle,
 }
 
-#[derive(Clone, Copy)]
-enum ReadStatus {
-  Current,
-  Superseded,
-}
-
 pub struct State {
-  reading: OperationSlot<ReadStatus>,
+  reading: SerialOperation,
   changing: OperationSlot<Pending>,
 }
 
 impl Default for State {
   fn default() -> Self {
-    let Ok(reading) = OperationSlot::vacant((), 0);
     let Ok(changing) = OperationSlot::vacant((), 0);
 
-    Self { reading, changing }
+    Self {
+      reading: SerialOperation::default(),
+      changing,
+    }
   }
 }
 
@@ -72,12 +76,9 @@ impl State {
   }
 
   pub fn reading(&self) -> Result<InventoryRead, Never> {
-    let Ok(entry) = self.reading.entry();
+    let Ok(pending) = self.reading.pending();
 
-    Ok(match entry {
-      SlotEntry::Vacant(()) => InventoryRead::Idle,
-      SlotEntry::Occupied(_) => InventoryRead::Pending,
-    })
+    Ok(pending.map_or(InventoryRead::Idle, |_| InventoryRead::Pending))
   }
 
   pub fn package_change(&self) -> Result<PackageChange, Never> {
@@ -89,9 +90,9 @@ impl State {
     })
   }
 
-  fn refresh(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {
-    match self.reading.insert_with(|_generation| ReadStatus::Current) {
-      Ok(generation) => effects.offer(Effect::Read(ReadTicket(generation))),
+  fn refresh(&mut self, effects: &mut impl EffectCollector<Effect>) -> Result<(), Never> {
+    match self.reading.begin() {
+      Ok(generation) => effects.offer(Effect::Read(ReadTicket { generation })),
       Err(InsertError::Occupied) => Ok(()),
       Err(InsertError::Exhausted) => effects.offer(Effect::PresentInventory(Err(
         io::Error::other("Inventory read tickets are exhausted"),
@@ -103,18 +104,22 @@ impl State {
     &mut self,
     ticket: ReadTicket,
     result: io::Result<sources::Inventory>,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Effect>,
   ) -> Result<(), Never> {
-    let Ok(completed) = self.reading.remove(ticket.0, ());
+    let Ok(completed) = self.reading.complete(ticket.generation);
 
     match completed {
-      Some(ReadStatus::Current) => effects.offer(Effect::PresentInventory(result)),
-      Some(ReadStatus::Superseded) => self.refresh(effects),
+      Some(ReplyStatus::Current) => effects.offer(Effect::PresentInventory(result)),
+      Some(ReplyStatus::Stale) => self.refresh(effects),
       None => Ok(()),
     }
   }
 
-  fn apply(&mut self, change: Change, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn apply(
+    &mut self,
+    change: Change,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<(), Never> {
     let inserted = self.changing.insert_with(|_generation| {
       let Ok(pending) = change.pending();
 
@@ -122,7 +127,7 @@ impl State {
     });
 
     match inserted {
-      Ok(generation) => effects.offer(Effect::Change(ChangeTicket(generation), change)),
+      Ok(generation) => effects.offer(Effect::Change(ChangeTicket { generation }, change)),
       Err(InsertError::Occupied) => Ok(()),
       Err(InsertError::Exhausted) => {
         let Ok(pending) = change.pending();
@@ -137,23 +142,16 @@ impl State {
     &mut self,
     ticket: ChangeTicket,
     result: Result<(), Failure>,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Effect>,
   ) -> Result<(), Never> {
-    let Ok(completed) = self.changing.remove(ticket.0, ());
+    let Ok(completed) = self.changing.remove(ticket.generation, ());
     let pending = match completed {
       Some(active) => active,
       None => return Ok(()),
     };
     let Ok(()) = effects.offer(Effect::PresentChange(pending, result));
-    let Ok(reading) = self.reading.occupied_mut();
-
-    match reading {
-      Some(status) => {
-        *status = ReadStatus::Superseded;
-        Ok(())
-      }
-      None => self.refresh(effects),
-    }
+    let Ok(()) = self.reading.supersede();
+    self.refresh(effects)
   }
 }
 
@@ -208,7 +206,18 @@ impl EffectDependencies for Effect {
 
 pub struct Maintenance;
 
-impl Machine for Maintenance {
+#[doc = "Owner = Store package coordinator"]
+#[doc = "Lifetime = 1 store session"]
+#[doc = "Cost = 1 inventory read and one package change in flight at most"]
+#[doc = "Failure = Ticket exhaustion and worker failures are presented to the store."]
+#[doc = "Recovery = A completed change requests fresh inventory or supersedes the pending read."]
+#[doc = "Late events = Unknown tickets are ignored. Superseded reads trigger a replacement."]
+#[doc = "Authorize Initialize by store -> none"]
+#[doc = "Authorize Refresh by inventory controls -> Read, PresentInventory"]
+#[doc = "Authorize Apply by package controls -> Change, PresentChange"]
+#[doc = "Authorize ReadFinished by inventory worker -> Read, PresentInventory"]
+#[doc = "Authorize ChangeFinished by package worker -> PresentChange, Read, PresentInventory"]
+impl MultiEffectMachine for Maintenance {
   type Input = ();
   type State = State;
   type Request = Request;
@@ -217,7 +226,7 @@ impl Machine for Maintenance {
   fn initialize(
     _input: &(),
     _previous: Option<State>,
-    _effects: &mut Queue<Effect>,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<State, Never> {
     Ok(State::default())
   }
@@ -225,7 +234,7 @@ impl Machine for Maintenance {
   fn handle(
     mut state: State,
     request: Request,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<State, Never> {
     let Ok(()) = match request {
       Request::Refresh => state.refresh(effects),
@@ -248,15 +257,18 @@ mod tests {
       [Effect::Read(ticket)] => *ticket,
       _ => return Err(io::Error::other("No initial inventory read")),
     };
+    let completed = install_while_reading(started.state)?;
+    check_inventory_replies(completed, old)
+  }
+
+  fn install_while_reading(state: State) -> io::Result<State> {
     let Ok(featured) = crate::catalogue::featured();
     let package = featured
       .into_iter()
       .next()
       .ok_or_else(|| io::Error::other("No featured package"))?;
-    let Ok(changing) = Maintenance::transition(
-      started.state,
-      Request::Apply(Change::Install(package.clone())),
-    );
+    let Ok(changing) =
+      Maintenance::transition(state, Request::Apply(Change::Install(package.clone())));
     let ticket = match changing.effects.as_slice() {
       [Effect::Change(ticket, Change::Install(_))] => *ticket,
       _ => {
@@ -275,8 +287,12 @@ mod tests {
       completed.effects.as_slice(),
       [Effect::PresentChange(_, Ok(()))]
     ));
+    Ok(completed.state)
+  }
+
+  fn check_inventory_replies(state: State, old: ReadTicket) -> io::Result<()> {
     let Ok(refresh) = Maintenance::transition(
-      completed.state,
+      state,
       Request::ReadFinished(old, Err(io::Error::other("Outdated inventory"))),
     );
     let current = match refresh.effects.as_slice() {
@@ -308,12 +324,8 @@ mod tests {
       }
     };
     assert_eq!(fault.kind(), io::ErrorKind::PermissionDenied);
-    assert!(
-      updated
-        .state
-        .pending()
-        .is_ok_and(|pending| pending.is_none())
-    );
+    let Ok(pending) = updated.state.pending();
+    assert!(pending.is_none());
     Ok(())
   }
 }

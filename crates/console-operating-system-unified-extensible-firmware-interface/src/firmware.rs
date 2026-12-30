@@ -322,6 +322,7 @@ const _: [(); 16] = [(); core::mem::offset_of!(ConfigurationTable, address)];
 )]
 fn find_hardware_description(system: *const SystemTable) -> Result<Option<acpi::Root>, Never> {
   // SAFETY: efi_main received the live x86-64 UEFI system table.
+  // SAFETY REVIEW: owner=UEFI entry | bounds=one supplied system table | lifetime=before boot services exit | synchronization=boot CPU read only
   let table = unsafe { &*system };
 
   match (
@@ -335,6 +336,7 @@ fn find_hardware_description(system: *const SystemTable) -> Result<Option<acpi::
   let Ok(count) = console_core_number_conversion::index(table.configuration_count);
 
   // SAFETY: UEFI owns configuration_count live ConfigurationTable entries during this call.
+  // SAFETY REVIEW: owner=firmware configuration tables | bounds=configuration_count initialized entries | lifetime=during ACPI discovery | synchronization=immutable boot-time enumeration
   let entries = unsafe { slice::from_raw_parts(table.configuration_table, count) };
 
   firmware_root(entries)
@@ -400,6 +402,7 @@ pub struct Graphics {
   pub base: u64,
   pub pixels: u64,
   pub panel: Panel,
+  pub channels: console_operating_system_consoleos::display::Channels,
 }
 
 #[cfg_attr(
@@ -434,6 +437,7 @@ static BOOT_SERVICES: AtomicPtr<BootServices> = AtomicPtr::new(ptr::null_mut());
 )]
 fn publish_services(system: *const SystemTable) -> Result<(), Never> {
   // SAFETY: the firmware hands `efi_main` a system table that stays valid until boot services are exited, and nothing reads it after that.
+  // SAFETY REVIEW: owner=UEFI entry | bounds=one supplied system table | lifetime=through boot services lookup | synchronization=boot CPU read only
   let table = unsafe { &*system };
 
   BOOT_SERVICES.store(table.boot_services, Ordering::Release);
@@ -451,8 +455,10 @@ fn publish_services(system: *const SystemTable) -> Result<(), Never> {
 )]
 fn find_graphics(system: *const SystemTable) -> Result<Option<Graphics>, Never> {
   // SAFETY: efi_main passes the live UEFI system table before boot services exit.
+  // SAFETY REVIEW: owner=firmware display discovery | bounds=one supplied system table | lifetime=before boot services exit | synchronization=boot CPU read only
   let table = unsafe { &*system };
   // SAFETY: the live system table references the firmware boot-services table.
+  // SAFETY REVIEW: owner=UEFI system table | bounds=one boot services table | lifetime=before handoff | synchronization=synchronous firmware calls on boot CPU
   let services = unsafe { &*table.boot_services };
   let Ok(console) = graphics_on(services, table.console_out_handle);
 
@@ -500,6 +506,7 @@ fn graphics_handles(
   let found = match checked_index(count) {
     Ok(length) => {
       // SAFETY: success gives one firmware allocation with length initialized handles, retained through the search.
+      // SAFETY REVIEW: owner=firmware handle search | bounds=length handles from successful locate | lifetime=until search releases allocation | synchronization=exclusive result buffer
       let listed = unsafe { slice::from_raw_parts(candidates, length) };
       let Ok(found) = scan_graphics(services, listed, table.console_out_handle);
 
@@ -563,6 +570,7 @@ fn graphics_on(
 )]
 fn active_graphics(output: *const GraphicsOutput) -> Result<Option<Graphics>, Never> {
   // SAFETY: a successful lookup supplies the firmware's GOP and its active mode until boot services exit.
+  // SAFETY REVIEW: owner=firmware graphics protocol | bounds=one optional protocol and active mode | lifetime=during mode discovery | synchronization=no concurrent mode changes
   let available = unsafe { output.as_ref().and_then(|gop| gop.mode.as_ref()) };
   let mode = match available {
     Some(mode) => mode,
@@ -593,6 +601,7 @@ fn graphics_information(mode: &GraphicsMode) -> Result<Option<Graphics>, Never> 
 )]
 fn read_graphics(mode: &GraphicsMode) -> Result<Option<Graphics>, Never> {
   // SAFETY: GOP reports the size of this mode's information structure, checked above.
+  // SAFETY REVIEW: owner=active GOP mode | bounds=one checked mode information structure | lifetime=current mode inspection | synchronization=read only before handoff
   let parameters = unsafe { mode.information.as_ref() };
   let information = match parameters {
     Some(information) => information,
@@ -619,6 +628,10 @@ fn framebuffer(
         base,
         pixels,
         panel,
+        channels: match information.pixel_format {
+          RED_GREEN_BLUE => console_operating_system_consoleos::display::Channels::RedFirst,
+          _ => console_operating_system_consoleos::display::Channels::BlueFirst,
+        },
       }))
     }
     _ => Ok(None),
@@ -665,6 +678,7 @@ fn finish_boot_services(image: *const c_void) -> Result<MemoryMap<'static>, Firm
     |buffer| read(services, buffer),
     |key| {
       // SAFETY: the live table and its latest key come from the immediately preceding map read.
+      // SAFETY REVIEW: owner=boot image | bounds=current map key and matching image handle | lifetime=final handoff attempt | synchronization=boot CPU immediately after map read
       unsafe { ((*services).exit_boot_services)(image, key) }
     },
   )
@@ -692,6 +706,7 @@ fn read(services: *mut BootServices, buffer: &mut [u8]) -> Result<MapReply, Firm
   };
 
   // SAFETY: the output has `size` writable bytes. A null pointer with size zero asks only for the required size.
+  // SAFETY REVIEW: owner=boot memory map reader | bounds=size writable bytes or null sizing query | lifetime=synchronous firmware call | synchronization=exclusive output and descriptor arguments
   let status = unsafe {
     ((*services).get_memory_map)(
       &mut reading.size,
@@ -740,6 +755,7 @@ fn allocate_from_pool(layout: Layout) -> Result<*mut u8, Never> {
   let mut at = ptr::null_mut();
   // SAFETY: The firmware's boot services table stays live until handoff,
   // and `at` is writable storage for the allocation pointer.
+  // SAFETY REVIEW: owner=firmware pool | bounds=requested bytes and one writable pointer slot | lifetime=until free or retained at handoff | synchronization=boot allocator lock
   let status = unsafe { ((*table).allocate_pool)(LOADER_DATA, bytes, &mut at) };
 
   Ok(match status {
@@ -769,6 +785,7 @@ fn free_from_pool(at: *mut u8) -> Result<(), Never> {
     None => {}
     Some(table) => {
       // SAFETY: `at` came from `allocate_pool` on this same table, which is still there because it has not been emptied.
+      // SAFETY REVIEW: owner=firmware pool | bounds=one pointer returned by this allocator | lifetime=before boot services retire | synchronization=allocator lock excludes phase changes
       let _status = unsafe { ((*table.as_ptr()).free_pool)(at) };
     }
   }

@@ -1,3 +1,4 @@
+use crate::xkb::code::Run;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
@@ -71,7 +72,7 @@ impl Iterator for IncludeIter<'_> {
   fn next(&mut self) -> Option<Self::Item> {
     let Ok(bytes) = self.s.as_bytes();
     let Ok(end) = fitted::<_, u32>(bytes.len());
-    let Ok(start) = first_from(bytes, self.pos, |byte| !byte.is_ascii_whitespace());
+    let Ok(start) = first_from(bytes, self.pos, Run::Whitespace);
     self.pos = start;
 
     match ::core::cmp::PartialOrd::partial_cmp(&(self.pos), &(end)) {
@@ -221,9 +222,7 @@ fn capture(written: Written<'_>, from: u32) -> Result<Capture<'_>, Spanned<Parse
     Some(_) => {}
   }
 
-  let Ok(file_end) = first_from(bytes, file_start.within_limits_add(1), |byte| {
-    matches!(byte, b'(' | b'|' | b'+' | b'^' | b':')
-  });
+  let Ok(file_end) = first_from(bytes, file_start.within_limits_add(1), Run::IncludeFile);
   let Ok(after_file) = byte_at(bytes, file_end);
   let map = capture_after_file(written, file_end, after_file)?;
   let Ok(after_map) = byte_at(bytes, map.after);
@@ -289,7 +288,7 @@ fn map_at(written: Written<'_>, open: u32) -> Result<Part<'_>, Spanned<ParseIncl
   let Ok(bytes) = written.bytes();
   let Ok(end) = fitted::<_, u32>(bytes.len());
   let map_start = open.within_limits_add(1);
-  let Ok(map_end) = first_from(bytes, map_start, |byte| byte == b')');
+  let Ok(map_end) = first_from(bytes, map_start, Run::IncludeMap);
 
   match ::core::cmp::PartialOrd::partial_cmp(&(map_end), &(end)) {
     Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
@@ -331,9 +330,7 @@ fn group_at(written: Written<'_>, colon: u32) -> Result<Part<'_>, Spanned<ParseI
     }
   }
 
-  let Ok(group_end) = first_from(bytes, group_start.within_limits_add(1), |byte| {
-    !byte.is_ascii_digit()
-  });
+  let Ok(group_end) = first_from(bytes, group_start.within_limits_add(1), Run::Decimal);
   let Ok(group) = written.part(group_start..group_end);
   Ok(Part {
     written: Some(group),
@@ -350,17 +347,12 @@ fn byte_at(bytes: &[u8], at: u32) -> Result<Option<u8>, Never> {
   Ok(bytes.get(position).copied())
 }
 
-fn first_from(bytes: &[u8], from: u32, stops: impl Fn(u8) -> bool) -> Result<u32, Never> {
+fn first_from(bytes: &[u8], from: u32, run: Run) -> Result<u32, Never> {
   let Ok(start) = index(from);
-  let Ok(end) = fitted::<_, u32>(bytes.len());
   let rest = match bytes.get(start..) {
     Some(rest) => rest,
     None => &[],
   };
-  let found = (from..).zip(rest).find(|(_, byte)| stops(**byte));
-
-  Ok(match found {
-    Some((at, _)) => at,
-    None => end.max(from),
-  })
+  let Ok(length) = run.length(rest);
+  Ok(from.within_limits_add(length))
 }

@@ -1778,7 +1778,6 @@ classDiagram
 
 #[test]
 fn class_svg_dagre_keeps_raw_points_and_shortens_marked_endpoints() {
-    use base64::Engine as _;
     use merman_render::model::LayoutPoint;
 
     for (relation, expected_start_offset, expected_end_offset) in [
@@ -1806,8 +1805,9 @@ fn class_svg_dagre_keeps_raw_points_and_shortens_marked_endpoints() {
             expected_end_offset != 0.0
         );
 
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(path.attribute("data-points").expect("raw route points"))
+        let bytes = console_core_bytes::base64::decode_canonical(
+            path.attribute("data-points").expect("raw route points").as_bytes(),
+        )
             .expect("base64 route points");
         let raw_points: Vec<LayoutPoint> =
             serde_json::from_slice(&bytes).expect("JSON route points");
@@ -3331,7 +3331,6 @@ fn class_elk_missing_section_with_short_cardinality_path_reports_source_error() 
 #[cfg(feature = "layout-elk")]
 #[test]
 fn class_and_er_elk_missing_sections_paint_clipped_linear_edges_and_centered_labels() {
-    use base64::Engine as _;
     use merman_render::model::{LayoutEdge, LayoutNode, LayoutPoint};
 
     for algorithm in ["elk.box", "elk.rectpacking"] {
@@ -3398,8 +3397,9 @@ fn class_and_er_elk_missing_sections_paint_clipped_linear_edges_and_centered_lab
                     node.has_tag_name("path") && node.attribute("data-edge") == Some("true")
                 })
                 .expect("visible edge");
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(path.attribute("data-points").unwrap())
+            let bytes = console_core_bytes::base64::decode_canonical(
+                path.attribute("data-points").unwrap().as_bytes(),
+            )
                 .unwrap();
             let points: Vec<LayoutPoint> = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(points.len(), 2);
@@ -3559,7 +3559,6 @@ Animal <|-- Duck
 #[cfg(feature = "layout-elk")]
 #[test]
 fn class_svg_elk_paints_straightened_terminal_channels_without_moving_ports() {
-    use base64::Engine as _;
     use merman_render::environment::{
         MeasurementProfileId, TextMeasurementPolicy, TextMeasurementProfile,
         TextMeasurementProfileIdentity,
@@ -3634,8 +3633,9 @@ fn class_svg_elk_paints_straightened_terminal_channels_without_moving_ports() {
             .descendants()
             .find(|node| node.has_tag_name("path") && node.attribute("data-id") == Some(edge_id))
             .expect("Class relation path");
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(edge.attribute("data-points").unwrap())
+        let decoded = console_core_bytes::base64::decode_canonical(
+            edge.attribute("data-points").unwrap().as_bytes(),
+        )
             .unwrap();
         let points: Vec<merman_render::model::LayoutPoint> =
             serde_json::from_slice(&decoded).unwrap();
@@ -3864,7 +3864,6 @@ fn class_svg_namespaces_use_hierarchical_labels_and_keep_relation_label() {
 
 #[test]
 fn class_svg_nested_namespace_relation_endpoints_share_node_coordinate_frame() {
-    use base64::Engine as _;
 
     let svg = render_class_fixture(
         "upstream_namespaces_and_generics.mmd",
@@ -3879,8 +3878,7 @@ fn class_svg_nested_namespace_relation_endpoints_share_node_coordinate_frame() {
         })
         .expect("Admin to User relation path");
     let encoded = edge.attribute("data-points").expect("relation data-points");
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
+    let decoded = console_core_bytes::base64::decode_canonical(encoded.as_bytes())
         .expect("base64 Class edge points");
     let points: Vec<merman_render::model::LayoutPoint> =
         serde_json::from_slice(&decoded).expect("JSON Class edge points");

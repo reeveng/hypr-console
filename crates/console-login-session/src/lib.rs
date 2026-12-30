@@ -37,6 +37,7 @@ use std::cell::Cell;
 use std::ffi::{CStr, CString, OsString, c_char, c_int, c_void};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
+use std::ptr::NonNull;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -47,6 +48,49 @@ pub struct LocalPam;
 impl LocalPam {
   pub fn run<Value, Fault>(effect: impl Effect<Value, Fault, Self>) -> Result<Value, Fault> {
     effect.provide_service(Self).run(&mut ())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn notices_leave_null_slots_and_errors_stop_later_prompts() {
+    let written = Cell::new(Vec::new());
+    let result = fill_responses(
+      4,
+      |position| match position {
+        0 => Ok(None),
+        1 => Ok(Some(c"name")),
+        2 => Err(pam::CONV_ERR),
+        _ => Ok(Some(c"unexpected")),
+      },
+      |position, text| {
+        let mut entries = written.take();
+        entries.push((position, text.to_owned()));
+        written.set(entries);
+        Ok(())
+      },
+    );
+    assert_eq!(result, Err(pam::CONV_ERR));
+    assert_eq!(written.take(), [(1, c"name".to_owned())]);
+  }
+
+  #[test]
+  fn a_failed_copy_does_not_read_another_prompt() {
+    let seen = Cell::new(None);
+    let result = fill_responses(
+      2,
+      |position| {
+        seen.set(Some(position));
+        Ok(Some(c"prompt"))
+      },
+      |_, _| Err(pam::BUF_ERR),
+    );
+
+    assert_eq!(result, Err(pam::BUF_ERR));
+    assert_eq!(seen.get(), Some(0));
   }
 }
 
@@ -150,7 +194,7 @@ impl Drop for PamSecret {
 }
 
 pub struct Transaction {
-  handle: *mut pam::Handle,
+  handle: NonNull<pam::Handle>,
   state: Box<ConversationState>,
   last: c_int,
 }
@@ -172,9 +216,11 @@ impl Authentication for LocalPam {
     request: Request<'_>,
     secret: BorrowedSecret<'_>,
   ) -> Result<Transaction, LoginError> {
-    (!(secret.0.as_bytes().contains(&0)))
-      .then_some(())
-      .ok_or(LoginError::ContainsNul(Stage::Starting))?;
+    // Reject invalid input before CString can copy a secret into a NulError.
+    match secret.0.split_once('\0') {
+      Some(_) => return Err(LoginError::ContainsNul(Stage::Starting)),
+      None => {}
+    }
 
     let Ok(checked) = c_string(secret.0, Stage::Starting);
     let checked_2 = checked?;
@@ -230,7 +276,7 @@ fn begun(request: Request<'_>, secret: PamSecret) -> Result<Transaction, LoginEr
       .cast_mut()
       .cast::<c_void>(),
   };
-  let mut handle: *mut pam::Handle = std::ptr::null_mut();
+  let mut raw_handle: *mut pam::Handle = std::ptr::null_mut();
   let Ok(rules_at) = begun_rules_at(&rules);
 
   // SAFETY: every string is a live CString; libpam copies the conversation
@@ -242,18 +288,18 @@ fn begun(request: Request<'_>, secret: PamSecret) -> Result<Transaction, LoginEr
       state.person.as_ptr(),
       &conversation,
       rules_at,
-      &mut handle,
+      &mut raw_handle,
     )
   };
 
-  match (started, handle.is_null()) {
-    (pam::SUCCESS, false) => {}
+  let handle = match (started, NonNull::new(raw_handle)) {
+    (pam::SUCCESS, Some(live)) => live,
     (code, _) => {
       let Ok(error) = login_error(Stage::Starting, code);
 
       return Err(error);
     }
-  }
+  };
 
   Ok(Transaction {
     handle,
@@ -302,7 +348,7 @@ impl Transaction {
   fn step(&mut self, stage: Stage, call: Call, flags: c_int) -> Result<(), LoginError> {
     // SAFETY: the handle is the one `pam_start_confdir` gave back, and it
     // is ended only by `Drop`, which cannot have run while `self` lives.
-    let code = unsafe { call(self.handle, flags) };
+    let code = unsafe { call(self.handle.as_ptr(), flags) };
 
     self.last = code;
 
@@ -342,7 +388,7 @@ impl Transaction {
     let item = terminal_3.as_ptr().cast::<c_void>();
 
     // SAFETY: a live handle and a CString libpam copies before returning.
-    let code = unsafe { pam::pam_set_item(self.handle, pam::TTY, item) };
+    let code = unsafe { pam::pam_set_item(self.handle.as_ptr(), pam::TTY, item) };
 
     Self::check_environment_setting(code)?;
 
@@ -351,7 +397,7 @@ impl Transaction {
       let pair_2 = pair?;
 
       // SAFETY: a live handle and a CString libpam copies before returning.
-      let code_3 = unsafe { pam::pam_putenv(self.handle, pair_2.as_ptr()) };
+      let code_3 = unsafe { pam::pam_putenv(self.handle.as_ptr(), pair_2.as_ptr()) };
 
       Self::check_environment_setting(code_3)?;
     }
@@ -399,7 +445,7 @@ impl Drop for Transaction {
   )]
   fn drop(&mut self) {
     // SAFETY: the handle `pam_start_confdir` gave back, ended exactly once.
-    let _ = unsafe { pam::pam_end(self.handle, self.last) };
+    let _ = unsafe { pam::pam_end(self.handle.as_ptr(), self.last) };
   }
 }
 
@@ -427,34 +473,28 @@ impl Session {
     // SAFETY: a live handle. What comes back is a NULL-ended array of
     // strings libpam allocated for the caller, each freed here and then
     // the array, which is what `pam_getenvlist(3)` asks.
-    let list = unsafe { pam::pam_getenvlist(self.transaction.handle) };
+    let allocated = unsafe { pam::pam_getenvlist(self.transaction.handle.as_ptr()) };
+    let list = match NonNull::new(allocated) {
+      Some(array) => array.as_ptr(),
+      None => return Ok(Vec::new()),
+    };
 
-    match PointerState::from(list.is_null()) {
-      PointerState::Null => return Ok(Vec::new()),
-      PointerState::NonNull => {}
-    }
-
-    let entries = std::iter::repeat(()).scan(list, |cursor, ()| {
+    let slots = std::iter::successors(Some(list), |cursor| Some(cursor.wrapping_add(1)));
+    let entries = slots.map_while(|ref cursor| {
       // SAFETY: cursor points at the first slot or at a slot following a non-null entry.
       let entry = unsafe { **cursor };
 
-      match PointerState::from(entry.is_null()) {
-        PointerState::Null => None,
-        PointerState::NonNull => {
-          *cursor = cursor.wrapping_add(1);
-          Some(entry)
-        }
-      }
+      NonNull::new(entry)
     });
 
     let every = entries
       .map(|entry| {
         // SAFETY: a NUL-ended string libpam made, read and then freed once.
-        let pair = unsafe { CStr::from_ptr(entry) };
+        let pair = unsafe { CStr::from_ptr(entry.as_ptr()) };
         let owned = OsString::from_vec(pair.to_bytes().to_vec());
 
         // SAFETY: as above.
-        unsafe { pam::free(entry.cast::<c_void>()) };
+        unsafe { pam::free(entry.as_ptr().cast::<c_void>()) };
 
         owned
       })
@@ -476,7 +516,7 @@ impl Drop for Session {
     )
   )]
   fn drop(&mut self) {
-    let handle = self.transaction.handle;
+    let handle = self.transaction.handle.as_ptr();
 
     // SAFETY: the handle of the transaction this session holds, which is
     // ended after this, when the field drops.
@@ -530,83 +570,103 @@ unsafe extern "C" fn conversation(
     _ => return pam::CONV_ERR,
   }
 
-  match (messages.is_null(), responses.is_null(), data.is_null()) {
-    (false, false, false) => {}
-    _ => return pam::CONV_ERR,
-  }
+  let buffers = NonNull::new(messages).zip(NonNull::new(responses));
+  let ((input, output), state) = match buffers.zip(NonNull::new(data)) {
+    Some(arguments) => arguments,
+    None => return pam::CONV_ERR,
+  };
 
-  let Ok(count_2) = fitted::<c_int, u32>(count);
-  let Ok(many) = index(count_2);
+  let Ok(length) = fitted::<c_int, u32>(count);
+  // SAFETY: libpam borrows this boxed state for the lifetime of the transaction.
+  let conversation = unsafe { state.cast::<ConversationState>().as_ref() };
+  let prepared = response_block(length, |position| {
+    let Ok(at) = index(position);
+    // SAFETY: the callback receives count message pointers and position is below count.
+    let pointer = unsafe { *input.as_ptr().add(at) };
+    // SAFETY: non-null messages and their text remain live until the callback returns.
+    let message = unsafe { pointer.as_ref() }.ok_or(pam::CONV_ERR)?;
+    conversation.answer(message)
+  });
 
-  // SAFETY: `data` is the boxed `ConversationState` `authenticated` handed to libpam,
-  // alive for as long as the transaction that is calling this.
-  let conversation = unsafe { &*data.cast::<ConversationState>() };
-  // SAFETY: calloc, so every answer starts NULL and a partial fill can be
-  // freed by walking the whole block.
-  let block = unsafe { pam::calloc(many, size_of::<pam::Response>()) }.cast::<pam::Response>();
+  match prepared {
+    Ok(block) => {
+      // SAFETY: the checked output pointer receives the complete allocation exactly once.
+      unsafe { output.as_ptr().write(block) };
 
-  match PointerState::from(block.is_null()) {
-    PointerState::Null => return pam::BUF_ERR,
-    PointerState::NonNull => {}
-  }
-
-  for at in 0..many {
-    // SAFETY: libpam hands `count` message pointers, and `at` is below it.
-    let message_at = unsafe { *messages.add(at) };
-    // SAFETY: libpam owns each non-null message through the call.
-    let message = match unsafe { message_at.as_ref() } {
-      Some(message) => message,
-      None => {
-        let Ok(()) = free_responses(block, count_2);
-
-        return pam::CONV_ERR;
-      }
-    };
-    let answer = match message.style {
-      pam::PROMPT_ECHO_OFF => match conversation.secret.0.as_slice() {
-        [] => {
-          let Ok(()) = free_responses(block, count_2);
-
-          return pam::CONV_ERR;
-        }
-        secret => {
-          // SAFETY: the secret is NUL-ended; strdup gives a copy libpam frees.
-          unsafe { pam::strdup(secret.as_ptr().cast::<c_char>()) }
-        }
-      },
-      pam::PROMPT_ECHO_ON => {
-        // SAFETY: as above, with the person's name.
-        unsafe { pam::strdup(conversation.person.as_ptr()) }
-      }
-      pam::ERROR_MSG | pam::TEXT_INFO => {
-        let Ok(()) = record_message(conversation, message.text);
-
-        std::ptr::null_mut()
-      }
-      _ => {
-        let Ok(()) = free_responses(block, count_2);
-
-        return pam::CONV_ERR;
-      }
-    };
-
-    match (message.style, answer.is_null()) {
-      (pam::PROMPT_ECHO_ON | pam::PROMPT_ECHO_OFF, true) => {
-        let Ok(()) = free_responses(block, count_2);
-
-        return pam::BUF_ERR;
-      }
-      _ => {}
+      pam::SUCCESS
     }
+    Err(code) => code,
+  }
+}
 
-    // SAFETY: `at` is inside the block calloc made for `count` answers.
-    unsafe { (*block.add(at)).answer = answer };
+impl ConversationState {
+  fn answer(&self, message: &pam::Message) -> Result<Option<&CStr>, c_int> {
+    match message.style {
+      pam::PROMPT_ECHO_OFF => CStr::from_bytes_with_nul(&self.secret.0)
+        .map(Some)
+        .map_err(|_missing_secret| pam::CONV_ERR),
+      pam::PROMPT_ECHO_ON => Ok(Some(self.person.as_c_str())),
+      pam::ERROR_MSG | pam::TEXT_INFO => {
+        let Ok(()) = record_message(self, message.text);
+        Ok(None)
+      }
+      _ => Err(pam::CONV_ERR),
+    }
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit058_contain_unsafe",
+  expect(
+    explicit058_contain_unsafe,
+    reason = "PAM requires a calloc response array and strdup answers which it takes only on success"
+  )
+)]
+fn response_block<'a>(
+  count: u32,
+  answer: impl Fn(u32) -> Result<Option<&'a CStr>, c_int>,
+) -> Result<*mut pam::Response, c_int> {
+  let Ok(many) = index(count);
+  // SAFETY: calloc zeros each answer so cleanup can free every slot after a partial fill.
+  let allocation = unsafe { pam::calloc(many, size_of::<pam::Response>()) };
+  let block = NonNull::new(allocation.cast::<pam::Response>()).ok_or(pam::BUF_ERR)?;
+
+  let filled = fill_responses(count, answer, |position, text| {
+    let Ok(at) = index(position);
+    // SAFETY: the borrowed string is NUL-terminated and lives through strdup.
+    let duplicated = unsafe { pam::strdup(text.as_ptr()) };
+    let copy = NonNull::new(duplicated).ok_or(pam::BUF_ERR)?;
+
+    // SAFETY: fill_responses supplies each position below count at most once.
+    unsafe { (*block.as_ptr().add(at)).answer = copy.as_ptr() };
+
+    Ok(())
+  });
+
+  match filled {
+    Ok(()) => Ok(block.as_ptr()),
+    Err(code) => {
+      let Ok(()) = free_responses(block.as_ptr(), count);
+      Err(code)
+    }
+  }
+}
+
+fn fill_responses<'a>(
+  count: u32,
+  answer: impl Fn(u32) -> Result<Option<&'a CStr>, c_int>,
+  write: impl Fn(u32, &CStr) -> Result<(), c_int>,
+) -> Result<(), c_int> {
+  for position in 0..count {
+    let response = answer(position)?;
+
+    match response {
+      Some(text) => write(position, text)?,
+      None => {}
+    }
   }
 
-  // SAFETY: libpam request for the block here and frees it and every answer.
-  unsafe { *responses = block };
-
-  pam::SUCCESS
+  Ok(())
 }
 
 #[cfg_attr(
@@ -617,11 +677,11 @@ unsafe extern "C" fn conversation(
   )
 )]
 fn record_message(conversation: &ConversationState, text: *const c_char) -> Result<(), Never> {
-  match PointerState::from(text.is_null()) {
-    PointerState::Null => {}
-    PointerState::NonNull => {
+  match NonNull::new(text.cast_mut()) {
+    None => {}
+    Some(message) => {
       // SAFETY: a NUL-ended string libpam owns for the length of the call.
-      let notice = unsafe { CStr::from_ptr(text) };
+      let notice = unsafe { CStr::from_ptr(message.as_ptr()) };
       let line = match notice.to_str() {
         Ok(text_2) => text_2.to_owned(),
         Err(_invalid_utf8) => String::from("PAM returned a message that could not be decoded"),
@@ -655,18 +715,4 @@ fn free_responses(block: *mut pam::Response, count: u32) -> Result<(), Never> {
   unsafe { pam::free(block.cast::<c_void>()) };
 
   Ok(())
-}
-
-enum PointerState {
-  Null,
-  NonNull,
-}
-
-impl ::core::convert::From<bool> for PointerState {
-  fn from(null: bool) -> Self {
-    match null {
-      true => Self::Null,
-      false => Self::NonNull,
-    }
-  }
 }

@@ -45,7 +45,7 @@ dylint_linting::impl_late_lint! {
     /// What a function answers is read after the aliases are resolved, so a
     /// `Result` under another name is a function that already says how it
     /// fails. Console effects declare their execution error in the same way,
-    /// and so does the `Exit` those effects produce when they run.
+    /// as do service layers and the `Exit` those effects produce when they run.
     pub EXPLICIT002_INFALLIBLE_RESULT,
     Deny,
     "an infallible function should still return `Result<T, Never>`",
@@ -106,14 +106,35 @@ fn speaks_another_language(kind: rustc_hir::intravisit::FnKind<'_>) -> bool {
     abi != ExternAbi::Rust
 }
 
+// Polling and pinning change when the answer arrives, not how the effect
+// reports failure. Only inspect the concrete output of the standard wrappers.
+fn carries_exit<'tcx>(cx: &LateContext<'tcx>, output: ty::Ty<'tcx>) -> bool {
+    let ty::Adt(wrapper, args) = output.kind() else { return false };
+    let answer = if cx.tcx.is_lang_item(wrapper.did(), rustc_hir::LangItem::Poll) {
+        args.type_at(0)
+    } else if cx.tcx.is_lang_item(wrapper.did(), rustc_hir::LangItem::Pin) {
+        let Some(future) = cx.tcx.lang_items().future_trait() else { return false };
+        if !clippy_utils::ty::implements_trait(cx, output, future, &[]) {
+            return false;
+        }
+        let Some(value) = cx.get_associated_type(output, future, rustc_span::sym::Output) else {
+            return false;
+        };
+        value
+    } else {
+        return false;
+    };
+    matches!(answer.kind(), ty::Adt(held, _) if is_root_item(cx, held.did(), "console_program_lifetime_exit", "Exit"))
+}
+
 // Asked of the resolved type rather than of what is written, because an alias
 // is a name for a `Result` and not a second kind of answer. `console-test-stages`
 // spends one -- `Done` is `Result<(), Why>` -- and every check body in the tree
 // is written in it. Read syntactically, those were the one thing this rule
 // cannot ask for: a function that already says how it fails, told to say it
 // again in a way that cannot.
-fn declares_outcome(cx: &LateContext<'_>, def_id: rustc_hir::def_id::LocalDefId) -> bool {
-    let returned = cx.tcx.fn_sig(def_id).skip_binder().output().skip_binder();
+fn declares_outcome<'tcx>(cx: &LateContext<'tcx>, def_id: rustc_hir::def_id::LocalDefId) -> bool {
+    let returned = clippy_utils::return_ty(cx, rustc_hir::OwnerId { def_id });
     let output = if cx.tcx.asyncness(def_id).is_async() {
         let Some(future) = cx.tcx.lang_items().future_trait() else {
             return false;
@@ -129,8 +150,11 @@ fn declares_outcome(cx: &LateContext<'_>, def_id: rustc_hir::def_id::LocalDefId)
     match output.kind() {
         ty::TyKind::Adt(held, _) => {
             cx.tcx.is_diagnostic_item(rustc_span::sym::Result, held.did())
-                || is_effect(cx, held.did(), "console_core_effect", "async_effect")
-                || is_named(cx, held.did(), "console_program_lifetime", "resource", "Exit")
+                || carries_exit(cx, output)
+                || is_root_item(cx, held.did(), "console_core_effect_runtime", "Effect")
+                || is_root_item(cx, held.did(), "console_program_lifetime_exit", "Exit")
+                || (cx.tcx.item_name(held.did()).as_str() == "AsyncLayer"
+                    && is_root_item(cx, cx.tcx.parent(held.did()), "console_core_effect_runtime", "layer"))
         }
         ty::TyKind::Alias(alias) => {
             let definition = match alias.kind {
@@ -140,12 +164,13 @@ fn declares_outcome(cx: &LateContext<'_>, def_id: rustc_hir::def_id::LocalDefId)
             };
             cx.tcx.explicit_item_self_bounds(definition).skip_binder().iter().any(|(clause, _)| {
                 match clause.kind().skip_binder() {
-                    ty::ClauseKind::Trait(bound) => is_effect(
-                        cx,
-                        bound.trait_ref.def_id,
-                        "console_core_state_machine",
-                        "portable",
-                    ),
+                    ty::ClauseKind::Trait(bound) => {
+                        let definition = bound.trait_ref.def_id;
+                        is_root_item(cx, definition, "console_core_effect_layer", "Layer")
+                            || (cx.tcx.crate_name(definition.krate).as_str() == "console_core_state_machine"
+                                && cx.tcx.item_name(definition).as_str() == "Effect"
+                                && cx.tcx.item_name(cx.tcx.parent(definition)).as_str() == "portable")
+                    }
                     _ => false,
                 }
             })
@@ -154,20 +179,15 @@ fn declares_outcome(cx: &LateContext<'_>, def_id: rustc_hir::def_id::LocalDefId)
     }
 }
 
-fn is_effect(cx: &LateContext<'_>, definition: DefId, owner: &str, module: &str) -> bool {
-    is_named(cx, definition, owner, module, "Effect")
-}
-
-fn is_named(
+fn is_root_item(
     cx: &LateContext<'_>,
     definition: DefId,
     owner: &str,
-    module: &str,
     item: &str,
 ) -> bool {
     cx.tcx.crate_name(definition.krate).as_str() == owner
         && cx.tcx.item_name(definition).as_str() == item
-        && cx.tcx.item_name(cx.tcx.parent(definition)).as_str() == module
+        && cx.tcx.parent(definition).is_crate_root()
 }
 
 impl<'tcx> LateLintPass<'tcx> for Explicit002InfallibleResult {

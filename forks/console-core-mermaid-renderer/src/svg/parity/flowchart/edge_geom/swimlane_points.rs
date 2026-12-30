@@ -176,10 +176,8 @@ mod tests {
             .descendants()
             .find_map(|node| node.attribute("data-points"))
             .unwrap();
-        use base64::Engine as _;
         let points: Vec<LayoutPoint> = serde_json::from_slice(
-            &base64::engine::general_purpose::STANDARD
-                .decode(encoded)
+            &console_core_bytes::base64::decode_canonical(encoded.as_bytes())
                 .unwrap(),
         )
         .unwrap();

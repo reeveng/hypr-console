@@ -19,7 +19,7 @@
 //! `tests/the_families.rs` crosses what this panel's desktop file claims
 //! against that list, from both ends, so a type added there and not to the
 //! desktop file is a failing test rather than a file that opens in a browser.
-//! The Media catalog retains the original MIME type even if decoding fails.
+//! The Media catalogue retains the original MIME type even if decoding fails.
 
 use console_content_types::MimeType;
 use console_core_never::Never;

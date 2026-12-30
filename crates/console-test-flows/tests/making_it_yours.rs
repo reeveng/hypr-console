@@ -60,7 +60,7 @@ fn bound_by(here: &mut Here, said: &Tasks) -> Result<(), Never> {
 }
 
 fn written_and_read(said: &Tasks) -> Result<Tasks, Failure> {
-  let Ok(written) = said.serialize();
+  let written = said.serialize()?;
   let read = Tasks::read(&written)?;
 
   Ok(read)
@@ -449,9 +449,10 @@ fn one_press_still_does_one_thing() -> Result<(), Failure> {
     "the menu has no button on the pad now"
   );
   assert!(
-    left
-      .iter()
-      .any(|one| one.on == Input::Keyboard && one.played() == Ok(Played::ByAPress)),
+    left.iter().any(|one| matches!(
+      (one.on, one.played()),
+      (Input::Keyboard, Ok(Played::ByAPress))
+    )),
     "and taking its paddle away did not take the key someone else reaches it by"
   );
   let Ok(()) = here.bound_by(table_2);

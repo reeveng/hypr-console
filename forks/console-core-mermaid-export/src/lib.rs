@@ -101,10 +101,10 @@ pub enum ExportError {
     PdfConvert,
     #[error("invalid PDF page paint color")]
     InvalidPdfPagePaint,
-    #[error("retained font catalog and host font-source policy have no usable source")]
+    #[error("retained font catalogue and host font-source policy have no usable source")]
     FontSourceUnavailable,
-    #[error("failed to load the retained font catalog into the native exporter")]
-    FontCatalogLoad,
+    #[error("failed to load the retained font catalogue into the native exporter")]
+    FontCatalogueLoad,
     #[error("embedded image resource limit exceeded: {limit_name} is {actual}, maximum is {max}")]
     EmbeddedImageLimit {
         limit_name: &'static str,
@@ -3838,7 +3838,7 @@ mod unavailable_source_tests {
     }
 
     #[test]
-    fn catalogs_do_not_advertise_uncompiled_system_discovery() {
+    fn catalogues_do_not_advertise_uncompiled_system_discovery() {
         assert!(!system_font_discovery_available());
         for format in ["png", "jpeg", "pdf"] {
             if let Some(contract) = output_environment_contract(format) {
@@ -4207,7 +4207,6 @@ mod tests {
     use console_core_iteration::reject::*;
     use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
     use super::*;
-    use base64::Engine as _;
 
     #[test]
     fn backend_tree_rechecks_preserve_the_render_owned_resource_phase() {
@@ -5787,10 +5786,8 @@ mod tests {
         let mut png = encode_rgba_png(1, 1, &[0, 0, 0, 0]);
         png[16..20].copy_from_slice(&width.to_be_bytes());
         png[20..24].copy_from_slice(&height.to_be_bytes());
-        format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(png)
-        )
+        let Ok(encoded) = console_core_bytes::base64::display(&png);
+        format!("data:image/png;base64,{encoded}")
     }
 
     fn escape_xml_attr(value: &str) -> String {

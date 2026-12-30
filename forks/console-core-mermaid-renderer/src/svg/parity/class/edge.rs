@@ -17,7 +17,6 @@ use crate::model::{Bounds, LayoutEdge, LayoutLabel, LayoutPoint};
 use crate::svg::parity::SvgDiagramId;
 use crate::svg::parity::edge_label_geometry::position_edge_label;
 use crate::text::{MERMAID_CREATE_TEXT_DEFAULT_WIDTH_PX, TextMeasurer, TextStyle};
-use base64::Engine as _;
 use std::fmt::Write as _;
 
 use super::super::{
@@ -74,7 +73,6 @@ pub(super) fn render_class_edge_paths<'edges, O: SvgOutput>(
 ) -> crate::Result<ClassEdgePathEmission<'edges>> {
     let mut edge_points_json_buf = String::new();
     let mut edge_points_json_ryu = ryu_js::Buffer::new();
-    let mut edge_points_b64_buf = String::new();
     let mut edge_raw_points: Vec<LayoutPoint> = Vec::new();
     let mut edge_marker_points: Vec<LayoutPoint> = Vec::new();
     let mut edge_curve_points: Vec<LayoutPoint> = Vec::new();
@@ -335,9 +333,7 @@ pub(super) fn render_class_edge_paths<'edges, O: SvgOutput>(
         }
 
         let b64_start = ctx.timing.start();
-        edge_points_b64_buf.clear();
-        base64::engine::general_purpose::STANDARD
-            .encode_string(edge_points_json_buf.as_bytes(), &mut edge_points_b64_buf);
+        let Ok(edge_points_b64_buf) = console_core_bytes::base64::encode(&edge_points_json_buf);
 
         match b64_start {
             Some(s) => {

@@ -15,6 +15,7 @@ console-core-geometry.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-shapes.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-draw-surface.workspace = true
 console-panel-user-interface-canvas = { path = "../console-panel-user-interface-canvas" }
 console-panel-user-interface-icons = { path = "../console-panel-user-interface-icons" }

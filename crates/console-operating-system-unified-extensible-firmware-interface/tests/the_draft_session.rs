@@ -5,15 +5,16 @@ mod saving;
 
 use console_core_state_machine::portable::Effect;
 use console_operating_system_consoleos::files::document::{
-  Documents, Phase,
+  Phase,
   Receipt::{self, Published, Recovered},
   Revision,
 };
 use console_program_contract::configuration::Error::{
   self, DurabilityUnknown, InvalidData, Unavailable,
 };
+use draft::{DocumentReading, DocumentWriting, Submission};
 use saving::{
-  Input::{Approve, Deny, Request, Resume},
+  Input::{Approve, Deny, FinishTurn, Request, Resume},
   Notice::{Confirm, Denied, Prompt, Switch, Unchanged},
   Saving,
 };
@@ -63,7 +64,7 @@ impl Default for Host {
   }
 }
 
-impl draft::Service for Host {
+impl draft::WriteSession for Host {
   fn editor(&mut self, number: u64) -> Result<Revision, Error> {
     self.calls.push(Offer(number));
     Ok(self.offered)
@@ -74,16 +75,18 @@ impl draft::Service for Host {
     Ok(self.staged)
   }
 
-  fn publish(&mut self, edit: Revision) -> Result<Receipt, Error> {
+  fn publish(&mut self, edit: Revision) -> Result<Submission, Error> {
     self.calls.push(Publish(edit));
-    self.published
+    self.published.map(Submission::Ready)
   }
 
   fn acknowledge(&mut self, number: u64) -> Result<(), Error> {
     self.calls.push(Acknowledge(number));
     self.acknowledged
   }
+}
 
+impl draft::ReadSession for Host {
   fn request_read(&mut self) -> Result<(), Error> {
     self.calls.push(Open);
     Ok(())
@@ -110,11 +113,13 @@ impl Host {
   }
 }
 
-impl Documents for Host {
-  fn save(&mut self, edit: Revision) -> Result<Receipt, Error> {
+impl DocumentWriting for Host {
+  fn save(&mut self, edit: Revision) -> Result<Submission, Error> {
     draft::write(edit).run(self)
   }
+}
 
+impl DocumentReading for Host {
   fn reopen(&mut self) -> Result<Option<Revision>, Error> {
     draft::read().run(self)
   }
@@ -189,6 +194,10 @@ fn the_receipt_is_consumed_once_on_focus_and_never_earlier() {
     assert!(host.calls.is_empty());
     assert_eq!(write.run(&mut host), Ok(Switch));
     assert_eq!(saving.pending(), Ok(Some(())));
+    assert!(host.calls.is_empty());
+    assert_eq!(saving.dispatch(Resume).run(&mut host), Ok(Unchanged));
+    assert_eq!(saving.dispatch(FinishTurn).run(&mut host), Ok(Unchanged));
+    assert_eq!(saving.dispatch(FinishTurn).run(&mut host), Ok(Unchanged));
 
     for input in [Approve, Deny, Request(EDIT)] {
       assert_eq!(saving.dispatch(input).run(&mut host), Ok(Unchanged));
@@ -215,6 +224,7 @@ fn failed_replacement_keeps_the_receipt_for_the_editor() {
   assert!(host.calls.is_empty());
   assert_eq!(saving.dispatch(Request(EDIT)).run(&mut host), Ok(Prompt));
   assert_eq!(saving.dispatch(Approve).run(&mut host), Ok(Switch));
+  assert_eq!(saving.dispatch(FinishTurn).run(&mut host), Ok(Unchanged));
   host.calls.clear();
   assert_eq!(
     saving.restart(Host::replace).run(&mut host),
@@ -238,6 +248,7 @@ fn replacement_requires_new_approval_even_if_reopen_fails() {
     let mut saving = Saving::NEW;
     assert_eq!(saving.dispatch(Request(EDIT)).run(&mut host), Ok(Prompt));
     assert_eq!(saving.dispatch(Approve).run(&mut host), Ok(Switch));
+    assert_eq!(saving.dispatch(FinishTurn).run(&mut host), Ok(Unchanged));
     host.calls.clear();
     assert_eq!(
       saving.restart(Host::replace).run(&mut host),
@@ -249,9 +260,69 @@ fn replacement_requires_new_approval_even_if_reopen_fails() {
     assert_eq!(host.calls, [Replace, Open, Read, Deliver(text)]);
     host.published = Ok(Recovered);
     assert_eq!(saving.dispatch(Approve).run(&mut host), Ok(Switch));
+    assert_eq!(saving.dispatch(FinishTurn).run(&mut host), Ok(Unchanged));
     assert_eq!(
       saving.dispatch(Resume).run(&mut host),
       Ok(Confirm(EDIT, Recovered))
     );
   }
+}
+
+#[test]
+fn an_early_resume_cannot_confirm_a_queued_write() -> Result<(), &'static str> {
+  struct Queue;
+
+  impl DocumentWriting for Queue {
+    fn save(&mut self, edit: Revision) -> Result<Submission, Error> {
+      assert_eq!(edit, EDIT);
+      Ok(Submission::Pending)
+    }
+  }
+
+  for outcome in [Ok(()), Err(DurabilityUnknown)] {
+    let mut saving = Saving::NEW;
+    assert_eq!(saving.dispatch(Request(EDIT)).run(&mut Queue), Ok(Prompt));
+    assert_eq!(saving.dispatch(Approve).run(&mut Queue), Ok(Switch));
+    assert_eq!(saving.dispatch(FinishTurn).run(&mut Queue), Ok(Unchanged));
+    let attempt = match saving {
+      Saving::Writing(_, pending) => pending,
+      Saving::Approved(..) | Saving::Ready(_) | Saving::Waiting(..) => {
+        return Err("missing pending attempt");
+      }
+    };
+    let mut stale = attempt;
+    stale.edit.number = 8;
+    let Ok(()) = saving.complete(stale, Ok(()));
+    assert_eq!(saving.dispatch(Resume).run(&mut Queue), Ok(Unchanged));
+    let Ok(()) = saving.complete(attempt, outcome);
+    let Ok(()) = saving.complete(attempt, Ok(()));
+    assert_eq!(
+      saving.dispatch(Resume).run(&mut Queue),
+      outcome.map(|()| Confirm(EDIT, Published))
+    );
+    assert_eq!(saving.dispatch(Resume).run(&mut Queue), Ok(Unchanged));
+  }
+
+  Ok(())
+}
+
+#[test]
+fn the_read_session_does_not_require_editor_or_publication_access() {
+  struct Reader;
+
+  impl draft::ReadSession for Reader {
+    fn request_read(&mut self) -> Result<(), Error> {
+      Ok(())
+    }
+
+    fn load(&mut self) -> Result<Option<Revision>, Error> {
+      Ok(Some(EDIT))
+    }
+
+    fn deliver(&mut self, text: [u8; 64]) -> Result<[u8; 64], Error> {
+      Ok(text)
+    }
+  }
+
+  assert_eq!(draft::read().run(&mut Reader), Ok(Some(EDIT)));
 }

@@ -188,18 +188,13 @@ fn a_session_opens_with_what_it_was_handed_and_closes_when_dropped() -> Result<(
   .map_err(|why| format!("the session would not open: {why}"))?;
   let Ok(environment) = console_login_session::LocalPam::run(session.environment());
 
-  assert!(
-    environment
-      .iter()
-      .any(|pair| pair == OsStr::new("XDG_SESSION_CLASS=user")),
-    "{environment:?}"
-  );
-  assert!(
-    environment
-      .iter()
-      .any(|pair| pair == OsStr::new("XDG_VTNR=1")),
-    "{environment:?}"
-  );
+  let exported: std::collections::BTreeSet<_> =
+    environment.iter().map(|pair| pair.as_os_str()).collect();
+
+  for expected in ["XDG_SESSION_CLASS=user", "XDG_VTNR=1"] {
+    let pair = OsStr::new(expected);
+    assert_eq!(exported.get(pair), Some(&pair), "{environment:?}");
+  }
 
   Ok(())
 }

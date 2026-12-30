@@ -13,3 +13,19 @@ mod demuxer;
 mod segments;
 
 pub use demuxer::IsoMp4Reader;
+
+/// Configure an audio decoder from a sample entry in an already indexed movie.
+pub fn base_media_parameters(
+  description: &[u8],
+) -> console_core_audio_decoding_interfaces::errors::Result<
+  console_core_audio_decoding_interfaces::codecs::CodecParameters,
+> {
+  use console_core_audio_decoding_interfaces::codecs::CodecParameters;
+  use console_core_byte_streams::BufReader;
+
+  let Ok(mut reader) = BufReader::new(description);
+  let entry = atoms::sample_entry::StsdAtom::read_stsd_atom(&mut reader)?;
+  let Ok(mut parameters) = CodecParameters::new();
+  entry.fill_codec_params(&mut parameters)?;
+  Ok(parameters)
+}

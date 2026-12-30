@@ -1,5 +1,5 @@
 use console_core_arithmetic::WithinLimitsSubtract;
-use super::super::roughjs_common::{controlled, ops_to_svg_path_d, parse_hex_color_to_srgba};
+use super::super::roughjs_common::{controlled, ops_to_svg_path_d};
 use super::super::*;
 use crate::ishikawa::IshikawaTextThemePlan;
 use crate::model::{
@@ -469,9 +469,11 @@ fn rough_hachure_options(rough: &RoughContext) -> roughr::core::Options {
 
 #[must_use]
 fn rough_color(css: &str) -> roughr::Srgba {
-    match parse_hex_color_to_srgba(css) {
+    let Ok(paint) = roughr::Srgba::from_hex_literal(css);
+
+    match paint {
         ::core::option::Option::Some(present) => present,
-        ::core::option::Option::None => roughr::Srgba::new(0.0, 0.0, 0.0, 1.0),
+        ::core::option::Option::None => roughr::Srgba::from([0.0, 0.0, 0.0, 1.0]),
     }
 }
 

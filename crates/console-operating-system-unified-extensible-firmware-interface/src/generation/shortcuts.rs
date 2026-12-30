@@ -8,7 +8,7 @@ use console_core_state_machine::Never;
 pub(super) enum Shortcut {
   Global(System),
   Launcher(App),
-  #[cfg(feature = "consoleos-test")]
+  #[cfg(feature = "test-program")]
   NativeTest,
 }
 
@@ -87,7 +87,7 @@ use App::{Audio, Calendar, Files, Packages, Settings};
 use Shortcut::{Global, Launcher};
 
 pub(super) const BINDINGS: &[(u16, Shortcut)] = &[
-  #[cfg(feature = "consoleos-test")]
+  #[cfg(feature = "test-program")]
   (0x1e, Shortcut::NativeTest),
   (0x47, Global(System::SwapScreen)),
   (0x3f, Global(System::Network)),
@@ -135,9 +135,8 @@ pub(super) const BINDINGS: &[(u16, Shortcut)] = &[
 ];
 
 pub(super) fn lookup(code: u16) -> Result<Option<Shortcut>, Never> {
-  Ok(
-    BINDINGS
-      .iter()
-      .find_map(|&(key, target)| (code == key).then_some(target)),
-  )
+  use console_core_state_machine::portable::run_shared;
+  use console_operating_system_consoleos::keyboard;
+
+  run_shared(keyboard::lookup(code), BINDINGS)
 }

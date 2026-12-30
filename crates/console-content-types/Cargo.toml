@@ -14,6 +14,7 @@ default = ["std"]
 std = ["dep:console-core-atomic-writes"]
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-atomic-writes = { workspace = true, optional = true }
 console-core-never.workspace = true
 console-core-iteration.workspace = true

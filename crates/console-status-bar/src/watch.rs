@@ -50,29 +50,15 @@
 //! careful direction is a reading late until the next change, where a line no
 //! one rejected costs the machine.
 //!
-//! **The bar keeps a wider list of compositor lines than anything else does.**
-//! `console_onscreen::worth_asking_after` answers the question the doors ask --
-//! did a layer open or close -- and says no to a workspace changing and to a
-//! window opening, because neither moves a surface. Both move the bar: the
-//! workspaces along the left are a row of what there is and which one you are
-//! on, and on this desktop a window opening is a workspace appearing. So
-//! [`surface_worth_asking_after`] is the bar's own reading of the same lines,
-//! which is what `again`'s head says a subscriber that disagrees should write
-//! rather than widening the one the wallpaper is also standing on.
+//! Workspace and panel changes arrive together through the desktop watch.
 
 use console_core_time::Duration;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
-use console_compositor::events::CompositorEvent;
 use console_core_never::Never;
-use console_core_state_machine::portable::Effect;
-use console_events_client::again::{self, Worth, Worthwhile, about, always, layers};
-use console_events_client::subscription::{CallbackService, Subscriptions};
+use console_events_client::again::{self, Worthwhile, always};
 use console_program_contract::EventGroup;
 
 use crate::reading::StatusItem;
-
-pub const BELL: Duration = Duration::from_secs(10);
 
 pub fn tick(item: StatusItem) -> Result<Option<Duration>, Never> {
   Ok(match item {
@@ -89,82 +75,6 @@ pub fn change_source(item: StatusItem) -> Result<(EventGroup, Worthwhile), Never
     StatusItem::Network => (EventGroup::Network, always),
     StatusItem::Sound => (EventGroup::Sound, again::sound),
   })
-}
-
-#[must_use = "this effect does nothing until it is run"]
-pub fn subscribe<SubscriptionsHost: CallbackService>(
-  item: StatusItem,
-  say: SyncSender<()>,
-) -> impl Effect<Subscriptions, Never, SubscriptionsHost> {
-  move |service: &mut SubscriptionsHost| {
-    let Ok((event_group, worth)) = change_source(item);
-
-    about(&event_group, worth, say).run(service)
-  }
-}
-
-#[must_use = "this effect does nothing until it is run"]
-pub fn watch<SubscriptionsHost: CallbackService>(
-  item: StatusItem,
-) -> impl Effect<([Subscriptions; 2], Receiver<()>), Never, SubscriptionsHost> {
-  move |service: &mut SubscriptionsHost| {
-    let (say, heard) = sync_channel(1);
-    let Ok(surface) = layers(say.clone()).run(service);
-    let Ok(reading) = subscribe(item, say).run(service);
-
-    Ok(([surface, reading], heard))
-  }
-}
-
-#[must_use = "this effect does nothing until it is run"]
-pub fn telling_notifications<SubscriptionsHost: CallbackService>(
-  say: SyncSender<()>,
-) -> impl Effect<Subscriptions, Never, SubscriptionsHost> {
-  move |service: &mut SubscriptionsHost| {
-    about(&EventGroup::Notifications, again::notifications, say).run(service)
-  }
-}
-
-#[must_use = "this effect does nothing until it is run"]
-pub fn watching_notifications<SubscriptionsHost: CallbackService>()
--> impl Effect<([Subscriptions; 2], Receiver<()>), Never, SubscriptionsHost> {
-  move |service: &mut SubscriptionsHost| {
-    let (say, heard) = sync_channel(1);
-    let Ok(surface) = layers(say.clone()).run(service);
-    let Ok(notifications) = telling_notifications(say).run(service);
-
-    Ok(([surface, notifications], heard))
-  }
-}
-
-pub fn surface_worth_asking_after(line: &str) -> Result<Worth, Never> {
-  let Ok(stirred) = console_compositor::events::read(line);
-
-  Ok(match stirred {
-    CompositorEvent::LayerOpened
-    | CompositorEvent::LayerClosed
-    | CompositorEvent::WorkspaceChanged
-    | CompositorEvent::WindowOpened(_)
-    | CompositorEvent::WindowClosed(_)
-    | CompositorEvent::WindowMoved
-    | CompositorEvent::ConfigurationReloaded
-    | CompositorEvent::ScreenFocused => Worth::Querying,
-    CompositorEvent::WindowRenamed(_)
-    | CompositorEvent::WindowFloated
-    | CompositorEvent::WindowPinned
-    | CompositorEvent::WindowFilled
-    | CompositorEvent::WindowFocused
-    | CompositorEvent::Ignored => Worth::Ignoring,
-  })
-}
-
-#[must_use = "this effect does nothing until it is run"]
-pub fn telling_surfaces<SubscriptionsHost: CallbackService>(
-  say: SyncSender<()>,
-) -> impl Effect<Subscriptions, Never, SubscriptionsHost> {
-  move |service: &mut SubscriptionsHost| {
-    about(&EventGroup::Compositor, surface_worth_asking_after, say).run(service)
-  }
 }
 
 #[cfg(test)]

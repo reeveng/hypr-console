@@ -16,6 +16,7 @@ use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 use console_input_event_devices::keys::KeyCode;
 use console_input_keymaps::{Context, DiagnosticKind, Group};
+use console_operating_system::keyboard::Layout;
 use console_operating_system::wayland::key_array::{held_key_array, held_key_codes};
 use console_operating_system::wayland::key_repeat::RepeatInfo;
 use console_operating_system::wayland::server::backend::{ClientId, ObjectId};
@@ -253,6 +254,7 @@ impl Seat {
     })
   }
 
+  #[doc = "A saved layout can outlive its symbols file. Fall back only at startup so an explicit layout change still reports the error."]
   fn physical(
     position: Point<i32>,
     available: wl_seat::Capability,
@@ -260,8 +262,25 @@ impl Seat {
     files: &mut impl FileSystem,
     memory: &mut impl SealedMemoryProvider,
   ) -> io::Result<Self> {
-    let layout = group.layout.to_owned();
-    let map = Self::compile_layout(group, files, memory)?;
+    let (layout, map) = match Self::compile_layout(group, files, memory) {
+      Ok(map) => (group.layout.to_owned(), map),
+      Err(fault) => {
+        let fallback = Layout::default();
+        let default_group = Group {
+          layout: &fallback.name,
+          variant: &fallback.variant,
+        };
+
+        match (fault.kind(), Equality::from(group == default_group)) {
+          (io::ErrorKind::NotFound, Equality::Unequal) => {
+            console_core_logging::warn!("{fault}, using {}", fallback.name);
+            let map = Self::compile_layout(default_group, files, memory)?;
+            (fallback.name, map)
+          }
+          _ => return Err(fault),
+        }
+      }
+    };
     let capabilities = available | wl_seat::Capability::Keyboard | wl_seat::Capability::Pointer;
     let Ok(mut seat) =
       Self::with_keymap(position, capabilities, Some(map), KeyboardSource::Physical);
@@ -286,10 +305,10 @@ impl Seat {
 
       match Equality::from(matches!(kind, DiagnosticKind::FileNotFound)) {
         Equality::Equal => {
-          return Err(io::Error::other(format!(
-            "cannot load XKB data for {}",
-            group.layout
-          )));
+          return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("cannot load XKB data for {}", group.layout),
+          ));
         }
         Equality::Unequal => {}
       }
@@ -1541,6 +1560,14 @@ mod tests {
       .read_exact_at(&mut end, u64::from(keymap.size.within_limits_subtract(1)))?;
     assert_eq!(&beginning, b"xkb_keymap");
     assert_eq!(end, [0]);
+
+    let missing = Group {
+      layout: "console_missing_layout",
+      variant: "",
+    };
+    let Ok(reopen) = Seat::open(position, wl_seat::Capability::Keyboard, missing);
+    let restored = reopen.run(&mut (LocalFiles, LocalMemory))?;
+    assert_eq!(restored.layouts, ["us"]);
 
     Ok(())
   }

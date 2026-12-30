@@ -149,7 +149,7 @@ impl<'a> Name<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Name::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Name::MIN_SIZE;
 
 impl Default for Name<'_> {
     fn default() -> Self {
@@ -221,10 +221,10 @@ pub struct LangTagRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<LangTagRecord>() == 4);
-  assert!(core::mem::align_of::<LangTagRecord>() == 1);
-  assert!(core::mem::offset_of!(LangTagRecord, length) == 0);
-  assert!(core::mem::offset_of!(LangTagRecord, lang_tag_offset) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<LangTagRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<LangTagRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(LangTagRecord, length)];
+  let _: [(); 2] = [(); core::mem::offset_of!(LangTagRecord, lang_tag_offset)];
 };
 
 impl LangTagRecord {
@@ -272,14 +272,14 @@ pub struct NameRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<NameRecord>() == 12);
-  assert!(core::mem::align_of::<NameRecord>() == 1);
-  assert!(core::mem::offset_of!(NameRecord, platform_id) == 0);
-  assert!(core::mem::offset_of!(NameRecord, encoding_id) == 2);
-  assert!(core::mem::offset_of!(NameRecord, language_id) == 4);
-  assert!(core::mem::offset_of!(NameRecord, name_id) == 6);
-  assert!(core::mem::offset_of!(NameRecord, length) == 8);
-  assert!(core::mem::offset_of!(NameRecord, string_offset) == 10);
+  let _: [(); 12] = [(); core::mem::size_of::<NameRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<NameRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(NameRecord, platform_id)];
+  let _: [(); 2] = [(); core::mem::offset_of!(NameRecord, encoding_id)];
+  let _: [(); 4] = [(); core::mem::offset_of!(NameRecord, language_id)];
+  let _: [(); 6] = [(); core::mem::offset_of!(NameRecord, name_id)];
+  let _: [(); 8] = [(); core::mem::offset_of!(NameRecord, length)];
+  let _: [(); 10] = [(); core::mem::offset_of!(NameRecord, string_offset)];
 };
 
 impl NameRecord {

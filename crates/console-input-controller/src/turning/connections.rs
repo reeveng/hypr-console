@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use console_core_iteration::Reject;
 use console_core_never::Never;
 use console_core_state_machine::{SingleEffectMachine, SingleTransition};
 use console_core_time::Duration;
@@ -33,6 +32,16 @@ pub(super) enum Change {
   },
 }
 
+#[doc = "Owner = the connection tracker owns open paths per device"]
+#[doc = "Lifetime = 1 turn per device notification"]
+#[doc = "Cost = 1 reconnect notice per opening"]
+#[doc = "Failure = skip notices for invalid elapsed times"]
+#[doc = "Recovery = record a new path on reconnect"]
+#[doc = "Late events = close only the identified device path"]
+#[doc = "Authorize Initialize by input driver -> none"]
+#[doc = "Authorize Closed by device monitor -> none"]
+#[doc = "Authorize Opened by device monitor -> Input"]
+#[doc = "Forbid Dispatch, Frame, Run, Tell"]
 impl SingleEffectMachine for Connections {
   type Input = ();
   type State = Self;
@@ -72,7 +81,7 @@ impl Connections {
 
     match connection {
       Connection::Open(paths) => {
-        let _added = paths.insert(path);
+        paths.insert(path);
         Ok(None)
       }
       Connection::Disconnected(lost) => {
@@ -93,25 +102,27 @@ impl Connections {
   }
 
   fn closed(&mut self, which: From, path: &str, now: Seconds) -> Result<(), Never> {
-    let ::core::result::Result::Ok(remaining) =
-      ::console_core_number_conversion::fixed_index(match self.0.get_mut(&which) {
-        Some(Connection::Open(paths)) => {
-          let _removed = paths.remove(path);
-          paths.len()
+    match self.0.get_mut(&which) {
+      Some(Connection::Open(paths)) => {
+        paths.remove(path);
+
+        match paths.first() {
+          Some(_) => return Ok(()),
+          None => {}
         }
-        Some(Connection::Disconnected(_)) | None => return Ok(()),
-      });
+      }
+      Some(Connection::Disconnected(_)) | None => return Ok(()),
+    }
 
     let Ok(wants) = which.wants();
 
-    match (remaining, wants) {
-      (0, Wants::One) => {
+    match wants {
+      Wants::One => {
         self.0.insert(which, Connection::Disconnected(now));
       }
-      (0, Wants::Every) => {
+      Wants::Every => {
         self.0.remove(&which);
       }
-      (1.., _) => {}
     }
 
     Ok(())
@@ -125,11 +136,10 @@ impl Connections {
   }
 
   pub(super) fn missing(&self) -> Result<impl Iterator<Item = From> + '_, Never> {
-    Ok(
-      READ
-        .into_iter()
-        .reject(|which| matches!(self.0.get(which), Some(Connection::Open(_)))),
-    )
+    Ok(READ.into_iter().flat_map(|which| match self.0.get(&which) {
+      Some(Connection::Open(_)) => None,
+      Some(Connection::Disconnected(_)) | None => Some(which),
+    }))
   }
 
   pub(super) fn open(&self) -> Result<Vec<(From, String)>, Never> {

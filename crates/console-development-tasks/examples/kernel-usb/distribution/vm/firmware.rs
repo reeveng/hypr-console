@@ -68,6 +68,7 @@ pub(super) fn prepare(work: &Path, data: &[u8], accel: &str, network: Adapter) -
   match network {
     Adapter::Ethernet => {
       let Ok(()) = workspace::attach_adapter(&mut cmd);
+      let _surface = window::surface(&mut cmd)?;
     }
     Adapter::None => {}
   }
@@ -98,10 +99,10 @@ pub(super) fn prepare(work: &Path, data: &[u8], accel: &str, network: Adapter) -
         .any(|bytes| bytes == BARRIER.as_bytes())
         .then_some(())
         .ok_or("this kernel predates prepared sessions")?;
-      let blank = image::firmware_disk(kernel)?;
+      let mut blank = image::firmware_disk(kernel)?;
       temporary(&cache, |stage| {
         let staged = stage.join("firmware.vm");
-        save_machine(work, cmd, &blank, &staged, waiting)?;
+        save_machine(work, cmd, &mut blank, &staged, waiting)?;
         let hash = checksum(&staged)?;
         let info = json!({"key":key, "sha256":hash});
         let encoded = serde_json::to_vec(&info)?;
@@ -215,22 +216,28 @@ fn benchmark_draft(dir: &Path, path: &Path, count: u32) -> Result<()> {
   const DRAFT_OFFSET: u32 = 11 * 512;
   let mut data = disk::template(path)?;
   disk::register(dir, &data)?;
+  disk::seed_volumes(&mut data)?;
   let draft = checks::draft(1, b"boot-check")?;
   disk::put(&mut data, DRAFT_OFFSET, &draft)?;
   let session = dir.join(disk::SESSION);
   disk::publish(&session, &data, &|_| {})?;
-  repeat_launch(dir, &data, count)
+  repeat_launch(dir, data, count)
 }
 
-fn repeat_launch(dir: &Path, expected: &[u8], count: u32) -> Result<()> {
+fn repeat_launch(dir: &Path, mut expected: Vec<u8>, count: u32) -> Result<()> {
   let session = dir.join(disk::SESSION);
 
-  for _ in 0..count {
+  for run in 0..count {
     timed_launch(dir)?;
     let actual = LocalFiles::run(filesystem::read(&session))?;
-    (actual == expected)
+    let unchanged = match run {
+      0 => disk::matches_transition(&expected, &actual, disk::Transition::FirstBoot)?,
+      _ => Equality::from(actual == expected),
+    };
+    (unchanged == Equality::Equal)
       .then_some(())
       .ok_or("prepared launch changed the session")?;
+    expected = actual;
   }
 
   Ok(())
@@ -244,7 +251,8 @@ fn benchmark_sign_in(dir: &Path, path: &Path) -> Result<()> {
   let before = disk::read(&installed)?;
   timed_launch(&private)?;
   let after = LocalFiles::run(filesystem::read(installed))?;
-  (after == before)
+  let boot = disk::matches_transition(&before, &after, disk::Transition::FirstBoot)?;
+  (boot == Equality::Equal)
     .then_some(())
     .ok_or_else(|| Failure::from("rejected sign-in changed the session"))
 }
@@ -277,7 +285,10 @@ pub(in super::super) fn sample(dir: &Path) -> Result<()> {
       .args(["-incoming", "file:firmware.vm"]);
 
     match network {
-      Adapter::Ethernet => workspace::network(work, &mut cmd)?,
+      Adapter::Ethernet => {
+        workspace::network(work, &mut cmd)?;
+        let _surface = window::surface(&mut cmd)?;
+      }
       Adapter::None => {}
     }
 

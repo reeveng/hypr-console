@@ -28,11 +28,12 @@ use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationEr
 use console_core_external_programs::Program;
 use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_never::Never;
+use console_core_schema::Codec;
 use console_core_words::Words;
 use console_lock_screen::idle::SERVICE;
-use console_lock_screen::{LockScreen, Method};
+use console_lock_screen::{LOCK, LockScreen, METHOD, Method};
 use console_login_window::stored_pattern::{PatternStoreError, StoredPattern};
-use console_response_times::measuring::Measuring;
+use console_response_times::measuring::{MEASURING, Measuring};
 
 const COMMAND: console_core_arguments::Command = console_core_arguments::Command {
   name: "console-security",
@@ -122,6 +123,14 @@ impl Subcommand for Asked {
 }
 
 enum Request {
+  Launch(Launch),
+  Permissions(Order),
+  Get,
+  Configure(Change),
+  Enroll(Enrollment),
+}
+
+enum Launch {
   Disposable {
     network: Network,
     display: DisplayAccess,
@@ -134,10 +143,6 @@ enum Request {
     program: String,
     arguments: Vec<String>,
   },
-  Permissions(Order),
-  Get,
-  Configure(Change),
-  Enroll(Enrollment),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -243,9 +248,11 @@ fn setting_request(setting: Setting, line: &Line) -> Result<Change, ValidationEr
 impl Setting {
   fn parse(self, value: &str) -> Result<Change, Reason> {
     match self {
-      Self::Lock => lock_word(value).map(Change::Lock),
-      Self::Method => method_word(value).map(Change::Method),
-      Self::Measuring => measuring_word(value).map(Change::Measuring),
+      Self::Lock => setting_value(&LOCK.schema, value, Operand("on or off")).map(Change::Lock),
+      Self::Method => setting_value(&METHOD.schema, value, Operand("METHOD")).map(Change::Method),
+      Self::Measuring => {
+        setting_value(&MEASURING.schema, value, Operand("on or off")).map(Change::Measuring)
+      }
     }
   }
 }
@@ -289,11 +296,13 @@ fn disposable(operands: &[String]) -> Result<Request, Reason> {
 
   Path::new(program)
     .is_absolute()
-    .then(|| Request::Disposable {
-      network,
-      display,
-      program: program.clone(),
-      arguments: arguments.to_vec(),
+    .then(|| {
+      Request::Launch(Launch::Disposable {
+        network,
+        display,
+        program: program.clone(),
+        arguments: arguments.to_vec(),
+      })
     })
     .map_or_else(|| Operand("absolute program path").invalid(program), Ok)
 }
@@ -318,11 +327,13 @@ fn restricted(operands: &[String]) -> Result<Request, Reason> {
       [folder, program]
         .into_iter()
         .all(|path| Path::new(path).is_absolute())
-        .then(|| Request::Run {
-          permission,
-          folder: folder.clone(),
-          program: program.clone(),
-          arguments: arguments.to_vec(),
+        .then(|| {
+          Request::Launch(Launch::Run {
+            permission,
+            folder: folder.clone(),
+            program: program.clone(),
+            arguments: arguments.to_vec(),
+          })
         })
         .map_or_else(
           || Operand("absolute folder and program paths").invalid(folder),
@@ -361,7 +372,16 @@ fn pattern_off(word: &str) -> Result<Enrollment, Reason> {
 fn carry(request: Request) -> Result<Vec<String>, SecurityFault> {
   match request {
     Request::Get => show(),
-    Request::Disposable {
+    Request::Launch(access) => run_program(access),
+    Request::Permissions(order) => permissions(order).map_err(SecurityFault::Access),
+    Request::Configure(change) => configure(change),
+    Request::Enroll(credential) => enroll(credential),
+  }
+}
+
+fn run_program(request: Launch) -> Result<Vec<String>, SecurityFault> {
+  match request {
+    Launch::Disposable {
       network,
       display,
       program,
@@ -373,7 +393,7 @@ fn carry(request: Request) -> Result<Vec<String>, SecurityFault> {
       let Err(fault) = launch(admission, display, &arguments, "Network access requested");
       Err(SecurityFault::Access(fault))
     }
-    Request::Run {
+    Launch::Run {
       permission,
       folder,
       program,
@@ -390,9 +410,6 @@ fn carry(request: Request) -> Result<Vec<String>, SecurityFault> {
       );
       Err(SecurityFault::Access(fault))
     }
-    Request::Permissions(order) => permissions(order).map_err(SecurityFault::Access),
-    Request::Configure(change) => configure(change),
-    Request::Enroll(credential) => enroll(credential),
   }
 }
 
@@ -637,30 +654,12 @@ fn restart_idle() -> Result<(), SecurityFault> {
   prompt(Program::Systemctl, &["--user", "try-restart", SERVICE])
 }
 
-fn lock_word(said: &str) -> Result<LockScreen, Reason> {
-  match said {
-    "on" => Ok(LockScreen::On),
-    "off" => Ok(LockScreen::Off),
-    _unknown => Operand("on or off").invalid(said),
-  }
-}
-
-fn method_word(said: &str) -> Result<Option<Method>, Reason> {
-  match said {
-    "automatic" => Ok(None),
-    "pattern" => Ok(Some(Method::Pattern)),
-    "fingerprint" => Ok(Some(Method::Fingerprint)),
-    "password" => Ok(Some(Method::Password)),
-    _unknown => Operand("METHOD").invalid(said),
-  }
-}
-
-fn measuring_word(said: &str) -> Result<Measuring, Reason> {
-  match said {
-    "on" => Ok(Measuring::On),
-    "off" => Ok(Measuring::Off),
-    _unknown => Operand("on or off").invalid(said),
-  }
+fn setting_value<S: Codec<Encoded = str>>(
+  schema: &S,
+  said: &str,
+  expected: Operand,
+) -> Result<S::Value, Reason> {
+  schema.decode(said).or_else(|_| expected.invalid(said))
 }
 
 #[cfg(test)]
@@ -682,11 +681,11 @@ mod tests {
     .map(String::from);
     let parsed = request(&words)?;
 
-    assert!(matches!(parsed, Request::Disposable {
+    assert!(matches!(parsed, Request::Launch(Launch::Disposable {
       display: DisplayAccess::Wayland,
       network: Network::Offline,
       arguments, ..
-    } if arguments == ["--help", "--", "-"]));
+    }) if arguments == ["--help", "--", "-"]));
 
     for invalid in [
       ["disposable", "unknown", "/usr/bin/editor"],
@@ -759,7 +758,7 @@ mod tests {
 
     assert!(matches!(
       parsed,
-      Request::Run { arguments, .. } if arguments == ["--help", "--", "-h"]
+      Request::Launch(Launch::Run { arguments, .. }) if arguments == ["--help", "--", "-h"]
     ));
 
     Ok(())

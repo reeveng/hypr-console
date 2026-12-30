@@ -111,10 +111,9 @@ pub fn heard_before<T>(
     }
 
     Ok(match heard.recv_timeout(left) {
-      Ok(received) => match accept(received) {
-        Some(accepted) => Step::Halt(Some(accepted)),
-        None => Step::Again(()),
-      },
+      Ok(received) => {
+        accept(received).map_or(Step::Again(()), |accepted| Step::Halt(Some(accepted)))
+      }
       Err(_nothing_before_the_deadline) => Step::Halt(None),
     })
   });

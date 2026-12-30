@@ -17,6 +17,7 @@ name = "lock-screen"
 path = "src/bin/lock-screen.rs"
 
 [dependencies]
+console-core-schema.workspace = true
 console-core-arithmetic.workspace = true
 console-operating-system-battery.workspace = true
 console-core-computer-concepts.workspace = true
@@ -44,6 +45,7 @@ console-defaults.workspace = true
 console-draw-painting.workspace = true
 console-draw-surface.workspace = true
 console-events-client.workspace = true
+console-input-configuration = { workspace = true, features = ["bindings"] }
 console-login-greeter.workspace = true
 console-login-window.workspace = true
 console-operating-system = { workspace = true, features = ["wayland-lock-notify"] }

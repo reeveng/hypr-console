@@ -1,8 +1,8 @@
 use console_core_arithmetic::WithinLimitsAdd;
+use console_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::io::{self, IoSlice};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::time::Instant;
 
 use console_core_bytes::Bytes;
 use console_core_never::Never;
@@ -58,6 +58,17 @@ struct Transfer<'a>(std::marker::PhantomData<&'a [u8]>);
 
 type Turn = SingleTransition<State, Effect>;
 
+#[doc = "Owner = clipboard client connection"]
+#[doc = "Lifetime = 1 request through response deadline"]
+#[doc = "Cost = 1 bounded read or write per event"]
+#[doc = "Failure = Stop on a failed connection"]
+#[doc = "Recovery = Open a fresh transfer"]
+#[doc = "Late events = Accept prepared data only during handling"]
+#[doc = "Authorize Initialize by connection owner -> none"]
+#[doc = "Authorize End by request reader -> Answer"]
+#[doc = "Authorize Prepared by clipboard handler -> none"]
+#[doc = "Authorize Read by socket driver -> none"]
+#[doc = "Authorize Written by socket driver -> none"]
 impl<'a> SingleEffectMachine for Transfer<'a> {
   type Input = (Instant, Instant);
   type State = State;
@@ -111,17 +122,9 @@ impl<'a> SingleEffectMachine for Transfer<'a> {
         },
         Update::Written(written),
       ) => {
-        let Ok(length) = fixed_index(bytes.len());
         let advanced = offset.within_limits_add(written);
-
-        match advanced.cmp(&length) {
-          Ordering::Greater | Ordering::Equal => State::Finished,
-          Ordering::Less => State::Writing {
-            deadline,
-            bytes,
-            offset: advanced,
-          },
-        }
+        let Ok(next) = written_state(bytes, deadline, advanced);
+        next
       }
       (previous, _) => previous,
     };
@@ -133,6 +136,35 @@ impl<'a> SingleEffectMachine for Transfer<'a> {
   }
 }
 
+fn written_state(bytes: Bytes, deadline: Instant, offset: u64) -> Result<State, Never> {
+  let Ok(length) = fixed_index(bytes.len());
+  Ok(match offset.cmp(&length) {
+    Ordering::Greater | Ordering::Equal => State::Finished,
+    Ordering::Less => State::Writing {
+      deadline,
+      bytes,
+      offset,
+    },
+  })
+}
+
+fn limits(
+  first: Option<&u8>,
+  accepted: Instant,
+  deadline: Instant,
+) -> Result<(u32, Instant), Never> {
+  Ok(match first {
+    Some(0x89) => (
+      MAX_PNG_REQUEST,
+      match accepted.checked_add(PNG_TIME) {
+        Some(png_deadline) => png_deadline,
+        None => deadline,
+      },
+    ),
+    Some(_) | None => (MAX_REQUEST, deadline),
+  })
+}
+
 fn received(
   accepted: Instant,
   deadline: Instant,
@@ -140,19 +172,19 @@ fn received(
   part: &[u8],
   room: u64,
 ) -> Result<State, Never> {
-  let (maximum, expires) = match bytes.first().or_else(|| part.first()) {
-    Some(0x89) => match accepted.checked_add(PNG_TIME) {
-      Some(extended) => (MAX_PNG_REQUEST, extended),
-      None => (MAX_PNG_REQUEST, deadline),
-    },
-    Some(_) | None => (MAX_REQUEST, deadline),
-  };
+  let Ok((maximum, expires)) = limits(bytes.first().or_else(|| part.first()), accepted, deadline);
   let Ok(used) = fixed_index(bytes.len());
   let Ok(incoming) = fixed_index(part.len());
 
   Ok(
-    match (incoming <= room && used.within_limits_add(incoming) <= u64::from(maximum))
-      .then_some(part)
+    match (matches!(
+      (
+        incoming <= room,
+        used.within_limits_add(incoming) <= u64::from(maximum)
+      ),
+      (true, true)
+    ))
+    .then_some(part)
     {
       Some(accepted_part) => {
         bytes.extend_from_slice(accepted_part);
@@ -223,34 +255,50 @@ impl Peer {
     answer: impl FnOnce(&mut Context, Request) -> Result<Reply, Never>,
   ) -> io::Result<Option<Self>> {
     let mut chunk = [0_u8; 64 * 1024];
-    let observed = match &self.state {
-      State::Reading { .. } => read(&self.stream, &mut chunk, room),
-      State::Writing { bytes, offset, .. } => write(&self.stream, bytes, *offset),
-      State::Handling | State::Finished | State::Oversized => return Ok(None),
-    };
+    let observed = self.observe(&mut chunk, room)?;
+
     let update = match observed {
-      Ok(Some(update)) => update,
-      Ok(None) => return Ok(Some(self)),
-      Err(fault) => return Err(fault),
+      Some(update) => update,
+      None => return self.pending(),
     };
     let Ok(turn) = Transfer::handle(self.state, update);
-    self.state = match turn.effect {
-      Some(Effect::Answer(bytes)) => {
-        let request = decode_request(bytes)?;
-        let Ok(reply) = answer(context, request);
-        let encoded = serde_json::to_vec(&reply)?;
-        let deadline = now.checked_add(TIMEOUT).ok_or(io::ErrorKind::TimedOut)?;
-        let response = Update::Prepared {
-          bytes: Bytes::from(encoded),
-          deadline,
-        };
-        let Ok(prepared) = Transfer::handle(turn.state, response);
+    self.state = turn.state;
 
-        prepared.state
-      }
-      None => turn.state,
+    match turn.effect {
+      Some(Effect::Answer(bytes)) => self.respond(bytes, now, context, answer),
+      None => self.pending(),
+    }
+  }
+
+  fn observe<'a>(&self, chunk: &'a mut [u8], room: u64) -> io::Result<Option<Update<'a>>> {
+    match &self.state {
+      State::Reading { .. } => read(&self.stream, chunk, room),
+      State::Writing { bytes, offset, .. } => write(&self.stream, bytes, *offset),
+      State::Handling | State::Finished | State::Oversized => Ok(None),
+    }
+  }
+
+  fn respond<Context>(
+    mut self,
+    bytes: Bytes,
+    now: Instant,
+    context: &mut Context,
+    answer: impl FnOnce(&mut Context, Request) -> Result<Reply, Never>,
+  ) -> io::Result<Option<Self>> {
+    let request = decode_request(bytes)?;
+    let Ok(reply) = answer(context, request);
+    let encoded = serde_json::to_vec(&reply)?;
+    let deadline = now.checked_add(TIMEOUT).ok_or(io::ErrorKind::TimedOut)?;
+    let response = Update::Prepared {
+      bytes: Bytes::from(encoded),
+      deadline,
     };
+    let Ok(prepared) = Transfer::handle(self.state, response);
+    self.state = prepared.state;
+    self.pending()
+  }
 
+  fn pending(self) -> io::Result<Option<Self>> {
     match self.state {
       State::Reading { .. } | State::Writing { .. } => Ok(Some(self)),
       State::Handling | State::Finished => Ok(None),

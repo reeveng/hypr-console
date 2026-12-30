@@ -12,6 +12,7 @@ console-core-places = { workspace = true }
 console-core-atomic-writes.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
+console-waiting.workspace = true
 
 [lib]
 name = "console_central_processing_unit_boost"
@@ -21,5 +22,4 @@ path = "src/lib.rs"
 workspace = true
 
 [dev-dependencies]
-console-waiting.workspace = true
 console-core-temporary-directories.workspace = true

@@ -158,8 +158,8 @@ fn projected_font_bytes_are_checked_before_full_payload_decode() {
         (
             "truetype",
             "AAEAAAAA",
-            ThemeResourceLimitId::MaxFontCatalogDecodedBytes,
-            ThemeResourceLimitPhase::FontCatalog,
+            ThemeResourceLimitId::MaxFontCatalogueDecodedBytes,
+            ThemeResourceLimitPhase::FontCatalogue,
             "max_font_catalog_decoded_bytes",
         ),
     ] {

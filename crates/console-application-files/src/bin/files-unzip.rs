@@ -29,7 +29,7 @@ use console_core_arguments::{Command, Operands, ValidationError, read};
 use console_core_external_programs::LocalPrograms;
 use console_core_iteration::Step;
 use console_core_never::Never;
-use console_core_state_machine::{Machine, Transition};
+use console_core_state_machine::{MultiEffectMachine, Transition};
 use console_core_temporary_directories::{LocalTemporaryDirectories, create_private};
 use console_notifications_client::saying::Content;
 
@@ -514,7 +514,7 @@ mod tests {
     let code = publish_native(&scratch)?;
     assert_eq!(code, ExitCode::SUCCESS);
     confirm(&scratch)?;
-    let _removed = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
       scratch,
     ))?;
 
@@ -532,10 +532,10 @@ mod tests {
     let first = staging_in(scratch)?;
     let second = staging_in(scratch)?;
     assert_ne!(first, second);
-    let _first = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
       first,
     ))?;
-    let _second = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
       second,
     ))?;
 
@@ -544,7 +544,7 @@ mod tests {
 
   fn publish_native(scratch: &Path) -> io::Result<ExitCode> {
     let existing = scratch.join("Archive");
-    let _linked = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::symbolic_link("does not exist", &existing),
     )?;
     let name = OsString::from_vec(b"wrapper-\xff".to_vec());
@@ -564,7 +564,7 @@ mod tests {
   fn plant(staging: &Path, name: &OsString) -> io::Result<()> {
     let child = ChildName::new(name).map_err(io::Error::other)?;
     let wrapper = staging.join(child);
-    let _made = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::create_directory(&wrapper),
     )?;
 

@@ -1,5 +1,9 @@
 //! The workspace subscription and its socket lifetime.
 
+mod session;
+
+use self::session::{Outcome, SERIAL, Session, Work};
+use console_core_state_machine::SingleEffectMachine;
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
 use console_operating_system::unix_stream::LocalSocket;
@@ -10,16 +14,16 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
 
-use console_core_bounded_reads::ReadError;
-use console_core_effect::async_effect::{AsyncClock, TraceContext, yield_now};
+use console_core_effect::async_effect::{AsyncClock, TraceContext};
 use console_core_effect::{Cause, Effect, Exit, Fiber, LiveClock, Runtime, ScopeStatus};
+use console_core_iteration::{Step, iterate_async};
 use console_core_never::Never;
 use console_core_synchronization::nonpoison::Mutex;
 use console_operating_system::unix_stream::connect_nonblocking;
 
 use super::{
   ConnectionService, Direction, Error, LocalEvents, REPLY_BYTES, Reply, Request, Trace,
-  Workspace, decode_reply, reply_for, trace_line, workspace_reply,
+  Workspace, decode_reply, trace_line,
 };
 use console_events_transport::{self, FrameError, Frames, Readiness};
 
@@ -94,7 +98,7 @@ impl Watch {
   ) -> impl super::Effect<Self, Error, Service> {
     move |service: &mut Service| {
       super::Effect::run(
-        Self::at_with_runtime(at, waking, trace, Runtime::with_live_clock(clock)),
+        Self::at_with_runtime(at, waking, trace, Runtime::from(clock)),
         service,
       )
     }
@@ -148,10 +152,10 @@ impl Watch {
     let current = Arc::new(Mutex::new(None));
     let slot = Arc::clone(&current);
     let io = Arc::clone(&readiness);
-    let Ok(schedule) = console_core_reconnect::schedule();
-    let runtime_2 = match trace {
+    let Ok(schedule) = console_core_effect::reconnect::schedule();
+    let Ok(runtime_2) = match trace {
       Trace::Enabled => runtime.with_recorder(super::record),
-      Trace::Disabled => runtime,
+      Trace::Disabled => Ok(runtime),
     };
     let (stop, run) = console_events_transport::worker(
       runtime_2,
@@ -212,6 +216,12 @@ struct Feed<Open> {
   trace: Trace,
 }
 
+struct Connection<'a> {
+  socket: &'a UnixStream,
+  clock: &'a AsyncClock,
+  spans: &'a TraceContext,
+}
+
 impl<Open: Fn() -> Result<UnixStream, Error>> Feed<Open> {
   async fn attempt(&self, clock: &AsyncClock, spans: &TraceContext) -> Exit<(), Error> {
     let fault = match self.round(clock, spans).await {
@@ -220,6 +230,11 @@ impl<Open: Fn() -> Result<UnixStream, Error>> Feed<Open> {
       Err(cause) => return Exit::Failure(cause),
     };
 
+    self.failed_attempt(fault)
+  }
+
+  #[must_use]
+  fn failed_attempt(&self, fault: Error) -> Exit<(), Error> {
     console_core_logging::debug!("workspace feed: {fault}");
 
     match self.check_stop() {
@@ -238,34 +253,49 @@ impl<Open: Fn() -> Result<UnixStream, Error>> Feed<Open> {
 
   async fn round(&self, clock: &AsyncClock, spans: &TraceContext) -> Result<(), Cause<Error>> {
     self.check_stop()?;
-    let deadline = clock.elapsed().within_limits_add(HANDSHAKE_TIME);
+    let Ok(started) = clock.elapsed();
+    let deadline = started.within_limits_add(HANDSHAKE_TIME);
     let socket = (self.open)().map_err(Cause::Fail)?;
-    self.check_stop()?;
-    let Ok(mut frames) = Frames::new(&socket, REPLY_BYTES);
-    let first = {
-      let Ok(_span) = spans.span(clock, "workspace.handshake");
-      self
-        .handshake(&socket, &mut frames, clock, deadline)
-        .await?
+    let connection = &Connection {
+      socket: &socket,
+      clock,
+      spans,
     };
-    self.publish(first)?;
+    let Ok(frames) = Frames::new(&socket, REPLY_BYTES);
+    let Ok(initial) = Session::initialize(&deadline, None);
+    iterate_async((frames, initial), |(mut input, turn)| async move {
+      let work = match turn.effect {
+        Some(work) => work,
+        None => return Ok(Step::Halt(())),
+      };
+      let outcome = self.perform(connection, &mut input, work).await?;
+      let Ok(next) = Session::handle(turn.state, outcome);
+      Ok(Step::Again((input, next)))
+    })
+    .await
+  }
 
-    #[cfg_attr(
-      dylint_lib = "explicit054_no_loop",
-      expect(
-        explicit054_no_loop,
-        reason = "the subscription awaits a bounded frame and stops when an attempt fails or the owning scope interrupts"
-      )
-    )]
-    loop {
-      yield_now().await;
-      let frame = self
-        .receive(&mut frames, clock, None)
-        .await
-        .map_err(Cause::Fail)?;
-      let workspace = workspace_reply(frame).map_err(Cause::Fail)?;
-      self.publish(workspace)?;
-    }
+  async fn perform(
+    &self,
+    connection: &Connection<'_>,
+    frames: &mut Frames<'_>,
+    work: Work,
+  ) -> Result<Outcome, Cause<Error>> {
+    self.check_stop()?;
+    let clock = connection.clock;
+    Ok(match work {
+      Work::Subscribe(until) => {
+        let Ok(_span) = connection.spans.span(clock, "workspace.handshake");
+        Outcome::Frame(
+          self
+            .handshake(connection.socket, frames, clock, until)
+            .await,
+        )
+      }
+      Work::Receive => Outcome::Frame(self.receive(frames, clock, None).await),
+      Work::Publish(workspace) => Outcome::Published(self.replace(workspace)),
+      Work::Reject(fault) => return Err(Cause::Fail(fault)),
+    })
   }
 
   async fn handshake(
@@ -274,25 +304,11 @@ impl<Open: Fn() -> Result<UnixStream, Error>> Feed<Open> {
     frames: &mut Frames<'_>,
     clock: &AsyncClock,
     deadline: Duration,
-  ) -> Result<Workspace, Cause<Error>> {
-    let serial = 1;
-    let Ok(line) = Request::WatchWorkspace.line(serial);
+  ) -> Result<(u64, Reply), Error> {
+    let Ok(line) = Request::WatchWorkspace.line(SERIAL);
     let Ok(()) = trace_line(line.trim_end(), self.trace, Direction::Send);
-    console_events_transport::write(socket, line.as_bytes(), &self.io, clock, deadline)
-      .await
-      .map_err(Error::from)
-      .map_err(Cause::Fail)?;
-
-    let frame = self
-      .receive(frames, clock, Some(deadline))
-      .await
-      .map_err(Cause::Fail)?;
-    let reply = reply_for(serial, frame).map_err(Cause::Fail)?;
-
-    match reply {
-      Reply::Workspace(workspace) => Ok(workspace),
-      Reply::Pong | Reply::Failure(_) => Err(Cause::Fail(Error::InvalidReply)),
-    }
+    console_events_transport::write(socket, line.as_bytes(), &self.io, clock, deadline).await?;
+    self.receive(frames, clock, Some(deadline)).await
   }
 
   async fn receive(
@@ -305,9 +321,8 @@ impl<Open: Fn() -> Result<UnixStream, Error>> Feed<Open> {
       .read(&self.io, clock, deadline)
       .await
       .map_err(|fault| match fault {
-        FrameError::Reading(ReadError::TooLong { .. }) => Error::FrameTooLarge,
-        FrameError::Reading(ReadError::NotUtf8(_)) => Error::InvalidReply,
-        FrameError::Reading(ReadError::Io(io)) | FrameError::Waiting(io) => Error::from(io),
+        FrameError::Reading(failure) => Error::from(failure),
+        FrameError::Waiting(io) => Error::from(io),
       })?;
     let frame = received.ok_or(Error::Closed)?;
     decode_reply(frame, self.trace)
@@ -320,15 +335,9 @@ impl<Open: Fn() -> Result<UnixStream, Error>> Feed<Open> {
     })
   }
 
-  fn publish(&self, workspace: Workspace) -> Result<(), Cause<Error>> {
-    self.check_stop()?;
-    self.replace(workspace).map_err(Cause::Fail)
-  }
-
   fn replace(&self, workspace: Workspace) -> Result<(), Error> {
-    let mut latest = self.slot.lock();
-    *latest = Some(workspace);
-    drop(latest);
+    let previous = self.slot.lock().replace(workspace);
+    drop(previous);
 
     match classify_io(console_operating_system_descriptors::write_available(
       &self.waking,

@@ -160,12 +160,18 @@ fn resize_with_order(
     Input::Opaque(order) => {
       let (blocks, tail) = source_pixels.as_chunks::<16>();
 
-      let opaque = blocks.iter().all(|block| {
-        block
-          .iter()
-          .fold(OPAQUE_ALPHA, |all, &[_, _, _, alpha]| all & alpha)
-          == OPAQUE_ALPHA
-      }) && tail.iter().all(|&[_, _, _, alpha]| alpha == OPAQUE_ALPHA);
+      let opaque = matches!(
+        (
+          blocks.iter().all(|block| {
+            block
+              .iter()
+              .fold(OPAQUE_ALPHA, |all, &[_, _, _, alpha]| all & alpha)
+              == OPAQUE_ALPHA
+          }),
+          tail.iter().all(|&[_, _, _, alpha]| alpha == OPAQUE_ALPHA)
+        ),
+        (true, true)
+      );
 
       (opaque)
         .then_some(())

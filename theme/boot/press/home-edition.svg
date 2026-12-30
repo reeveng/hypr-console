@@ -1,0 +1,185 @@
+<svg width="1920" height="1200" xmlns="http://www.w3.org/2000/svg" viewBox="-100 -326 2130 1331.25" color="#f5e8c8" fill="currentColor">
+  <title>Console OS · Home Edition</title>
+  <style>.paper{fill:#151410}.cut{stroke:#151410}</style>
+  <defs>
+    <g id="capital-c">
+      <path d="M233 12C203 76 129 -30 47 35Q21 55 12 95C12 66 23 43 41 29C105 -22 180 38 217 11Q226 4 216 0Q207 -3 207 8C186 7 198 -12 215 -9Q232 -7 233 12Z"/>
+      <path d="M235 21Q214 86 122 53Q77 38 50 58Q76 26 128 37Q211 55 235 21Z"/>
+      <path d="M131 58Q62 71 65 171Q68 256 159 257Q211 256 239 217Q216 299 117 295Q4 289 6 177Q8 87 111 57L72 94Q31 140 51 203Q68 257 141 263Q70 253 59 190Q50 100 131 58Z" fill-rule="evenodd"/>
+      <path d="M154 61Q135 79 135 111V182Q135 214 86 230Q105 213 99 180L99 132Q92 107 78 112Q93 91 104 94Q121 69 154 61Z"/>
+      <path d="M177 66V245M161 64V251M99 235Q146 226 146 182V107Q146 81 158 71M6 97Q9 63 48 31M26 257Q67 305 132 302Q206 299 234 242" fill="none" stroke="currentColor" stroke-width="3"/>
+      <path d="M168 119L192 151L168 183L145 151Z"/>
+      <path d="M37 222Q5 210 -2 245Q20 222 47 256Z"/>
+    </g>
+    <g id="small-o">
+      <path fill-rule="evenodd" d="M5 137L79 91L129 122V249L53 294L5 263ZM47 121V236L87 263V147Z"/>
+      <path d="M56 139V230L79 246M121 261L60 298" stroke="currentColor" stroke-width="3" fill="none"/>
+      <path d="M0 139L12 122L17 135L8 156ZM117 239L134 245L126 257L118 254Z"/>
+    </g>
+    <g id="small-n">
+      <path d="M-1 124L39 91L64 122L106 91L140 124L133 135V242L148 257L112 294L85 263L91 251V144L76 130L57 144V241L73 257L38 294L9 264L15 253V137Z"/>
+      <path d="M3 133L9 139V245M65 154V237L79 251M83 146V244" stroke="currentColor" stroke-width="3" fill="none"/>
+    </g>
+    <g id="small-s">
+      <path fill-rule="evenodd" d="M8 135L76 91Q106 113 134 88L94 173L126 191V251L61 294Q29 270 0 298L41 207L8 190ZM47 122V151L84 169L99 140Q82 146 47 122ZM51 212L35 247Q66 241 87 265V230Z"/>
+      <path d="M139 92L103 172L134 188M-5 289L32 211L1 194M30 256Q60 247 80 268M53 134Q64 143 90 148" stroke="currentColor" stroke-width="3" fill="none"/>
+    </g>
+    <g id="small-l">
+      <path d="M0 57L70 6Q54 28 54 62V237L78 255L39 294L4 265L12 251V71Z"/>
+      <path d="M65 30L63 233L82 248M6 50L61 10" stroke="currentColor" stroke-width="3" fill="none"/>
+    </g>
+    <g id="small-e">
+      <path fill-rule="evenodd" d="M6 140L78 90L123 157L48 210V231L88 253L121 231L125 236L57 294L6 263ZM48 121V199L78 176Z"/>
+      <path d="M52 214L132 159M55 231L92 249M126 246L66 297" stroke="currentColor" stroke-width="3" fill="none"/>
+    </g>
+    <g id="capital-o">
+      <path fill-rule="evenodd" d="M128 2Q244 30 242 144Q242 250 116 296Q4 264 4 154Q4 53 128 2ZM81 49Q41 82 48 165Q53 217 109 244Q143 262 170 249Q204 225 197 141Q191 83 133 55Q107 40 81 49Z"/>
+      <path d="M147 57Q118 66 118 105V175Q118 211 74 220Q92 202 84 167L84 115Q85 81 147 57Z"/>
+      <path d="M65 116Q74 73 121 57M135 71Q114 84 125 157Q129 205 87 225M144 68V249M158 83V251M119 -2Q-8 43 -3 159M125 299Q250 250 250 142M95 41Q154 39 186 91" stroke="currentColor" stroke-width="3" fill="none"/>
+      <path d="M151 115L173 147L151 180L130 147Z"/>
+    </g>
+    <g id="capital-s">
+      <path d="M220 0Q204 87 104 55Q41 35 25 77Q2 36 57 12Q88 -2 142 12Q193 29 220 0Z"/>
+      <path d="M80 53Q41 85 105 109L121 116L153 66L163 66L135 122Q223 148 217 210Q213 268 145 294Q61 254 3 297Q3 251 55 226L81 175Q-2 149 14 95Q25 55 80 53ZM96 179L72 221Q111 215 167 249Q211 217 96 179Z" fill-rule="evenodd"/>
+      <path d="M6 303Q62 264 144 302M225 11Q200 88 104 64M73 63Q60 86 119 105M2 102Q-4 158 71 180M145 135Q239 168 203 227M119 181Q196 201 178 232M78 214Q103 207 148 229" fill="none" stroke="currentColor" stroke-width="3"/>
+      <path d="M130 67L111 95L91 76ZM129 207L108 226L94 198Z"/>
+    </g>
+    <path id="ray" d="M-1 -63L-2 -146L0 -222L2 -146L1 -63Z"/>
+    <pattern id="engrave" patternUnits="userSpaceOnUse" width="6" height="6">
+      <path d="M0 1H6" stroke="currentColor" stroke-width="2.4"/>
+    </pattern>
+    <pattern id="diagonal" patternUnits="userSpaceOnUse" width="5" height="5" patternTransform="rotate(33)">
+      <path d="M0 1H5" stroke="currentColor" stroke-width="2.5"/>
+    </pattern>
+    <g id="pole">
+      <path d="M-148 233L-151 52L-143 50L-135 229Z"/>
+      <path d="M-172 67H-121M-172 88H-119" stroke="currentColor" stroke-width="6"/>
+      <path d="M-165 66V57M-128 66V57M-165 87V78M-128 87V78" stroke="currentColor" stroke-width="5"/>
+      <path d="M-180 281Q-167 198 -106 254Q-120 194 -181 193Q-138 196 -130 210L-152 176L-125 193L-130 156L-107 196L-87 151L-91 242L-112 261L-151 273Z"/>
+      <path fill="none" stroke="currentColor" stroke-width="2.5" d="M-170 61Q-58 154 71 52M-128 59Q-27 119 121 51M-163 80Q-95 152 56 93M-166 58L-149 108L-129 66M-177 215Q-141 209 -118 240M-179 222Q-144 218 -126 243M-179 231Q-150 222 -137 237"/>
+    </g>
+    <g id="station">
+      <g transform="translate(0 164) scale(.8 1.15)">
+        <use href="#ray" transform="rotate(-87) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(-84) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(-81) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(-78) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(-75) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(-72) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(-69) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(-66) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(-63) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(-60) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(-57) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(-54) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(-51) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(-48) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(-45) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(-42) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(-39) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(-36) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(-33) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(-30) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(-27) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(-24) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(-21) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(-18) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(-15) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(-12) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(-9) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(-6) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(-3) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(0) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(3) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(6) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(9) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(12) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(15) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(18) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(21) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(24) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(27) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(30) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(33) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(36) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(39) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(42) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(45) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(48) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(51) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(54) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(57) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(60) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(63) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(66) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(69) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(72) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(75) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(78) scale(1 0.94)"/>
+        <use href="#ray" transform="rotate(81) scale(1 0.89)"/>
+        <use href="#ray" transform="rotate(84) scale(1 1.00)"/>
+        <use href="#ray" transform="rotate(87) scale(1 0.94)"/>
+        <path d="M-126 0A126 126 0 0 1 126 0M-130 0A130 130 0 0 1 130 0" fill="none" stroke="currentColor" stroke-width="2"/>
+      </g>
+      <use href="#pole"/>
+      <use href="#pole" transform="scale(-1 1)"/>
+      <path d="M-166 281L-113 258H121L172 281L72 288H-92Z"/>
+      <path d="M-104 184L-94 153H94L104 184V228L122 277H-122L-104 228Z" class="paper" stroke="currentColor" stroke-width="6"/>
+      <path d="M-98 186H98V223H-98Z"/>
+      <path d="M-92 190H92V216H-92Z" class="paper"/>
+      <path d="M-87 191V214H-32V191Z" fill="url(#diagonal)"/>
+      <path d="M-85 194H-73V210H-85ZM4 192H87V213H4Z"/>
+      <path d="M10 203H80M47 196V205" class="cut" stroke-width="4"/>
+      <path d="M-83 48Q-81 34 -69 34H69Q83 34 83 48L89 67V164L80 178H-80L-89 164V67Z" class="paper" stroke="currentColor" stroke-width="5"/>
+      <path d="M-87 160V65L-80 46V155H80V46L87 65V160L79 175H-79Z"/>
+      <path d="M-72 158H69V172H-72Z" class="paper"/>
+      <path d="M-72 158H69V172H-72Z" fill="url(#engrave)"/>
+      <rect x="-75" y="46" width="150" height="106" rx="8" fill="url(#diagonal)" stroke="currentColor" stroke-width="2.5"/>
+      <path d="M-61 61Q-56 53 0 53Q56 53 61 61Q71 71 68 123Q67 144 54 144Q0 149 -54 144Q-67 144 -68 123Q-71 71 -61 61Z"/>
+      <path d="M-52 115Q-56 76 -48 71Q-39 64 29 65Q-41 56 -54 69Q-61 78 -52 115Z" class="paper"/>
+      <path d="M-34 90L-13 104L-34 118M-5 119H26" fill="none" class="cut" stroke-width="7"/>
+      <path d="M-104 229H104L120 272H-120Z" fill="none" stroke="currentColor" stroke-width="4"/>
+      <g fill="none" stroke="currentColor" stroke-width="6">
+        <path d="M-96 240h192" stroke-dasharray="10 4"/>
+        <path d="M-100 249h200" stroke-dasharray="10 4"/>
+        <path d="M-104 258h208" stroke-dasharray="10 4"/>
+        <path d="M-108 267h216" stroke-dasharray="14 4 14 4 110 4 14 4 14 4 14"/>
+      </g>
+      <path d="M-162 292H162M-115 298H115M-79 304H79" stroke="currentColor" stroke-width="3"/>
+    </g>
+    <g id="hand">
+      <path d="M1 7H20V41H1ZM22 10H30V38H22Z"/>
+      <path d="M31 12Q45 -1 61 5L79 10H121Q136 10 129 16L87 20Q90 26 82 28Q87 34 77 36Q82 44 66 44H54Q45 44 31 37Z" stroke="currentColor" stroke-width="3.5" class="paper"/>
+      <path d="M41 16Q49 11 56 13L78 17Q87 23 72 24L61 23Q55 34 40 33M56 31Q68 35 82 28M55 38H77M117 14H126M8 11V37" fill="none" stroke="currentColor" stroke-width="2.4"/>
+      <path d="M25 14V34M6 10V36" class="cut" stroke-width="2"/>
+    </g>
+  </defs>
+  <rect x="-140" y="-390" width="2230" height="1600" class="paper"/>
+  <g>
+    <use href="#capital-c"/>
+    <use href="#small-o" x="250"/>
+    <use href="#small-n" x="394"/>
+    <use href="#small-s" x="548"/>
+    <use href="#small-o" x="698"/>
+    <use href="#small-l" x="843"/>
+    <use href="#small-e" x="928"/>
+    <use href="#capital-o" x="1440"/>
+    <use href="#capital-s" x="1710"/>
+    <use href="#station" x="1248"/>
+  </g>
+  <g text-anchor="middle">
+    <g transform="translate(543 39)">
+      <path fill="none" stroke="currentColor" stroke-width="2.8" d="M-272 -26H272M-272 26H272"/>
+      <path d="M-271 0L-225 -4L-214 -13L-203 0L-214 13L-225 4ZM271 0L225 -4L214 -13L203 0L214 13L225 4Z"/>
+      <text y="13" font-family="Nimbus Sans Narrow, sans-serif" font-weight="bold" font-size="36" letter-spacing="9">HOME EDITION</text>
+    </g>
+    <use href="#hand" transform="translate(331 374) scale(.93)"/>
+    <use href="#hand" transform="translate(1603 374) scale(-.93 .93)"/>
+    <path d="M4 344H1930M4 446H1930" fill="none" stroke="currentColor" stroke-width="3"/>
+    <path d="M4 332H1930M4 458H1930" fill="none" stroke="currentColor" stroke-width="8"/>
+    <path d="M292 345V445M300 345V445M1634 345V445M1642 345V445" fill="none" stroke="currentColor" stroke-width="2"/>
+    <text x="146" y="413" font-family="C059, serif" font-size="49" font-weight="bold" letter-spacing="4">VOL. I.</text>
+    <text x="967" y="416" font-family="Z003, serif" font-style="italic" font-size="56">An Operating System for the Personal Computer.</text>
+    <text x="1786" y="414" font-family="Nimbus Roman, serif" font-weight="bold" font-size="57" letter-spacing="4">Nº 01.</text>
+  </g>
+</svg>

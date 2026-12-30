@@ -1,7 +1,7 @@
 //! Locks that remain usable after a panic. Callers are responsible for
 //! deciding whether protected data can be reused after an interrupted update.
 
-use core::ops::ControlFlow;
+use console_core_iteration::{Step, iterate_retaining};
 use std::sync::{self, Condvar, LockResult, PoisonError, TryLockError, TryLockResult};
 
 pub use std::sync::{MutexGuard, RwLockReadGuard, RwLockWriteGuard};
@@ -66,30 +66,20 @@ impl From<bool> for WaitCondition {
     reason = "the caller owns the wait predicate and its notification protocol"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit055_no_unbounded_loop",
-  expect(
-    explicit055_no_unbounded_loop,
-    reason = "the caller's predicate determines completion and pending iterations wait for notification"
-  )
-)]
 pub fn wait_while<'a, T>(
   cond: &Condvar,
   guard: MutexGuard<'a, T>,
   waiting: impl FnMut(&mut T) -> bool,
 ) -> MutexGuard<'a, T> {
-  let outcome =
-    core::iter::repeat(()).try_fold((guard, waiting), |(mut current, mut predicate), ()| {
-      match WaitCondition::from(predicate(&mut current)) {
-        WaitCondition::Pending => {
-          ControlFlow::Continue((unpoison(cond.wait(current)), predicate))
-        }
-        WaitCondition::Ready => ControlFlow::Break((current, predicate)),
-      }
-    });
+  let outcome = iterate_retaining((guard, waiting), |(mut current, mut predicate)| {
+    Ok(match WaitCondition::from(predicate(&mut current)) {
+      WaitCondition::Pending => Step::Again((unpoison(cond.wait(current)), predicate)),
+      WaitCondition::Ready => Step::Halt(current),
+    })
+  });
 
   match outcome {
-    ControlFlow::Break((ready, _predicate)) | ControlFlow::Continue((ready, _predicate)) => ready,
+    Ok(ready) | Err((ready, _)) => ready,
   }
 }
 

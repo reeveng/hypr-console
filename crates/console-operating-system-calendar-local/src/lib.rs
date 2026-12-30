@@ -8,30 +8,25 @@ pub use console_operating_system_calendar::{Calendar, Date, Grid, Month};
 #[derive(Clone, Copy)]
 pub struct LocalCalendar;
 
+const PROVIDER: Option<&dyn Calendar<Error = io::Error>> = cfg_select! {
+  target_os = "linux" => Some(&console_operating_system_linux_calendar::Local),
+  _ => None,
+};
+
 pub fn local() -> Result<Option<LocalCalendar>, Never> {
-  cfg_select! {
-    target_os = "linux" => Ok(Some(LocalCalendar)),
-    _ => Ok(None),
-  }
+  Ok(PROVIDER.map(|_| LocalCalendar))
 }
 
 impl Calendar for LocalCalendar {
   type Error = io::Error;
 
   fn today(&self) -> io::Result<Date> {
-    cfg_select! {
-      target_os = "linux" => console_operating_system_linux_calendar::Local.today(),
-      _ => Err(io::ErrorKind::Unsupported.into()),
-    }
+    let provider = PROVIDER.ok_or(io::ErrorKind::Unsupported)?;
+    provider.today()
   }
 
   fn grid(&self, at: Month) -> io::Result<Grid> {
-    cfg_select! {
-      target_os = "linux" => console_operating_system_linux_calendar::Local.grid(at),
-      _ => {
-        let _ = at;
-        Err(io::ErrorKind::Unsupported.into())
-      }
-    }
+    let provider = PROVIDER.ok_or(io::ErrorKind::Unsupported)?;
+    provider.grid(at)
   }
 }

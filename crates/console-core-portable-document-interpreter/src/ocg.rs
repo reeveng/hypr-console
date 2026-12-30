@@ -69,10 +69,10 @@ impl OcgState {
     })
   }
 
-  pub(crate) fn from_catalog(
-    catalog: &Dict<'_>,
+  pub(crate) fn from_catalogue(
+    catalogue: &Dict<'_>,
   ) -> core::result::Result<Self, console_core_never::Never> {
-    let Ok(optional_content_entry) = catalog.get::<Dict<'_>>(OCPROPERTIES);
+    let Ok(optional_content_entry) = catalogue.get::<Dict<'_>>(OCPROPERTIES);
     let oc_properties = match optional_content_entry {
       Some(oc_properties) => oc_properties,
       None => {

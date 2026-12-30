@@ -58,7 +58,7 @@ fn built_in(tag: &str) -> io::Result<Work> {
   .ok_or_else(|| io::Error::from(INVALID))
 }
 
-const STATES: [(Intent, &str); 5] = [
+pub(super) const STATES: [(Intent, &str); 5] = [
   (Intent::Ready, "ready"),
   (Intent::Retry, "retry"),
   (Intent::LastAttempt, "last"),
@@ -277,9 +277,12 @@ struct SavedFile<'a> {
 
 impl SavedFile<'_> {
   fn restore(&self, stamp: &str) -> io::Result<Work> {
-    (Path::new(self.path).is_absolute() && !stamp.is_empty())
-      .then_some(())
-      .ok_or(INVALID)?;
+    (matches!(
+      (Path::new(self.path).is_absolute(), stamp.len()),
+      (true, 1..)
+    ))
+    .then_some(())
+    .ok_or(INVALID)?;
     let operation = self.operation()?;
     Ok(Work::File {
       path: self.path.to_owned(),

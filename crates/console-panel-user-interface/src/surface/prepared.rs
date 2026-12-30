@@ -321,7 +321,7 @@ impl super::Connected {
   #[doc = "The normal preview path checks the actual configuration again on use."]
   pub fn prepare_fixed(
     &mut self,
-    fonts: super::FontCatalog,
+    fonts: super::FontCatalogue,
     tasks: crate::tasks::InProgress,
     cards: &[FixedCard],
   ) -> Result<Vec<(&'static str, PreparedCard)>, SurfaceError> {
@@ -339,30 +339,41 @@ impl super::Connected {
         return Ok(Vec::new());
       }
     };
-    let Ok(()) = fonts.fonts.use_on_draw_thread();
-    let mut frames = Vec::new();
-
-    for &(who, make) in cards {
-      let Ok(card) = make(&[]);
-      let pages = (card.build)();
-      let Ok(state) = super::opened_on(
-        pages,
-        card.start.as_deref(),
-        super::Framing::Card,
-        tasks.clone(),
-      );
-      let painted = initial_frame(state, geometry, wearing, fonts.marks);
-      let Ok(()) = (card.done)();
-
-      match painted {
-        Ok(Some(frame)) => frames.push((who, frame)),
-        Ok(None) => {}
-        Err(fault) => console_core_logging::debug!("preparing {who}: {fault}"),
-      }
-    }
-
+    let Ok(frames) = fixed_cards(cards, geometry, wearing, fonts, tasks);
     Ok(frames)
   }
+}
+
+fn fixed_cards(
+  cards: &[FixedCard],
+  geometry: (Size<u32>, console_draw_surface::Scale),
+  wearing: Wearing,
+  fonts: super::FontCatalogue,
+  tasks: crate::tasks::InProgress,
+) -> Result<Vec<(&'static str, PreparedCard)>, Never> {
+  let Ok(()) = fonts.fonts.use_on_draw_thread();
+  let mut frames = Vec::new();
+
+  for &(who, make) in cards {
+    let Ok(card) = make(&[]);
+    let pages = (card.build)();
+    let Ok(state) = super::opened_on(
+      pages,
+      card.start.as_deref(),
+      super::Framing::Card,
+      tasks.clone(),
+    );
+    let painted = initial_frame(state, geometry, wearing, fonts.marks);
+    let Ok(()) = (card.done)();
+
+    match painted {
+      Ok(Some(frame)) => frames.push((who, frame)),
+      Ok(None) => {}
+      Err(fault) => console_core_logging::debug!("preparing {who}: {fault}"),
+    }
+  }
+
+  Ok(frames)
 }
 
 pub(super) fn initial_frame(
@@ -434,6 +445,21 @@ impl Preview {
   }
 }
 
+fn first_frame(
+  submitted: Option<Preview>,
+  finished: Option<DrawingSender>,
+) -> Result<super::FirstFrame, Never> {
+  let first_frame = match submitted {
+    Some(preview) => {
+      let Ok(()) = crate::opening::counted("prepared_connection", 1);
+      let Ok(()) = preview.record();
+      super::FirstFrame::Submitted(preview.panel.shapes)
+    }
+    None => finished.map_or(super::FirstFrame::Reported, super::FirstFrame::Hosted),
+  };
+  Ok(first_frame)
+}
+
 impl Preparing {
   #[doc = "Read the current preview once, before text measurement. If the pixels"]
   #[doc = "no longer match, the live page still uses this same read for layout."]
@@ -502,14 +528,7 @@ impl Preparing {
         None
       }
     };
-    let first_frame = match submitted {
-      Some(preview) => {
-        let Ok(()) = crate::opening::counted("prepared_connection", 1);
-        let Ok(()) = preview.record();
-        super::FirstFrame::Submitted(preview.panel.shapes)
-      }
-      None => finished.map_or(super::FirstFrame::Reported, super::FirstFrame::Hosted),
-    };
+    let Ok(first_frame) = first_frame(submitted, finished);
     Ok((
       super::HostedOpening {
         first_frame,
@@ -568,27 +587,44 @@ impl Preparing {
     }
   }
 
+  fn matching_preview(
+    &mut self,
+    surface: &Surface,
+    appearance: &Appearance,
+  ) -> Result<Option<(PreparedCard, u64)>, Never> {
+    let Ok(scale) = surface.scale();
+    let cached = match (&self.previous, surface.layer_support()) {
+      (Some(frame), Ok(LayerSupport::Available)) => frame,
+      (None, _) | (_, Ok(LayerSupport::Unavailable)) => return Ok(None),
+    };
+    let Ok(matched) = cached.matching_rows(appearance, scale);
+    Ok(match matched {
+      Some(rows) => self.previous.take().map(|frame| (frame, rows)),
+      None => None,
+    })
+  }
+
   pub(super) fn preview(
     &mut self,
     surface: &mut Surface,
     appearance: Appearance,
     finished: &mut Option<DrawingSender>,
   ) -> Result<Option<Preview>, SurfaceError> {
-    let Ok(scale) = surface.scale();
-    let cached = match (&self.previous, surface.layer_support()) {
-      (Some(frame), Ok(LayerSupport::Available)) => frame,
-      (None, _) | (_, Ok(LayerSupport::Unavailable)) => return Ok(None),
-    };
-    let Ok(matched) = cached.matching_rows(&appearance, scale);
-    let rows = match matched {
-      Some(rows) => rows,
+    let Ok(candidate) = self.matching_preview(surface, &appearance);
+    let (frame, rows) = match candidate {
+      Some(matched) => matched,
       None => return Ok(None),
     };
+    self.present_preview(surface, finished, frame, rows)
+  }
 
-    let frame = match self.previous.take() {
-      Some(frame) => frame,
-      None => return Ok(None),
-    };
+  fn present_preview(
+    &mut self,
+    surface: &mut Surface,
+    finished: &mut Option<DrawingSender>,
+    frame: PreparedCard,
+    rows: u64,
+  ) -> Result<Option<Preview>, SurfaceError> {
     let PreparedCard {
       part,
       shapes,

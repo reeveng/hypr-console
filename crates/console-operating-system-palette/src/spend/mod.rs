@@ -23,6 +23,7 @@ pub mod shell;
 use console_core_color::Short;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+use console_core_places::Base;
 use std::path::{Path, PathBuf};
 
 use crate::palette::Palette;
@@ -87,7 +88,7 @@ pub(crate) fn outputs(
   palette: &Palette,
   terminal: &Terminal,
 ) -> Result<Vec<Written>, Short> {
-  let Ok(ours) = console_core_places::Base::Configuration.application_under(home);
+  let Ok(ours) = Base::Configuration.application_under(home);
   let browser = home.join(".librewolf/console");
   let css = gtk::spend(palette)?;
   let stylesheet = librewolf::stylesheet(palette)?;
@@ -139,6 +140,7 @@ fn themed_outputs(
   palette: &Palette,
   (system, user, ours): (Option<&Path>, PathBuf, PathBuf),
 ) -> Result<Vec<Written>, Short> {
+  let Ok(configuration) = Base::Configuration.under(home);
   let kdeglobals = kde::spend(palette)?;
   let preferences = librewolf::preferences(palette)?;
   let hypr = hyprland::spend(palette)?;
@@ -150,7 +152,7 @@ fn themed_outputs(
   )));
   written.push(Written::from((
     How::Region,
-    home.join(".config/kdeglobals"),
+    configuration.join("kdeglobals"),
     kdeglobals,
   )));
   written.push(Written::from((How::Region, user, preferences)));

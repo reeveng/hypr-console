@@ -42,6 +42,17 @@ impl<N> EffectDependencies for Action<N> {
 }
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = The prompt driver owns the current choice or correction."]
+#[doc = "Lifetime = 1 prompt until choice, cancellation or input end"]
+#[doc = "Cost = 1 correction at most per answer"]
+#[doc = "Failure = Cancellation and end of input settle without a choice."]
+#[doc = "Recovery = Restore the prompt state without repeating the last display."]
+#[doc = "Late events = Settled prompts ignore further answers."]
+#[doc = "Authorize Initialize by prompt driver -> none"]
+#[doc = "Authorize Chosen by input reader -> none"]
+#[doc = "Authorize Cancelled by input reader -> none"]
+#[doc = "Authorize Ended by input reader -> none"]
+#[doc = "Authorize Corrected by input validator -> Show"]
 impl<C: Copy, N: Copy> SingleEffectMachine for Prompt<C, N> {
   type Input = ();
   type State = State<C, N>;

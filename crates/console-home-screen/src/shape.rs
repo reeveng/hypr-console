@@ -349,9 +349,7 @@ pub fn over(room: (i32, i32), at: Point<i32>) -> Result<crate::On, Never> {
   let right = side.within_limits_add(pane.0);
   let bottom = inset.within_limits_add(pane.1);
 
-  let inside = (side..right).contains(&at.x) && at.y >= inset && at.y < bottom;
-
-  Ok(crate::On::from(inside))
+  crate::On::within((at.y, inset..bottom), (at.x, side..right))
 }
 
 pub fn dotted(room: (i32, i32)) -> Result<Point<i32>, Never> {
@@ -480,19 +478,27 @@ mod tests {
 
     assert_eq!(wide, tall);
     assert!(
-      laid.plate.at.x >= left && right <= left.within_limits_add(across),
+      matches!(
+        (
+          laid.plate.at.x >= left,
+          right <= left.within_limits_add(across)
+        ),
+        (true, true)
+      ),
       "{room:?} {spot:?}: {laid:?}"
     );
     assert!(
-      laid.plate.at.y >= top && bottom <= top.within_limits_add(down),
+      matches!(
+        (
+          laid.plate.at.y >= top,
+          bottom <= top.within_limits_add(down)
+        ),
+        (true, true)
+      ),
       "{room:?} {spot:?}: {laid:?}"
     );
-    assert!(
-      [(right, room.0), (bottom, room.1)]
-        .into_iter()
-        .all(|(lower, upper)| lower <= upper),
-      "{room:?} {spot:?}: {laid:?}"
-    );
+    assert!(right <= room.0, "{room:?} {spot:?}: {laid:?}");
+    assert!(bottom <= room.1, "{room:?} {spot:?}: {laid:?}");
 
     let Ok(icon) = out(laid.icon.size.height);
     let Ok(line) = out(laid.line);

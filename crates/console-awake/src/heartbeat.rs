@@ -1,18 +1,21 @@
 //! Keep an SSH inhibitor observable until the connection's input closes.
 
+use console_core_iteration::{Endless, Step, iterate};
+use console_core_state_machine::SingleEffectMachine;
 use console_core_time::Duration;
-use console_core_time::DurationArithmetic;
-use console_core_time::ElapsedTime;
 use console_operating_system_descriptors::{IoCondition, classify_io};
-use std::cmp::Ordering;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_core_never::Never;
 use console_core_time::{Effect, MonotonicClock};
 use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use console_waiting::clock::SystemMonotonicClock;
+
+mod connection;
+
+use connection::{Cadence, Connection, Reply, Work};
 
 pub const EVERY: Duration = Duration::from_secs(10);
 pub const COMMAND: &str = "device-inhibit-heartbeat";
@@ -67,114 +70,100 @@ fn forward(
 ) -> io::Result<()> {
   let input_flags = console_operating_system_descriptors::temporarily_nonblocking(from)?;
   let Ok(last) = clock.now();
-  let result = nonblocking_output(
-    to,
-    Heartbeats {
-      from,
-      every,
-      last,
-      clock,
-    },
-  );
+  let driver = Driver { from, to, clock };
+  let result = driver.nonblocking_output(Cadence { last, every });
   let restored = input_flags.restore();
   result?;
   restored
 }
 
-fn nonblocking_output(to: BorrowedFd<'_>, mut heartbeats: Heartbeats<'_, '_>) -> io::Result<()> {
-  let flags = console_operating_system_descriptors::temporarily_nonblocking(to)?;
-  let sent = heartbeats.try_for_each(|event| {
-    let pulse = event?;
-
-    match pulse {
-      Pulse::Due => send_pulse(to),
-      Pulse::Waiting => Ok(()),
-    }
-  });
-  let restored = flags.restore();
-  sent?;
-  restored
-}
-
-fn send_pulse(to: BorrowedFd<'_>) -> io::Result<()> {
-  for _ in 0..3 {
-    match classify_io(console_operating_system_descriptors::write_available(
-      to, b"\n",
-    )) {
-      Ok(1) => return Ok(()),
-      Ok(_) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-      Err((IoCondition::Interrupted, _interrupted)) => continue,
-
-      Err((_condition, fault)) => return Err(io::Error::from(fault)),
-    }
-  }
-
-  Err(io::Error::from(io::ErrorKind::Interrupted))
-}
-
-enum Pulse {
-  Due,
-  Waiting,
-}
-
-struct Heartbeats<'fd, 'clock> {
+struct Driver<'fd, 'clock> {
   from: BorrowedFd<'fd>,
-  every: Duration,
-  last: Instant,
+  to: BorrowedFd<'fd>,
   clock: &'clock dyn MonotonicClock<Instant = Instant>,
 }
 
-impl Heartbeats<'_, '_> {
-  fn wait(&mut self) -> io::Result<Option<Pulse>> {
+impl Driver<'_, '_> {
+  fn nonblocking_output(mut self, cadence: Cadence) -> io::Result<()> {
+    let flags = console_operating_system_descriptors::temporarily_nonblocking(self.to)?;
+    let sent = self.drive(cadence);
+    let restored = flags.restore();
+    sent?;
+    restored
+  }
+
+  fn drive(&mut self, cadence: Cadence) -> io::Result<()> {
+    let Ok(initial) = Connection::initialize(&cadence, None);
+    let settled = iterate((self, initial), |(driver, turn)| {
+      Ok(
+        match Connection::resume(turn, 1, Self::interpret).run(driver) {
+          Ok(state) => Step::Halt(state),
+          Err(next) => Step::Again((driver, next)),
+        },
+      )
+    });
+
+    match settled {
+      Ok(Connection::Finished(result)) => result,
+      Ok(Connection::Waiting(_) | Connection::Reading(_) | Connection::Writing(..))
+      | Err(Endless) => Err(io::Error::other(
+        "heartbeat stopped before the connection closed",
+      )),
+    }
+  }
+
+  #[must_use]
+  fn interpret(work: Work) -> impl Effect<io::Result<Reply>, Never, Self> {
+    move |driver: &mut Self| {
+      Ok(match work {
+        Work::Wait(cadence) => driver.wait(cadence),
+        Work::Read => driver.read(),
+        Work::Write => driver.write(),
+      })
+    }
+  }
+
+  fn check(&self) -> io::Result<Reply> {
     let Ok(now) = self.clock.now();
-    let elapsed = now.time_since_or_zero(self.last);
-    let remaining = self.every.within_limits_subtract(elapsed);
-    let timeout = remaining;
+    Ok(Reply::Check(now))
+  }
+
+  fn wait(&self, cadence: Cadence) -> io::Result<Reply> {
+    let Ok(now) = self.clock.now();
+    let Ok(timeout) = cadence.remaining(now);
     let mut readiness = [WatchSource::from((&self.from, Conditions::READABLE))];
-    let mut received = [0; 4096];
 
     match classify_io(wait_sources(&mut readiness, Some(&timeout))) {
-      Ok(0) => {}
-      Ok(_) => match classify_io(console_operating_system_descriptors::read_available(
-        self.from,
-        received.as_mut_slice(),
-      )) {
-        Ok(0) => return Ok(None),
-        Ok(_) => {}
-        Err((IoCondition::WouldBlock, _wouldblock)) => {
-          let Ok(pulse) = self.pulse();
-          return Ok(Some(pulse));
-        }
-        Err((IoCondition::Interrupted, _interrupted)) => return Ok(Some(Pulse::Waiting)),
-        Err((_condition, fault)) => return Err(io::Error::from(fault)),
-      },
-      Err((IoCondition::Interrupted, _interrupted)) => return Ok(Some(Pulse::Waiting)),
-      Err((_condition, fault)) => return Err(io::Error::from(fault)),
+      Ok(0) => self.check(),
+      Ok(_) => Ok(Reply::Readable),
+      Err((IoCondition::Interrupted, _)) => Ok(Reply::Interrupted),
+      Err((IoCondition::Other | IoCondition::WouldBlock, fault)) => Err(fault),
     }
-
-    let Ok(pulse) = self.pulse();
-    Ok(Some(pulse))
   }
 
-  fn pulse(&mut self) -> Result<Pulse, Never> {
-    let Ok(current) = self.clock.now();
-    let elapsed = current.time_since_or_zero(self.last);
+  fn read(&self) -> io::Result<Reply> {
+    let mut received = [0; 4096];
 
-    Ok(match elapsed.cmp(&self.every) {
-      Ordering::Equal | Ordering::Greater => {
-        self.last = current;
-        Pulse::Due
-      }
-      Ordering::Less => Pulse::Waiting,
-    })
+    match classify_io(console_operating_system_descriptors::read_available(
+      self.from,
+      &mut received,
+    )) {
+      Ok(0) => Ok(Reply::Closed),
+      Ok(_) | Err((IoCondition::WouldBlock, _)) => self.check(),
+      Err((IoCondition::Interrupted, _)) => Ok(Reply::Interrupted),
+      Err((IoCondition::Other, fault)) => Err(fault),
+    }
   }
-}
 
-impl Iterator for Heartbeats<'_, '_> {
-  type Item = io::Result<Pulse>;
-
-  fn next(&mut self) -> Option<Self::Item> {
-    self.wait().transpose()
+  fn write(&self) -> io::Result<Reply> {
+    match classify_io(console_operating_system_descriptors::write_available(
+      self.to, b"\n",
+    )) {
+      Ok(1) => Ok(Reply::Written),
+      Ok(_) => Err(io::Error::from(io::ErrorKind::WriteZero)),
+      Err((IoCondition::Interrupted, _)) => Ok(Reply::Interrupted),
+      Err((IoCondition::Other | IoCondition::WouldBlock, fault)) => Err(fault),
+    }
   }
 }
 

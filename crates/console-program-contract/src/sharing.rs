@@ -6,6 +6,7 @@
 
 use core::marker::PhantomData;
 
+use console_core_effect::channel_schema::{Equivalence, Identity, Schema};
 use console_core_state_machine::identity::{Grant, Operation};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
@@ -153,6 +154,24 @@ impl<const N: usize> State<N> {
   }
 }
 
+#[doc = "Owner = the pairing session holding the peer's scoped permits"]
+#[doc = "Lifetime = 1 transition per input, with a queued write retained across disconnects"]
+#[doc = "Cost = 1 queued write, N permit slots and at most one effect per turn"]
+#[doc = "Failure = keep an unconfirmed write queued or reject it when authority is lost"]
+#[doc = "Recovery = refresh scope on reconnection and on restore while checking"]
+#[doc = "Late events = check the current link and permit before releasing a queued write"]
+#[doc = "Authorize Initialize by the session restoring its grants -> Refresh"]
+#[doc = "Authorize Discover by the peer directory -> Present"]
+#[doc = "Authorize Confirm by the person confirming the displayed peer -> Persist"]
+#[doc = "Authorize Decline by the person rejecting the peer -> none"]
+#[doc = "Authorize Forget by the pairing owner -> Reject"]
+#[doc = "Authorize Share by the collection grantor -> none"]
+#[doc = "Authorize Revoke by the collection grantor -> Reject"]
+#[doc = "Authorize Disconnect by the current link provider -> none"]
+#[doc = "Authorize Reconnect by the authenticated link provider -> Refresh"]
+#[doc = "Authorize Scope by the grant authority -> Reject"]
+#[doc = "Authorize Enqueue by the requesting application -> Release, Reject"]
+#[doc = "Authorize Dispatch by the queue owner checking current scope -> Release, Reject"]
 impl<const N: usize> SingleEffectMachine for Gate<N> {
   type Input = ();
   type State = State<N>;
@@ -231,21 +250,6 @@ fn access<const N: usize>(state: State<N>, event: Event) -> Result<Turn<N>, Neve
     | Event::Disconnect
     | Event::Reconnect
     | Event::Scope(_) => stay(state),
-  }
-}
-
-#[derive(Clone, Copy)]
-enum Fit {
-  Same,
-  Other,
-}
-
-impl From<bool> for Fit {
-  fn from(same: bool) -> Self {
-    match same {
-      true => Self::Same,
-      false => Self::Other,
-    }
   }
 }
 
@@ -377,9 +381,9 @@ fn confirm_write<const N: usize>(
   grant: Grant,
 ) -> Result<Turn<N>, Never> {
   match find(&state.permits, write.app, write.collection) {
-    Ok(Some(permit)) => match Fit::from(permit.grant == grant) {
-      Fit::Same => paired(state),
-      Fit::Other => stay(state),
+    Ok(Some(permit)) => match Identity::SCHEMA.equivalent(&permit.grant, &grant) {
+      Ok(Equivalence::Equal) => paired(state),
+      Ok(Equivalence::Different) => stay(state),
     },
     Ok(None) => reject(state, write),
   }
@@ -444,9 +448,9 @@ fn duplicate<const N: usize>(
   saved: Write,
   write: Write,
 ) -> Result<Turn<N>, Never> {
-  match Fit::from(saved == write) {
-    Fit::Same => state.notice = Notice::Repeated(write.operation),
-    Fit::Other => {}
+  match Identity::SCHEMA.equivalent(&saved, &write) {
+    Ok(Equivalence::Equal) => state.notice = Notice::Repeated(write.operation),
+    Ok(Equivalence::Different) => {}
   }
 
   stay(state)
@@ -510,10 +514,12 @@ fn find<const N: usize>(
 ) -> Result<Option<Permit>, Never> {
   for slot in permits {
     match slot {
-      Some(permit) => match Fit::from((permit.app, permit.collection) == (app, collection)) {
-        Fit::Same => return Ok(Some(*permit)),
-        Fit::Other => {}
-      },
+      Some(permit) => {
+        match Identity::SCHEMA.equivalent(&(permit.app, permit.collection), &(app, collection)) {
+          Ok(Equivalence::Equal) => return Ok(Some(*permit)),
+          Ok(Equivalence::Different) => {}
+        }
+      }
       None => {}
     }
   }
@@ -525,21 +531,25 @@ fn store<const N: usize>(
   permits: &mut [Option<Permit>; N],
   permit: Permit,
 ) -> Result<Notice, Never> {
-  match permits.iter_mut().find(|slot| slot.is_none()) {
-    Some(slot) => {
-      *slot = Some(permit);
-      Ok(Notice::Shared(permit))
+  for slot in permits {
+    match slot {
+      Some(_) => {}
+      None => {
+        *slot = Some(permit);
+        return Ok(Notice::Shared(permit));
+      }
     }
-    None => Ok(Notice::Full),
   }
+
+  Ok(Notice::Full)
 }
 
 fn clear<const N: usize>(permits: &mut [Option<Permit>; N], grant: Grant) -> Result<(), Never> {
   for slot in permits {
     match slot {
-      Some(permit) => match Fit::from(permit.grant == grant) {
-        Fit::Same => *slot = None,
-        Fit::Other => {}
+      Some(permit) => match Identity::SCHEMA.equivalent(&permit.grant, &grant) {
+        Ok(Equivalence::Equal) => *slot = None,
+        Ok(Equivalence::Different) => {}
       },
       None => {}
     }

@@ -1727,7 +1727,7 @@ impl SliceDecoder<'_> {
     Ok(())
   }
 
-  fn complete_mb_cabac(&mut self, cabac: &mut Cabac, info: MbTypeInfo, cbp: u8) -> Result<()> {
+  fn decode_coded_blocks(&mut self, cabac: &mut Cabac, info: MbTypeInfo, cbp: u8) -> Result<()> {
     let prediction = MacroblockPrediction::from(info.kind);
     self.cur.cbp = cbp;
     let Ok(state) = self.mb_mut();
@@ -1736,16 +1736,16 @@ impl SliceDecoder<'_> {
     match prediction {
       MacroblockPrediction::Intra => {}
       MacroblockPrediction::Inter => {
-        self.complete_mb_cabac_for_inter(cabac, cbp)?;
+        self.decode_inter_transform_and_motion(cabac, cbp)?;
       }
     }
 
-    self.complete_mb_cabac_store_qp(cabac, info, cbp)?;
+    self.decode_qp_and_residual(cabac, info, cbp)?;
 
-    self.complete_mb_cabac_with_prediction(prediction)
+    self.reconstruct_prediction(prediction)
   }
 
-  fn complete_mb_cabac_for_inter(&mut self, cabac: &mut Cabac, cbp: u8) -> Result<()> {
+  fn decode_inter_transform_and_motion(&mut self, cabac: &mut Cabac, cbp: u8) -> Result<()> {
     let Ok(field) = self.inter_transform_field(cbp);
 
     match field {
@@ -1761,7 +1761,7 @@ impl SliceDecoder<'_> {
     Ok(())
   }
 
-  fn complete_mb_cabac_store_qp(
+  fn decode_qp_and_residual(
     &mut self,
     cabac: &mut Cabac,
     info: MbTypeInfo,
@@ -1781,10 +1781,7 @@ impl SliceDecoder<'_> {
     Ok(())
   }
 
-  fn complete_mb_cabac_with_prediction(
-    &mut self,
-    prediction: MacroblockPrediction,
-  ) -> Result<()> {
+  fn reconstruct_prediction(&mut self, prediction: MacroblockPrediction) -> Result<()> {
     match prediction {
       MacroblockPrediction::Intra => {
         let Ok(()) = self.reconstruct_intra();
@@ -1814,7 +1811,7 @@ impl SliceDecoder<'_> {
 
     self.decode_mb_mut(cabac, &mut info)?;
     let Ok(cbp) = self.decode_mb_cabac_for_cbp(cabac, info);
-    self.complete_mb_cabac(cabac, info, cbp)
+    self.decode_coded_blocks(cabac, info, cbp)
   }
 
   fn decode_mb_mut(&mut self, cabac: &mut Cabac, info: &mut MbTypeInfo) -> Result<()> {

@@ -5,159 +5,16 @@
 
 #![forbid(unsafe_code)]
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_computer_concepts::Equality;
+mod settlement;
+
 use console_core_never::Never;
-use console_core_number_conversion::{fixed_index, index};
 use console_core_operation_slots::{InsertError, SlotEntry};
+use console_core_state_machine::bounded::Queue;
+pub use console_core_state_machine::bounded::{
+  Backpressure, EffectCredits, Proposal, Transitions,
+};
 use console_kernel_handles::{ByteCount, ProcessId};
-
-struct Queue<T, const N: usize> {
-  slots: [Option<T>; N],
-  head: u64,
-  len: u64,
-}
-
-impl<T: Copy, const N: usize> Queue<T, N> {
-  const EMPTY: Self = Self {
-    slots: [None; N],
-    head: 0,
-    len: 0,
-  };
-
-  fn slot(&self, offset: u64) -> Result<u64, Never> {
-    let Ok(capacity) = fixed_index(N);
-    let before_wrap = capacity.within_limits_subtract(self.head);
-
-    Ok(match offset.cmp(&before_wrap) {
-      core::cmp::Ordering::Less => self.head.within_limits_add(offset),
-      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
-        offset.within_limits_subtract(before_wrap)
-      }
-    })
-  }
-
-  fn free(&self) -> Result<u64, Never> {
-    let Ok(capacity) = fixed_index(N);
-    Ok(capacity.within_limits_subtract(self.len))
-  }
-
-  fn push_reserved(&mut self, item: T) -> Result<(), Never> {
-    let Ok(tail) = self.slot(self.len);
-
-    let Ok(position) = index(tail);
-
-    match self.slots.get_mut(position) {
-      Some(slot) => {
-        *slot = Some(item);
-        self.len = self.len.within_limits_add(1);
-      }
-      None => {}
-    }
-
-    Ok(())
-  }
-
-  fn push(&mut self, item: T) -> Result<(), T> {
-    let Ok(free) = self.free();
-
-    match free {
-      0 => Err(item),
-      _ => {
-        let Ok(()) = self.push_reserved(item);
-
-        Ok(())
-      }
-    }
-  }
-
-  fn tail_mut(&mut self) -> Result<Option<&mut T>, Never> {
-    let last = match self.len.checked_sub(1) {
-      Some(offset) => offset,
-      None => return Ok(None),
-    };
-    let Ok(slot) = self.slot(last);
-
-    let Ok(position) = index(slot);
-    Ok(self.slots.get_mut(position).and_then(Option::as_mut))
-  }
-
-  fn pop(&mut self) -> Result<Option<T>, Never> {
-    match self.len {
-      0 => return Ok(None),
-      _ => {}
-    }
-
-    let Ok(position) = index(self.head);
-    let first = self.slots.get_mut(position).and_then(Option::take);
-    let Ok(next_head) = self.slot(1);
-    self.head = next_head;
-    self.len = self.len.within_limits_subtract(1);
-
-    Ok(first)
-  }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct EffectCredits(pub u32);
-
-pub struct Proposal<'a, S, E> {
-  pub next: S,
-  pub effects: &'a [E],
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Backpressure {
-  Credits,
-  Queue,
-}
-
-pub struct Transitions<S, E, const N: usize> {
-  state: S,
-  queue: Queue<E, N>,
-}
-
-impl<S: Copy, E: Copy, const N: usize> Transitions<S, E, N> {
-  pub fn starting_with(state: S) -> Result<Self, Never> {
-    Ok(Self {
-      state,
-      queue: Queue::EMPTY,
-    })
-  }
-
-  pub fn state(&self) -> Result<&S, Never> {
-    Ok(&self.state)
-  }
-
-  pub fn commit(
-    &mut self,
-    proposal: Proposal<'_, S, E>,
-    credits: &mut EffectCredits,
-  ) -> Result<(), Backpressure> {
-    let cost = u32::try_from(proposal.effects.len()).map_err(|_wide| Backpressure::Credits)?;
-    let remaining = credits.0.checked_sub(cost).ok_or(Backpressure::Credits)?;
-
-    let Ok(free) = self.queue.free();
-
-    match free.cmp(&u64::from(cost)) {
-      core::cmp::Ordering::Less => return Err(Backpressure::Queue),
-      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {}
-    }
-
-    for effect in proposal.effects {
-      let Ok(()) = self.queue.push_reserved(*effect);
-    }
-
-    self.state = proposal.next;
-    credits.0 = remaining;
-
-    Ok(())
-  }
-
-  pub fn next_effect(&mut self) -> Result<Option<E>, Never> {
-    self.queue.pop()
-  }
-}
+use settlement::Claim;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RoutedEvent {}
@@ -213,28 +70,60 @@ pub struct Generation(u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Correlation {
+  grant: crate::identifiers::Uuid<GrantId>,
   pub operation: OperationId,
   pub target: TargetId,
   pub generation: Generation,
 }
 
-pub struct Begin {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Tick(pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantId {}
+
+#[doc = "A supervisor assigns a unique grant ID and a dedicated share of the"]
+#[doc = "owner's budget. Only the trusted driver installs grants and stamps sources."]
+#[doc = "Each slot permits one outstanding effect with a fixed maximum lifetime."]
+pub struct Grant {
+  pub id: crate::identifiers::Uuid<GrantId>,
+  pub owner: Source,
   pub operation: OperationId,
   pub target: TargetId,
   pub replies_from: Source,
+  pub limit: ByteCount,
+  pub lifetime: core::num::NonZeroU64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Begin {
+  pub operation: OperationId,
+  pub target: TargetId,
   pub reserved: ByteCount,
 }
 
 struct Pending {
   correlation: Correlation,
-  replies_from: Source,
+  deadline: Tick,
   reserved: ByteCount,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum BeginError {
+  Denied,
+  OverBudget,
+  DeadlineOverflow,
   Busy,
   Exhausted,
+}
+
+impl From<InsertError> for BeginError {
+  fn from(error: InsertError) -> Self {
+    match error {
+      InsertError::Occupied => Self::Busy,
+      InsertError::Exhausted => Self::Exhausted,
+    }
+  }
 }
 
 pub struct Completion<T> {
@@ -243,94 +132,100 @@ pub struct Completion<T> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub struct Refund {
+  pub owner: Source,
+  pub bytes: ByteCount,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+#[must_use = "return the reservation to its recorded owner exactly once"]
 pub enum Settlement<T> {
   Ignored,
-  Complete { value: T, refund: ByteCount },
+  Complete { value: T, refund: Refund },
+  Expired(Refund),
 }
 
 pub struct OperationSlot {
+  grant: Grant,
   pending: console_core_operation_slots::OperationSlot<Pending>,
 }
 
 impl OperationSlot {
-  pub const EMPTY: Self = {
+  pub const fn new(grant: Grant) -> Result<Self, Never> {
     let Ok(pending) = console_core_operation_slots::OperationSlot::vacant((), 0);
+    Ok(Self { grant, pending })
+  }
 
-    Self { pending }
-  };
-
-  pub fn begin(&mut self, request: Begin) -> Result<Correlation, BeginError> {
-    let correlate = |generation| Correlation {
-      operation: request.operation,
-      target: request.target,
-      generation: Generation(generation),
-    };
-    let generation = self
-      .pending
-      .insert_with(|generation| Pending {
-        correlation: correlate(generation),
-        replies_from: request.replies_from,
+  #[doc = "Supply the authenticated caller and the driver's monotonic clock."]
+  #[doc = "A refusal consumes neither a generation nor the outstanding reservation."]
+  pub fn begin(
+    &mut self,
+    caller: Source,
+    request: Begin,
+    now: Tick,
+  ) -> Result<Correlation, BeginError> {
+    let grant = &self.grant;
+    ((caller, request.operation, request.target) == (grant.owner, grant.operation, grant.target))
+      .then_some(())
+      .ok_or(BeginError::Denied)?;
+    (request.reserved.0 <= grant.limit.0)
+      .then_some(())
+      .ok_or(BeginError::OverBudget)?;
+    let end = now
+      .0
+      .checked_add(grant.lifetime.get())
+      .ok_or(BeginError::DeadlineOverflow)?;
+    self.pending.insert_checked(|generation| {
+      let correlation = Correlation {
+        grant: grant.id,
+        operation: grant.operation,
+        target: grant.target,
+        generation: Generation(generation),
+      };
+      let pending = Pending {
+        correlation,
+        deadline: Tick(end),
         reserved: request.reserved,
-      })
-      .map_err(|error| match error {
-        InsertError::Occupied => BeginError::Busy,
-        InsertError::Exhausted => BeginError::Exhausted,
-      })?;
-
-    Ok(correlate(generation))
-  }
-
-  pub fn complete<T>(&mut self, event: Envelope<Completion<T>>) -> Result<Settlement<T>, Never> {
-    let Ok(entry) = self.pending.entry();
-
-    match entry {
-      SlotEntry::Occupied(pending) => {
-        match Equality::from(pending.replies_from == event.source) {
-          Equality::Equal => self.settle(event.payload),
-          Equality::Unequal => Ok(Settlement::Ignored),
-        }
-      }
-      SlotEntry::Vacant(()) => Ok(Settlement::Ignored),
-    }
-  }
-
-  pub fn cancel(&mut self, correlation: Correlation) -> Result<Settlement<()>, Never> {
-    self.settle(Completion {
-      correlation,
-      value: (),
+      };
+      Ok((pending, correlation))
     })
   }
 
-  fn settle<T>(&mut self, completion: Completion<T>) -> Result<Settlement<T>, Never> {
-    let correlation = completion.correlation;
-    let Ok(occupant) = self.pending.get(correlation.generation.0);
-    let pending = match occupant {
-      Some(pending) => pending,
-      None => return Ok(Settlement::Ignored),
-    };
-
-    match Equality::from(pending.correlation == correlation) {
-      Equality::Equal => {}
-      Equality::Unequal => return Ok(Settlement::Ignored),
-    }
-
-    let Ok(removed) = self.pending.remove(correlation.generation.0, ());
-
-    refund_pending(completion, removed)
+  pub fn complete<T>(
+    &mut self,
+    event: Envelope<Completion<T>>,
+    now: Tick,
+  ) -> Result<Settlement<T>, Never> {
+    let Completion { correlation, value } = event.payload;
+    self.settle(Claim::Complete(event.source, correlation, now), value)
   }
-}
 
-fn refund_pending<T>(
-  completion: Completion<T>,
-  removed: Option<Pending>,
-) -> Result<Settlement<T>, Never> {
-  Ok(match removed {
-    Some(settled) => Settlement::Complete {
-      value: completion.value,
-      refund: settled.reserved,
-    },
-    None => Settlement::Ignored,
-  })
+  pub fn cancel(
+    &mut self,
+    caller: Source,
+    correlation: Correlation,
+    now: Tick,
+  ) -> Result<Settlement<()>, Never> {
+    self.settle(Claim::Cancel(caller, correlation, now), ())
+  }
+
+  #[doc = "Schedule this deadline even when the provider never responds."]
+  pub fn deadline(&self) -> Result<Option<Tick>, Never> {
+    let Ok(entry) = self.pending.entry();
+    Ok(match entry {
+      SlotEntry::Occupied(pending) => Some(pending.deadline),
+      SlotEntry::Vacant(()) => None,
+    })
+  }
+
+  pub fn expire(&mut self, now: Tick) -> Result<Settlement<()>, Never> {
+    self.settle(Claim::Expire(now), ())
+  }
+
+  #[doc = "Retire the entire grant on supervisor teardown. A replacement gets a fresh ID."]
+  pub fn revoke(mut self, now: Tick) -> Result<Settlement<()>, Never> {
+    self.settle(Claim::Revoke(now), ())
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -449,35 +344,37 @@ mod proofs;
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::scheduling::{InvalidRunSlot, RoundRobin, RunSlot, RunnableSlots};
   use console_kernel_handles::{Boot, HandleError, Kernel};
 
   #[test]
-  fn a_full_ring_rejects_replacement_and_wraps_in_arrival_order() {
-    let mut queue = Queue::<u8, 3>::EMPTY;
-    assert_eq!(queue.push(1), Ok(()));
-    assert_eq!(queue.push(2), Ok(()));
-    assert_eq!(queue.push(3), Ok(()));
-    assert_eq!(queue.push(4), Err(4));
-    assert_eq!(queue.pop(), Ok(Some(1)));
-    assert_eq!(queue.push(4), Ok(()));
-    let Ok(tail) = queue.tail_mut();
-    assert_eq!(tail.as_deref(), Some(&4));
+  fn backpressure_cannot_skip_a_runnable_slot() -> Result<(), InvalidRunSlot> {
+    let first = RunSlot::within(0)?;
+    let second = RunSlot::within(1)?;
+    let Ok(one) = RunnableSlots::EMPTY.wake(first);
+    let Ok(both) = one.wake(second);
+    let Ok(start) = RoundRobin::starting_at(first);
+    let Ok(mut turns) = Transitions::<_, RunSlot, 1>::starting_with(start);
+    let mut credits = EffectCredits(0);
+    assert_eq!(
+      turns.dispatch(both, &mut credits),
+      Err(Backpressure::Credits)
+    );
+    assert_eq!(turns.state(), Ok(&start));
+    assert_eq!(turns.next_effect(), Ok(None));
 
-    for expected in [2, 3, 4] {
-      assert_eq!(queue.pop(), Ok(Some(expected)));
-    }
-
-    assert_eq!(queue.pop(), Ok(None));
-    assert_eq!(queue.tail_mut(), Ok(None));
-    assert_eq!(queue.free(), Ok(3));
-  }
-
-  #[test]
-  fn zero_capacity_never_admits_an_event() {
-    let mut queue = Queue::<u8, 0>::EMPTY;
-    assert_eq!(queue.push(1), Err(1));
-    assert_eq!(queue.pop(), Ok(None));
-    assert_eq!(queue.tail_mut(), Ok(None));
+    credits = EffectCredits(1);
+    assert_eq!(turns.dispatch(both, &mut credits), Ok(()));
+    assert_eq!(credits, EffectCredits(0));
+    assert_eq!(turns.dispatch(RunnableSlots::EMPTY, &mut credits), Ok(()));
+    credits = EffectCredits(1);
+    assert_eq!(turns.dispatch(both, &mut credits), Err(Backpressure::Queue));
+    assert_eq!(credits, EffectCredits(1));
+    assert_eq!(turns.next_effect(), Ok(Some(first)));
+    assert_eq!(turns.dispatch(both, &mut credits), Ok(()));
+    assert_eq!(turns.next_effect(), Ok(Some(second)));
+    assert_eq!(turns.next_effect(), Ok(None));
+    Ok(())
   }
 
   #[test]
@@ -487,7 +384,7 @@ mod tests {
       root,
       root_job,
       ..
-    } = Kernel::boot(crate::HOSTED_MEMORY)?;
+    } = Kernel::boot(ByteCount(268_435_456))?;
     let browser = kernel.create_process(root, root_job)?;
     let mut ids = crate::identifiers::Registry::<1>::EMPTY;
     let id = ids

@@ -20,5 +20,8 @@ console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-operating-system-files-local.workspace = true
 
+[dev-dependencies]
+console-core-bounded-reads.workspace = true
+
 [lints]
 workspace = true

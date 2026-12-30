@@ -27,7 +27,7 @@ const CALENDAR_CAPTURE: CaptureBudget = CaptureBudget {
   stderr_bytes: 64 * 1024,
 };
 
-#[doc = "Linux userland date formatting and raw calendar command output."]
+#[doc = "Linux userland date formatting."]
 pub trait Service {
   fn formatted(&mut self, format: &str) -> io::Result<String>;
 
@@ -36,8 +36,6 @@ pub trait Service {
     dates: impl IntoIterator<Item = String>,
     format: &str,
   ) -> io::Result<String>;
-
-  fn month(&mut self, at: Month) -> io::Result<String>;
 }
 
 pub struct Local;
@@ -102,16 +100,7 @@ impl Calendar for Local {
   }
 
   fn grid(&self, at: Month) -> io::Result<Grid> {
-    let printed = month(at).run(&mut Self)?;
-    let Ok(grid) = grid::read(&printed);
-
-    match grid.said.as_str() {
-      "" => Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        "the month has no title",
-      )),
-      _titled => Ok(grid),
-    }
+    grid::local(at)
   }
 }
 
@@ -145,13 +134,6 @@ pub fn format_dates<ServiceProvider: Service>(
   move |service: &mut ServiceProvider| service.format_dates(dates, format)
 }
 
-#[must_use = "this effect does nothing until it is run"]
-pub fn month<ServiceProvider: Service>(
-  at: Month,
-) -> impl Effect<String, io::Error, ServiceProvider> {
-  move |service: &mut ServiceProvider| service.month(at)
-}
-
 impl Service for Local {
   fn formatted(&mut self, format: &str) -> io::Result<String> {
     output(Program::Date, &[&format!("+{format}")])
@@ -163,13 +145,6 @@ impl Service for Local {
     format: &str,
   ) -> io::Result<String> {
     in_order(dates, format)
-  }
-
-  fn month(&mut self, at: Month) -> io::Result<String> {
-    output(
-      Program::Calendar,
-      &[&at.number.to_string(), &at.year.to_string()],
-    )
   }
 }
 

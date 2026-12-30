@@ -9,25 +9,19 @@ pub use console_palette::{
   save_settings, spent, spent_with, worn,
 };
 
-pub enum Ink {
-  Text,
-  Secondary,
-  Disabled,
-  Accent,
-  Error,
-  OnAccent,
-}
+#[derive(Clone, Copy)]
+pub struct Ink(fn(&Wearing) -> Oklch);
 
 impl Ink {
+  pub const TEXT: Self = Self(|colors| colors.text);
+  pub const SECONDARY: Self = Self(|colors| colors.soft);
+  pub const DISABLED: Self = Self(|colors| colors.edge);
+  pub const ACCENT: Self = Self(|colors| colors.pink);
+  pub const ERROR: Self = Self(|colors| colors.coral);
+  pub const ON_ACCENT: Self = Self(|colors| colors.night);
+
   pub fn color(self, theme: &Wearing) -> Result<Oklch, Never> {
-    Ok(match self {
-      Self::Text => theme.text,
-      Self::Secondary => theme.soft,
-      Self::Disabled => theme.edge,
-      Self::Accent => theme.pink,
-      Self::Error => theme.coral,
-      Self::OnAccent => theme.night,
-    })
+    Ok((self.0)(theme))
   }
 }
 

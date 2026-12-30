@@ -191,6 +191,7 @@ enum StrokeCurve<'a> {
 }
 
 enum CurveTraversal {
+  Finished,
   Examine,
   Return,
   Incomplete,
@@ -292,6 +293,13 @@ impl Default for PathStroker {
 
     path_stroker
   }
+}
+
+struct TangentRays {
+  start_tangent: Point,
+  end_tangent: Point,
+  a_len: Point,
+  b_len: Point,
 }
 
 impl PathStroker {
@@ -429,6 +437,15 @@ impl PathStroker {
     self.tangent_search = TangentSearch::Searching;
     self.join_progress = JoinProgress::AtMove;
 
+    self.stroke_segments(path, stroke, verbs)
+  }
+
+  fn stroke_segments(
+    &mut self,
+    path: &Path,
+    stroke: &Stroke,
+    verbs: u64,
+  ) -> Result<Option<Path>, Never> {
     let mut last_segment = SegmentShape::Other;
     let Ok(mut iter) = path.segments();
     let Ok(()) = iter.set_auto_close(crate::ContourClosure::AddClosingLine);
@@ -498,35 +515,40 @@ impl PathStroker {
     cap: LineCap,
     last_segment: SegmentShape,
   ) -> Result<CloseStroke, Never> {
-    match Equality::from(cap == LineCap::Butt) {
-      Equality::Unequal => {
-        let Ok(move_only) = self.has_only_move_to();
+    match cap {
+      LineCap::Butt => {}
+      LineCap::Round | LineCap::Square => {
+        let Ok(end) = self.capped_end();
 
-        match move_only {
-          crate::HasOnlyMoveToAnswer::Yes => {
-            let Ok(origin) = self.move_to_pt();
-            let Ok(()) = self.line_to(origin, None);
-
-            return Ok(CloseStroke::ContinuesWithLine);
-          }
-          crate::HasOnlyMoveToAnswer::No => {}
-        }
-
-        let Ok(empty) = self.is_current_contour_empty();
-
-        match empty {
-          crate::IsCurrentContourEmptyAnswer::Yes => {
-            return Ok(CloseStroke::ContinuesWithLine);
-          }
-          crate::IsCurrentContourEmptyAnswer::No => {}
+        match end {
+          CloseStroke::ContinuesWithLine => return Ok(end),
+          CloseStroke::EndsContour => {}
         }
       }
-      Equality::Equal => {}
     }
 
     let Ok(()) = self.close(last_segment);
 
     Ok(CloseStroke::EndsContour)
+  }
+
+  fn capped_end(&mut self) -> Result<CloseStroke, Never> {
+    let Ok(move_only) = self.has_only_move_to();
+
+    match move_only {
+      crate::HasOnlyMoveToAnswer::Yes => {
+        let Ok(origin) = self.move_to_pt();
+        let Ok(()) = self.line_to(origin, None);
+        return Ok(CloseStroke::ContinuesWithLine);
+      }
+      crate::HasOnlyMoveToAnswer::No => {}
+    }
+
+    let Ok(empty) = self.is_current_contour_empty();
+    Ok(match empty {
+      crate::IsCurrentContourEmptyAnswer::Yes => CloseStroke::ContinuesWithLine,
+      crate::IsCurrentContourEmptyAnswer::No => CloseStroke::EndsContour,
+    })
   }
 
   fn builders(
@@ -629,30 +651,7 @@ impl PathStroker {
     let Ok((reduction, reduction_type)) = check_quad_linear(&quad);
 
     match reduction_type {
-      ReductionType::Point => {
-        let Ok(()) = self.line_to(p2, None);
-        return Ok(());
-      }
-      ReductionType::Line
-      | ReductionType::Quad
-      | ReductionType::Degenerate
-      | ReductionType::Degenerate2
-      | ReductionType::Degenerate3 => {}
-    }
-
-    match reduction_type {
-      ReductionType::Line => {
-        let Ok(()) = self.line_to(p2, None);
-        return Ok(());
-      }
-      ReductionType::Point
-      | ReductionType::Quad
-      | ReductionType::Degenerate
-      | ReductionType::Degenerate2
-      | ReductionType::Degenerate3 => {}
-    }
-
-    match reduction_type {
+      ReductionType::Point | ReductionType::Line => return self.line_to(p2, None),
       ReductionType::Degenerate => {
         let Ok(()) = self.line_to(reduction, None);
         let save_joiner = self.joiner;
@@ -661,11 +660,7 @@ impl PathStroker {
         self.joiner = save_joiner;
         return Ok(());
       }
-      ReductionType::Point
-      | ReductionType::Line
-      | ReductionType::Quad
-      | ReductionType::Degenerate2
-      | ReductionType::Degenerate3 => {}
+      ReductionType::Quad | ReductionType::Degenerate2 | ReductionType::Degenerate3 => {}
     }
 
     self.quad_to_with_reduction_type(p1, p2, quad, reduction_type)
@@ -867,7 +862,7 @@ impl PathStroker {
     }
 
     let Ok(()) =
-      self.set_cubic_end_normal(&cubic, normal_ab, unit_ab, &mut normal_cd, &mut unit_cd);
+      self.set_cubic_end_normal(&cubic, [normal_ab, unit_ab], &mut normal_cd, &mut unit_cd);
 
     self.post_join_to(pt3, normal_cd, unit_cd)
   }
@@ -882,30 +877,51 @@ impl PathStroker {
     let mut traversal = CurveTraversal::Examine;
 
     for _ in 0..MAX_APPROXIMATION_STEPS {
-      traversal = match traversal {
-        CurveTraversal::Examine => {
-          let Ok(next) = self.advance_curve(curve, &mut current, &mut frames);
-          next
-        }
-        CurveTraversal::Return => match frames.pop() {
-          None => {
-            *initial = current;
-            return Ok(ApproximationOutcome::Finished);
-          }
-          Some(CurveContinuation::AfterRight(parent)) => {
-            current = parent;
-            CurveTraversal::Return
-          }
-          Some(CurveContinuation::AfterLeft(parent)) => {
-            let Ok(next) = self.resume_curve(curve, &mut current, parent, &mut frames);
-            next
-          }
-        },
+      let Ok(next) = self.curve_step(curve, traversal, &mut current, &mut frames);
+
+      match next {
+        CurveTraversal::Examine | CurveTraversal::Return => traversal = next,
         CurveTraversal::Incomplete => return Ok(ApproximationOutcome::Incomplete),
-      };
+        CurveTraversal::Finished => {
+          *initial = current;
+          return Ok(ApproximationOutcome::Finished);
+        }
+      }
     }
 
     Ok(ApproximationOutcome::Incomplete)
+  }
+
+  fn curve_step(
+    &mut self,
+    curve: StrokeCurve<'_>,
+    step: CurveTraversal,
+    current: &mut QuadConstruct,
+    frames: &mut Vec<CurveContinuation>,
+  ) -> Result<CurveTraversal, Never> {
+    match step {
+      CurveTraversal::Examine => self.advance_curve(curve, current, frames),
+      CurveTraversal::Return => self.return_from_curve(curve, current, frames),
+      CurveTraversal::Finished | CurveTraversal::Incomplete => Ok(step),
+    }
+  }
+
+  fn return_from_curve(
+    &mut self,
+    curve: StrokeCurve<'_>,
+    current: &mut QuadConstruct,
+    frames: &mut Vec<CurveContinuation>,
+  ) -> Result<CurveTraversal, Never> {
+    match frames.pop() {
+      None => Ok(CurveTraversal::Finished),
+      Some(CurveContinuation::AfterRight(parent)) => {
+        *current = parent;
+        Ok(CurveTraversal::Return)
+      }
+      Some(CurveContinuation::AfterLeft(parent)) => {
+        self.resume_curve(curve, current, parent, frames)
+      }
+    }
   }
 
   fn resume_curve(
@@ -946,34 +962,43 @@ impl PathStroker {
         let Ok(()) = self.add_degenerate_line(current);
       }
       ApproximationPiece::Invalid => return Ok(CurveTraversal::Incomplete),
-      ApproximationPiece::Split => {
-        let Ok(depth) = fixed_index(frames.len());
-        let Ok(limit) = self.approximation_depth(curve);
+      ApproximationPiece::Split => return self.split_piece(curve, current, frames),
+    }
 
-        match ::core::cmp::Ord::cmp(
-          &::core::convert::identity(depth),
-          &::core::convert::identity(u64::from(limit)),
-        ) {
-          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
-            return Ok(CurveTraversal::Incomplete);
-          }
-          ::core::cmp::Ordering::Less => {}
-        }
+    Ok(CurveTraversal::Return)
+  }
 
-        let mut half = QuadConstruct::default();
-        let Ok(split) = half.init_with_start(current);
+  fn split_piece(
+    &mut self,
+    curve: StrokeCurve<'_>,
+    current: &mut QuadConstruct,
+    frames: &mut Vec<CurveContinuation>,
+  ) -> Result<CurveTraversal, Never> {
+    let Ok(depth) = fixed_index(frames.len());
+    let Ok(limit) = self.approximation_depth(curve);
 
-        match (curve, split) {
-          (StrokeCurve::Cubic(_), crate::InitWithStartAnswer::No) => {
-            let Ok(()) = self.add_degenerate_line(current);
-          }
-          _ => {
-            frames.push(CurveContinuation::AfterLeft(*current));
-            *current = half;
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(depth),
+      &::core::convert::identity(u64::from(limit)),
+    ) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+        return Ok(CurveTraversal::Incomplete);
+      }
+      ::core::cmp::Ordering::Less => {}
+    }
 
-            return Ok(CurveTraversal::Examine);
-          }
-        }
+    let mut half = QuadConstruct::default();
+    let Ok(split) = half.init_with_start(current);
+
+    match (curve, split) {
+      (StrokeCurve::Cubic(_), crate::InitWithStartAnswer::No) => {
+        let Ok(()) = self.add_degenerate_line(current);
+      }
+      _ => {
+        frames.push(CurveContinuation::AfterLeft(*current));
+        *current = half;
+
+        return Ok(CurveTraversal::Examine);
       }
     }
 
@@ -1010,6 +1035,14 @@ impl PathStroker {
       StrokeCurve::Cubic(cubic) => cubic,
     };
 
+    self.approximate_cubic(cubic, piece)
+  }
+
+  fn approximate_cubic(
+    &mut self,
+    cubic: &[Point; 4],
+    piece: &mut QuadConstruct,
+  ) -> Result<ApproximationPiece, Never> {
     match self.tangent_search {
       TangentSearch::Searching => {
         let Ok(search) = self.seek_cubic_tangents(cubic, piece);
@@ -1143,8 +1176,7 @@ impl PathStroker {
     quad_points: &mut QuadConstruct,
     mid: &mut Point,
   ) -> core::result::Result<(), console_core_never::Never> {
-    let Ok(mut cubic_mid_pt) = Point::zero();
-    let Ok(()) = self.cubic_perp_ray(cubic, quad_points.mid_t, &mut cubic_mid_pt, mid, None);
+    let Ok(_position) = self.cubic_perp_ray(cubic, quad_points.mid_t, mid, None);
 
     Ok(())
   }
@@ -1153,12 +1185,10 @@ impl PathStroker {
     &self,
     cubic: &[Point; 4],
     t: NormalizedF32,
-    t_pt: &mut Point,
     on_pt: &mut Point,
     tangent: Option<&mut Point>,
-  ) -> Result<(), Never> {
+  ) -> Result<Point, Never> {
     let Ok(position) = path_geometry::eval_cubic_pos_at(cubic, t);
-    *t_pt = position;
     let Ok(derivative) = path_geometry::eval_cubic_tangent_at(cubic, t);
     let Ok(usable) = derivative.is_zero();
     let mut direction = match usable {
@@ -1169,14 +1199,14 @@ impl PathStroker {
       }
     };
 
-    self.set_ray_points(position, &mut direction, on_pt, tangent)
+    let Ok(()) = self.set_ray_points(position, &mut direction, on_pt, tangent);
+    Ok(position)
   }
 
   fn set_cubic_end_normal(
     &mut self,
     cubic: &[Point; 4],
-    normal_ab: Point,
-    unit_normal_ab: Point,
+    [normal_ab, unit_normal_ab]: [Point; 2],
     normal_cd: &mut Point,
     unit_normal_cd: &mut Point,
   ) -> Result<(), Never> {
@@ -1200,6 +1230,21 @@ impl PathStroker {
       }
     };
 
+    self.apply_end_normal(
+      [beginning, ending],
+      [normal_ab, unit_normal_ab],
+      normal_cd,
+      unit_normal_cd,
+    )
+  }
+
+  fn apply_end_normal(
+    &self,
+    [beginning, ending]: [Point; 2],
+    [normal_ab, unit_normal_ab]: [Point; 2],
+    normal_cd: &mut Point,
+    unit_normal_cd: &mut Point,
+  ) -> Result<(), Never> {
     let Ok(updated_start) = degenerate_vector(beginning);
     let Ok(updated_end) = degenerate_vector(ending);
 
@@ -1238,8 +1283,7 @@ impl PathStroker {
     }
 
     let Ok(mut ray0) = Point::zero();
-    let Ok(mut ray1) = Point::zero();
-    let Ok(()) = self.cubic_perp_ray(cubic, quad_points.mid_t, &mut ray1, &mut ray0, None);
+    let Ok(ray1) = self.cubic_perp_ray(cubic, quad_points.mid_t, &mut ray0, None);
     let Ok(stroke_close_enough) = self.stroke_close_enough(&quad_points.quad, &[ray0, ray1]);
 
     Ok(stroke_close_enough)
@@ -1273,15 +1317,12 @@ impl PathStroker {
       None => {}
     }
 
-    let Ok(mut position) = Point::zero();
     let Ok(mut tangent) = Point::zero();
-    let Ok(()) = match curve {
+    let Ok(_position) = match curve {
       StrokeCurve::Quadratic(quad) => {
-        self.quad_perp_ray(quad, time, &mut position, endpoint, Some(&mut tangent))
+        self.quad_perp_ray(quad, time, endpoint, Some(&mut tangent))
       }
-      StrokeCurve::Cubic(cubic) => {
-        self.cubic_perp_ray(cubic, time, &mut position, endpoint, Some(&mut tangent))
-      }
+      StrokeCurve::Cubic(cubic) => self.cubic_perp_ray(cubic, time, endpoint, Some(&mut tangent)),
     };
 
     Ok(tangent)
@@ -1381,6 +1422,50 @@ impl PathStroker {
     Ok(())
   }
 
+  fn join_normal(
+    &self,
+    p: Point,
+    normal: &mut Point,
+    unit_normal: &mut Point,
+  ) -> Result<crate::PreJoinToAnswer, Never> {
+    match self.contour_phase {
+      ContourPhase::Vacant => return Ok(crate::PreJoinToAnswer::No),
+      ContourPhase::Moved | ContourPhase::Drawing => {}
+    }
+
+    let Ok(normal_set) =
+      set_normal_unit_normal(self.prev_pt, p, self.metrics, normal, unit_normal);
+
+    match normal_set {
+      crate::SetNormalUnitNormalAnswer::No => self.cap_normal(normal, unit_normal),
+      crate::SetNormalUnitNormalAnswer::Yes => Ok(crate::PreJoinToAnswer::Yes),
+    }
+  }
+
+  fn cap_normal(
+    &self,
+    normal: &mut Point,
+    unit_normal: &mut Point,
+  ) -> Result<crate::PreJoinToAnswer, Never> {
+    let Ok(same_cap) = fn_ptr_eq(self.capper, butt_capper);
+
+    match same_cap {
+      crate::FnPtrEqAnswer::Yes => {
+        return Ok(crate::PreJoinToAnswer::No);
+      }
+      crate::FnPtrEqAnswer::No => {}
+    }
+
+    let Ok(point) = Point::from_xy(self.metrics.radius, 0.0);
+    *normal = point;
+    *unit_normal = {
+      let Ok(explicit_value) = Point::from_xy(1.0, 0.0);
+      explicit_value
+    };
+
+    Ok(crate::PreJoinToAnswer::Yes)
+  }
+
   fn pre_join_to(
     &mut self,
     p: Point,
@@ -1388,38 +1473,14 @@ impl PathStroker {
     normal: &mut Point,
     unit_normal: &mut Point,
   ) -> core::result::Result<crate::PreJoinToAnswer, console_core_never::Never> {
-    match self.contour_phase {
-      ContourPhase::Vacant => {
-        return Ok(crate::PreJoinToAnswer::No);
-      }
-      ContourPhase::Moved | ContourPhase::Drawing => {}
-    }
-
     let prev_x = self.prev_pt.x;
     let prev_y = self.prev_pt.y;
 
-    let Ok(normal_set) =
-      set_normal_unit_normal(self.prev_pt, p, self.metrics, normal, unit_normal);
+    let Ok(outcome) = self.join_normal(p, normal, unit_normal);
 
-    match normal_set {
-      crate::SetNormalUnitNormalAnswer::No => {
-        let Ok(same_cap) = fn_ptr_eq(self.capper, butt_capper);
-
-        match same_cap {
-          crate::FnPtrEqAnswer::Yes => {
-            return Ok(crate::PreJoinToAnswer::No);
-          }
-          crate::FnPtrEqAnswer::No => {}
-        }
-
-        let Ok(point) = Point::from_xy(self.metrics.radius, 0.0);
-        *normal = point;
-        *unit_normal = {
-          let Ok(explicit_value) = Point::from_xy(1.0, 0.0);
-          explicit_value
-        };
-      }
-      crate::SetNormalUnitNormalAnswer::Yes => {}
+    match outcome {
+      crate::PreJoinToAnswer::No => return Ok(outcome),
+      crate::PreJoinToAnswer::Yes => {}
     }
 
     match self.contour_phase {
@@ -1510,8 +1571,7 @@ impl PathStroker {
     }
 
     let Ok(mut ray0) = Point::zero();
-    let Ok(mut ray1) = Point::zero();
-    let Ok(()) = self.quad_perp_ray(quad, quad_points.mid_t, &mut ray1, &mut ray0, None);
+    let Ok(ray1) = self.quad_perp_ray(quad, quad_points.mid_t, &mut ray0, None);
     self.stroke_close_enough(&quad_points.quad, &[ray0, ray1])
   }
 
@@ -1560,32 +1620,23 @@ impl PathStroker {
     &self,
     quad: &[Point; 3],
     t: NormalizedF32,
-    tp: &mut Point,
     on_p: &mut Point,
     tangent: Option<&mut Point>,
-  ) -> core::result::Result<(), console_core_never::Never> {
-    let Ok(eval_quad_at) = path_geometry::eval_quad_at(quad, t);
-    *tp = eval_quad_at;
-    let Ok(mut dxy) = path_geometry::eval_quad_tangent_at(quad, t);
+  ) -> Result<Point, Never> {
+    let Ok(position) = path_geometry::eval_quad_at(quad, t);
+    let Ok(mut direction) = path_geometry::eval_quad_tangent_at(quad, t);
+    let Ok(zero) = direction.is_zero();
 
-    let Ok(is_zero) = dxy.is_zero();
-
-    match is_zero {
+    match zero {
       crate::IsZeroAnswer::Yes => {
-        dxy = (*{
-          let [_, _, projected_element, ..] = quad;
-          projected_element
-        }) - (*{
-          let [projected_element, ..] = quad;
-          projected_element
-        });
+        let [start, _, end] = *quad;
+        direction = end - start;
       }
       crate::IsZeroAnswer::No => {}
     }
 
-    let Ok(()) = self.set_ray_points(*tp, &mut dxy, on_p, tangent);
-
-    Ok(())
+    let Ok(()) = self.set_ray_points(position, &mut direction, on_p, tangent);
+    Ok(position)
   }
 
   fn add_degenerate_line(
@@ -1626,6 +1677,14 @@ impl PathStroker {
     Ok(())
   }
 
+  fn midpoint_match(stroke: &[Point; 3]) -> Result<ResultType, Never> {
+    let Ok(sharp) = sharp_angle(stroke);
+    Ok(match sharp {
+      crate::SharpAngleAnswer::Yes => ResultType::Split,
+      crate::SharpAngleAnswer::No => ResultType::Quad,
+    })
+  }
+
   fn stroke_close_enough(
     &self,
     stroke: &[Point; 3],
@@ -1639,11 +1698,7 @@ impl PathStroker {
 
     match near_midpoint {
       crate::PointsWithinDistAnswer::Yes => {
-        let Ok(sharp) = sharp_angle(stroke);
-        return Ok(match sharp {
-          crate::SharpAngleAnswer::Yes => ResultType::Split,
-          crate::SharpAngleAnswer::No => ResultType::Quad,
-        });
+        return Self::midpoint_match(stroke);
       }
       crate::PointsWithinDistAnswer::No => {}
     }
@@ -1699,6 +1754,29 @@ impl PathStroker {
     let a_len = start_tangent - start;
     let b_len = end_tangent - end;
 
+    self.solve_intersection(
+      intersect_ray_type,
+      quad_points,
+      TangentRays {
+        start_tangent,
+        end_tangent,
+        a_len,
+        b_len,
+      },
+    )
+  }
+
+  fn solve_intersection(
+    &self,
+    intersect_ray_type: IntersectRayType,
+    quad_points: &mut QuadConstruct,
+    TangentRays {
+      start_tangent,
+      end_tangent,
+      a_len,
+      b_len,
+    }: TangentRays,
+  ) -> Result<ResultType, Never> {
     let Ok(denom) = a_len.cross(b_len);
 
     match denom.classify() {
@@ -1708,62 +1786,85 @@ impl PathStroker {
       FpCategory::Normal | FpCategory::Subnormal => {}
     }
 
+    let [start, _, end] = quad_points.quad;
     quad_points.tangent_alignment = TangentAlignment::CoDirected;
     let ab0 = start - end;
     let Ok(mut numer_a) = b_len.cross(ab0);
     let Ok(numer_b) = a_len.cross(ab0);
 
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(numer_a >= 0.0),
-      &::core::convert::identity(numer_b >= 0.0),
-    ) {
-      ::core::cmp::Ordering::Equal => {
-        let Ok(dist1) = pt_to_line(start, end, end_tangent);
-        let Ok(dist2) = pt_to_line(end, start, start_tangent);
-
-        match ::core::cmp::PartialOrd::partial_cmp(
-          &::core::convert::identity(dist1.max(dist2)),
-          &::core::convert::identity(self.metrics.squared_tolerance),
-        ) {
-          ::core::option::Option::Some(::core::cmp::Ordering::Less)
-          | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => {
-            return Ok(ResultType::Degenerate);
-          }
-          ::core::option::Option::Some(::core::cmp::Ordering::Greater)
-          | ::core::option::Option::None => {}
-        }
-
-        return Ok(ResultType::Split);
+    match (numer_a >= 0.0, numer_b >= 0.0) {
+      (true, true) | (false, false) => {
+        return self.line_intersection([start, end], [start_tangent, end_tangent]);
       }
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
+      (true, false) | (false, true) => {}
     }
 
     numer_a /= denom;
+    Self::finish_intersection(
+      intersect_ray_type,
+      quad_points,
+      start_tangent,
+      [a_len, b_len],
+      console_core_curve_geometry::bezier::Parameter(numer_a),
+    )
+  }
+
+  fn finish_intersection(
+    intersect_ray_type: IntersectRayType,
+    quad_points: &mut QuadConstruct,
+    start_tangent: Point,
+    [a_len, b_len]: [Point; 2],
+    parameter: console_core_curve_geometry::bezier::Parameter<f32>,
+  ) -> Result<ResultType, Never> {
+    let numer_a = parameter.0;
 
     match numer_a.partial_cmp(&(numer_a - 1.0)) {
       Some(Ordering::Greater) => {
-        match intersect_ray_type {
-          IntersectRayType::CtrlPt => {
-            {
-              let [_, projected_element, ..] = &mut quad_points.quad;
-              projected_element
-            }
-            .x = start.x * (1.0 - numer_a) + start_tangent.x * numer_a;
-            {
-              let [_, projected_element, ..] = &mut quad_points.quad;
-              projected_element
-            }
-            .y = start.y * (1.0 - numer_a) + start_tangent.y * numer_a;
-          }
-          IntersectRayType::ResultType => {}
-        }
-
-        return Ok(ResultType::Quad);
+        let Ok(()) =
+          Self::set_intersection(intersect_ray_type, quad_points, start_tangent, parameter);
+        Ok(ResultType::Quad)
       }
-      Some(Ordering::Less | Ordering::Equal) | None => {}
+      Some(Ordering::Less | Ordering::Equal) | None => {
+        Self::degenerate_intersection(quad_points, a_len, b_len)
+      }
+    }
+  }
+
+  fn line_intersection(
+    &self,
+    [start, end]: [Point; 2],
+    [start_tangent, end_tangent]: [Point; 2],
+  ) -> Result<ResultType, Never> {
+    let Ok(dist1) = pt_to_line(start, end, end_tangent);
+    let Ok(dist2) = pt_to_line(end, start, start_tangent);
+    Ok(
+      match dist1
+        .max(dist2)
+        .partial_cmp(&self.metrics.squared_tolerance)
+      {
+        Some(Ordering::Less | Ordering::Equal) => ResultType::Degenerate,
+        Some(Ordering::Greater) | None => ResultType::Split,
+      },
+    )
+  }
+
+  fn set_intersection(
+    kind: IntersectRayType,
+    points: &mut QuadConstruct,
+    tangent: Point,
+    console_core_curve_geometry::bezier::Parameter(t): console_core_curve_geometry::bezier::Parameter<f32>,
+  ) -> Result<(), Never> {
+    let [start, control, _] = &mut points.quad;
+
+    match kind {
+      IntersectRayType::CtrlPt => {
+        control.x = start.x * (1.0 - t) + tangent.x * t;
+        control.y = start.y * (1.0 - t) + tangent.y * t;
+      }
+      IntersectRayType::ResultType => {}
     }
 
-    Self::degenerate_intersection(quad_points, a_len, b_len)
+    Ok(())
   }
 
   fn degenerate_intersection(
@@ -1976,25 +2077,14 @@ fn angle_between([before, after]: [Point; 2]) -> Result<AngleType, Never> {
 }
 
 fn classify_angle(UnitDot(dot): UnitDot) -> Result<AngleType, Never> {
-  Ok(
-    match ::core::cmp::PartialOrd::partial_cmp(
-      &::core::convert::identity(dot),
-      &::core::convert::identity(0.0),
-    ) {
-      ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-      | ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
-        match (1.0 - dot).is_nearly_zero() {
-          crate::ScalarProximity::WithinTolerance => AngleType::NearlyLine,
-          crate::ScalarProximity::OutsideTolerance => AngleType::Shallow,
-        }
-      }
-      ::core::option::Option::Some(::core::cmp::Ordering::Less)
-      | ::core::option::Option::None => match (1.0 + dot).is_nearly_zero() {
-        crate::ScalarProximity::WithinTolerance => AngleType::Nearly180,
-        crate::ScalarProximity::OutsideTolerance => AngleType::Sharp,
-      },
-    },
-  )
+  use crate::ScalarProximity::{OutsideTolerance, WithinTolerance};
+  let difference = 1.0 - dot.abs();
+  Ok(match (dot >= 0.0, difference.is_nearly_zero()) {
+    (true, WithinTolerance) => AngleType::NearlyLine,
+    (true, OutsideTolerance) => AngleType::Shallow,
+    (false, WithinTolerance) => AngleType::Nearly180,
+    (false, OutsideTolerance) => AngleType::Sharp,
+  })
 }
 
 fn handle_inner_join(
@@ -2089,7 +2179,6 @@ fn miter_joiner_inner(
   let Ok(dot) = join.before.dot(join.after);
   let Ok(angle) = classify_angle(UnitDot(dot));
   let radius = join.metrics.radius;
-  let reciprocal = join.metrics.inverse_miter_limit;
 
   match angle {
     AngleType::NearlyLine => return Ok(()),
@@ -2112,6 +2201,36 @@ fn miter_joiner_inner(
     crate::IsClockwiseAnswer::Yes => {}
   }
 
+  angled_miter(join, overflow, builders, UnitDot(dot), (angle, clockwise))
+}
+
+fn miter_direction(
+  join: StrokeJoin,
+  (angle, clockwise): (AngleType, crate::IsClockwiseAnswer),
+) -> Result<Point, Never> {
+  Ok(match (angle, clockwise) {
+    (AngleType::Sharp, crate::IsClockwiseAnswer::Yes) => Point {
+      x: join.after.y - join.before.y,
+      y: join.before.x - join.after.x,
+    },
+    (AngleType::Sharp, crate::IsClockwiseAnswer::No) => -Point {
+      x: join.after.y - join.before.y,
+      y: join.before.x - join.after.x,
+    },
+    _ => join.before + join.after,
+  })
+}
+
+fn angled_miter(
+  mut join: StrokeJoin,
+  overflow: MiterOverflow,
+  builders: SwappableBuilders<'_>,
+  UnitDot(dot): UnitDot,
+  direction: (AngleType, crate::IsClockwiseAnswer),
+) -> Result<(), Never> {
+  let radius = join.metrics.radius;
+  let reciprocal = join.metrics.inverse_miter_limit;
+
   match (
     dot.classify(),
     reciprocal.partial_cmp(&SCALAR_ROOT_2_OVER_2),
@@ -2125,17 +2244,7 @@ fn miter_joiner_inner(
     }
   }
 
-  let mut mid = match (angle, clockwise) {
-    (AngleType::Sharp, crate::IsClockwiseAnswer::Yes) => Point {
-      x: join.after.y - join.before.y,
-      y: join.before.x - join.after.x,
-    },
-    (AngleType::Sharp, crate::IsClockwiseAnswer::No) => -Point {
-      x: join.after.y - join.before.y,
-      y: join.before.x - join.after.x,
-    },
-    _ => join.before + join.after,
-  };
+  let Ok(mut mid) = miter_direction(join, direction);
   let sin_half_angle = (1.0 + dot).half().sqrt();
 
   match ::core::cmp::PartialOrd::partial_cmp(
@@ -2456,22 +2565,28 @@ fn cubic_fallback_direction(cubic: &[Point; 4], t: NormalizedF32) -> Result<Poin
     (WithinTolerance, _) => (second - start, end - start),
     (_, WithinTolerance) => (end - first, end - start),
     _ => {
-      let Ok(parameter) = NormalizedF32Exclusive::new(t.get());
-      let parameter_3 = match parameter {
-        Some(parameter_2) => parameter_2,
-        None => return Ok(end - start),
-      };
-      let mut split = [Point::default(); 7];
-      let Ok(()) = path_geometry::chop_cubic_at2(cubic, parameter_3, &mut split);
-      let [origin, left, right, midpoint, ..] = split;
-      let closest = midpoint - right;
-      let Ok(zero) = closest.is_zero();
-
-      match zero {
-        crate::IsZeroAnswer::No => (closest, end - start),
-        crate::IsZeroAnswer::Yes => (midpoint - left, midpoint - origin),
-      }
+      return interior_direction(cubic, t);
     }
+  };
+  finish_chord(tangent, chord)
+}
+
+fn interior_direction(cubic: &[Point; 4], t: NormalizedF32) -> Result<Point, Never> {
+  let [start, _, _, end] = *cubic;
+  let Ok(parameter) = NormalizedF32Exclusive::new(t.get());
+  let parameter_3 = match parameter {
+    Some(parameter_2) => parameter_2,
+    None => return Ok(end - start),
+  };
+  let mut split = [Point::default(); 7];
+  let Ok(()) = path_geometry::chop_cubic_at2(cubic, parameter_3, &mut split);
+  let [origin, left, right, midpoint, ..] = split;
+  let closest = midpoint - right;
+  let Ok(zero) = closest.is_zero();
+
+  let (tangent, chord) = match zero {
+    crate::IsZeroAnswer::No => (closest, end - start),
+    crate::IsZeroAnswer::Yes => (midpoint - left, midpoint - origin),
   };
   finish_chord(tangent, chord)
 }
@@ -2607,7 +2722,8 @@ fn intersect_quad_ray<'a>(
         * vec.y;
   }
 
-  let [quadratic, linear, constant] = kurbo::bezier::projected_quadratic_coefficients(r);
+  let Ok([quadratic, linear, constant]) =
+    console_core_curve_geometry::bezier::projected_quadratic_coefficients(r);
   let Ok(count) = path_geometry::quadratic_roots(
     path_geometry::QuadraticPolynomial {
       quadratic,
@@ -2751,51 +2867,63 @@ fn check_cubic_linear(
 
   match on_line {
     crate::CubicInLineAnswer::No => {
-      match tangent {
-        Some(output) => {
-          *output = match beginning {
-            Yes => second,
-            No => first,
-          };
-        }
-        ::core::option::Option::None => {}
-      }
-
-      return Ok(ReductionType::Quad);
+      let Ok(()) = set_cubic_tangent(tangent, beginning, [first, second]);
+      Ok(ReductionType::Quad)
     }
-    crate::CubicInLineAnswer::Yes => {}
+    crate::CubicInLineAnswer::Yes => reduce_cubic(cubic, reduction),
+  }
+}
+
+fn set_cubic_tangent(
+  tangent: Option<&mut Point>,
+  beginning: crate::DegenerateVectorAnswer,
+  [first, second]: [Point; 2],
+) -> Result<(), Never> {
+  match tangent {
+    Some(output) => {
+      *output = match beginning {
+        crate::DegenerateVectorAnswer::Yes => second,
+        crate::DegenerateVectorAnswer::No => first,
+      };
+    }
+    None => {}
   }
 
+  Ok(())
+}
+
+fn reduce_cubic(cubic: &[Point; 4], reduction: &mut [Point; 3]) -> Result<ReductionType, Never> {
   let mut roots = [NormalizedF32::ZERO; 3];
   let Ok(extrema) = path_geometry::find_cubic_max_curvature(cubic, &mut roots);
   let mut count = 0_u8;
-  let mut available = reduction.iter_mut();
+  let interior = extrema.iter().flat_map(|parameter| {
+    let Ok(point) = interior_extremum(cubic, *parameter);
+    point
+  });
 
-  for parameter in extrema {
-    match path_geometry::CurvePosition::from(*parameter) {
-      path_geometry::CurvePosition::Start | path_geometry::CurvePosition::End => continue,
-      path_geometry::CurvePosition::Interior => {}
-    }
-
-    let Ok(point) = path_geometry::eval_cubic_pos_at(cubic, *parameter);
-
-    match (Equality::from(point == start), Equality::from(point == end)) {
-      (Equality::Unequal, Equality::Unequal) => {
-        let slot = match available.next() {
-          Some(slot) => slot,
-          None => break,
-        };
-        *slot = point;
-        count = count.within_limits_add(1);
-      }
-      (Equality::Equal, _) | (_, Equality::Equal) => {}
-    }
+  for (slot, point) in reduction.iter_mut().zip(interior) {
+    *slot = point;
+    count = count.within_limits_add(1);
   }
 
-  Ok({
-    let Ok(selected) = check_line(count);
-    selected
-  })
+  check_line(count)
+}
+
+fn interior_extremum(cubic: &[Point; 4], t: NormalizedF32) -> Result<Option<Point>, Never> {
+  let [start, _, _, end] = *cubic;
+
+  match path_geometry::CurvePosition::from(t) {
+    path_geometry::CurvePosition::Start | path_geometry::CurvePosition::End => return Ok(None),
+    path_geometry::CurvePosition::Interior => {}
+  }
+
+  let Ok(point) = path_geometry::eval_cubic_pos_at(cubic, t);
+  Ok(
+    match (Equality::from(point == start), Equality::from(point == end)) {
+      (Equality::Unequal, Equality::Unequal) => Some(point),
+      (Equality::Equal, _) | (_, Equality::Equal) => None,
+    },
+  )
 }
 
 fn check_line(count: u8) -> Result<ReductionType, Never> {

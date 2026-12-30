@@ -11,7 +11,7 @@
 //!
 //! The `programs.md` note in Orbit is the argument and this is the contract it
 //! arrives at.
-//! A program here is a `console_core_state_machine::Machine` whose input is
+//! A program here is a `console_core_state_machine::MultiEffectMachine` whose input is
 //! what it was started to do -- a host, a profile, whether to go once --
 //! which its `main` reads off the command line against what it declares,
 //! and `()` for a program started to do the one thing it does; whose
@@ -95,8 +95,9 @@ mod file_path;
 pub mod message_storage;
 pub mod subscription;
 
-pub mod configuration;
+pub use console_core_effect::configuration;
 pub mod pausable;
+pub mod recovery;
 pub mod replication;
 pub mod save;
 pub mod services;

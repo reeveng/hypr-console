@@ -138,10 +138,10 @@ fn fixture_paths_for_dirs(family_dirs: &[&str]) -> Vec<PathBuf> {
 }
 
 fn fixture_render_contexts() -> &'static RenderContextCatalog {
-    static CATALOG: OnceLock<RenderContextCatalog> = OnceLock::new();
-    CATALOG.get_or_init(|| {
+    static CATALOGUE: OnceLock<RenderContextCatalog> = OnceLock::new();
+    CATALOGUE.get_or_init(|| {
         RenderContextCatalog::load(workspace_root().join("fixtures"))
-            .expect("valid fixture render context catalog")
+            .expect("valid fixture render context catalogue")
     })
 }
 

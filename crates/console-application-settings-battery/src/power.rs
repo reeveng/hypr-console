@@ -113,6 +113,16 @@ struct Power;
 type Turn = SingleTransition<Phase, Effect>;
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = Power settings command"]
+#[doc = "Lifetime = 1 power request"]
+#[doc = "Cost = 1 power operation with at most one pause and one failure report"]
+#[doc = "Failure = Power errors trigger a report."]
+#[doc = "Recovery = Acknowledge the report and finish the request."]
+#[doc = "Late events = Only the expected phase accepts a reply."]
+#[doc = "Authorize Initialize by power controls -> PauseMusic, RequestPower"]
+#[doc = "Authorize MusicPauseFinished by music controller -> RequestPower"]
+#[doc = "Authorize PowerFinished by power provider -> ReportFailure"]
+#[doc = "Authorize FailureReported by notifications -> none"]
 impl SingleEffectMachine for Power {
   type Input = Request;
   type State = Phase;
@@ -200,9 +210,13 @@ impl Request {
     Ok(match self {
       Self::Lock => &[Service::Session, Service::Process, Service::Notifications],
       Self::LogOut => &[Service::Session, Service::Process],
-      Self::Sleep | Self::Hibernate => {
-        &[Service::Power, Service::Process, Service::Notifications]
-      }
+      Self::Sleep => &[
+        Service::Power,
+        Service::Process,
+        Service::Notifications,
+        Service::Session,
+      ],
+      Self::Hibernate => &[Service::Power, Service::Process, Service::Notifications],
       Self::Restart | Self::ShutDown => &[Service::Power, Service::Process],
     })
   }
@@ -308,6 +322,19 @@ fn carry_out(progress: &mut LiveNotification, effect: Effect) -> Result<Reply, N
     }
     Effect::RequestPower(request) => {
       let Ok(()) = request.show_progress(progress);
+
+      match request {
+        Request::Sleep => {
+          use console_operating_system::recovery::{self, Reason};
+          let Ok(()) =
+            recovery::best_effort(Reason::Sleep, console_core_time::Duration::from_secs(2));
+        }
+        Request::Hibernate
+        | Request::Restart
+        | Request::ShutDown
+        | Request::LogOut
+        | Request::Lock => {}
+      }
 
       Reply::PowerFinished(LocalPrograms::run(request.perform()))
     }

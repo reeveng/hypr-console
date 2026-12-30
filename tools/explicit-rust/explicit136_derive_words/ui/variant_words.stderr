@@ -1,0 +1,19 @@
+warning: `label` assigns a literal spelling to each enum variant
+  --> $DIR/variant_words.rs:16:14
+   |
+LL |     const fn label(self) -> Word {
+   |              ^^^^^
+   |
+   = help: use `console_core_words::Words` and add `label = "…"` to each variant's `#[words(...)]`. Check the generated visibility, `from_label` and `VARIANTS`
+   = note: `#[warn(explicit136_derive_words)]` on by default
+
+warning: `key` assigns a literal spelling to each enum variant
+  --> $DIR/variant_words.rs:23:8
+   |
+LL |     fn key(self) -> Result<&'static str, Never> {
+   |        ^^^
+   |
+   = help: use `console_core_words::Words` and add `key = "…"` to each variant's `#[words(...)]`. Check the generated visibility, `from_key` and `VARIANTS`
+
+warning: 2 warnings emitted
+

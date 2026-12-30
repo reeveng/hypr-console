@@ -389,9 +389,11 @@ impl Output {
     size: Size<u32>,
     memory: &mut impl SharedMemory,
   ) -> io::Result<&mut Buffer> {
-    self
-      .buffers
-      .retain(|slot| !matches!(slot.use_by, Use::Client) || slot.size == size);
+    self.buffers.retain(|slot| match slot.use_by {
+      Use::Client => slot.size == size,
+      Use::Compositor => true,
+    });
+
     match self
       .buffers
       .iter()

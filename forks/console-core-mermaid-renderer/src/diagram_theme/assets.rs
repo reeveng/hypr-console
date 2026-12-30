@@ -130,7 +130,7 @@ impl fmt::Debug for FontAssetSpec {
 }
 
 #[derive(Debug, Clone)]
-pub struct FontCatalogSpec {
+pub struct FontCatalogueSpec {
     assets: Vec<FontAssetSpec>,
     aliases: Vec<(String, String)>,
     generic_families: Vec<(GenericFontFamily, String)>,
@@ -138,7 +138,7 @@ pub struct FontCatalogSpec {
     embedding: FontEmbeddingRequirement,
 }
 
-impl FontCatalogSpec {
+impl FontCatalogueSpec {
     #[must_use]
     pub fn new(assets: impl IntoIterator<Item = FontAssetSpec>) -> Self {
         Self {
@@ -178,15 +178,15 @@ impl FontCatalogSpec {
         self
     }
 
-    pub fn compile(self, resources: &ThemeResourcePolicy) -> Result<FontCatalog, FontCatalogError> {
-        compile_font_catalog(self, resources)
+    pub fn compile(self, resources: &ThemeResourcePolicy) -> Result<FontCatalogue, FontCatalogueError> {
+        compile_font_catalogue(self, resources)
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct FontCatalogFingerprint([u8; 32]);
+pub struct FontCatalogueFingerprint([u8; 32]);
 
-impl FontCatalogFingerprint {
+impl FontCatalogueFingerprint {
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
@@ -198,23 +198,23 @@ impl FontCatalogFingerprint {
     }
 }
 
-impl fmt::Debug for FontCatalogFingerprint {
+impl fmt::Debug for FontCatalogueFingerprint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("FontCatalogFingerprint")
+        f.debug_tuple("FontCatalogueFingerprint")
             .field(&self.to_hex())
             .finish()
     }
 }
 
 #[derive(Debug, Clone)]
-pub struct FontCatalog(FontCatalogFingerprint);
+pub struct FontCatalogue(FontCatalogueFingerprint);
 
-impl FontCatalog {
+impl FontCatalogue {
     #[must_use]
     pub fn system_fonts() -> Self {
 
 
-        Self(FontCatalogFingerprint([
+        Self(FontCatalogueFingerprint([
             0xc6, 0xaa, 0x7a, 0xf7, 0x33, 0x22, 0xaa, 0xc3, 0x5c, 0xe4, 0x54, 0x83, 0x69, 0x14,
             0x08, 0x48, 0xc9, 0xa4, 0xd0, 0x93, 0x70, 0x0a, 0xbc, 0xcb, 0x06, 0x3e, 0xa4, 0x7a,
             0x17, 0x97, 0xd0, 0xaa,
@@ -227,42 +227,42 @@ impl FontCatalog {
     }
 
     #[must_use]
-    pub fn fingerprint(&self) -> FontCatalogFingerprint {
+    pub fn fingerprint(&self) -> FontCatalogueFingerprint {
         self.0
     }
 }
 
-fn compile_font_catalog(
-    spec: FontCatalogSpec,
+fn compile_font_catalogue(
+    spec: FontCatalogueSpec,
     resources: &ThemeResourcePolicy,
-) -> Result<FontCatalog, FontCatalogError> {
+) -> Result<FontCatalogue, FontCatalogueError> {
     resources.check_font_asset_count(spec.assets.len())?;
     let total_input_bytes = spec
         .assets
         .iter()
         .try_fold(0usize, |total, asset| total.checked_add(asset.bytes.len()));
     resources.check_theme_encoded_bytes(
-        total_input_bytes.ok_or(FontCatalogError::CatalogByteCountOverflow)?,
+        total_input_bytes.ok_or(FontCatalogueError::CatalogueByteCountOverflow)?,
     )?;
     let mapping_count = spec
         .aliases
         .len()
         .checked_add(spec.generic_families.len())
-        .ok_or(FontCatalogError::CatalogCountOverflow)?;
+        .ok_or(FontCatalogueError::CatalogueCountOverflow)?;
     resources.check_font_alias_count(mapping_count)?;
 
     if spec.assets.is_empty() {
-        return Err(FontCatalogError::EmptyCatalog);
+        return Err(FontCatalogueError::EmptyCatalogue);
     }
 
     if spec.available_sources.is_empty() {
-        return Err(FontCatalogError::Admission(
+        return Err(FontCatalogueError::Admission(
             ThemeAdmissionError::EmptyThemeFontSources,
         ));
     }
 
     if !spec.available_sources.contains(&FontSource::Embedded) {
-        return Err(FontCatalogError::EmbeddedSourceRequired);
+        return Err(FontCatalogueError::EmbeddedSourceRequired);
     }
 
 
@@ -274,7 +274,7 @@ fn compile_font_catalog(
         }
     }
 
-    Err(FontCatalogError::EmbeddedFontsUnavailable)
+    Err(FontCatalogueError::EmbeddedFontsUnavailable)
 }
 
 #[must_use]
@@ -305,7 +305,7 @@ fn hex_bytes(bytes: &[u8]) -> String {
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
-pub enum FontCatalogError {
+pub enum FontCatalogueError {
     #[error(transparent)]
     ResourceLimit(#[from] ThemeResourceLimitExceeded),
 
@@ -314,18 +314,18 @@ pub enum FontCatalogError {
 
     #[error("embedded theme font resources are not supported")]
     EmbeddedFontsUnavailable,
-    #[error("font catalog must contain at least one custom asset")]
-    EmptyCatalog,
-    #[error("font catalog with custom bytes must declare the embedded source")]
+    #[error("font catalogue must contain at least one custom asset")]
+    EmptyCatalogue,
+    #[error("font catalogue with custom bytes must declare the embedded source")]
     EmbeddedSourceRequired,
     #[error("font asset id `{id}` is duplicated")]
     DuplicateAssetId { id: String },
     #[error("font asset {asset_index} uses an unsupported container")]
     UnsupportedFontContainer { asset_index: usize },
-    #[error("font catalog byte accounting overflowed")]
-    CatalogByteCountOverflow,
-    #[error("font catalog item accounting overflowed")]
-    CatalogCountOverflow,
+    #[error("font catalogue byte accounting overflowed")]
+    CatalogueByteCountOverflow,
+    #[error("font catalogue item accounting overflowed")]
+    CatalogueCountOverflow,
 }
 
 #[cfg(test)]
@@ -333,29 +333,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_compile_uses_the_owner_local_theme_resource_policy() {
+    fn catalogue_compile_uses_the_owner_local_theme_resource_policy() {
         let compile: fn(
-            FontCatalogSpec,
+            FontCatalogueSpec,
             &ThemeResourcePolicy,
-        ) -> Result<FontCatalog, FontCatalogError> = FontCatalogSpec::compile;
+        ) -> Result<FontCatalogue, FontCatalogueError> = FontCatalogueSpec::compile;
         let _ = compile;
     }
 
     #[test]
-    fn empty_custom_catalog_does_not_select_system_fonts() {
+    fn empty_custom_catalogue_does_not_select_system_fonts() {
         assert!(matches!(
-            FontCatalogSpec::new([]).compile(&ThemeResourcePolicy::interactive()),
-            Err(FontCatalogError::EmptyCatalog)
+            FontCatalogueSpec::new([]).compile(&ThemeResourcePolicy::interactive()),
+            Err(FontCatalogueError::EmptyCatalogue)
         ));
     }
 
     #[test]
     fn custom_font_assets_are_not_supported() {
         for bytes in [b"wOF2", b"OTTO", b"ttcf", &[0, 1, 0, 0]] {
-            let spec = FontCatalogSpec::new([FontAssetSpec::new("font", bytes)]);
+            let spec = FontCatalogueSpec::new([FontAssetSpec::new("font", bytes)]);
             assert!(matches!(
                 spec.compile(&ThemeResourcePolicy::interactive()),
-                Err(FontCatalogError::EmbeddedFontsUnavailable)
+                Err(FontCatalogueError::EmbeddedFontsUnavailable)
             ));
         }
     }
@@ -396,7 +396,7 @@ mod tests {
                 "max_font_asset_decoded_bytes",
             ),
         ] {
-            let mut spec = FontCatalogSpec::new([FontAssetSpec::new("font", bytes)]);
+            let mut spec = FontCatalogueSpec::new([FontAssetSpec::new("font", bytes)]);
             if alias {
                 spec = spec.with_alias("Alias", "Font");
             }
@@ -405,22 +405,22 @@ mod tests {
                 .unwrap();
             let error = spec.compile(&policy).unwrap_err();
             assert!(
-                matches!(error, FontCatalogError::ResourceLimit(ThemeResourceLimitExceeded { limit, .. }) if limit == expected),
+                matches!(error, FontCatalogueError::ResourceLimit(ThemeResourceLimitExceeded { limit, .. }) if limit == expected),
                 "expected {expected}, got {error}"
             );
         }
     }
 
     #[test]
-    fn system_font_catalog_retains_no_custom_bytes() {
-        let catalog = FontCatalog::system_fonts();
+    fn system_font_catalogue_retains_no_custom_bytes() {
+        let catalogue = FontCatalogue::system_fonts();
 
         assert_eq!(
-            catalog.fingerprint().to_hex(),
+            catalogue.fingerprint().to_hex(),
             "c6aa7af73322aac35ce4548369140848c9a4d093700abccb063ea47a1797d0aa"
         );
         assert_eq!(
-            catalog.available_sources().collect::<Vec<_>>(),
+            catalogue.available_sources().collect::<Vec<_>>(),
             vec![FontSource::System]
         );
     }

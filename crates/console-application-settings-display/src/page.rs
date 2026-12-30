@@ -14,7 +14,6 @@ use console_home_screen::shape::{self, Shape};
 use console_panel_user_interface::before::{self, ObservationServices};
 use console_panel_user_interface::door::{self, PadInput};
 use console_panel_user_interface::page::Page;
-use console_program_contract::{Effect, Event};
 
 use console_application_settings_controls::rows::{adjustment, computed, with_preview};
 use console_application_settings_navigation::Navigation;
@@ -235,7 +234,7 @@ fn home_rows<P: crate::DisplaySettings>(
 }
 
 fn grid(held: &Navigation, heard: SettingsEvent) -> Result<(), Never> {
-  let effects = match held.address.send(Event::Custom(heard)) {
+  let effects = match held.address.send(heard) {
     Ok(effects) => effects,
     Err(_the_actor_has_gone) => {
       console_core_logging::warn!(
@@ -257,29 +256,15 @@ fn grid(held: &Navigation, heard: SettingsEvent) -> Result<(), Never> {
   Ok(())
 }
 
-fn shaped(effect: &Effect<SettingsEffect>) -> Result<Option<&shape::Shape>, Never> {
+fn shaped(effect: &SettingsEffect) -> Result<Option<&shape::Shape>, Never> {
   Ok(match effect {
-    Effect::Custom(SettingsEffect::HomeScreen(shape)) => Some(shape),
+    SettingsEffect::HomeScreen(shape) => Some(shape),
 
-    Effect::Custom(
-      SettingsEffect::Replace(_)
-      | SettingsEffect::DisplaySelected
-      | SettingsEffect::NetworkShown
-      | SettingsEffect::NetworkHidden
-      | SettingsEffect::SaveWorkspaceApp(_),
-    )
-    | Effect::Run(_)
-    | Effect::Stream(_)
-    | Effect::Fork(_)
-    | Effect::Interrupt(_)
-    | Effect::Prompt(_)
-    | Effect::Spawn(_)
-    | Effect::Subscribe(_)
-    | Effect::Unsubscribe(_)
-    | Effect::Write(_)
-    | Effect::Notify(_)
-    | Effect::Print(_)
-    | Effect::Stop(_) => None,
+    SettingsEffect::Replace(_)
+    | SettingsEffect::DisplaySelected
+    | SettingsEffect::NetworkShown
+    | SettingsEffect::NetworkHidden
+    | SettingsEffect::SaveWorkspaceApp(_) => None,
   })
 }
 

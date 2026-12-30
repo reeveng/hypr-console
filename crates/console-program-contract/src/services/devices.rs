@@ -42,15 +42,21 @@ pub enum Interrupt {
   Removed(Hardware),
 }
 
-pub trait Drivers {
+pub trait DeviceDiscovery {
   fn enumerate(
     &mut self,
     inventory: Grant,
     after: Option<Hardware>,
   ) -> Result<Option<Hardware>, Fault>;
+}
 
+pub trait DeviceBinding {
   fn bind(&mut self, device: Hardware, driver: Program) -> Result<Grant, Fault>;
 
+  fn detach(&mut self, binding: Grant) -> Result<(), Fault>;
+}
+
+pub trait DeviceMemory {
   fn map_device(
     &mut self,
     binding: Grant,
@@ -58,22 +64,26 @@ pub trait Drivers {
     access: Direction,
   ) -> Result<Grant, Fault>;
 
+  fn unmap_device(&mut self, mapping: Grant) -> Result<(), Fault>;
+}
+
+pub trait DeviceSubmission {
   fn submit(&mut self, binding: Grant, mapping: Grant, operation: Operation)
   -> Result<(), Fault>;
+}
 
+pub trait DeviceInterrupts {
   fn interrupt(&mut self, binding: Grant) -> Result<Interrupt, Fault>;
+}
 
-  fn unmap_device(&mut self, mapping: Grant) -> Result<(), Fault>;
-
+pub trait DeviceRecovery {
   fn quiesce(&mut self, binding: Grant) -> Result<(), Fault>;
 
   fn reset(&mut self, binding: Grant) -> Result<Hardware, Fault>;
-
-  fn detach(&mut self, binding: Grant) -> Result<(), Fault>;
 }
 
 #[must_use = "enumerate permitted hardware"]
-pub fn enumerate<P: Drivers>(
+pub fn enumerate<P: DeviceDiscovery>(
   inventory: Grant,
   after: Option<Hardware>,
 ) -> impl Effect<Option<Hardware>, Fault, P> {
@@ -81,12 +91,12 @@ pub fn enumerate<P: Drivers>(
 }
 
 #[must_use = "bind a driver to this device generation"]
-pub fn bind<P: Drivers>(device: Hardware, driver: Program) -> impl Effect<Grant, Fault, P> {
+pub fn bind<P: DeviceBinding>(device: Hardware, driver: Program) -> impl Effect<Grant, Fault, P> {
   move |provider: &mut P| provider.bind(device, driver)
 }
 
 #[must_use = "grant device access to the specified range"]
-pub fn map_device<P: Drivers>(
+pub fn map_device<P: DeviceMemory>(
   binding: Grant,
   range: Region,
   access: Direction,
@@ -95,7 +105,7 @@ pub fn map_device<P: Drivers>(
 }
 
 #[must_use = "submit work to the driver"]
-pub fn submit<P: Drivers>(
+pub fn submit<P: DeviceSubmission>(
   binding: Grant,
   mapping: Grant,
   operation: Operation,
@@ -104,27 +114,27 @@ pub fn submit<P: Drivers>(
 }
 
 #[must_use = "receive the correlated completion or device loss"]
-pub fn interrupt<P: Drivers>(binding: Grant) -> impl Effect<Interrupt, Fault, P> {
+pub fn interrupt<P: DeviceInterrupts>(binding: Grant) -> impl Effect<Interrupt, Fault, P> {
   move |provider: &mut P| provider.interrupt(binding)
 }
 
 #[must_use = "invalidate the device mapping"]
-pub fn unmap_device<P: Drivers>(mapping: Grant) -> impl Effect<(), Fault, P> {
+pub fn unmap_device<P: DeviceMemory>(mapping: Grant) -> impl Effect<(), Fault, P> {
   move |provider: &mut P| provider.unmap_device(mapping)
 }
 
 #[must_use = "stop submissions and wait for device access to end"]
-pub fn quiesce<P: Drivers>(binding: Grant) -> impl Effect<(), Fault, P> {
+pub fn quiesce<P: DeviceRecovery>(binding: Grant) -> impl Effect<(), Fault, P> {
   move |provider: &mut P| provider.quiesce(binding)
 }
 
 #[must_use = "recover the hardware under a new generation"]
-pub fn reset<P: Drivers>(binding: Grant) -> impl Effect<Hardware, Fault, P> {
+pub fn reset<P: DeviceRecovery>(binding: Grant) -> impl Effect<Hardware, Fault, P> {
   move |provider: &mut P| provider.reset(binding)
 }
 
 #[must_use = "release a quiescent binding"]
-pub fn detach<P: Drivers>(binding: Grant) -> impl Effect<(), Fault, P> {
+pub fn detach<P: DeviceBinding>(binding: Grant) -> impl Effect<(), Fault, P> {
   move |provider: &mut P| provider.detach(binding)
 }
 

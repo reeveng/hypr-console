@@ -59,26 +59,12 @@ struct Edge {
   style: Line,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Words)]
 enum Line {
+  #[words(written = "solid", kind = "dependency")]
   Solid,
+  #[words(written = "dashed", kind = "ordering")]
   Dashed,
-}
-
-impl Line {
-  fn written(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Line::Solid => "solid",
-      Line::Dashed => "dashed",
-    })
-  }
-
-  fn kind(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Line::Solid => "dependency",
-      Line::Dashed => "ordering",
-    })
-  }
 }
 
 #[derive(Debug, Clone, Copy)]

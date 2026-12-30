@@ -51,7 +51,6 @@ use console_core_arithmetic::{
 };
 use console_core_iteration::reject::*;
 use console_core_time::Duration;
-use console_core_time::DurationArithmetic;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::{AsFd, OwnedFd};
@@ -87,10 +86,12 @@ use console_input_text::{InputDeletion, TextField, Typed};
 use console_panel_user_interface_theme::theme::{self, LocalPalette};
 use console_program_contract::EventGroup;
 
+#[cfg(test)]
+use console_draw_surface::Keysym;
 use console_draw_surface::{
   Anchor, Composition, Hover, InputContent, KeyPress, KeyPressKind, Keyboard, KeyboardFocus,
-  Keysym, Margin, Part, PointerCursor, RepaintHover, Room, Surface, Surrounding, TextInputState,
-  Under, Visible, Wanted, Window,
+  Margin, Part, PointerCursor, RepaintHover, Room, Surface, TextInputState, Under, Visible,
+  Wanted, Window,
 };
 
 use crate::description;
@@ -184,45 +185,52 @@ enum StopRequest {
   Requested,
 }
 
-struct CloseWatch {
-  pending: Option<mpsc::Receiver<()>>,
-  state: std::cell::Cell<StopRequest>,
+enum CloseWatch {
+  Local,
+  Listening {
+    inbox: mpsc::Receiver<()>,
+    state: std::cell::Cell<StopRequest>,
+  },
 }
 
 impl CloseWatch {
   fn pair() -> Result<(Close, Self), Never> {
-    let (close, pending) = mpsc::sync_channel(1);
+    let (close, inbox) = mpsc::sync_channel(1);
 
     Ok((
       Close(close),
-      Self {
-        pending: Some(pending),
+      Self::Listening {
+        inbox,
         state: std::cell::Cell::new(StopRequest::Open),
       },
     ))
   }
 
   fn local() -> Result<Self, Never> {
-    Ok(Self {
-      pending: None,
-      state: std::cell::Cell::new(StopRequest::Open),
-    })
+    Ok(Self::Local)
   }
 
   fn stop(&self) -> Result<StopRequest, Never> {
-    match (self.state.get(), self.pending.as_ref()) {
-      (StopRequest::Requested, _) => Ok(StopRequest::Requested),
-      (StopRequest::Open, None) => Ok(StopRequest::Open),
-      (StopRequest::Open, Some(inbox)) => match inbox.try_recv() {
-        Ok(()) => {
-          self.state.set(StopRequest::Requested);
-          Ok(StopRequest::Requested)
-        }
-        Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => {
-          Ok(StopRequest::Open)
-        }
-      },
+    let (inbox, state) = match self {
+      Self::Local => return Ok(StopRequest::Open),
+      Self::Listening { inbox, state } => (inbox, state),
+    };
+
+    match state.get() {
+      StopRequest::Requested => Ok(StopRequest::Requested),
+      StopRequest::Open => {
+        let Ok(next) = Self::receive(inbox);
+        state.set(next);
+        Ok(next)
+      }
     }
+  }
+
+  fn receive(inbox: &mpsc::Receiver<()>) -> Result<StopRequest, Never> {
+    Ok(match inbox.try_recv() {
+      Ok(()) => StopRequest::Requested,
+      Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => StopRequest::Open,
+    })
   }
 }
 
@@ -430,25 +438,15 @@ fn measure_tabs(pages: &[Page], wide: u32) -> Result<Vec<MeasuredTab>, Never> {
   Ok(measured)
 }
 
+#[doc = "Measure natural widths before wrapping, since the controls determine the available space."]
 fn measure_row(row: &RowLabels) -> Result<MeasuredRow, Never> {
   let Ok(row_font) = font(TextStyle::Body);
   let Ok(aside_font) = font(TextStyle::Callout);
 
   let weight = row.weight;
-  let wide = row.wide;
-  let says_run = Run {
-    said: &row.says,
-    weight,
-    width: wide,
-  };
-  let Ok(says) = console_draw_painting::measure_text(says_run, &row_font);
 
-  let aside_run = Run {
-    said: &row.aside,
-    weight: Weight::Plain,
-    width: wide,
-  };
-  let Ok(aside) = console_draw_painting::measure_text(aside_run, &aside_font);
+  let Ok(says) = label_size(&row.says, weight, &row_font);
+  let Ok(aside) = label_size(&row.aside, Weight::Plain, &aside_font);
 
   let Ok((less, more)) = crate::page::ends_text(row.ends.as_ref());
   let Ok(less_2) = sized_as(less, Weight::Bold, TextStyle::Body);
@@ -472,7 +470,7 @@ fn measure_row(row: &RowLabels) -> Result<MeasuredRow, Never> {
         let run = Run {
           said: glyph,
           weight: Weight::Plain,
-          width: wide,
+          width: row.wide,
         };
 
         console_draw_painting::measure_text(run, &glyph_font)
@@ -585,9 +583,19 @@ fn editing_line(
   Ok((text_2, format!("{prefix}{before}")))
 }
 
+fn input_content(field: &TextField, secret: Secret) -> Result<InputContent, Never> {
+  match secret {
+    Secret::Hidden | Secret::Shown => Ok(InputContent::Password),
+    Secret::No => {
+      let Ok(parts) = crate::field::TextParts::from_field(field);
+      parts.plain_content()
+    }
+  }
+}
+
 #[must_use]
 fn text_input_state(state: &State, card: &Card) -> Result<Option<TextInputState>, Never> {
-  let (field, at, wide, sensitive, identity) = match (&state.sure, state.asking.as_ref()) {
+  let (field, at, wide, secret, identity) = match (&state.sure, state.asking.as_ref()) {
     (Some(_), _) => return Ok(None),
     (None, Some(prompt)) => {
       let Ok(at) = asked_at(card);
@@ -600,7 +608,7 @@ fn text_input_state(state: &State, card: &Card) -> Result<Option<TextInputState>
         &prompt.typed,
         at_2,
         wide,
-        prompt.secret != Secret::No,
+        prompt.secret,
         ::core::primitive::u64::wrapping_shl(1_u64, 32_u32) | u64::from(prompt.identity),
       )
     }
@@ -613,21 +621,10 @@ fn text_input_state(state: &State, card: &Card) -> Result<Option<TextInputState>
       }
 
       let Ok((at, wide)) = search_line(card, state.opened);
-      (&state.typed, at, wide, false, u64::from(state.here))
+      (&state.typed, at, wide, Secret::No, u64::from(state.here))
     }
   };
-  let content = match sensitive.then_some(InputContent::Password) {
-    Some(password) => password,
-    None => {
-      let Ok(text) = field.text();
-      let Ok(before) = field.before_caret();
-      let Ok(cursor) = fitted(before.len());
-      InputContent::Plain(Some(Surrounding {
-        text: text.to_owned(),
-        cursor,
-      }))
-    }
-  };
+  let Ok(content) = input_content(field, secret);
   let Ok(typed) = measured_line(state);
   let Ok(area) = line_area(at, wide);
   let Ok(cursor) = crate::field::Field {
@@ -812,21 +809,31 @@ pub(crate) struct Inks {
   words: Oklch,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Lands {
-  Row(u32),
-  Answer(u32),
-  Nudge { row: u32, step: i32 },
-  Else(u32),
-  ButtonPress { row: u32, which: u32 },
-  Seek { row: u32, frame: Rectangle<i32> },
-  Slider { row: u32, frame: Rectangle<i32> },
-  Picker { row: u32, frame: Rectangle<i32> },
-  Tab(u32),
-  More(i32),
-  Back,
-  Search,
-  Reveal,
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub(crate) enum Lands => enum HitTarget {
+    RowHit {
+      Row(at: u32),
+      Nudge { row: u32, step: i32 },
+      Else(row: u32),
+      ButtonPress { row: u32, which: u32 },
+    },
+    TrackHit {
+      Seek { row: u32, frame: Rectangle<i32> },
+      Slider { row: u32, frame: Rectangle<i32> },
+      Picker { row: u32, frame: Rectangle<i32> },
+    },
+    PageHit {
+      Tab(which: u32),
+      More(step: i32),
+      Search,
+    },
+    PanelHit {
+      Answer(which: u32),
+      Back,
+      Reveal,
+    },
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -837,20 +844,52 @@ pub(crate) enum Owner {
 
 impl Lands {
   fn label_and_owner(self) -> Result<(&'static str, Owner), Never> {
+    match HitTarget::from(self) {
+      HitTarget::RowHit(hit) => hit.label_and_owner(),
+      HitTarget::TrackHit(hit) => hit.label_and_owner(),
+      HitTarget::PageHit(hit) => hit.label_and_owner(),
+      HitTarget::PanelHit(hit) => hit.label_and_owner(),
+    }
+  }
+}
+
+impl RowHit {
+  fn label_and_owner(self) -> Result<(&'static str, Owner), Never> {
     Ok(match self {
-      Lands::Row(at) => ("press", Owner::Row(at)),
-      Lands::Answer(_) => ("answer", Owner::Card),
-      Lands::Nudge { row, step: _ } => ("step", Owner::Row(row)),
-      Lands::Else(row) => ("else", Owner::Row(row)),
-      Lands::ButtonPress { row, which: _ } => ("button", Owner::Row(row)),
-      Lands::Seek { row, frame: _ } => ("seek", Owner::Row(row)),
-      Lands::Slider { row, frame: _ } => ("slide", Owner::Row(row)),
-      Lands::Picker { row, frame: _ } => ("pick", Owner::Row(row)),
-      Lands::Tab(_) => ("tab", Owner::Card),
-      Lands::More(_) => ("more", Owner::Card),
-      Lands::Back => ("shut", Owner::Card),
-      Lands::Search => ("search", Owner::Card),
-      Lands::Reveal => ("reveal", Owner::Card),
+      Self::Row(at) => ("press", Owner::Row(at)),
+      Self::Nudge { row, .. } => ("step", Owner::Row(row)),
+      Self::Else(row) => ("else", Owner::Row(row)),
+      Self::ButtonPress { row, .. } => ("button", Owner::Row(row)),
+    })
+  }
+}
+
+impl TrackHit {
+  fn label_and_owner(self) -> Result<(&'static str, Owner), Never> {
+    Ok(match self {
+      Self::Seek { row, .. } => ("seek", Owner::Row(row)),
+      Self::Slider { row, .. } => ("slide", Owner::Row(row)),
+      Self::Picker { row, .. } => ("pick", Owner::Row(row)),
+    })
+  }
+}
+
+impl PageHit {
+  fn label_and_owner(self) -> Result<(&'static str, Owner), Never> {
+    Ok(match self {
+      Self::Tab(_) => ("tab", Owner::Card),
+      Self::More(_) => ("more", Owner::Card),
+      Self::Search => ("search", Owner::Card),
+    })
+  }
+}
+
+impl PanelHit {
+  fn label_and_owner(self) -> Result<(&'static str, Owner), Never> {
+    Ok(match self {
+      Self::Answer(_) => ("answer", Owner::Card),
+      Self::Back => ("shut", Owner::Card),
+      Self::Reveal => ("reveal", Owner::Card),
     })
   }
 }
@@ -988,8 +1027,7 @@ fn button(button: Button<'_>, wearing: &Wearing) -> Result<(Vec<Shape>, HitRegio
   let Ok((panel, words)) = strip::control(
     button.at,
     button.size,
-    button.said,
-    button.measured,
+    (button.said, button.measured),
     state,
     wearing,
   );
@@ -1061,8 +1099,7 @@ fn arrow_shapes(
         width: finger,
         height: finger,
       },
-      said,
-      said_size,
+      (said, said_size),
       look,
       wearing,
     );
@@ -1177,8 +1214,7 @@ fn header(
     state,
     window,
     measured,
-    card,
-    Point { x: left, y: top },
+    (card, Point { x: left, y: top }),
     wearing,
   );
   shapes.extend(tabs);
@@ -1194,12 +1230,19 @@ fn header_leaving(state: &State) -> Result<Highlight, Never> {
   })
 }
 
+fn tab_look(state: &State, tab: u32) -> Result<strip::TabFace, Never> {
+  Ok(match (tab == state.here, state.leaving) {
+    (true, Leaving::No) => strip::TabFace::Selected,
+    (true, Leaving::Standing) => strip::TabFace::Leaving,
+    (false, _) => strip::TabFace::Other,
+  })
+}
+
 fn tab_shapes(
   state: &State,
   window: TabWindow,
   measured: &Measured<'_>,
-  card: &Card,
-  origin: Point<i32>,
+  (card, origin): (&Card, Point<i32>),
   wearing: &Wearing,
 ) -> Result<(Vec<Shape>, Vec<HitRegion>), Never> {
   let mut shapes = Vec::new();
@@ -1249,17 +1292,11 @@ fn tab_shapes(
       (None, _) => NO_ROOM,
     };
 
-    let look = match (here, state.leaving) {
-      (true, Leaving::No) => strip::TabFace::Selected,
-      (true, Leaving::Standing) => strip::TabFace::Leaving,
-      (false, _) => strip::TabFace::Other,
-    };
+    let Ok(look) = tab_look(state, tab);
     let Ok(()) = strip::tab_shapes(
       &mut shapes,
       cell,
-      &page.title,
-      said,
-      tab_face.clone(),
+      (&page.title, said, tab_face.clone()),
       look,
       wearing,
     );
@@ -1614,115 +1651,143 @@ fn repainted(
   moving: &Moving,
   logical: Size<u32>,
 ) -> Result<Visible, Never> {
-  let device = match crate::frames::device_frame(&moving.of) {
-    Ok(device) => device,
-    Err(fault) => {
-      console_core_logging::warn!("console-panel: borrowing a video frame: {fault}");
-      let Ok(()) = retire_device(surface);
-      None
-    }
-  };
+  let Ok(device) = repaint_device(surface, moving);
 
   match device {
-    Some(frame) => {
-      let Ok(part) = picture_part(moving, frame.size);
-      let imported = surface.present_dma_buf(
-        part,
-        console_draw_surface::DmaBufView {
-          fd: frame.fd.as_fd(),
-          size: frame.size,
-          stride: frame.stride,
-        },
-      );
-
-      match imported {
-        Ok(Visible::Yes) => return Ok(Visible::Yes),
-        Ok(Visible::NotYet) => {}
-        Err(fault) => {
-          console_core_logging::warn!("console-panel: importing the video frame: {fault}")
-        }
-      }
-
-      let Ok(()) = retire_device(surface);
-    }
-    None => {}
+    Visible::Yes => return Ok(Visible::Yes),
+    Visible::NotYet => {}
   }
 
   let Ok(painted) = crate::frames::with_current(
     &moving.of,
     moving.room,
     surface,
-    |surface_2, pixels, caption| {
-      let Ok(size) = pixels.size();
-      let Ok(part) = picture_part(moving, size);
-      let Ok(picture) = console_core_shapes::Picture::rectangular(part.at, part.size, pixels);
-      let Ok(local) =
-        console_core_shapes::Picture::rectangular(Point::default(), part.size, pixels);
-      let Ok(caption_here) = said_over(moving, &local, caption);
+    |target, pixels, caption| repaint_layer(target, moving, logical, pixels, caption),
+  );
+  paint_visibility(painted)
+}
 
-      match surface_2.perform(Surface::draw_layer(part, |target, buffer_size, _scale| {
-        let _painted = console_draw_painting::over_picture(
-          target,
-          Frame {
-            device: buffer_size,
-            points: part.size,
-          },
-          local,
-          &caption_here,
-        );
-        Ok(())
-      })) {
-        Ok(Visible::Yes) => return Ok(Visible::Yes),
-        Ok(Visible::NotYet) => {
-          let Ok(()) = surface_2.perform(Surface::clear_layer());
-        }
-        Err(fault) => {
-          console_core_logging::warn!("console-panel: painting the video layer: {fault}");
-          let Ok(()) = surface_2.perform(Surface::clear_layer());
-        }
-      }
+fn repaint_device(surface: &mut Surface, moving: &Moving) -> Result<Visible, Never> {
+  let frame = match crate::frames::device_frame(&moving.of) {
+    Ok(Some(frame)) => frame,
+    Ok(None) => return Ok(Visible::NotYet),
+    Err(fault) => {
+      console_core_logging::warn!("console-panel: borrowing a video frame: {fault}");
+      let Ok(()) = retire_device(surface);
+      return Ok(Visible::NotYet);
+    }
+  };
 
-      let Ok(caption_shapes) = said_over(moving, &picture, caption);
-      let mut said = Vec::new();
+  present_device(surface, moving, frame)
+}
 
-      match caption_shapes.as_slice() {
-        [] => {}
-        [_, ..] => {
-          said.push(Shape::Clip(Clip::To {
-            at: part.at,
-            size: part.size,
-          }));
-          said.extend(caption_shapes);
-        }
-      }
-
-      Ok(
-        match surface_2.perform(Surface::draw_over(part, |target, buffer_size, _scale| {
-          let _painted = console_draw_painting::over_picture(
-            target,
-            Frame {
-              device: buffer_size,
-              points: logical,
-            },
-            picture,
-            &said,
-          );
-
-          Ok(())
-        })) {
-          Ok(drawn) => drawn,
-          Err(fault) => {
-            console_core_logging::warn!(
-              "console-panel: the frame could not be repainted: {fault}"
-            );
-            Visible::NotYet
-          }
-        },
-      )
+fn present_device(
+  surface: &mut Surface,
+  moving: &Moving,
+  frame: crate::frames::DeviceFrame,
+) -> Result<Visible, Never> {
+  let Ok(part) = picture_part(moving, frame.size);
+  let imported = surface.present_dma_buf(
+    part,
+    console_draw_surface::DmaBufView {
+      fd: frame.fd.as_fd(),
+      size: frame.size,
+      stride: frame.stride,
     },
   );
 
-  paint_visibility(painted)
+  match imported {
+    Ok(Visible::Yes) => return Ok(Visible::Yes),
+    Ok(Visible::NotYet) => {}
+    Err(fault) => {
+      console_core_logging::warn!("console-panel: importing the video frame: {fault}")
+    }
+  }
+
+  let Ok(()) = retire_device(surface);
+  Ok(Visible::NotYet)
+}
+
+fn repaint_layer(
+  surface: &mut Surface,
+  moving: &Moving,
+  logical: Size<u32>,
+  pixels: &Pixels,
+  caption: &[String],
+) -> Result<Visible, Never> {
+  let Ok(size) = pixels.size();
+  let Ok(part) = picture_part(moving, size);
+  let Ok(picture) = console_core_shapes::Picture::rectangular(part.at, part.size, pixels);
+  let Ok(local) = console_core_shapes::Picture::rectangular(Point::default(), part.size, pixels);
+  let Ok(caption_here) = said_over(moving, &local, caption);
+
+  match surface.perform(Surface::draw_layer(part, |target, buffer_size, _scale| {
+    let _painted = console_draw_painting::over_picture(
+      target,
+      Frame {
+        device: buffer_size,
+        points: part.size,
+      },
+      local,
+      &caption_here,
+    );
+    Ok(())
+  })) {
+    Ok(Visible::Yes) => return Ok(Visible::Yes),
+    Ok(Visible::NotYet) => {
+      let Ok(()) = surface.perform(Surface::clear_layer());
+    }
+    Err(fault) => {
+      console_core_logging::warn!("console-panel: painting the video layer: {fault}");
+      let Ok(()) = surface.perform(Surface::clear_layer());
+    }
+  }
+
+  repaint_over(surface, moving, logical, (part, picture), caption)
+}
+
+fn repaint_over(
+  surface: &mut Surface,
+  moving: &Moving,
+  logical: Size<u32>,
+  (part, picture): (Part, console_core_shapes::Picture<&Pixels>),
+  caption: &[String],
+) -> Result<Visible, Never> {
+  let Ok(caption_shapes) = said_over(moving, &picture, caption);
+  let mut said = Vec::new();
+
+  match caption_shapes.as_slice() {
+    [] => {}
+    [_, ..] => {
+      said.push(Shape::Clip(Clip::To {
+        at: part.at,
+        size: part.size,
+      }));
+      said.extend(caption_shapes);
+    }
+  }
+
+  Ok(
+    match surface.perform(Surface::draw_over(part, |target, buffer_size, _scale| {
+      let _painted = console_draw_painting::over_picture(
+        target,
+        Frame {
+          device: buffer_size,
+          points: logical,
+        },
+        picture,
+        &said,
+      );
+
+      Ok(())
+    })) {
+      Ok(drawn) => drawn,
+      Err(fault) => {
+        console_core_logging::warn!("console-panel: the frame could not be repainted: {fault}");
+        Visible::NotYet
+      }
+    },
+  )
 }
 
 fn paint_visibility(painted: Option<Visible>) -> Result<Visible, Never> {
@@ -1798,8 +1863,7 @@ struct Line {
 
 fn row_shapes(
   row: &Row,
-  band: Band,
-  card: &Card,
+  (band, card): (Band, &Card),
   standing: Standing,
   measured: &Measured,
   wearing: &Wearing,
@@ -1813,17 +1877,117 @@ fn row_shapes(
     quiet,
     words_x,
     moving,
-  }) = row_surface(row, band, card, standing, wearing, &mut shapes);
+  }) = row_surface(row, (band, card), standing, wearing, &mut shapes);
   let RowFrame {
     top,
     tall,
     left,
-    right,
     size,
+    ..
   } = frame;
   let box_wide = size.width;
-  let box_tall = size.height;
 
+  let Ok(far) = row_end(
+    row,
+    (&frame, standing),
+    (lit, quiet),
+    (measured, wearing),
+    RowDrawing {
+      shapes: &mut shapes,
+      touching: &mut touching,
+    },
+  );
+
+  let Ok(far_2) = selected_mark(
+    &mut shapes,
+    standing.selected,
+    Band { top, height: tall },
+    (far, lit),
+    wearing,
+  );
+
+  let text = RowText {
+    band: Band { top, height: tall },
+    words_x,
+    far: far_2,
+    width: box_wide,
+    lit,
+    ink,
+    quiet,
+  };
+
+  match (standing.stacked, &row.buttons) {
+    (Some(stacked), None) => {
+      let Ok(()) = stacked.draw(row, text, &mut shapes);
+      return Panelled::row(shapes, touching, moving);
+    }
+    (Some(_), Some(_)) | (None, _) => {}
+  }
+
+  let output = RowDrawing {
+    shapes: &mut shapes,
+    touching: &mut touching,
+  };
+  let Ok(()) = row_content(
+    row,
+    standing,
+    (text, left),
+    (card, measured, wearing),
+    output,
+  );
+  Panelled::row(shapes, touching, moving)
+}
+
+fn row_content(
+  row: &Row,
+  standing: Standing,
+  (text, left): (RowText, i32),
+  (card, measured, wearing): (&Card, &Measured, &Wearing),
+  drawing: RowDrawing<'_>,
+) -> Result<(), Never> {
+  let Ok(wide) = fitted::<i32, u32>(card.width);
+  let mut checkout = measured.rows.try_borrow_mut();
+  let mut fallback = BTreeMap::new();
+  let rows = match checkout.as_deref_mut() {
+    Ok(cached) => cached,
+    Err(_another_view_holds_the_cache) => &mut fallback,
+  };
+  let Ok(identity) = RowIdentity::of(row, u64::from(standing.at));
+  let Ok(measured_row_2) = cached_measurement(rows, row, identity, wide);
+
+  match &row.buttons {
+    Some(across) => {
+      let strip = ButtonStrip {
+        band: text.band,
+        span: Span {
+          from: left,
+          to: text.far.within_limits_add(INSIDE_A_ROW),
+        },
+        standing,
+        lit: text.lit,
+      };
+      let Ok((drawn, reached)) = press_shapes(across, measured_row_2, strip, wearing);
+
+      drawing.shapes.extend(drawn);
+      drawing.touching.extend(reached);
+      Ok(())
+    }
+    None => row_words((row, measured_row_2), standing, text, wearing, drawing),
+  }
+}
+
+fn row_end(
+  row: &Row,
+  (frame, standing): (&RowFrame, Standing),
+  (lit, quiet): (Lit, Oklch),
+  (measured, wearing): (&Measured, &Wearing),
+  drawing: RowDrawing<'_>,
+) -> Result<i32, Never> {
+  let RowDrawing { shapes, touching } = drawing;
+  let RowFrame {
+    top, tall, right, ..
+  } = *frame;
+  let box_tall = frame.size.height;
   let mut far = right.within_limits_subtract(INSIDE_A_ROW);
   let Ok(wears) = crate::page::wears(row);
 
@@ -1886,76 +2050,7 @@ fn row_shapes(
     None => {}
   }
 
-  let Ok(far_2) = selected_mark(
-    &mut shapes,
-    standing.selected,
-    Band { top, height: tall },
-    (far, lit),
-    wearing,
-  );
-
-  let text = RowText {
-    band: Band { top, height: tall },
-    words_x,
-    far: far_2,
-    width: box_wide,
-    lit,
-    ink,
-    quiet,
-  };
-
-  match (standing.stacked, &row.buttons) {
-    (Some(stacked), None) => {
-      let Ok(()) = stacked.draw(row, text, &mut shapes);
-      return Panelled::row(shapes, touching, moving);
-    }
-    (Some(_), Some(_)) | (None, _) => {}
-  }
-
-  let Ok(wide) = fitted::<i32, u32>(card.width);
-  let mut checkout = measured.rows.try_borrow_mut();
-  let mut fallback = BTreeMap::new();
-  let rows = match checkout.as_deref_mut() {
-    Ok(cached) => cached,
-    Err(_another_view_holds_the_cache) => &mut fallback,
-  };
-  let Ok(identity) = RowIdentity::of(row, u64::from(standing.at));
-  let Ok(measured_row_2) = cached_measurement(rows, row, identity, wide);
-
-  match &row.buttons {
-    Some(across) => {
-      let strip = ButtonStrip {
-        band: Band { top, height: tall },
-        span: Span {
-          from: left,
-          to: far_2.within_limits_add(INSIDE_A_ROW),
-        },
-        standing,
-        lit,
-      };
-      let Ok((drawn, reached)) = press_shapes(across, measured_row_2, strip, wearing);
-
-      shapes.extend(drawn);
-      touching.extend(reached);
-
-      return Panelled::row(shapes, touching, moving);
-    }
-    None => {}
-  }
-
-  let Ok(()) = row_words(
-    row,
-    measured_row_2,
-    standing,
-    text,
-    wearing,
-    RowDrawing {
-      shapes: &mut shapes,
-      touching: &mut touching,
-    },
-  );
-
-  Panelled::row(shapes, touching, moving)
+  Ok(far)
 }
 
 fn row_shapes_lit(lit: Lit) -> Result<Highlight, Never> {
@@ -2016,45 +2111,21 @@ struct RowSurface {
 
 fn row_surface(
   row: &Row,
-  band: Band,
-  card: &Card,
+  (band, card): (Band, &Card),
   standing: Standing,
   wearing: &Wearing,
   shapes: &mut Vec<Shape>,
 ) -> Result<RowSurface, Never> {
   let Ok(looked) = looked_at(&row.picture);
   let Ok(bleeds) = row_surface_bleeds(standing, looked);
-  let (left, right, top, tall) = match bleeds {
-    Bleeds::Yes => {
-      let Ok(bounds) = card.bounds();
-      (bounds.x0, bounds.x1, band.top, band.height)
-    }
-    Bleeds::No => {
-      let Ok(left) = inside_left(card);
-      let Ok(right) = inside_right(card);
-
-      (
-        left,
-        right,
-        band
-          .top
-          .within_limits_add(BETWEEN_ROWS.within_limits_divide(2)),
-        band.height.within_limits_subtract(BETWEEN_ROWS),
-      )
-    }
-  };
-  let Ok(box_tall) = fitted::<i32, u32>(tall);
-  let Ok(box_wide) = width(right.within_limits_subtract(left));
-  let frame = RowFrame {
-    top,
-    tall,
-    left,
-    right,
-    size: Size {
-      width: box_wide,
-      height: box_tall,
-    },
-  };
+  let Ok(frame) = row_frame(bleeds, band, card);
+  let RowFrame {
+    left, top, tall, ..
+  } = frame;
+  let Size {
+    width: box_wide,
+    height: box_tall,
+  } = frame.size;
   let Ok(heading) = row.heading();
   let Ok((lit, tone)) = row_surface_lit(standing);
   let Ok(row_colors) = tone.colors(wearing);
@@ -2115,7 +2186,7 @@ fn row_surface(
     }
   }
 
-  let Ok(moving) = row_moving(looked, bleeds, &frame, standing, wearing, shapes);
+  let Ok(moving) = row_moving((looked, bleeds), &frame, standing, wearing, shapes);
 
   Ok(RowSurface {
     frame,
@@ -2124,6 +2195,40 @@ fn row_surface(
     quiet,
     words_x,
     moving,
+  })
+}
+
+fn row_frame(bleeds: Bleeds, band: Band, card: &Card) -> Result<RowFrame, Never> {
+  let (left, right, top, tall) = match bleeds {
+    Bleeds::Yes => {
+      let Ok(bounds) = card.bounds();
+      (bounds.x0, bounds.x1, band.top, band.height)
+    }
+    Bleeds::No => {
+      let Ok(left) = inside_left(card);
+      let Ok(right) = inside_right(card);
+
+      (
+        left,
+        right,
+        band
+          .top
+          .within_limits_add(BETWEEN_ROWS.within_limits_divide(2)),
+        band.height.within_limits_subtract(BETWEEN_ROWS),
+      )
+    }
+  };
+  let Ok(box_tall) = fitted::<i32, u32>(tall);
+  let Ok(box_wide) = width(right.within_limits_subtract(left));
+  Ok(RowFrame {
+    top,
+    tall,
+    left,
+    right,
+    size: Size {
+      width: box_wide,
+      height: box_tall,
+    },
   })
 }
 
@@ -2198,8 +2303,7 @@ fn row_surface_ink(
 }
 
 fn row_moving(
-  looked: Option<&Path>,
-  bleeds: Bleeds,
+  (looked, bleeds): (Option<&Path>, Bleeds),
   frame: &RowFrame,
   standing: Standing,
   wearing: &Wearing,
@@ -2281,8 +2385,7 @@ struct RowDrawing<'a> {
 }
 
 fn row_words(
-  row: &Row,
-  measured_row_2: &MeasuredRow,
+  (row, measured_row_2): (&Row, &MeasuredRow),
   standing: Standing,
   text: RowText,
   wearing: &Wearing,
@@ -2292,10 +2395,9 @@ fn row_words(
     band: Band { top, height: tall },
     words_x,
     far: far_2,
-    width: box_wide,
     lit,
     ink,
-    quiet,
+    ..
   } = text;
   let line = Line {
     row: standing.at,
@@ -2304,25 +2406,7 @@ fn row_words(
     far: far_2,
     ink,
   };
-  let Ok(holds) = crate::page::holds(row);
-
-  let (said, pressed, far_3) = match holds {
-    Holds::Level => level_shapes(row, measured_row_2, line, wearing)?,
-    Holds::Control(Control::Switch(switch)) => switch_shapes(switch, line, wearing)?,
-    Holds::Control(Control::Slider(slider)) => slider_shapes(
-      slider,
-      (row, measured_row_2),
-      (line, words_x),
-      (lit, wearing),
-    )?,
-    Holds::Choices => picker_shapes(row, measured_row_2, (line, words_x), wearing)?,
-    Holds::None => {
-      let Ok(available) = width(line.far.within_limits_subtract(words_x));
-      let wide = box_wide.within_limits_divide(2).min(available);
-
-      aside_shapes(row, measured_row_2, Line { ink: quiet, ..line }, wide)?
-    }
-  };
+  let Ok((said, pressed, far_3)) = row_controls(row, measured_row_2, line, &text, wearing);
 
   drawing.shapes.extend(said);
   drawing.touching.extend(pressed);
@@ -2345,7 +2429,7 @@ fn row_words(
   let Ok(cells) = cell_shapes(
     row,
     measured_row_2,
-    Band { top, height: tall },
+    text.band,
     across_the_row,
     Inked {
       ink: cells_ink,
@@ -2356,21 +2440,78 @@ fn row_words(
 
   drawing.shapes.extend(cells);
 
-  let Ok(down) = middle(Band { top, height: tall }, measured_row_2.says);
+  row_title(
+    drawing.shapes,
+    &row.says,
+    measured_row_2.says,
+    weight,
+    RowText { far: far_3, ..text },
+  )
+}
 
-  let Ok(wide_2) = width(far_3.within_limits_subtract(words_x));
+fn row_controls(
+  row: &Row,
+  measured_row: &MeasuredRow,
+  line: Line,
+  text: &RowText,
+  wearing: &Wearing,
+) -> Result<(Vec<Shape>, Vec<HitRegion>, i32), Never> {
+  let RowText {
+    words_x,
+    width: box_wide,
+    quiet,
+    lit,
+    ..
+  } = *text;
+  let Ok(holds) = crate::page::holds(row);
+
+  match holds {
+    Holds::Level => level_shapes(row, measured_row, line, wearing),
+    Holds::Control(Control::Switch(switch)) => switch_shapes(switch, line, wearing),
+    Holds::Control(Control::Slider(slider)) => {
+      slider_shapes(slider, (row, measured_row), (line, words_x), (lit, wearing))
+    }
+    Holds::Choices => picker_shapes(row, measured_row, (line, words_x), wearing),
+    Holds::None => {
+      let Ok(available) = width(line.far.within_limits_subtract(words_x));
+      let wide = box_wide.within_limits_divide(2).min(available);
+
+      aside_shapes(row, measured_row, Line { ink: quiet, ..line }, wide)
+    }
+  }
+}
+
+fn row_title(
+  shapes: &mut Vec<Shape>,
+  title: &str,
+  natural: Size<u32>,
+  weight: Weight,
+  text: RowText,
+) -> Result<(), Never> {
+  let Ok(available) = width(text.far.within_limits_subtract(text.words_x));
   let Ok(face) = font(TextStyle::Body);
+  let run = Run {
+    said: title,
+    weight,
+    width: available,
+  };
+  let Ok(label) = row_label(run, natural, &face);
+  let (said, measured) = match label {
+    Some(visible) => visible,
+    None => return Ok(()),
+  };
+  let Ok(down) = middle(text.band, measured);
 
-  drawing.shapes.push(Shape::Text(Text {
+  shapes.push(Shape::Text(Text {
     at: Point {
-      x: words_x,
+      x: text.words_x,
       y: down,
     },
-    width: wide_2,
-    said: row.says.clone(),
+    width: available,
+    said,
     weight,
     font: face,
-    ink,
+    ink: text.ink,
   }));
 
   Ok(())
@@ -2578,8 +2719,7 @@ fn text_shape(
 
 fn render_row(
   row: &Row,
-  band: Band,
-  card: &Card,
+  (band, card): (Band, &Card),
   standing: Standing,
   measured: &Measured<'_>,
   wearing: &Wearing,
@@ -2589,7 +2729,7 @@ fn render_row(
       crate::page::Alignment::Leading => headline_shapes(headline, row, band, card, wearing),
       crate::page::Alignment::Trailing => trailing_headline_shapes(headline, band, card, wearing),
     },
-    None => row_shapes(row, band, card, standing, measured, wearing),
+    None => row_shapes(row, (band, card), standing, measured, wearing),
   }
 }
 
@@ -3204,14 +3344,9 @@ fn bar_shapes(
 
   let wide = track.to.within_limits_subtract(track.from);
 
-  match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(wide),
-    &::core::convert::identity(0),
-  ) {
-    ::core::cmp::Ordering::Greater => {}
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
-      return Ok((Vec::new(), Vec::new()));
-    }
+  match wide {
+    ..=0 => return Ok((Vec::new(), Vec::new())),
+    1.. => {}
   }
 
   let Ok(slider) = bar.slider();
@@ -3228,7 +3363,17 @@ fn bar_shapes(
     row: line.row,
     frame,
   });
-  let touching = match seek {
+  let Ok(touching) = seek_regions(seek, line, (track.from, wide), inks.track);
+  Ok((shapes, touching))
+}
+
+fn seek_regions(
+  seek: Option<Lands>,
+  line: Line,
+  (left, wide): (i32, i32),
+  fill: Oklch,
+) -> Result<Vec<HitRegion>, Never> {
+  Ok(match seek {
     Some(lands) => {
       let Ok(tall) = width(line.height);
       let Ok(across) = width(wide);
@@ -3237,7 +3382,7 @@ fn bar_shapes(
         lands,
         panel: console_core_shapes::Panel {
           at: Point {
-            x: track.from,
+            x: left,
             y: line.top,
           },
           size: Size {
@@ -3245,15 +3390,13 @@ fn bar_shapes(
             height: tall,
           },
           round: Round(0),
-          fill: inks.track,
+          fill,
           edge: Edge::None,
         },
       }]
     }
     None => Vec::new(),
-  };
-
-  Ok((shapes, touching))
+  })
 }
 
 struct Inked<'a> {
@@ -3356,20 +3499,28 @@ fn cell_shapes(
       fill: inked.wearing.pink,
       edge: Edge::None,
     };
-    let ink = match cell.now {
-      crate::page::Active::Yes => {
-        shapes.push(Shape::Panel(within));
-
-        inked.wearing.night
-      }
-      crate::page::Active::No => inked.ink,
-    };
+    let Ok(ink) = cell_background(&mut shapes, within, cell.now, &inked);
     let Ok(words) = strip::centred((&cell.says, said), &within, inked.weight, face.clone(), ink);
 
     shapes.push(Shape::Text(words));
   }
 
   Ok(shapes)
+}
+
+fn cell_background(
+  shapes: &mut Vec<Shape>,
+  within: console_core_shapes::Panel,
+  now: crate::page::Active,
+  inked: &Inked<'_>,
+) -> Result<Oklch, Never> {
+  Ok(match now {
+    crate::page::Active::Yes => {
+      shapes.push(Shape::Panel(within));
+      inked.wearing.night
+    }
+    crate::page::Active::No => inked.ink,
+  })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3483,70 +3634,71 @@ fn level_shapes(
   let mut touching = Vec::new();
   let Ok((less, more)) = crate::page::ends_of(row);
   let Ok(bars) = bars(row);
-  let mut far = line.far;
+  let Ok(right) = match bars {
+    Bars::Yes => level_said_shapes(&mut shapes, row, measured_row, line),
+    Bars::No => Ok(line.far),
+  };
+  let increase = Nudge {
+    said: more,
+    measured: measured_row.more,
+    step: 1,
+  };
+  let Ok(after_more) = increase.draw(
+    (&mut shapes, &mut touching),
+    Line { far: right, ..line },
+    wearing,
+  );
 
   match bars {
-    Bars::Yes => {
-      let Ok(before_the_length) = level_said_shapes(&mut shapes, row, measured_row, line);
-
-      far = before_the_length;
-    }
-    Bars::No => {}
-  }
-
-  match more.len() {
-    1.. => {
-      let more_2 = Nudge {
-        said: more,
-        measured: measured_row.more,
-        step: 1,
-      };
-      let Ok(()) = nudge_shapes(
-        (&mut shapes, &mut touching),
-        more_2,
-        (line, far.within_limits_subtract(FINGER)),
-        wearing,
+    Bars::Yes => Ok((shapes, touching, after_more)),
+    Bars::No => {
+      let Ok(before) = level_said_shapes(
+        &mut shapes,
+        row,
+        measured_row,
+        Line {
+          far: after_more,
+          ..line
+        },
       );
-
-      far = far
-        .within_limits_subtract(FINGER)
-        .within_limits_subtract(strip::GAP.within_limits_multiply(2));
-    }
-    0 => {}
-  }
-
-  match bars {
-    Bars::Yes => return Ok((shapes, touching, far)),
-    Bars::No => {}
-  }
-
-  let Ok(before_the_level) =
-    level_said_shapes(&mut shapes, row, measured_row, Line { far, ..line });
-
-  far = before_the_level;
-
-  match less.len() {
-    1.. => {
-      let less_2 = Nudge {
+      let decrease = Nudge {
         said: less,
         measured: measured_row.less,
         step: -1,
       };
-      let Ok(()) = nudge_shapes(
+      let Ok(far) = decrease.draw(
         (&mut shapes, &mut touching),
-        less_2,
-        (line, far.within_limits_subtract(FINGER)),
+        Line {
+          far: before,
+          ..line
+        },
         wearing,
       );
-
-      far = far
-        .within_limits_subtract(FINGER)
-        .within_limits_subtract(strip::GAP.within_limits_multiply(3));
+      Ok((shapes, touching, far))
     }
-    0 => {}
   }
+}
 
-  Ok((shapes, touching, far))
+impl Nudge<'_> {
+  fn draw(
+    self,
+    output: (&mut Vec<Shape>, &mut Vec<HitRegion>),
+    line: Line,
+    wearing: &Wearing,
+  ) -> Result<i32, Never> {
+    match self.said {
+      "" => return Ok(line.far),
+      _ => {}
+    }
+
+    let left = line.far.within_limits_subtract(FINGER);
+    let Ok(()) = nudge_shapes(output, self, (line, left), wearing);
+    let gaps = match self.step {
+      ..=0 => 3,
+      1.. => 2,
+    };
+    Ok(left.within_limits_subtract(strip::GAP.within_limits_multiply(gaps)))
+  }
 }
 
 fn control_frame(line: Line, wide: i32) -> Result<Rectangle<i32>, Never> {
@@ -3758,32 +3910,16 @@ fn aside_shapes(
     1.. => {}
   }
 
-  aside_shapes_face_callout(row, measured_row, line, available)
-}
-
-fn aside_shapes_face_callout(
-  row: &Row,
-  measured_row: &MeasuredRow,
-  line: Line,
-  available: u32,
-) -> Result<(Vec<Shape>, Vec<HitRegion>, i32), Never> {
   let Ok(face_callout) = font(TextStyle::Callout);
-  let (said, measured) = match row.says.as_str() {
-    "" => (
-      row.aside.clone(),
-      Size {
-        width: measured_row.aside.width.min(available),
-        height: measured_row.aside.height,
-      },
-    ),
-    _ => {
-      let Ok(label) = aside_label(&row.aside, measured_row.aside, &face_callout, available);
-
-      match label {
-        Some(fitted_label) => fitted_label,
-        None => return Ok((Vec::new(), Vec::new(), line.far)),
-      }
-    }
+  let run = Run {
+    said: &row.aside,
+    weight: Weight::Plain,
+    width: available,
+  };
+  let Ok(label) = row_label(run, measured_row.aside, &face_callout);
+  let (said, measured) = match label {
+    Some(visible) => visible,
+    None => return Ok((Vec::new(), Vec::new(), line.far)),
   };
   let Ok(wide_i) = fitted::<u32, i32>(measured.width);
   let Ok(down) = middle(
@@ -3816,42 +3952,63 @@ fn aside_shapes_face_callout(
   ))
 }
 
-fn aside_label(
-  said: &str,
-  natural: Size<u32>,
-  face: &Font,
-  width: u32,
-) -> Result<Option<(String, Size<u32>)>, Never> {
-  match (natural.width <= width, said.contains(['\n', '\r'])) {
-    (true, false) => return Ok(Some((said.to_owned(), natural))),
-    _ => {}
-  }
-
-  let Ok(shortened) = console_draw_painting::at_most(
+fn label_size(said: &str, weight: Weight, face: &Font) -> Result<Size<u32>, Never> {
+  console_draw_painting::measure_text(
     Run {
       said,
-      weight: Weight::Plain,
-      width,
+      weight,
+      width: u32::MAX,
     },
     face,
-    console_draw_painting::Lines(1),
-  );
-  let Ok(measured) = measured_in(&shortened, Weight::Plain, face);
+  )
+}
 
-  match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(measured.width),
-    &::core::convert::identity(width),
-  ) {
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
-      return Ok(Some((shortened, measured)));
-    }
-    ::core::cmp::Ordering::Greater => {}
+fn row_label(
+  run: Run<'_>,
+  natural: Size<u32>,
+  face: &Font,
+) -> Result<Option<(String, Size<u32>)>, Never> {
+  match (natural.width <= run.width, run.said.contains(['\n', '\r'])) {
+    (true, false) => return Ok(Some((run.said.to_owned(), natural))),
+    (false, _) | (true, true) => {}
   }
 
   let ellipsis = console_draw_painting::CUT.to_string();
-  let Ok(measured_ellipsis) = measured_in(&ellipsis, Weight::Plain, face);
+  let Ok(measured_ellipsis) = label_size(&ellipsis, run.weight, face);
 
-  Ok((measured_ellipsis.width <= width).then_some((ellipsis, measured_ellipsis)))
+  match run.width.cmp(&measured_ellipsis.width) {
+    std::cmp::Ordering::Less => return Ok(None),
+    std::cmp::Ordering::Equal => return Ok(Some((ellipsis, measured_ellipsis))),
+    std::cmp::Ordering::Greater => {}
+  }
+
+  truncated_label(run, face, (ellipsis, measured_ellipsis))
+}
+
+#[doc = "Reserve room for the ellipsis before the shaper chooses the line break."]
+fn truncated_label(
+  run: Run<'_>,
+  face: &Font,
+  (ellipsis, measured_ellipsis): (String, Size<u32>),
+) -> Result<Option<(String, Size<u32>)>, Never> {
+  let Ok(lines) = console_draw_painting::wrapped(
+    Run {
+      width: run.width.within_limits_subtract(measured_ellipsis.width),
+      ..run
+    },
+    face,
+  );
+  let first = match lines.first() {
+    Some(line) => line,
+    None => return Ok(Some((ellipsis, measured_ellipsis))),
+  };
+  let shortened = format!("{first}{ellipsis}");
+  let Ok(measured) = label_size(&shortened, run.weight, face);
+
+  Ok(match measured.width.cmp(&run.width) {
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => Some((shortened, measured)),
+    std::cmp::Ordering::Greater => Some((ellipsis, measured_ellipsis)),
+  })
 }
 
 fn measured_line(state: &State) -> Result<crate::field::Editing, Never> {
@@ -3997,13 +4154,29 @@ enum RowPresentation {
   Loading,
 }
 
+#[derive(Clone, Copy)]
+enum PanelKeys {
+  Navigating(Navigation),
+  Typing,
+}
+
+impl PanelKeys {
+  fn navigation(self) -> Result<Navigation, Never> {
+    Ok(match self {
+      Self::Navigating(pending) => pending,
+      Self::Typing => Navigation::Ready,
+    })
+  }
+}
+
 pub(crate) struct State {
   rows: Vec<Row>,
   task_rows: tasks::TaskRows,
   row_layout: LayoutCache,
   model: CardModel,
   row_presentation: RowPresentation,
-  navigation: Navigation,
+  keys: PanelKeys,
+  shortcuts: Option<crate::keys::panel::Keys>,
   wheel: scrolling::Position,
   scrollbar_drag: crate::ui::list::scrollbar::Drag,
   clipboard: clipboard::Clipboard,
@@ -4060,8 +4233,9 @@ impl State {
   }
 
   fn cancel_navigation(&mut self) -> Result<(), Never> {
-    let Ok(turn) = NavigationKeys::handle(self.navigation, NavigationInput::Cancel);
-    self.navigation = turn.state;
+    let Ok(pending) = self.keys.navigation();
+    let Ok(turn) = NavigationKeys::handle(pending, NavigationInput::Cancel);
+    self.keys = PanelKeys::Navigating(turn.state);
     Ok(())
   }
 
@@ -4174,7 +4348,7 @@ impl AfterClose {
 
 enum RowActivation {
   Outcome(ActionOutcome),
-  Handoff(Result<AfterClose, Never>),
+  Handoff(AfterClose),
 }
 
 impl CardModel {
@@ -4358,8 +4532,34 @@ pub(crate) fn what_it_drew(
   rows: &[Row],
   room: (i32, i32),
 ) -> Result<description::Description, Never> {
+  let Ok((card, on_rows)) = described_spots(panelled);
+  let Ok(lines) = described_rows(state, panelled, rows, on_rows);
+  let Ok(whose) = crate::whose::name();
+  let Ok(page) = nth(&state.pages, state.here);
+
+  Ok(description::Description {
+    panel: whose,
+    tab: match page {
+      Some(page_2) => page_2.title.clone(),
+      None => String::new(),
+    },
+    out: match state.opened {
+      Opened::Expanded => description::Output::Yes,
+      Opened::No => description::Output::No,
+    },
+    room,
+    spots: card,
+    lines,
+    presses: 0,
+    keyboard: KeyboardFocus::Elsewhere,
+  })
+}
+
+type RowSpots = BTreeMap<u32, Vec<description::Spot>>;
+
+fn described_spots(panelled: &Panelled) -> Result<(Vec<description::Spot>, RowSpots), Never> {
   let mut card: Vec<description::Spot> = Vec::new();
-  let mut on_rows: BTreeMap<u32, Vec<description::Spot>> = BTreeMap::new();
+  let mut on_rows: RowSpots = BTreeMap::new();
 
   for touching in &panelled.touching {
     let Ok((name, whose)) = touching.lands.label_and_owner();
@@ -4382,67 +4582,80 @@ pub(crate) fn what_it_drew(
     }
   }
 
-  let mut lines: Vec<description::Line> = Vec::new();
+  Ok((card, on_rows))
+}
+
+fn described_rows(
+  state: &State,
+  panelled: &Panelled,
+  rows: &[Row],
+  on_rows: RowSpots,
+) -> Result<Vec<description::Line>, Never> {
+  let mut lines = Vec::new();
 
   for (at, spots) in on_rows {
-    let Ok(row) = nth(rows, at);
+    let Ok(found) = nth(rows, at);
 
-    let row_3 = match row {
-      Some(row_2) => row_2,
+    let row = match found {
+      Some(row) => row,
       None => continue,
     };
-
-    let Ok(bare) = crate::page::bare(row_3);
-    let Ok(heading) = row_3.heading();
-    let Ok(wears) = crate::page::wears(row_3);
-    let Ok(drew) = drawn_in(panelled, at);
-    let Ok(highlight) = row_highlight(state, row_3, at);
-
-    lines.push(description::Line {
-      at,
-      says: row_3.says.clone(),
-      aside: row_3.aside.clone(),
-      offers: match wears {
-        Wears::WhatElse => description::Offers::Yes,
-        Wears::None => description::Offers::No,
-      },
-      bare: match bare {
-        Bare::Yes => description::Bare::Yes,
-        Bare::No => description::Bare::No,
-      },
-      heading: match heading {
-        Heading::Yes => description::Heading::Yes,
-        Heading::No => description::Heading::No,
-      },
-      standing: match (highlight, state.beside) {
-        (Highlight::Yes, Beside::Yes) => description::Standing::Beside,
-        (Highlight::Yes, Beside::No) => description::Standing::On,
-        (Highlight::No, _) => description::Standing::No,
-      },
-      spots,
-      cells: row_3.cells.iter().map(|cell| cell.says.clone()).collect(),
-      drew,
-    });
+    let Ok(line) = described_row(state, panelled, row, at, spots);
+    lines.push(line);
   }
 
-  let Ok(whose) = crate::whose::name();
-  let Ok(page) = nth(&state.pages, state.here);
+  Ok(lines)
+}
 
-  Ok(description::Description {
-    panel: whose,
-    tab: match page {
-      Some(page_2) => page_2.title.clone(),
-      None => String::new(),
+fn row_flags(row: &Row) -> Result<(description::Bare, description::Heading), Never> {
+  let Ok(bare) = crate::page::bare(row);
+  let Ok(heading) = row.heading();
+  let label = match bare {
+    Bare::Yes => description::Bare::Yes,
+    Bare::No => description::Bare::No,
+  };
+  let title = match heading {
+    Heading::Yes => description::Heading::Yes,
+    Heading::No => description::Heading::No,
+  };
+  Ok((label, title))
+}
+
+fn row_offers(row: &Row) -> Result<description::Offers, Never> {
+  let Ok(wears) = crate::page::wears(row);
+  Ok(match wears {
+    Wears::WhatElse => description::Offers::Yes,
+    Wears::None => description::Offers::No,
+  })
+}
+
+fn described_row(
+  state: &State,
+  panelled: &Panelled,
+  row: &Row,
+  at: u32,
+  spots: Vec<description::Spot>,
+) -> Result<description::Line, Never> {
+  let Ok((bare, heading)) = row_flags(row);
+  let Ok(offers) = row_offers(row);
+  let Ok(drew) = drawn_in(panelled, at);
+  let Ok(highlight) = row_highlight(state, row, at);
+
+  Ok(description::Line {
+    at,
+    says: row.says.clone(),
+    aside: row.aside.clone(),
+    offers,
+    bare,
+    heading,
+    standing: match (highlight, state.beside) {
+      (Highlight::Yes, Beside::Yes) => description::Standing::Beside,
+      (Highlight::Yes, Beside::No) => description::Standing::On,
+      (Highlight::No, _) => description::Standing::No,
     },
-    out: match state.opened {
-      Opened::Expanded => description::Output::Yes,
-      Opened::No => description::Output::No,
-    },
-    room,
-    spots: card,
-    lines,
-    presses: 0,
-    keyboard: KeyboardFocus::Elsewhere,
+    spots,
+    cells: row.cells.iter().map(|cell| cell.says.clone()).collect(),
+    drew,
   })
 }
 
@@ -4455,8 +4668,6 @@ pub(crate) fn shapes(
 ) -> Result<Panelled, Never> {
   let mut shapes = Vec::new();
   let mut touching = Vec::new();
-  let mut moving: Option<Moving> = None;
-  let Ok(strip_tall) = fitted::<i32, i32>(fitting::STRIP);
   let Ok(card_wide_u) = fitted::<i32, u32>(card.width);
   let Ok(card_tall_u) = fitted::<i32, u32>(card.height);
   let Ok(left) = inside_left(card);
@@ -4506,209 +4717,274 @@ pub(crate) fn shapes(
     }
   };
 
-  match (&state.asking, &state.sure) {
-    (Some(asking), _) => {
-      let Ok((question, reveal)) = question_shapes(asking, state, measured, card, wearing);
+  let mut output = Panelled {
+    shapes,
+    touching,
+    moving: None,
+    scrollbar: None,
+  };
+  let Ok(dialog) = modal_shapes(state, measured, card, wearing);
 
-      shapes.extend(question);
-      touching.retain(|target| target.lands == Lands::Back);
-      touching.extend(reveal);
-
-      return Ok(Panelled {
-        shapes,
-        touching,
-        moving: None,
-        scrollbar: None,
-      });
-    }
-    (None, Some(sure)) => {
-      let Ok((question, answers)) = sure_shapes(sure, measured, card, wearing);
-
-      shapes.extend(question);
-      touching.retain(|target| target.lands == Lands::Back);
-      touching.extend(answers);
-
-      return Ok(Panelled {
-        shapes,
-        touching,
-        moving: None,
-        scrollbar: None,
-      });
-    }
-    (None, None) => {}
-  }
-
-  let Ok(page) = nth(&state.pages, state.here);
-
-  match page {
-    Some(page_2) => {
-      let Ok(rows_start) = shapes_on_page(state, card, strip_tall, page_2);
-
-      let search = page_2.sought.as_ref().map(|_| {
-        let Ok(line) = search_line(card, state.opened);
-        line
-      });
-
-      match search {
-        Some((at, wide)) => {
-          let Ok(line) = line_shapes(state, measured.typed, at, wide, wearing);
-
-          shapes.extend(line);
-          touching.push(HitRegion {
-            lands: Lands::Search,
-            panel: console_core_shapes::Panel {
-              at,
-              size: Size {
-                width: wide,
-                height: crate::field::HEIGHT.unsigned_abs(),
-              },
-              round: Round(strip::ROUND),
-              fill: wearing.night,
-              edge: Edge::None,
-            },
-          });
-        }
-        None => {}
-      }
-
-      let rows = &state.rows;
-      let Ok(layout) = state.layout();
-      let Ok(breath) = shapes_for_page(state);
-      let Ok(card_bounds) = card.bounds();
-      let card_bottom = card_bounds.y1;
-      let bottom = card_bottom.within_limits_subtract(breath);
-      let Ok(stage) = stage(rows, bottom.within_limits_subtract(rows_start), layout);
-      let Ok(list_tall) = fitted::<i32, u32>(card_bottom.within_limits_subtract(rows_start));
-
-      shapes.push(Shape::Clip(Clip::To {
-        at: Point {
-          x: card.x,
-          y: rows_start,
-        },
-        size: Size {
-          width: card_wide_u,
-          height: list_tall,
-        },
-      }));
-
-      match state.row_presentation {
-        RowPresentation::Loading => {
-          let Ok(face) = font(TextStyle::Body);
-          shapes.push(Shape::Text(Text {
-            at: Point {
-              x: left,
-              y: rows_start.within_limits_add(INSIDE_A_ROW),
-            },
-            width: inside_wide,
-            said: "Loading…".to_owned(),
-            weight: Weight::Plain,
-            font: face,
-            ink: wearing.soft,
-          }));
-        }
-        RowPresentation::Rows => {}
-      }
-
-      let Ok(count) = fitted::<_, u64>(rows.len());
-      let Ok(window_2) = layout.visible(crate::row_window::RowViewport {
-        count,
-        height: card_bottom.within_limits_subtract(rows_start),
-        scroll: state.scroll,
-        stage,
-        row: fitting::ROW,
-      });
-      let Ok(first) = index(window_2.start);
-      let Ok(last) = index(window_2.end);
-      let visible = match rows.get(first..last) {
-        ::core::option::Option::Some(present) => present,
-        ::core::option::Option::None => &[],
-      };
-
-      for (offset, row) in visible.iter().enumerate() {
-        let ::core::result::Result::Ok(index) =
-          ::console_core_number_conversion::fixed_index(first.within_limits_add(offset));
-        let Ok(index_2) = fitted::<u64, u32>(index);
-        let Ok((row_band, stacked)) = layout.row(index);
-        let Ok((below, this_tall)) = shapes_on_row(stage, index_2, row_band);
-        let at_y = rows_start
-          .within_limits_add(row_band.top)
-          .within_limits_add(below)
-          .within_limits_subtract(state.scroll);
-
-        let row_bottom = at_y.within_limits_add(this_tall);
-
-        let Ok(focus) = row_highlight(state, row, index_2);
-        let Ok(highlight) = shapes_for_row(state, focus);
-        let Ok(press) = pressed(state, index_2, row);
-        let Ok(zoom) = zoom_on(state, row);
-        let Ok(selected) = selected_of(state, row);
-        let standing = Standing {
-          at: index_2,
-          highlight,
-          beside: state.beside,
-          press,
-          opened: state.opened,
-          zoom,
-          selected,
-          stacked,
-        };
-        let band = Band {
-          top: at_y,
-          height: this_tall,
-        };
-        let Ok(drawn) = render_row(row, band, card, standing, measured, wearing);
-
-        moving = moving.or(drawn.moving);
-        shapes.extend(drawn.shapes);
-
-        let (visible_top, visible_bottom) =
-          match (at_y >= rows_start, row_bottom <= card_bottom, stacked) {
-            (true, true, _) => {
-              touching.extend(drawn.touching);
-              (at_y, row_bottom)
-            }
-            (_, _, Some(_)) => (at_y.max(rows_start), row_bottom.min(card_bottom)),
-            (_, _, None) => continue,
-          };
-
-        let Ok(tall) = width(visible_bottom.within_limits_subtract(visible_top));
-
-        touching.push(HitRegion {
-          lands: Lands::Row(index_2),
-          panel: console_core_shapes::Panel {
-            at: Point {
-              x: left,
-              y: visible_top,
-            },
-            size: Size {
-              width: inside_wide,
-              height: tall,
-            },
-            round: Round(0),
-            fill: wearing.panel,
-            edge: Edge::None,
-          },
-        });
-      }
+  match dialog {
+    Some((question, actions)) => {
+      output.shapes.extend(question);
+      output.touching.retain(|target| target.lands == Lands::Back);
+      output.touching.extend(actions);
+      return Ok(output);
     }
     None => {}
   }
+
+  let view = PageDrawing {
+    state,
+    card,
+    measured,
+    wearing,
+    left,
+    width: inside_wide,
+    card_width: card_wide_u,
+  };
+  let Ok(()) = view.draw(&mut output);
 
   let _a_nested_view_keeps_its_measurements = measured
     .rows
     .try_borrow_mut()
     .map(|mut cache| cache.retain(|_, entry| std::mem::take(&mut entry.used)));
 
-  shapes.push(Shape::Clip(Clip::Lifted));
-  shapes.extend(over_the_rows);
-  let Ok(scrollbar) = list_scrollbar(state, card, &mut shapes, wearing);
+  output.shapes.push(Shape::Clip(Clip::Lifted));
+  output.shapes.extend(over_the_rows);
+  let Ok(scrollbar) = list_scrollbar(state, card, &mut output.shapes, wearing);
+  output.scrollbar = scrollbar;
+  Ok(output)
+}
 
-  Ok(Panelled {
-    shapes,
-    touching,
-    moving,
-    scrollbar,
-  })
+fn modal_shapes(
+  state: &State,
+  measured: &Measured,
+  card: &Card,
+  wearing: &Wearing,
+) -> Result<Option<(Vec<Shape>, Vec<HitRegion>)>, Never> {
+  match (&state.asking, &state.sure) {
+    (Some(asking), _) => question_shapes(asking, state, measured, card, wearing).map(Some),
+    (None, Some(sure)) => sure_shapes(sure, measured, card, wearing).map(Some),
+    (None, None) => Ok(None),
+  }
+}
+
+struct PageDrawing<'a> {
+  state: &'a State,
+  card: &'a Card,
+  measured: &'a Measured<'a>,
+  wearing: &'a Wearing,
+  left: i32,
+  width: u32,
+  card_width: u32,
+}
+
+impl PageDrawing<'_> {
+  fn draw(&self, output: &mut Panelled) -> Result<(), Never> {
+    let state = self.state;
+    let card = self.card;
+    let Ok(found) = nth(&state.pages, state.here);
+    let page = match found {
+      Some(page) => page,
+      None => return Ok(()),
+    };
+    let Ok(rows_start) = shapes_on_page(state, card, fitting::STRIP, page);
+    let Ok(()) = self.search(page, output);
+    let rows = &state.rows;
+    let shapes = &mut output.shapes;
+    let left = self.left;
+    let inside_wide = self.width;
+    let card_wide_u = self.card_width;
+    let wearing = self.wearing;
+    let Ok(layout) = state.layout();
+    let Ok(breath) = shapes_for_page(state);
+    let Ok(card_bounds) = card.bounds();
+    let card_bottom = card_bounds.y1;
+    let bottom = card_bottom.within_limits_subtract(breath);
+    let Ok(stage) = stage(rows, bottom.within_limits_subtract(rows_start), layout);
+    let Ok(list_tall) = fitted::<i32, u32>(card_bottom.within_limits_subtract(rows_start));
+
+    shapes.push(Shape::Clip(Clip::To {
+      at: Point {
+        x: card.x,
+        y: rows_start,
+      },
+      size: Size {
+        width: card_wide_u,
+        height: list_tall,
+      },
+    }));
+
+    match state.row_presentation {
+      RowPresentation::Loading => {
+        let Ok(face) = font(TextStyle::Body);
+        shapes.push(Shape::Text(Text {
+          at: Point {
+            x: left,
+            y: rows_start.within_limits_add(INSIDE_A_ROW),
+          },
+          width: inside_wide,
+          said: "Loading…".to_owned(),
+          weight: Weight::Plain,
+          font: face,
+          ink: wearing.soft,
+        }));
+      }
+      RowPresentation::Rows => {}
+    }
+
+    self.draw_rows(output, layout, (rows_start, card_bottom), stage)
+  }
+
+  fn search(&self, page: &Page, output: &mut Panelled) -> Result<(), Never> {
+    let Self {
+      state,
+      card,
+      measured,
+      wearing,
+      ..
+    } = *self;
+    let search = page.sought.as_ref().map(|_| {
+      let Ok(line) = search_line(card, state.opened);
+      line
+    });
+
+    match search {
+      Some((at, wide)) => {
+        let Ok(line) = line_shapes(state, measured.typed, at, wide, wearing);
+
+        output.shapes.extend(line);
+        output.touching.push(HitRegion {
+          lands: Lands::Search,
+          panel: console_core_shapes::Panel {
+            at,
+            size: Size {
+              width: wide,
+              height: crate::field::HEIGHT.unsigned_abs(),
+            },
+            round: Round(strip::ROUND),
+            fill: wearing.night,
+            edge: Edge::None,
+          },
+        });
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn standing(
+    &self,
+    row: &Row,
+    at: u32,
+    stacked: Option<StackedText>,
+  ) -> Result<Standing, Never> {
+    let state = self.state;
+    let Ok(focus) = row_highlight(state, row, at);
+    let Ok(highlight) = shapes_for_row(state, focus);
+    let Ok(press) = pressed(state, at, row);
+    let Ok(zoom) = zoom_on(state, row);
+    let Ok(selected) = selected_of(state, row);
+
+    Ok(Standing {
+      at,
+      highlight,
+      beside: state.beside,
+      press,
+      opened: state.opened,
+      zoom,
+      selected,
+      stacked,
+    })
+  }
+
+  fn draw_rows(
+    &self,
+    output: &mut Panelled,
+    layout: &RowLayout,
+    (rows_start, card_bottom): (i32, i32),
+    stage: i32,
+  ) -> Result<(), Never> {
+    let Self {
+      state,
+      card,
+      measured,
+      wearing,
+      left,
+      width: inside_wide,
+      ..
+    } = *self;
+    let rows = &state.rows;
+    let Ok(count) = fitted::<_, u64>(rows.len());
+    let Ok(window_2) = layout.visible(crate::row_window::RowViewport {
+      count,
+      height: card_bottom.within_limits_subtract(rows_start),
+      scroll: state.scroll,
+      stage,
+      row: fitting::ROW,
+    });
+    let Ok(first) = index(window_2.start);
+    let Ok(last) = index(window_2.end);
+    let visible = rows.get(first..last).into_iter().flatten();
+
+    for (offset, row) in visible.enumerate() {
+      let ::core::result::Result::Ok(index) =
+        ::console_core_number_conversion::fixed_index(first.within_limits_add(offset));
+      let Ok(index_2) = fitted::<u64, u32>(index);
+      let Ok((row_band, stacked)) = layout.row(index);
+      let Ok((below, this_tall)) = shapes_on_row(stage, index_2, row_band);
+      let at_y = rows_start
+        .within_limits_add(row_band.top)
+        .within_limits_add(below)
+        .within_limits_subtract(state.scroll);
+
+      let row_bottom = at_y.within_limits_add(this_tall);
+
+      let Ok(standing) = self.standing(row, index_2, stacked);
+      let band = Band {
+        top: at_y,
+        height: this_tall,
+      };
+      let Ok(drawn) = render_row(row, (band, card), standing, measured, wearing);
+
+      output.moving = output.moving.take().or(drawn.moving);
+      output.shapes.extend(drawn.shapes);
+
+      let (visible_top, visible_bottom) =
+        match (at_y >= rows_start, row_bottom <= card_bottom, stacked) {
+          (true, true, _) => {
+            output.touching.extend(drawn.touching);
+            (at_y, row_bottom)
+          }
+          (_, _, Some(_)) => (at_y.max(rows_start), row_bottom.min(card_bottom)),
+          (_, _, None) => continue,
+        };
+
+      let Ok(tall) = width(visible_bottom.within_limits_subtract(visible_top));
+
+      output.touching.push(HitRegion {
+        lands: Lands::Row(index_2),
+        panel: console_core_shapes::Panel {
+          at: Point {
+            x: left,
+            y: visible_top,
+          },
+          size: Size {
+            width: inside_wide,
+            height: tall,
+          },
+          round: Round(0),
+          fill: wearing.panel,
+          edge: Edge::None,
+        },
+      });
+    }
+
+    Ok(())
+  }
 }
 
 fn shapes_wearing(state: &State, wearing: &Wearing) -> Result<(Round, Oklch, Edge), Never> {
@@ -5078,8 +5354,6 @@ enum Confirmed {
 }
 
 fn request_close(state: &mut CardModel) -> Result<ActionOutcome, Never> {
-  use crate::window::Edits;
-
   match &state.sure {
     Some(Sure {
       then: Confirmed::Discard(_),
@@ -5092,6 +5366,11 @@ fn request_close(state: &mut CardModel) -> Result<ActionOutcome, Never> {
     Some(input) => input,
     None => return Ok(ActionOutcome::Close),
   };
+  close_prompt(state, prompt)
+}
+
+fn close_prompt(state: &mut CardModel, prompt: Prompt) -> Result<ActionOutcome, Never> {
+  use crate::window::Edits;
   let Ok(edits) = prompt.edits();
 
   match edits {
@@ -5123,8 +5402,7 @@ fn cancel_confirmation(state: &mut CardModel) -> Result<(), Never> {
 pub(crate) enum Outcome {
   None,
   Redrawn,
-  Chose(u32),
-  Else(u32),
+  Activate(u32, Selection),
   Picked { row: u32, which: u32 },
   Back,
   Closing,
@@ -5155,20 +5433,32 @@ pub(crate) fn apply_meaning(
   meaning: Meaning,
   rows: &[Row],
 ) -> Result<Outcome, Never> {
-  match (state.leaving, meaning) {
-    (Leaving::Standing, Meaning::Choose) => Ok(Outcome::Closing),
-    (Leaving::Standing, Meaning::Step(_) | Meaning::Nudge(_) | Meaning::More) => {
-      state.leaving = Leaving::No;
+  match meaning {
+    Meaning::None => Ok(Outcome::None),
+    Meaning::Close | Meaning::Abandon => close_selection(state, rows),
+    Meaning::Tab(step) => step_tab(state, step),
+    Meaning::Choose => activate_focus(state),
+    Meaning::Step(_) | Meaning::Nudge(_) | Meaning::More => adjust_focus(state, rows, meaning),
+  }
+}
 
+fn activate_focus(state: &mut CardModel) -> Result<Outcome, Never> {
+  match state.leaving {
+    Leaving::Standing => Ok(Outcome::Closing),
+    Leaving::No => choose_focus(state),
+  }
+}
+
+fn adjust_focus(state: &mut CardModel, rows: &[Row], meaning: Meaning) -> Result<Outcome, Never> {
+  match (state.leaving, meaning) {
+    (Leaving::Standing, _) => {
+      state.leaving = Leaving::No;
       Ok(Outcome::Redrawn)
     }
-    (_, Meaning::None) => Ok(Outcome::None),
-    (_, Meaning::Close | Meaning::Abandon) => close_selection(state, rows),
-    (_, Meaning::Tab(step)) => step_tab(state, step),
     (Leaving::No, Meaning::Step(step)) => step_row(state, rows, step),
     (Leaving::No, Meaning::Nudge(step)) => nudge_focus(state, rows, step),
-    (Leaving::No, Meaning::Choose) => choose_focus(state),
     (Leaving::No, Meaning::More) => row_action(Activation::Focused, state.at, Selection::Else),
+    (Leaving::No, _) => Ok(Outcome::None),
   }
 }
 
@@ -5355,29 +5645,36 @@ fn scrolled(at: Option<u32>, viewport: Viewport, layout: &RowLayout) -> Result<i
   };
 
   let Ok((band, stacked)) = layout.row(u64::from(selected));
-  let Band { top, height } = band;
-  let under = top.within_limits_add(height);
-  let end = viewport.y.within_limits_add(viewport.room);
 
-  match (stacked, (height > viewport.room).then_some(())) {
-    (Some(_), Some(())) => {
-      return Ok(match (top < end, under > viewport.y) {
-        (true, true) => viewport.y,
-        _ => top,
-      });
-    }
-    (Some(_), None) | (None, _) => {}
+  match (stacked, band.height > viewport.room) {
+    (Some(_), true) => viewport.show_tall(band),
+    (Some(_), false) | (None, _) => viewport.show_row(band),
+  }
+}
+
+impl Viewport {
+  fn show_tall(self, Band { top, height }: Band) -> Result<i32, Never> {
+    let under = top.within_limits_add(height);
+    let end = self.y.within_limits_add(self.room);
+    Ok(match (top < end, under > self.y) {
+      (true, true) => self.y,
+      _ => top,
+    })
   }
 
-  Ok(match (top < viewport.y, under > end) {
-    (true, _) => top,
-    (false, true) => under.within_limits_subtract(viewport.room),
-    (false, false) => viewport.y,
-  })
+  fn show_row(self, Band { top, height }: Band) -> Result<i32, Never> {
+    let under = top.within_limits_add(height);
+    let end = self.y.within_limits_add(self.room);
+    Ok(match (top < self.y, under > end) {
+      (true, _) => top,
+      (false, true) => under.within_limits_subtract(self.room),
+      (false, false) => self.y,
+    })
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Selection {
+pub(crate) enum Selection {
   Chose,
   Else,
 }
@@ -5426,8 +5723,8 @@ fn row_action(
   let Ok(target) = activation.resolve(|| focused, Some);
 
   Ok(match (target, selection) {
-    (Some(row), Selection::Chose) => Outcome::Chose(row),
-    (Some(row), Selection::Else) => Outcome::Else(row),
+    (Some(row), Selection::Chose) => Outcome::Activate(row, Selection::Chose),
+    (Some(row), Selection::Else) => Outcome::Activate(row, Selection::Else),
     (None, _) => Outcome::None,
   })
 }
@@ -5463,68 +5760,83 @@ fn pressed_here(
     _ => {}
   }
 
+  match driving {
+    Driving::Question => question_press(state, rows, press, meaning),
+    Driving::Sure => confirmation_press(state, rows, meaning),
+    Driving::Panel | Driving::Search => panel_press(state, rows, press, (meaning, driving)),
+  }
+}
+
+fn question_press(
+  state: &mut CardModel,
+  rows: &[Row],
+  press: KeyPress,
+  meaning: Meaning,
+) -> Result<ActionOutcome, Never> {
+  match meaning {
+    Meaning::Abandon => state.asking = None,
+    Meaning::Choose => {
+      let Ok(()) = submit_answer(state, rows);
+    }
+    Meaning::More => {
+      let Ok(()) = toggle_secret(state);
+    }
+    Meaning::None => {
+      let Ok(()) = type_answer(state, press);
+    }
+    Meaning::Close | Meaning::Nudge(_) | Meaning::Step(_) | Meaning::Tab(_) => {}
+  }
+
+  Ok(ActionOutcome::Stay)
+}
+
+fn type_answer(state: &mut CardModel, press: KeyPress) -> Result<(), Never> {
+  match &mut state.asking {
+    Some(prompt) => {
+      let Ok(_changed) = prompt.typed.typed_press(press);
+    }
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn confirmation_press(
+  state: &mut CardModel,
+  rows: &[Row],
+  meaning: Meaning,
+) -> Result<ActionOutcome, Never> {
+  match meaning {
+    Meaning::Abandon => {
+      let Ok(()) = cancel_confirmation(state);
+    }
+    Meaning::Nudge(step) => {
+      let Ok(()) = leaned(state, step);
+    }
+    Meaning::Choose => return answered(state, rows, Activation::Focused),
+    Meaning::Close | Meaning::None | Meaning::More | Meaning::Step(_) | Meaning::Tab(_) => {}
+  }
+
+  Ok(ActionOutcome::Stay)
+}
+
+fn panel_press(
+  state: &mut CardModel,
+  rows: &[Row],
+  press: KeyPress,
+  (meaning, driving): (Meaning, Driving),
+) -> Result<ActionOutcome, Never> {
   match (meaning, driving) {
     (Meaning::Abandon, Driving::Search) => {
       let Ok(()) = state.focus_search(SearchFocus::Rows);
-
-      return Ok(ActionOutcome::Stay);
     }
-    (Meaning::Abandon, Driving::Question) => {
-      state.asking = None;
-
-      return Ok(ActionOutcome::Stay);
-    }
-    (Meaning::Abandon, Driving::Sure) => {
-      let Ok(()) = cancel_confirmation(state);
-
-      return Ok(ActionOutcome::Stay);
-    }
-    (Meaning::Nudge(step), Driving::Sure) => {
-      let Ok(()) = leaned(state, step);
-
-      return Ok(ActionOutcome::Stay);
-    }
-    (Meaning::Choose, Driving::Sure) => return answered(state, rows, Activation::Focused),
-    (Meaning::More, Driving::Question) => {
-      let Ok(()) = toggle_secret(state);
-
-      return Ok(ActionOutcome::Stay);
-    }
-    (Meaning::None, Driving::Question) => {
-      match (press.key, press.kind) {
-        (Keysym::Return | Keysym::KP_Enter, KeyPressKind::Initial) => {
-          let Ok(()) = submit_answer(state, rows);
-
-          return Ok(ActionOutcome::Stay);
-        }
-        (Keysym::Return | Keysym::KP_Enter, KeyPressKind::Repeated) => {
-          return Ok(ActionOutcome::Stay);
-        }
-        _ => {}
-      }
-
-      let asking = match state.asking.take() {
-        Some(asking) => asking,
-        None => return Ok(ActionOutcome::Stay),
-      };
-
-      let mut typed = asking.typed;
-      let Ok(_changed) = typed.typed_press(press);
-
-      state.asking = Some(Prompt { typed, ..asking });
-
-      return Ok(ActionOutcome::Stay);
-    }
-    (Meaning::None, Driving::Search | Driving::Panel) => {
+    (Meaning::None, _) => {
       let Ok(()) = search_key(state, rows, press);
-      return Ok(ActionOutcome::Stay);
     }
-    (Meaning::None | Meaning::Abandon | Meaning::Choose, _)
-    | (Meaning::Close | Meaning::More | Meaning::Nudge(_), _)
-    | (Meaning::Step(_) | Meaning::Tab(_), _) => {}
+    _ => return pressed_here_apply_meaning(state, rows, meaning),
   }
 
-  pressed_here_apply_meaning(state, rows, meaning)
+  Ok(ActionOutcome::Stay)
 }
 
 fn pressed_here_apply_meaning(
@@ -5548,27 +5860,36 @@ fn pressed_here_apply_meaning(
 
 fn search_key(state: &mut CardModel, rows: &[Row], press: KeyPress) -> Result<(), Never> {
   let Ok(search) = state.search();
+  let focus = search.map(|_| state.search_focus);
 
-  let search_focus = match search.map(|_| state.search_focus) {
-    Some(current) => current,
-    None => return Ok(()),
-  };
+  match focus {
+    Some(active) => search_press(state, rows, press, active),
+    None => Ok(()),
+  }
+}
 
-  let command_modifiers = press.modifiers & COMMAND_MODIFIERS;
+fn search_press(
+  state: &mut CardModel,
+  rows: &[Row],
+  press: KeyPress,
+  search_focus: SearchFocus,
+) -> Result<(), Never> {
+  use crate::keys::panel::{self, Search};
+  let Ok(shortcut) = panel::search(press);
 
-  match (search_focus, press.key, press.kind, command_modifiers) {
-    (focus, Keysym::Tab | Keysym::ISO_Left_Tab, KeyPressKind::Initial, 0) => {
+  match (search_focus, shortcut, press.kind) {
+    (focus, Search::Next | Search::Previous, KeyPressKind::Initial) => {
       search_key_for_initial(state, focus)
     }
-    (SearchFocus::Rows, Keysym::slash, KeyPressKind::Initial, 0) => {
+    (SearchFocus::Rows, Search::Start, KeyPressKind::Initial) => {
       state.focus_search(SearchFocus::Input)
     }
-    (SearchFocus::Input, _, _, _) => {
+    (SearchFocus::Input, _, _) => {
       let Ok(changed) = state.typed.typed_press(press);
 
       search_key_with_changed(state, rows, changed)
     }
-    (SearchFocus::Rows, _, _, _) => Ok(()),
+    (SearchFocus::Rows, _, _) => Ok(()),
   }
 }
 
@@ -5660,10 +5981,18 @@ fn update_tabs(state: &mut CardModel) -> Result<TabGrowth, Never> {
     None => return Ok(TabGrowth::Unchanged),
   };
   let Ok(pending) = update();
-  let changes = match pending {
-    Some(crate::page::TabUpdate { pages }) => pages,
-    None => return Ok(TabGrowth::Unchanged),
-  };
+
+  match pending {
+    Some(change) => replace_tabs(state, change),
+    None => Ok(TabGrowth::Unchanged),
+  }
+}
+
+fn replace_tabs(
+  state: &mut CardModel,
+  change: crate::page::TabUpdate,
+) -> Result<TabGrowth, Never> {
+  let changes = change.pages;
   let former = (0_u32..)
     .zip(&changes)
     .find_map(|(slot, (_, previous))| (*previous == Some(state.here)).then_some(slot));
@@ -5687,11 +6016,25 @@ fn update_tabs(state: &mut CardModel) -> Result<TabGrowth, Never> {
     None => return Ok(TabGrowth::Unchanged),
   }
 
+  let Ok(()) = select_updated_tab(state, &viewports, selection);
+
+  state.from_tab = 0;
+  state.pages = pages;
+  state.page_viewports = viewports;
+
+  Ok(TabGrowth::Grew)
+}
+
+fn select_updated_tab(
+  state: &mut CardModel,
+  viewports: &[PageViewport],
+  selection: TabSelection,
+) -> Result<(), Never> {
   match selection {
     TabSelection::Stayed => {}
     TabSelection::Moved(next) => state.here = next,
     TabSelection::Replaced => {
-      let Ok(viewport) = update_replaced(&viewports);
+      let Ok(viewport) = update_replaced(viewports);
       state.here = 0;
       state.typed = TextField::default();
       state.zoom = None;
@@ -5705,13 +6048,7 @@ fn update_tabs(state: &mut CardModel) -> Result<TabGrowth, Never> {
     }
   }
 
-  let Ok(()) = update_tabs_for_selection(state, selection);
-
-  state.from_tab = 0;
-  state.pages = pages;
-  state.page_viewports = viewports;
-
-  Ok(TabGrowth::Grew)
+  update_tabs_for_selection(state, selection)
 }
 
 fn update_selection(state: &mut CardModel, former: Option<u32>) -> Result<TabSelection, Never> {
@@ -5780,12 +6117,9 @@ fn extend_tabs(state: &mut CardModel, shown: Option<u32>) -> Result<TabGrowth, N
 
   let selected = state.here;
 
-  match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(shown),
-    &::core::convert::identity(Some(selected)),
-  ) {
-    ::core::cmp::Ordering::Equal => return Ok(TabGrowth::Unchanged),
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
+  match shown.cmp(&Some(selected)) {
+    std::cmp::Ordering::Equal => return Ok(TabGrowth::Unchanged),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
   }
 
   let Ok(last) = fitted::<_, u32>(state.pages.len().within_limits_subtract(1));
@@ -5794,6 +6128,12 @@ fn extend_tabs(state: &mut CardModel, shown: Option<u32>) -> Result<TabGrowth, N
     (false, true) => Neighbor::After,
     (false, false) => return Ok(TabGrowth::Unchanged),
   };
+  add_neighbor(state, edge)
+}
+
+fn add_neighbor(state: &mut CardModel, edge: crate::page::Neighbor) -> Result<TabGrowth, Never> {
+  use crate::page::Neighbor;
+  let selected = state.here;
   let Ok(selected_page) = nth(&state.pages, selected);
   let adjacent = match selected_page.and_then(|page| page.adjacent.as_ref()) {
     Some(adjacent) => adjacent,
@@ -6027,7 +6367,7 @@ fn switch_outcome<T>(
   at: u32,
 ) -> Result<Outcome, Never> {
   Ok(match answer {
-    console_core_controls::Answer::Now(_) => Outcome::Chose(at),
+    console_core_controls::Answer::Now(_) => Outcome::Activate(at, Selection::Chose),
     console_core_controls::Answer::Same | console_core_controls::Answer::Passes => Outcome::None,
   })
 }
@@ -6418,41 +6758,28 @@ fn carried_out(
   rows: &[Row],
   told: Outcome,
 ) -> Result<ActionOutcome, Never> {
-  Ok(match told {
-    Outcome::Closing => ActionOutcome::Close,
-    Outcome::Back => {
-      let Ok(page) = nth(&state.pages, state.here);
-      let back = page.and_then(|page_2| page_2.back.clone());
-
-      match back {
-        Some(back_2) => {
-          let Ok(outcome) =
-            effects::dispatch(state, rows, effects::Source::Focused, |showing, _| {
-              back_2(showing)
-            });
-
-          outcome
-        }
-        None => ActionOutcome::Close,
-      }
-    }
-    Outcome::Chose(at) => {
-      let Ok(gone) = acted(state, rows, at, Selection::Chose);
-
-      gone
-    }
-    Outcome::Else(at) => {
-      let Ok(gone) = acted(state, rows, at, Selection::Else);
-
-      gone
-    }
+  match told {
+    Outcome::Closing => Ok(ActionOutcome::Close),
+    Outcome::Back => back_action(state, rows),
+    Outcome::Activate(at, selection) => acted(state, rows, at, selection),
     Outcome::Picked { row, which } => {
-      let Ok(()) = picked(state, rows, self::PickedArguments { at: row, which });
-
-      ActionOutcome::Stay
+      let Ok(()) = picked(state, rows, PickedArguments { at: row, which });
+      Ok(ActionOutcome::Stay)
     }
-    Outcome::Redrawn | Outcome::None => ActionOutcome::Stay,
-  })
+    Outcome::Redrawn | Outcome::None => Ok(ActionOutcome::Stay),
+  }
+}
+
+fn back_action(state: &mut CardModel, rows: &[Row]) -> Result<ActionOutcome, Never> {
+  let Ok(page) = nth(&state.pages, state.here);
+  let back = page.and_then(|current| current.back.clone());
+
+  match back {
+    Some(callback) => effects::dispatch(state, rows, effects::Source::Focused, |showing, _| {
+      callback(showing)
+    }),
+    None => Ok(ActionOutcome::Close),
+  }
 }
 
 #[cfg_attr(
@@ -6577,73 +6904,92 @@ fn acted(
   at: u32,
   what: Selection,
 ) -> Result<ActionOutcome, Never> {
-  let Ok(row) = nth(rows, at);
-
-  let row_3 = match row {
-    Some(row_2) => row_2,
+  let Ok(target) = nth(rows, at);
+  let row = match target {
+    Some(row) => row,
     None => return Ok(ActionOutcome::Stay),
   };
-
   let Ok(mode) = selecting(state, rows);
 
-  match (mode, what, &row_3.key) {
+  match (mode, what, &row.key) {
     (Selecting::Yes, Selection::Chose, Some(key)) => {
       let Ok(()) = toggled(state, key);
-
-      return Ok(ActionOutcome::Stay);
+      Ok(ActionOutcome::Stay)
     }
     (Selecting::Yes, Selection::Else, _) => {
       let Ok(()) = asked_what_to_do(state, rows);
-
-      return Ok(ActionOutcome::Stay);
+      Ok(ActionOutcome::Stay)
     }
-    (Selecting::Yes, Selection::Chose, None) | (Selecting::No, _, _) => {}
+    (Selecting::Yes, Selection::Chose, None) | (Selecting::No, _, _) => {
+      activate_row(state, rows, (at, row), what)
+    }
   }
+}
 
-  let Ok(which) = pressed(state, at, row_3);
-  let press = row_3.buttons.as_ref().and_then(|across| {
-    let Ok(which_2) = index(which);
-
-    across.presses.get(which_2).map(|press| &press.does)
+fn activate_row(
+  state: &mut CardModel,
+  rows: &[Row],
+  (at, row): (u32, &Row),
+  what: Selection,
+) -> Result<ActionOutcome, Never> {
+  let Ok(which) = pressed(state, at, row);
+  let Ok(slot) = index(which);
+  let press = row
+    .buttons
+    .as_ref()
+    .and_then(|across| across.presses.get(slot));
+  let Ok(activation) = effects::dispatch(state, rows, effects::Source::Row(row), |showing, _| {
+    let Ok(result) = RowActivation::resolve(row, what, press, showing);
+    result
   });
-
-  let Ok(activation) = effects::dispatch(
-    state,
-    rows,
-    effects::Source::Row(row_3),
-    |showing, _| match (what, press) {
-      (Selection::Chose, Some(does)) => RowActivation::Outcome(does(showing)),
-      (Selection::Chose, None) => match &row_3.does {
-        Some(Handler::Call(act)) => RowActivation::Outcome(act(showing)),
-        Some(Handler::Run(arguments)) => {
-          RowActivation::Handoff(Ok(AfterClose::Command(arguments.clone())))
-        }
-        Some(Handler::AfterClose(work)) => RowActivation::Handoff(after_close(work)),
-        None => RowActivation::Outcome(ActionOutcome::Stay),
-      },
-      (Selection::Else, _) => match &row_3.more {
-        Some(more) => RowActivation::Outcome(more(showing)),
-        None => RowActivation::Outcome(ActionOutcome::Stay),
-      },
-    },
-  );
 
   Ok(match activation {
     RowActivation::Outcome(outcome) => outcome,
-    RowActivation::Handoff(Ok(work)) => {
+    RowActivation::Handoff(work) => {
       state.after_close = Some(work);
       ActionOutcome::Close
     }
-    RowActivation::Handoff(Err(never)) => match never {},
   })
 }
 
-pub struct FontCatalog {
-  fonts: console_draw_painting::text::FontCatalog,
+impl RowActivation {
+  fn resolve(
+    row: &Row,
+    what: Selection,
+    press: Option<&crate::page::ButtonPress>,
+    showing: &dyn crate::page::Showing,
+  ) -> Result<Self, Never> {
+    Ok(match (what, press) {
+      (Selection::Chose, Some(button)) => Self::Outcome((button.does)(showing)),
+      (Selection::Chose, None) => return Self::primary(row, showing),
+      (Selection::Else, _) => Self::Outcome(
+        row
+          .more
+          .as_ref()
+          .map_or(ActionOutcome::Stay, |more| more(showing)),
+      ),
+    })
+  }
+
+  fn primary(row: &Row, showing: &dyn crate::page::Showing) -> Result<Self, Never> {
+    Ok(match &row.does {
+      Some(Handler::Call(act)) => Self::Outcome(act(showing)),
+      Some(Handler::Run(arguments)) => Self::Handoff(AfterClose::Command(arguments.clone())),
+      Some(Handler::AfterClose(work)) => {
+        let Ok(next) = after_close(work);
+        Self::Handoff(next)
+      }
+      None => Self::Outcome(ActionOutcome::Stay),
+    })
+  }
+}
+
+pub struct FontCatalogue {
+  fonts: console_draw_painting::text::FontCatalogue,
   marks: MeasuredMarks,
 }
 
-impl FontCatalog {
+impl FontCatalogue {
   pub fn for_draw_thread(&self) -> Result<Self, Never> {
     let Ok(fonts) = self.fonts.for_draw_thread();
     Ok(Self {
@@ -6654,7 +7000,7 @@ impl FontCatalog {
 }
 
 pub struct HostedDrawing {
-  pub fonts: FontCatalog,
+  pub fonts: FontCatalogue,
   pub while_it_is_up: OwnedFd,
   pub opening: HostedOpening,
 }
@@ -6695,11 +7041,11 @@ impl Connected {
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn prepare_fonts<Dependency: console_draw_painting::text::FontEnvironment>()
--> impl console_draw_painting::text::Effect<FontCatalog, Never, Dependency> {
+-> impl console_draw_painting::text::Effect<FontCatalogue, Never, Dependency> {
   move |environment: &mut Dependency| {
-    let discover = console_draw_painting::text::FontCatalog::discover_with(measure_marks);
+    let discover = console_draw_painting::text::FontCatalogue::discover_with(measure_marks);
     let Ok((fonts, Ok(marks))) = console_draw_painting::text::Effect::run(discover, environment);
-    Ok(FontCatalog { fonts, marks })
+    Ok(FontCatalogue { fonts, marks })
   }
 }
 
@@ -6707,7 +7053,6 @@ pub fn prepare_fonts<Dependency: console_draw_painting::text::FontEnvironment>()
 pub fn run<'drawing, Dependency: Workers>(
   who: &'drawing str,
   (build, tasks): (crate::card::Build, Actor<Tasks>),
-  _column: i32,
   start: Option<&'drawing str>,
   drawing: HostedDrawing,
   tells: Option<String>,
@@ -6729,9 +7074,8 @@ pub fn run<'drawing, Dependency: Workers>(
       } = drawing;
       let Ok(()) = fonts.fonts.use_on_draw_thread();
       let drawn = serve(
-        &who_2,
+        (&who_2, start_2.as_deref()),
         (build, tasks),
-        start_2.as_deref(),
         Framing::Card,
         shut,
         Reported {
@@ -6761,7 +7105,8 @@ pub fn show(
   _column: i32,
   start: Option<&str>,
 ) -> Result<(), Never> {
-  show_local(Box::new(build), start, FirstFrame::LocalPicker)
+  let Ok(()) = show_local(Box::new(build), start, FirstFrame::LocalPicker);
+  crate::picker::local_closed()
 }
 
 pub(crate) fn show_modal(
@@ -6786,9 +7131,8 @@ fn show_local(
     let Ok(shut) = CloseWatch::local();
 
     serve(
-      &whose,
+      (&whose, start),
       (build, tasks),
-      start,
       Framing::Card,
       shut,
       Reported {
@@ -6820,9 +7164,8 @@ pub fn app(who: &str, card: crate::card::Card) -> Result<(), Never> {
     let Ok(shut) = CloseWatch::local();
 
     serve(
-      who,
+      (who, start.as_deref()),
       (build, tasks),
-      start.as_deref(),
       Framing::Window,
       shut,
       Reported {
@@ -6869,7 +7212,8 @@ fn opened_on(
     task_rows: tasks::TaskRows::default(),
     row_layout: LayoutCache::Unmeasured,
     row_presentation: RowPresentation::Rows,
-    navigation: Navigation::Ready,
+    keys: PanelKeys::Navigating(Navigation::Ready),
+    shortcuts: None,
     wheel: scrolling::Position::default(),
     scrollbar_drag: crate::ui::list::scrollbar::Drag::Idle,
     clipboard: clipboard::Clipboard::default(),
@@ -7076,21 +7420,35 @@ fn pointer_feedback(
   pointer: Option<Point<i32>>,
   finger: Option<&Touch>,
 ) -> Result<Option<PointerFeedback>, Never> {
-  use crate::frame::{Feedback, Frame, Input};
+  use crate::frame::Frame;
 
   let Ok(over) = hover_region(view, rows, pointer);
   let region = match over {
     Some(region) => region,
     None => return Ok(None),
   };
-  let input = match finger {
-    Some(touch) => match touch.lands {
-      Some(held) => Input::Pressed(held),
-      None => return Ok(None),
-    },
-    None => Input::Resting,
+  let Ok(touch) = feedback_input(finger);
+  let input = match touch {
+    Some(input) => input,
+    None => return Ok(None),
   };
   let frame = Frame { pointer, input };
+  pointer_response(frame, region)
+}
+
+fn feedback_input(finger: Option<&Touch>) -> Result<Option<crate::frame::Input<Lands>>, Never> {
+  use crate::frame::Input;
+  Ok(match finger {
+    Some(touch) => touch.lands.map(Input::Pressed),
+    None => Some(Input::Resting),
+  })
+}
+
+fn pointer_response(
+  frame: crate::frame::Frame<Lands>,
+  region: HitRegion,
+) -> Result<Option<PointerFeedback>, Never> {
+  use crate::frame::Feedback;
   let Ok(feedback) = frame.response(Some(&region.lands));
 
   Ok(match feedback {
@@ -7228,8 +7586,11 @@ impl InFront {
       }
     }
 
-    Ok(match (count, self.now.is_empty()) {
-      (FRONT_EVENTS, false) => Worth::Querying,
+    Ok(match (count, self.now.is_empty(), page) {
+      (FRONT_EVENTS, false, Some(shown)) => {
+        let Ok(()) = shown.subscription_gap();
+        Worth::Querying
+      }
       _ => changed,
     })
   }
@@ -7253,6 +7614,7 @@ fn worth(event: &Received, page: &Page) -> Result<Worth, Never> {
 }
 
 fn worth_for_connected(page: &Page) -> Result<Worth, Never> {
+  let Ok(()) = page.subscription_gap();
   Ok(match page.listens.is_empty().then_some(Worth::Ignoring) {
     Some(ignoring) => ignoring,
     None => Worth::Querying,
@@ -7546,135 +7908,160 @@ fn tapped(
   let rows = &state.rows;
   let model = &mut state.model;
 
-  Ok(match lands {
-    Some(Lands::Row(landed)) => {
-      let Ok(focus) = selectable_row(rows, landed);
-
-      match focus {
-        Some(at) => {
-          model.at = Some(at);
-          model.beside = Beside::No;
-
-          let Ok(action) = row_action(Activation::At(at), model.at, Selection::Chose);
-          let Ok(gone) = carried_out(model, rows, action);
-
-          gone
-        }
-        None => ActionOutcome::Stay,
-      }
-    }
-    Some(Lands::Answer(which)) => return answered(model, rows, Activation::At(which)),
-    Some(Lands::Nudge { row, step }) => {
-      model.at = Some(row);
-      model.beside = Beside::No;
-
-      let Ok(moved) = nudge_level(rows, row, step, &mut model.adjustment);
-      let Ok(outcome) = carried_out(model, rows, moved);
-
-      outcome
-    }
-    Some(Lands::Else(row)) => {
-      model.at = Some(row);
-
-      let Ok(action) = row_action(Activation::At(row), model.at, Selection::Else);
-      let Ok(gone) = carried_out(model, rows, action);
-
-      gone
-    }
-    Some(Lands::ButtonPress { row, which }) => {
-      model.at = Some(row);
-      model.beside = Beside::No;
-      model.pressing = Some((row, which));
-
-      let Ok(action) = row_action(Activation::At(row), model.at, Selection::Chose);
-      let Ok(gone) = carried_out(model, rows, action);
-
-      gone
-    }
-    Some(Lands::Seek { row, frame }) => {
-      model.at = Some(row);
-      model.beside = Beside::No;
-
-      let Ok(landed) = sought_under(rows, row, (hit, frame));
-
-      let Ok(()) = tapped_for_seek(rows, model, row, landed);
-
-      ActionOutcome::Stay
-    }
-    Some(Lands::Slider { row, frame }) => {
-      model.at = Some(row);
-      model.beside = Beside::No;
-
-      let on_the_track = Point {
-        x: hit.x,
-        y: frame.origin.y,
-      };
-      let Ok(_moved) = slide(
-        rows,
-        row,
-        (Press::Tap(on_the_track), frame),
-        &mut model.adjustment,
-      );
-      let Ok(()) = keep_adjustment(&mut model.adjustment);
-
-      ActionOutcome::Stay
-    }
-    Some(Lands::Picker { row, frame }) => {
-      let on_the_picker = Point {
-        x: hit.x,
-        y: frame.origin.y,
-      };
-      let Ok(()) = press_picker(model, rows, row, (Press::Tap(on_the_picker), frame));
-
-      ActionOutcome::Stay
-    }
-    Some(Lands::Tab(which)) => {
-      let Ok(()) = stood_on(model, which);
-
-      ActionOutcome::Stay
-    }
-    Some(Lands::More(step)) => {
-      let Ok(_turned) = apply_meaning(model, Meaning::Tab(step), rows);
-
-      ActionOutcome::Stay
-    }
-    Some(Lands::Reveal) => {
-      let Ok(()) = toggle_secret(model);
-
-      ActionOutcome::Stay
-    }
-    Some(Lands::Search) => {
-      let Ok(()) = model.focus_search(SearchFocus::Input);
-
-      ActionOutcome::Stay
-    }
-    Some(Lands::Back) => {
-      model.leaving = Leaving::No;
-
-      match (model.framing, &model.asking, &model.sure) {
-        (Framing::Window, Some(_), _) => return request_close(model),
-        (_, None, None) => {
-          let Ok(said) = apply_meaning(model, Meaning::Close, rows);
-          let Ok(gone) = carried_out(model, rows, said);
-
-          gone
-        }
-        (Framing::Card | Framing::Compact, Some(_), _) | (_, None, Some(_)) => {
-          model.asking = None;
-          let Ok(()) = cancel_confirmation(model);
-          ActionOutcome::Stay
-        }
-      }
-    }
+  match lands.map(HitTarget::from) {
+    Some(HitTarget::RowHit(target)) => target.tap(model, rows),
+    Some(HitTarget::TrackHit(target)) => target.tap(model, rows, hit),
+    Some(HitTarget::PageHit(target)) => target.tap(model, rows),
+    Some(HitTarget::PanelHit(target)) => target.tap(model, rows),
     None => {
       let Ok(away) = outside(card, hit);
+      tapped_stay(rows, model, away)
+    }
+  }
+}
 
-      {
-        let Ok(action_outcome) = tapped_stay(rows, model, away);
-        action_outcome
+impl RowHit {
+  fn tap(self, model: &mut CardModel, rows: &[Row]) -> Result<ActionOutcome, Never> {
+    match self {
+      Self::Row(landed) => {
+        let Ok(focus) = selectable_row(rows, landed);
+        Self::choose(model, rows, focus)
+      }
+      Self::Nudge { row, step } => {
+        model.at = Some(row);
+        model.beside = Beside::No;
+        let Ok(moved) = nudge_level(rows, row, step, &mut model.adjustment);
+        carried_out(model, rows, moved)
+      }
+      Self::Else(row) => {
+        model.at = Some(row);
+        let Ok(action) = row_action(Activation::At(row), model.at, Selection::Else);
+        carried_out(model, rows, action)
+      }
+      Self::ButtonPress { row, which } => {
+        model.pressing = Some((row, which));
+        Self::choose(model, rows, Some(row))
       }
     }
-  })
+  }
+
+  fn choose(
+    model: &mut CardModel,
+    rows: &[Row],
+    focus: Option<u32>,
+  ) -> Result<ActionOutcome, Never> {
+    let at = match focus {
+      Some(at) => at,
+      None => return Ok(ActionOutcome::Stay),
+    };
+    model.at = Some(at);
+    model.beside = Beside::No;
+    let Ok(action) = row_action(Activation::At(at), model.at, Selection::Chose);
+    carried_out(model, rows, action)
+  }
+}
+
+impl TrackHit {
+  fn tap(
+    self,
+    model: &mut CardModel,
+    rows: &[Row],
+    hit: Point<i32>,
+  ) -> Result<ActionOutcome, Never> {
+    Ok(match self {
+      Self::Seek { row, frame } => {
+        model.at = Some(row);
+        model.beside = Beside::No;
+
+        let Ok(landed) = sought_under(rows, row, (hit, frame));
+
+        let Ok(()) = tapped_for_seek(rows, model, row, landed);
+
+        ActionOutcome::Stay
+      }
+      Self::Slider { row, frame } => {
+        model.at = Some(row);
+        model.beside = Beside::No;
+
+        let on_the_track = Point {
+          x: hit.x,
+          y: frame.origin.y,
+        };
+        let Ok(_moved) = slide(
+          rows,
+          row,
+          (Press::Tap(on_the_track), frame),
+          &mut model.adjustment,
+        );
+        let Ok(()) = keep_adjustment(&mut model.adjustment);
+
+        ActionOutcome::Stay
+      }
+      Self::Picker { row, frame } => {
+        let on_the_picker = Point {
+          x: hit.x,
+          y: frame.origin.y,
+        };
+        let Ok(()) = press_picker(model, rows, row, (Press::Tap(on_the_picker), frame));
+
+        ActionOutcome::Stay
+      }
+    })
+  }
+}
+
+impl PageHit {
+  fn tap(self, model: &mut CardModel, rows: &[Row]) -> Result<ActionOutcome, Never> {
+    Ok(match self {
+      Self::Tab(which) => {
+        let Ok(()) = stood_on(model, which);
+
+        ActionOutcome::Stay
+      }
+      Self::More(step) => {
+        let Ok(_turned) = apply_meaning(model, Meaning::Tab(step), rows);
+
+        ActionOutcome::Stay
+      }
+      Self::Search => {
+        let Ok(()) = model.focus_search(SearchFocus::Input);
+
+        ActionOutcome::Stay
+      }
+    })
+  }
+}
+
+impl PanelHit {
+  fn tap(self, model: &mut CardModel, rows: &[Row]) -> Result<ActionOutcome, Never> {
+    match self {
+      Self::Answer(which) => answered(model, rows, Activation::At(which)),
+      Self::Back => Self::back(model, rows),
+      Self::Reveal => {
+        let Ok(()) = toggle_secret(model);
+        Ok(ActionOutcome::Stay)
+      }
+    }
+  }
+
+  fn back(model: &mut CardModel, rows: &[Row]) -> Result<ActionOutcome, Never> {
+    model.leaving = Leaving::No;
+
+    Ok(match (model.framing, &model.asking, &model.sure) {
+      (Framing::Window, Some(_), _) => return request_close(model),
+      (_, None, None) => {
+        let Ok(said) = apply_meaning(model, Meaning::Close, rows);
+        let Ok(gone) = carried_out(model, rows, said);
+
+        gone
+      }
+      (Framing::Card | Framing::Compact, Some(_), _) | (_, None, Some(_)) => {
+        model.asking = None;
+        let Ok(()) = cancel_confirmation(model);
+        ActionOutcome::Stay
+      }
+    })
+  }
 }
 
 fn tapped_for_seek(
@@ -7753,9 +8140,8 @@ fn with_tasks_of_its_own(
 }
 
 fn serve(
-  who: &str,
+  (who, start): (&str, Option<&str>),
   (build, tasks): (crate::card::Build, Actor<Tasks>),
-  start: Option<&str>,
   framing: Framing,
   shut: CloseWatch,
   reported: Reported,
@@ -7769,9 +8155,8 @@ fn serve(
     }
   };
   serving(
-    who,
+    (who, start),
     (build, tasks),
-    start,
     framing,
     (shut, &waking),
     &mut reported_2,
@@ -7905,86 +8290,41 @@ fn entered(state: &mut CardModel) -> Result<ActionOutcome, Never> {
 }
 
 fn serving(
-  who: &str,
+  (who, start): (&str, Option<&str>),
   (build, tasks): (crate::card::Build, Actor<Tasks>),
-  start: Option<&str>,
   framing: Framing,
   (shut, waking): (CloseWatch, &crate::frames::WakeReceiver),
   reported: &mut Reported,
 ) -> Result<(), Never> {
   let Ok(()) = crate::whose::set_owner(who);
 
-  let pending = match request_surface(framing, reported) {
-    Ok(surface) => surface,
-    Err(fault) => {
-      console_core_logging::warn!("console-panel: no surface: {fault}");
-
-      return Ok(());
-    }
+  let Ok(opening) = open_panel(build, tasks, start, framing, reported);
+  let (mut surface, mut state, palette) = match opening {
+    Some(ready) => ready,
+    None => return Ok(()),
   };
 
-  let Ok(pages) = built(build);
-  let Ok(chosen_framing) = serving_chosen_framing(framing, &pages);
-  let palette = match LocalPalette::run(theme::Snapshot::load()) {
-    Ok(loaded) => loaded,
-    Err(why) => {
-      console_core_logging::warn!("console-panel: no palette: {why}");
-
-      return Ok(());
-    }
-  };
-
-  let Ok(state) = opened_on(pages, start, chosen_framing, tasks.clone());
-  let mut surface = match pending.configured(chosen_framing) {
-    Ok(surface) => surface,
-    Err(fault) => {
-      console_core_logging::warn!("console-panel: configuring the surface: {fault}");
-      return Ok(());
-    }
-  };
-
+  let Ok(shortcuts) = crate::keys::for_application(who);
+  state.shortcuts = Some(shortcuts);
   let Ok(()) = crate::opening::mark("surface");
-  let Ok(initial_target) = frame_target::Target::current(&surface);
-  let Ok(preview_rows) = serving_preview_rows(reported, &state);
-  let initial = match prepared_opening(
+  let preview = present_preview(
     &mut surface,
     &state,
     palette.colors,
     reported,
-    preview_rows.as_deref(),
-  ) {
-    Ok(preview) => preview,
+    (&shut, waking),
+  );
+  let OpeningPreview {
+    submitted,
+    panelled,
+    preview_rows,
+  } = match preview {
+    Ok(Some(ready)) => ready,
+    Ok(None) => return Ok(()),
     Err(fault) => {
       console_core_logging::warn!("console-panel: presenting the prepared opening: {fault}");
-
       return Ok(());
     }
-  };
-  let (submitted, panelled) = match initial {
-    Some(preview) => {
-      let Ok(clock) = console_waiting::clock::LiveClock::started();
-
-      match dispatch_opening(&mut surface, &shut, waking, &clock) {
-        Ok(StopRequest::Open) => {}
-        Ok(StopRequest::Requested) => return Ok(()),
-        Err(fault) => {
-          console_core_logging::warn!("console-panel: receiving the prepared opening: {fault}");
-
-          return Ok(());
-        }
-      }
-
-      (initial_target, preview)
-    }
-    None => (
-      None,
-      Panelled {
-        shapes: Vec::new(),
-        touching: Vec::new(),
-        moving: None,
-        scrollbar: None,
-      },
-    ),
   };
 
   let Ok(()) = crate::arrivals::follow();
@@ -8024,6 +8364,112 @@ fn serving(
   };
 
   run_surface(turning, still)
+}
+
+fn open_panel(
+  build: crate::card::Build,
+  tasks: Actor<Tasks>,
+  start: Option<&str>,
+  framing: Framing,
+  reported: &mut Reported,
+) -> Result<Option<(Surface, State, theme::Snapshot)>, Never> {
+  let pending = match request_surface(framing, reported) {
+    Ok(surface) => surface,
+    Err(fault) => {
+      console_core_logging::warn!("console-panel: no surface: {fault}");
+
+      return Ok(None);
+    }
+  };
+
+  let Ok(pages) = built(build);
+  let Ok(chosen_framing) = serving_chosen_framing(framing, &pages);
+  let palette = match LocalPalette::run(theme::Snapshot::load()) {
+    Ok(loaded) => loaded,
+    Err(why) => {
+      console_core_logging::warn!("console-panel: no palette: {why}");
+
+      return Ok(None);
+    }
+  };
+
+  let Ok(state) = opened_on(pages, start, chosen_framing, tasks.clone());
+  configured_panel(pending, chosen_framing, state, palette)
+}
+
+fn configured_panel(
+  pending: PendingSurface,
+  chosen_framing: Framing,
+  state: State,
+  palette: theme::Snapshot,
+) -> Result<Option<(Surface, State, theme::Snapshot)>, Never> {
+  let surface = match pending.configured(chosen_framing) {
+    Ok(surface) => surface,
+    Err(fault) => {
+      console_core_logging::warn!("console-panel: configuring the surface: {fault}");
+      return Ok(None);
+    }
+  };
+
+  Ok(Some((surface, state, palette)))
+}
+
+struct OpeningPreview {
+  submitted: Option<frame_target::Target>,
+  panelled: Panelled,
+  preview_rows: Option<Vec<Row>>,
+}
+
+fn present_preview(
+  surface: &mut Surface,
+  state: &State,
+  colors: Wearing,
+  reported: &mut Reported,
+  (shut, waking): (&CloseWatch, &crate::frames::WakeReceiver),
+) -> Result<Option<OpeningPreview>, console_draw_surface::SurfaceError> {
+  let Ok(initial_target) = frame_target::Target::current(surface);
+  let Ok(preview_rows) = serving_preview_rows(reported, state);
+  let initial = prepared_opening(surface, state, colors, reported, preview_rows.as_deref())?;
+  let ready = finish_preview(surface, initial, initial_target, (shut, waking))?;
+  Ok(ready.map(|(submitted, panelled)| OpeningPreview {
+    submitted,
+    panelled,
+    preview_rows,
+  }))
+}
+
+fn finish_preview(
+  surface: &mut Surface,
+  initial: Option<Panelled>,
+  initial_target: Option<frame_target::Target>,
+  (shut, waking): (&CloseWatch, &crate::frames::WakeReceiver),
+) -> Result<Option<(Option<frame_target::Target>, Panelled)>, console_draw_surface::SurfaceError>
+{
+  let (submitted, panelled) = match initial {
+    Some(preview) => {
+      let Ok(clock) = console_waiting::clock::LiveClock::started();
+
+      let stop = dispatch_opening(surface, shut, waking, &clock)?;
+
+      match stop {
+        StopRequest::Open => {}
+        StopRequest::Requested => return Ok(None),
+      }
+
+      (initial_target, preview)
+    }
+    None => (
+      None,
+      Panelled {
+        shapes: Vec::new(),
+        touching: Vec::new(),
+        moving: None,
+        scrollbar: None,
+      },
+    ),
+  };
+
+  Ok(Some((submitted, panelled)))
 }
 
 fn serving_chosen_framing(framing: Framing, pages: &Vec<Page>) -> Result<Framing, Never> {
@@ -8074,28 +8520,22 @@ fn dispatch_opening(
 ) -> Result<StopRequest, console_draw_surface::SurfaceError> {
   const FEEDBACK_BUDGET: Duration = Duration::from_millis(17);
 
-  let Ok(descriptor) = waking.descriptor();
   let stopped = console_core_iteration::iterate(surface, |drawing_surface| {
     let Ok(stop) = shut.stop();
     let Ok(drawing) = drawing_surface.drawing_status();
     let Ok(elapsed) = clock.elapsed();
-    let remaining = FEEDBACK_BUDGET.within_limits_subtract(elapsed);
+    let remaining = FEEDBACK_BUDGET
+      .checked_sub(elapsed)
+      .reject(|delay| delay.is_zero());
 
-    match (stop, drawing, remaining.is_zero().then_some(())) {
+    match (stop, drawing, remaining) {
       (StopRequest::Requested, _, _)
       | (StopRequest::Open, DrawingStatus::Ready, _)
-      | (StopRequest::Open, DrawingStatus::AwaitingFeedback, Some(())) => {
+      | (StopRequest::Open, DrawingStatus::AwaitingFeedback, None) => {
         Ok(console_core_iteration::Step::Halt(Ok(stop)))
       }
-      (StopRequest::Open, DrawingStatus::AwaitingFeedback, None) => {
-        match drawing_surface.perform(Surface::wait(&[descriptor], Some(remaining))) {
-          Ok(()) => {
-            let Ok(_opening_can_only_be_woken_to_close) = waking.state();
-
-            Ok(console_core_iteration::Step::Again(drawing_surface))
-          }
-          Err(fault) => Ok(console_core_iteration::Step::Halt(Err(fault))),
-        }
+      (StopRequest::Open, DrawingStatus::AwaitingFeedback, Some(delay)) => {
+        await_frame(drawing_surface, waking, delay)
       }
     }
   });
@@ -8106,10 +8546,30 @@ fn dispatch_opening(
   }
 }
 
+fn await_frame<'a>(
+  surface: &'a mut Surface,
+  waking: &crate::frames::WakeReceiver,
+  delay: Duration,
+) -> Result<
+  console_core_iteration::Step<
+    &'a mut Surface,
+    Result<StopRequest, console_draw_surface::SurfaceError>,
+  >,
+  Never,
+> {
+  let Ok(descriptor) = waking.descriptor();
+
+  match surface.perform(Surface::wait(&[descriptor], Some(delay))) {
+    Ok(()) => {
+      let Ok(_opening_can_only_be_woken_to_close) = waking.state();
+      Ok(console_core_iteration::Step::Again(surface))
+    }
+    Err(fault) => Ok(console_core_iteration::Step::Halt(Err(fault))),
+  }
+}
+
 #[doc = "Only replay the tab strip and loading message for a computed page without a preview."]
 fn opening_identity(state: &State) -> Result<Option<prepared::Identity>, Never> {
-  use crate::page::{OpeningRead, Rows};
-
   match (state.framing, state.opened) {
     (Framing::Window, _) | (_, Opened::Expanded) => return Ok(None),
     (Framing::Card | Framing::Compact, Opened::No) => {}
@@ -8120,6 +8580,12 @@ fn opening_identity(state: &State) -> Result<Option<prepared::Identity>, Never> 
     Some(page) => page,
     None => return Ok(None),
   };
+
+  page_identity(state, page)
+}
+
+fn page_identity(state: &State, page: &Page) -> Result<Option<prepared::Identity>, Never> {
+  use crate::page::{OpeningRead, Rows};
 
   match (state.pages.as_slice(), page.opening) {
     ([_], Some(identity)) => return Ok(Some(prepared::Identity::Fixed(identity))),
@@ -8194,50 +8660,80 @@ fn prepared_opening(
   }
 
   let Ok(logical) = surface.logical();
-  let view = match (logical, reported.preparation.as_mut()) {
-    (Some(size), Some(preparation)) => (size, preparation),
-    (None, _) | (_, None) => return Ok(None),
+  let Ok(candidate) = prepared_appearance(logical, state, wearing, preview_rows);
+
+  match candidate {
+    Some(key) => reported.present_opening(surface, key),
+    None => Ok(None),
+  }
+}
+
+fn prepared_appearance(
+  logical: Option<Size<u32>>,
+  state: &State,
+  wearing: Wearing,
+  preview_rows: Option<&[Row]>,
+) -> Result<Option<prepared::Appearance>, Never> {
+  let size = match logical {
+    Some(size) => size,
+    None => return Ok(None),
   };
-  let Ok(appearance) = match preview_rows {
+
+  match preview_rows {
     Some(rows) => {
       let Ok(preview) = prepared::preview_identity(state, rows);
       Ok(preview.map(|identity| prepared::Appearance {
         identity,
-        logical: view.0,
+        logical: size,
         wearing,
         framing: state.framing,
       }))
     }
-    None => fixed_appearance(state, view.0, wearing),
-  };
-  let key = match appearance {
-    Some(key) => key,
-    None => return Ok(None),
-  };
-  let previous = std::mem::replace(&mut reported.first_frame, FirstFrame::Reported);
-  let mut finished = match previous {
-    FirstFrame::Hosted(sender) => Some(sender),
-    other @ (FirstFrame::LocalPicker
-    | FirstFrame::Modal
-    | FirstFrame::Reported
-    | FirstFrame::Submitted(_)) => {
-      reported.first_frame = other;
+    None => fixed_appearance(state, size, wearing),
+  }
+}
 
-      return Ok(None);
+impl Reported {
+  fn present_opening(
+    &mut self,
+    surface: &mut Surface,
+    key: prepared::Appearance,
+  ) -> Result<Option<Panelled>, console_draw_surface::SurfaceError> {
+    let preparation = match self.preparation.as_mut() {
+      Some(preparation) => preparation,
+      None => return Ok(None),
+    };
+    let previous = std::mem::replace(&mut self.first_frame, FirstFrame::Reported);
+    let mut finished = match previous {
+      FirstFrame::Hosted(sender) => Some(sender),
+      other @ (FirstFrame::LocalPicker
+      | FirstFrame::Modal
+      | FirstFrame::Reported
+      | FirstFrame::Submitted(_)) => {
+        self.first_frame = other;
+        return Ok(None);
+      }
+    };
+    let ready = preparation.preview(surface, key, &mut finished)?;
+    self.first_frame = finished.map_or(FirstFrame::Reported, FirstFrame::Hosted);
+
+    self.finish_opening(ready)
+  }
+
+  fn finish_opening(
+    &mut self,
+    ready: Option<prepared::Preview>,
+  ) -> Result<Option<Panelled>, console_draw_surface::SurfaceError> {
+    match ready {
+      Some(opening) => {
+        self.preparation = None;
+
+        let Ok(()) = opening.record();
+
+        Ok(Some(opening.panel))
+      }
+      None => Ok(None),
     }
-  };
-  let ready = view.1.preview(surface, key, &mut finished)?;
-  reported.first_frame = finished.map_or(FirstFrame::Reported, FirstFrame::Hosted);
-
-  match ready {
-    Some(opening) => {
-      reported.preparation = None;
-
-      let Ok(()) = opening.record();
-
-      Ok(Some(opening.panel))
-    }
-    None => Ok(None),
   }
 }
 
@@ -8248,20 +8744,23 @@ enum PendingSurface {
 
 impl PendingSurface {
   fn configured(self, framing: Framing) -> Result<Surface, console_draw_surface::SurfaceError> {
-    let mut surface = match self {
+    match self {
       Self::Spare(Configuring(mut surface)) => match surface.perform(Surface::configured()) {
         Ok(()) => {
           let Ok(()) = crate::opening::counted("prepared_connection", 1);
-          return Ok(surface);
+          Ok(surface)
         }
         Err(fault) => {
           console_core_logging::debug!("reconnecting the panel to Wayland: {fault}");
-          new_surface(framing, Keyboard::OnDemand)?
+          let replacement = new_surface(framing, Keyboard::OnDemand)?;
+          Self::configure_new(replacement)
         }
       },
-      Self::New(surface) => surface,
-    };
+      Self::New(surface) => Self::configure_new(surface),
+    }
+  }
 
+  fn configure_new(mut surface: Surface) -> Result<Surface, console_draw_surface::SurfaceError> {
     surface.perform(Surface::configured())?;
     Ok(surface)
   }
@@ -8456,6 +8955,12 @@ fn prepare_page(turning: &mut Turning<'_>, growth: TabGrowth) -> Result<PagePrep
 
   let Ok(page) = nth(&state.model.pages, state.model.here);
   let Ok(()) = front.observe(page, stale);
+  match (visit, page) {
+    (PageVisit::Entering, Some(shown)) => {
+      let Ok(()) = shown.subscription_gap();
+    }
+    (PageVisit::Continuing, _) | (PageVisit::Entering, None) => {}
+  }
   let Ok(visible) = frame.visible();
   let Ok(defer_rows) = DeferredRows::for_page(state.framing, visible, page);
 
@@ -8830,8 +9335,7 @@ fn card_region(card: &Card) -> Result<Part, Never> {
 
 fn redraw_card(
   surface: &mut Surface,
-  state: &State,
-  panelled: &Panelled,
+  (state, panelled): (&State, &Panelled),
   (points, wearing, hover): (Size<u32>, Wearing, Option<PointerFeedback>),
   card: &Card,
   reported: &mut Reported,
@@ -8917,30 +9421,13 @@ fn paint_card(
 ) -> Result<(), console_draw_surface::standing::SurfaceError> {
   match part {
     Some(region) => {
-      let visible = match preparation {
-        Some(ready) => ready.draw(surface, (region, panelled, fixed), &mut finished)?,
-        None => {
-          let draw = Surface::replace_layer_on_backdrop_with(
-            region,
-            &mut finished,
-            |backdrop_2: &mut feedback::Backdrop, pixels, device, _scale| {
-              let frame = Frame {
-                device,
-                points: region.size,
-              };
-              paint_with_feedback(
-                backdrop_2,
-                pixels,
-                frame,
-                feedback::Place::Layer(region),
-                &panelled.shapes,
-              )
-            },
-          );
-
-          console_draw_surface::Effect::run(draw, &mut (surface, backdrop))?
-        }
-      };
+      let visible = paint_layer(
+        surface,
+        (region, panelled),
+        (preparation, fixed),
+        &mut finished,
+        backdrop,
+      )?;
 
       match visible {
         Visible::Yes => return Ok(()),
@@ -8965,6 +9452,39 @@ fn paint_card(
   let draw = Surface::replace_with(finished, paint);
 
   console_draw_surface::Effect::run(draw, &mut (surface, backdrop))
+}
+
+fn paint_layer(
+  surface: &mut Surface,
+  (region, panelled): (Part, &Panelled),
+  (preparation, fixed): (Option<Preparing>, Option<prepared::Fixed>),
+  finished: &mut Option<DrawingSender>,
+  backdrop: &mut feedback::Backdrop,
+) -> Result<Visible, console_draw_surface::standing::SurfaceError> {
+  match preparation {
+    Some(ready) => ready.draw(surface, (region, panelled, fixed), finished),
+    None => {
+      let draw = Surface::replace_layer_on_backdrop_with(
+        region,
+        finished,
+        |backdrop_2: &mut feedback::Backdrop, pixels, device, _scale| {
+          let frame = Frame {
+            device,
+            points: region.size,
+          };
+          paint_with_feedback(
+            backdrop_2,
+            pixels,
+            frame,
+            feedback::Place::Layer(region),
+            &panelled.shapes,
+          )
+        },
+      );
+
+      console_draw_surface::Effect::run(draw, &mut (surface, backdrop))
+    }
+  }
 }
 
 fn paint_with_feedback(
@@ -9067,7 +9587,7 @@ mod tests {
   use console_core_never::Never;
   use console_core_time::DurationArithmetic;
 
-  use super::{RowPresentation, stage};
+  use super::{RowPresentation, Selection, stage};
   use crate::page::{ActionOutcome, Aside, Handler, Page, Picture, Row, Rows};
   use crate::surface::{HitRegion, Panelled, what_it_drew};
   use console_core_number_conversion::{fitted, index};
@@ -9152,11 +9672,13 @@ mod tests {
       benchmark_feedback_scale(
         &mut group,
         (name, numerator, denominator),
-        &view,
-        points,
-        origin,
-        place,
-        start,
+        FeedbackScene {
+          view: &view,
+          points,
+          origin,
+          place,
+          start,
+        },
       )?;
     }
 
@@ -9189,6 +9711,14 @@ mod tests {
     }))
   }
 
+  struct FeedbackScene<'a> {
+    view: &'a Panelled,
+    points: Size<u32>,
+    origin: super::Point<i32>,
+    place: super::feedback::Place,
+    start: u32,
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit047_no_captured_permission",
     expect(
@@ -9199,16 +9729,19 @@ mod tests {
   fn benchmark_feedback_scale<M: criterion::measurement::Measurement>(
     group: &mut criterion::BenchmarkGroup<'_, M>,
     (name, numerator, denominator): (&str, u32, u32),
-    view: &Panelled,
-    points: Size<u32>,
-    origin: super::Point<i32>,
-    place: super::feedback::Place,
-    start: u32,
+    scene: FeedbackScene<'_>,
   ) -> Result<(), Failure> {
     use console_draw_painting::{Frame, onto_region};
     use criterion::BenchmarkId;
     use std::hint::black_box;
 
+    let FeedbackScene {
+      view,
+      points,
+      origin,
+      place,
+      start,
+    } = scene;
     let Ok(device) =
       points.map(|side| side.within_limits_multiply(numerator).div_ceil(denominator));
     let frame = Frame { device, points };
@@ -9219,15 +9752,7 @@ mod tests {
     );
     let mut pixels = vec![0; bytes.min(16_384_000)];
     let mut backdrop = super::feedback::Backdrop::default();
-    let (damage, strokes) = feedback_damage(
-      view,
-      &mut pixels,
-      frame,
-      origin,
-      place,
-      start,
-      &mut backdrop,
-    )?;
+    let (damage, strokes) = feedback_damage(&scene, &mut pixels, frame, &mut backdrop)?;
     let _raster = group.bench_function(BenchmarkId::new("held_feedback_raster", name), |bench| {
       bench.iter(|| onto_region(black_box(&mut pixels), frame, &view.shapes, origin));
     });
@@ -9273,6 +9798,29 @@ mod tests {
     shared_len: u64,
   }
 
+  impl FeedbackMemory<'_> {
+    fn upload(
+      &self,
+    ) -> Result<
+      (
+        console_draw_surface::memory::Shared,
+        console_draw_surface::retained::BufferRevision,
+        console_draw_surface::retained::Retained,
+      ),
+      Failure,
+    > {
+      use console_draw_surface::memory::{LocalSharedMemory, Shared};
+      use console_draw_surface::retained::{BufferRevision, Retained};
+
+      let shared = LocalSharedMemory::run(Shared::of(self.shared_len))?;
+      let mut revision = BufferRevision::default();
+      let mut retained = Retained::default();
+      retained.replace(self.device, self.pixels.clone())?;
+      retained.copy_to(&shared, &mut revision)?;
+      Ok((shared, revision, retained))
+    }
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit047_no_captured_permission",
     expect(
@@ -9285,12 +9833,11 @@ mod tests {
     name: &str,
     fixture: FeedbackMemory<'_>,
   ) -> Result<(), Failure> {
-    use console_draw_surface::memory::{LocalSharedMemory, Shared};
-    use console_draw_surface::retained::{BufferRevision, Retained};
     use criterion::BenchmarkId;
     use std::hint::black_box;
     use std::io;
 
+    let (shared, mut revision, mut retained) = fixture.upload()?;
     let FeedbackMemory {
       view,
       pixels,
@@ -9301,13 +9848,8 @@ mod tests {
       damage,
       strokes,
       start,
-      shared_len,
+      ..
     } = fixture;
-    let shared = LocalSharedMemory::run(Shared::of(shared_len))?;
-    let mut revision = BufferRevision::default();
-    let mut retained = Retained::default();
-    retained.replace(device, pixels.clone())?;
-    retained.copy_to(&shared, &mut revision)?;
     let _upload =
       group.bench_function(BenchmarkId::new("held_feedback_full_shm", name), |bench| {
         bench.iter(|| -> io::Result<()> {
@@ -9346,16 +9888,20 @@ mod tests {
   }
 
   fn feedback_damage<'a>(
-    view: &'a Panelled,
+    scene: &FeedbackScene<'a>,
     pixels: &mut [u8],
     frame: console_draw_painting::Frame,
-    origin: super::Point<i32>,
-    place: super::feedback::Place,
-    start: u32,
     backdrop: &mut super::feedback::Backdrop,
   ) -> Result<(console_draw_surface::retained::Area, &'a [Shape]), Failure> {
     use console_draw_painting::onto_region;
 
+    let FeedbackScene {
+      view,
+      origin,
+      start,
+      place,
+      ..
+    } = *scene;
     onto_region(pixels, frame, &view.shapes, origin)?;
     let Ok(()) = backdrop.scene(Some(start));
     backdrop.paint(pixels, frame, place, &view.shapes)?;
@@ -9855,15 +10401,24 @@ mod tests {
         samples.push(elapsed);
       }
 
-      samples.sort_unstable();
-      let median = samples.get(4).ok_or("nine focus samples were recorded")?;
-      let visible_measurements = measurements.try_borrow()?;
-      let Ok(measured) = fitted::<_, u32>(visible_measurements.len());
-      println!(
-        "{count} rows, {visible} complete rows visible, {measured} measured, focus median {median:?}"
-      );
+      report_focus((count, visible), &mut samples, &measurements)?;
     }
 
+    Ok(())
+  }
+
+  fn report_focus(
+    (count, visible): (u32, u32),
+    samples: &mut [Duration],
+    measurements: &super::RowMeasurements,
+  ) -> Result<(), Failure> {
+    samples.sort_unstable();
+    let median = samples.get(4).ok_or("nine focus samples were recorded")?;
+    let visible_measurements = measurements.try_borrow()?;
+    let Ok(measured) = fitted::<_, u32>(visible_measurements.len());
+    println!(
+      "{count} rows, {visible} complete rows visible, {measured} measured, focus median {median:?}"
+    );
     Ok(())
   }
 
@@ -9946,21 +10501,7 @@ mod tests {
       let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
       std::hint::black_box(&pixels);
 
-      match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(step),
-        &::core::convert::identity(100),
-      ) {
-        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
-          for (set, time) in
-            samples
-              .iter_mut()
-              .zip([laid_out, elapsed.within_limits_subtract(laid_out), elapsed])
-          {
-            set.push(time);
-          }
-        }
-        ::core::cmp::Ordering::Less => {}
-      }
+      let Ok(()) = record_scroll_sample(&mut samples, step, laid_out, elapsed);
     }
 
     for (stage, times) in ["layout", "paint", "total"].into_iter().zip(&mut samples) {
@@ -9968,6 +10509,28 @@ mod tests {
       let summary = [199, 379, 395, 399]
         .map(|index| times.get(index).map_or(Duration::ZERO, |sample| *sample));
       println!("{stage} p50/p95/p99/max {summary:?}");
+    }
+
+    Ok(())
+  }
+
+  fn record_scroll_sample(
+    samples: &mut [Vec<Duration>; 3],
+    step: i32,
+    laid_out: Duration,
+    elapsed: Duration,
+  ) -> Result<(), Never> {
+    match step {
+      ..100 => return Ok(()),
+      100.. => {}
+    }
+
+    for (set, time) in
+      samples
+        .iter_mut()
+        .zip([laid_out, elapsed.within_limits_subtract(laid_out), elapsed])
+    {
+      set.push(time);
     }
 
     Ok(())
@@ -10080,10 +10643,21 @@ mod tests {
     crate::strip::fits(room, crate::strip::Cell(80))
   }
 
+  fn opening_for(
+    page: Page,
+    geometry: (Size<u32>, console_draw_surface::Scale),
+    wearing: Wearing,
+    marks: super::MeasuredMarks,
+  ) -> Result<Option<super::prepared::PreparedCard>, Failure> {
+    let state = state_of(vec![page])?;
+    let frame = super::prepared::initial_frame(state, geometry, wearing, marks)?;
+    Ok(frame)
+  }
+
   #[test]
   fn a_prepared_opening_requires_the_same_content_geometry_scale_and_palette()
   -> Result<(), Failure> {
-    use super::prepared::{Appearance, Identity, initial_frame};
+    use super::prepared::{Appearance, Identity};
     use console_draw_surface::Scale;
 
     let Ok(rows) = Rows::computed(Vec::new);
@@ -10100,11 +10674,9 @@ mod tests {
     let wearing = sample_palette()?;
     let Ok(marks) = super::measure_marks();
     let geometry = (logical, Scale::ONE);
-    let ordinary = state_of(vec![base])?;
-    let unprepared = initial_frame(ordinary, geometry, wearing, marks)?;
+    let unprepared = opening_for(base, geometry, wearing, marks)?;
     assert!(unprepared.is_none());
-    let configured = state_of(vec![page])?;
-    let prepared = initial_frame(configured, geometry, wearing, marks)?;
+    let prepared = opening_for(page, geometry, wearing, marks)?;
     let frame = prepared.ok_or("fixed page should have a prepared frame")?;
     let mut key = Appearance {
       identity: Identity::Fixed("first"),
@@ -10204,7 +10776,8 @@ mod tests {
       edit_menu: super::menu::Menu::default(),
       selection: super::gesture::Gesture::default(),
       row_presentation: RowPresentation::Rows,
-      navigation: super::Navigation::Ready,
+      keys: super::PanelKeys::Navigating(super::Navigation::Ready),
+      shortcuts: None,
       model: super::CardModel {
         leaving: super::Leaving::No,
         pages,
@@ -10261,6 +10834,14 @@ mod tests {
     }
   }
 
+  fn rendered_page(page: Page) -> Result<(State, Card, Wearing, Panelled), Failure> {
+    let state = state_of(vec![page])?;
+    let Ok(card) = card();
+    let wearing = sample_palette()?;
+    let Ok(view) = drawn(&state, &card, &wearing);
+    Ok((state, card, wearing, view))
+  }
+
   fn drawn(state: &State, card: &Card, wearing: &Wearing) -> Result<Panelled, Never> {
     let Ok(wide) = wide_of(card);
     let Ok(tabs) = measure_tabs(&state.pages, wide);
@@ -10314,12 +10895,32 @@ mod tests {
       reason = "the picture is asked for by whoever runs this by hand, and nothing else reads the name"
     )
   )]
+  fn paint_single_page(rows: &[Row], into: &std::path::Path) -> Result<(), Failure> {
+    let Ok(single) = Page::new("Downloads", Rows::Fixed(rows.to_vec()));
+    let mut state = state_of(vec![single])?;
+
+    state.at = Some(4);
+    state.beside = Beside::Yes;
+    painted(&state, &into.join("single.bgra"))
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit026_env_read_once",
+    expect(
+      explicit026_env_read_once,
+      reason = "This test alone owns CONSOLE_PANEL_PICTURE, the optional directory for exporting the panel fixtures"
+    )
+  )]
   #[test]
   fn a_picture_of_a_panel_is_written_when_someone_asks_for_one() -> Result<(), Failure> {
     let into = match std::env::var("CONSOLE_PANEL_PICTURE") {
       Ok(into) => PathBuf::from(into),
       Err(_no_one_wants_to_look_at_one) => return Ok(()),
     };
+    paint_panel_examples(into)
+  }
+
+  fn paint_panel_examples(into: PathBuf) -> Result<(), Failure> {
     let Ok(output) = Row::naming("Output", Aside(""));
     let Ok(volume) = Row::text("Volume", Aside("40%"));
     let Ok(volume_2) = volume.adjusting(|_step| {});
@@ -10337,12 +10938,7 @@ mod tests {
     state.at = Some(1);
     painted(&state, &into.join("tabs.bgra"))?;
 
-    let Ok(single) = Page::new("Downloads", Rows::Fixed(rows.clone()));
-    let mut state_2 = state_of(vec![single])?;
-
-    state_2.at = Some(4);
-    state_2.beside = Beside::Yes;
-    painted(&state_2, &into.join("single.bgra"))?;
+    paint_single_page(&rows, &into)?;
 
     let Ok(sought) = Page::new("Menu", Rows::Fixed(rows));
     let Ok(sought_2) = sought.searching("Type to narrow the list", |_showing, _word| {});
@@ -10708,7 +11304,7 @@ mod tests {
     let Ok(_down) = apply_meaning(&mut state, Meaning::Step(1), &rows);
     let Ok(chose) = apply_meaning(&mut state, Meaning::Choose, &rows);
 
-    assert_eq!(chose, Outcome::Chose(0));
+    assert_eq!(chose, Outcome::Activate(0, Selection::Chose));
 
     let Ok(gone) = carried_out(&mut state, &rows, chose);
 
@@ -10745,7 +11341,11 @@ mod tests {
     let Ok(page) = Page::new("Files", Rows::Fixed(rows.clone()));
     let mut state = state_of(vec![page])?;
 
-    for picked in [Outcome::Chose(0), Outcome::Else(0), Outcome::Chose(1)] {
+    for picked in [
+      Outcome::Activate(0, Selection::Chose),
+      Outcome::Activate(0, Selection::Else),
+      Outcome::Activate(1, Selection::Chose),
+    ] {
       let Ok(outcome) = carried_out(&mut state, &rows, picked);
 
       assert_eq!(outcome, ActionOutcome::Close);
@@ -10853,6 +11453,39 @@ mod tests {
     })
   }
 
+  fn wait_for_tasks(
+    tasks: &console_actor::Actor<crate::tasks::Tasks>,
+  ) -> Result<console_waiting::Outcome, Never> {
+    let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(10));
+    let Ok(ended) =
+      console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
+        let Ok(running) = crate::tasks::running_now(tasks);
+
+        Ok(match running.started.len() {
+          0 => console_waiting::Ready::Yes,
+          1.. => console_waiting::Ready::NotYet,
+        })
+      }));
+    Ok(ended)
+  }
+
+  fn wait_for_exit_notification(
+    waking: &crate::frames::WakeReceiver,
+  ) -> Result<console_waiting::Outcome, Never> {
+    let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(10));
+    let Ok(told) =
+      console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
+        let Ok(woken) = waking.state();
+
+        Ok(match woken.rows {
+          crate::frames::FrameReceived::Yes => console_waiting::Ready::Yes,
+          crate::frames::FrameReceived::No => console_waiting::Ready::NotYet,
+        })
+      }));
+
+    Ok(told)
+  }
+
   fn ended_quietly(
     door: Door,
     tasks: &console_actor::Actor<crate::tasks::Tasks>,
@@ -10864,16 +11497,7 @@ mod tests {
       console_operating_system::program_lifetime::alongside(),
       &mut launch,
     )?;
-    let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(10));
-    let Ok(ended) =
-      console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
-        let Ok(running) = crate::tasks::running_now(tasks);
-
-        Ok(match running.started.len() {
-          0 => console_waiting::Ready::Yes,
-          1.. => console_waiting::Ready::NotYet,
-        })
-      }));
+    let Ok(ended) = wait_for_tasks(tasks);
     drop(opening);
 
     match ended {
@@ -10883,17 +11507,7 @@ mod tests {
       }
     }
 
-    let Ok(patience_2) = console_waiting::Schedule::of(Duration::from_secs(10));
-    let Ok(told) =
-      console_waiting::clock::LiveClock::run(console_waiting::until(patience_2, || {
-        let Ok(woken) = waking.state();
-
-        Ok(match woken.rows {
-          crate::frames::FrameReceived::Yes => console_waiting::Ready::Yes,
-          crate::frames::FrameReceived::No => console_waiting::Ready::NotYet,
-        })
-      }));
-
+    let Ok(told) = wait_for_exit_notification(waking);
     let Ok(()) = LocalFiles::run(door.room.cleanup());
 
     match told {
@@ -10956,9 +11570,7 @@ mod tests {
     row.while_running(names, "Pairing")
   }
 
-  #[test]
-  fn an_active_task_row_updates_while_a_new_listing_is_still_pending() -> Result<(), Failure> {
-    let Ok(_turn) = crate::frames::serial_fixture();
+  fn pairing_fixture() -> Result<(crate::frames::WakeReceiver, Door, State), Failure> {
     let waking = crate::frames::WakeReceiver::open()?;
     let door = a_door_held_shut("progress-during-row-read")?;
     let named = waiting_at(&door.path, "row")?;
@@ -10967,7 +11579,14 @@ mod tests {
     let catalogue = vec![row.clone()];
     let Ok(computed) = Rows::computed(move || catalogue.clone());
     let Ok(page) = Page::new("Bluetooth", computed);
-    let mut state = state_of(vec![page])?;
+    let state = state_of(vec![page])?;
+    Ok((waking, door, state))
+  }
+
+  #[test]
+  fn an_active_task_row_updates_while_a_new_listing_is_still_pending() -> Result<(), Failure> {
+    let Ok(_turn) = crate::frames::serial_fixture();
+    let (waking, door, mut state) = pairing_fixture()?;
     let Ok(mut reads) = super::RowRefresh::new();
     let mut reader = TestReader::default();
     let mut dirty = super::Dirty::No;
@@ -11034,8 +11653,8 @@ mod tests {
     let rows = vec![row];
     let Ok(page) = Page::new("Bluetooth", Rows::Fixed(rows.clone()));
     let mut state = state_of(vec![page])?;
-    let Ok(_gone) = carried_out(&mut state, &rows, Outcome::Chose(0));
-    let Ok(_again) = carried_out(&mut state, &rows, Outcome::Chose(0));
+    let Ok(_gone) = carried_out(&mut state, &rows, Outcome::Activate(0, Selection::Chose));
+    let Ok(_again) = carried_out(&mut state, &rows, Outcome::Activate(0, Selection::Chose));
     let Ok(running) = crate::tasks::running_now(&state.tasks);
     let started: Vec<_> = running
       .started
@@ -11066,17 +11685,16 @@ mod tests {
   fn a_row_in_progress_asks_whether_to_stop_and_stopping_ends_what_it_started()
   -> Result<(), Box<dyn std::error::Error>> {
     let Ok(_turn) = crate::frames::serial_fixture();
-    let waking = crate::frames::WakeReceiver::open()?;
-    let (door, pairing) = prepare_door()?;
+    let (waking, door, pairing) = task_fixture(("stopped-from-its-row", ""))?;
     let Ok(row) = pairing_row(&pairing, &pairing);
     let rows = vec![row];
     let Ok(page) = Page::new("Bluetooth", Rows::Fixed(rows.clone()));
     let mut state = state_of(vec![page])?;
 
-    let Ok(_gone) = carried_out(&mut state, &rows, Outcome::Chose(0));
+    let Ok(_gone) = carried_out(&mut state, &rows, Outcome::Activate(0, Selection::Chose));
     let Ok(running) = crate::tasks::running_now(&state.tasks);
     let Ok(lit) = crate::tasks::shown(rows, &running);
-    let Ok(_asked) = carried_out(&mut state, &lit, Outcome::Else(0));
+    let Ok(_asked) = carried_out(&mut state, &lit, Outcome::Activate(0, Selection::Else));
     let asked = state
       .sure
       .as_ref()
@@ -11095,16 +11713,7 @@ mod tests {
     );
 
     let Ok(_outcome) = super::took(&mut state.model, &state.rows, 1);
-    let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(10));
-    let Ok(stopped) =
-      console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
-        let Ok(running_2) = crate::tasks::running_now(&state.tasks);
-
-        Ok(match running_2.started.len() {
-          0 => console_waiting::Ready::Yes,
-          1.. => console_waiting::Ready::NotYet,
-        })
-      }));
+    let Ok(stopped) = wait_for_tasks(&state.tasks);
 
     assert_eq!(
       stopped,
@@ -11117,20 +11726,27 @@ mod tests {
     Ok(())
   }
 
-  #[cfg(test)]
-  fn prepare_door()
-  -> Result<(Door, console_program_contract::Command), Box<dyn std::error::Error>> {
-    let door = a_door_held_shut("stopped-from-its-row")?;
-    let pairing = waiting_at(&door.path, "")?;
-    Ok((door, pairing))
+  fn task_fixture(
+    (name, argument): (&str, &str),
+  ) -> Result<
+    (
+      crate::frames::WakeReceiver,
+      Door,
+      console_program_contract::Command,
+    ),
+    Failure,
+  > {
+    let waking = crate::frames::WakeReceiver::open()?;
+    let door = a_door_held_shut(name)?;
+    let command = waiting_at(&door.path, argument)?;
+    Ok((waking, door, command))
   }
 
   #[test]
   fn what_a_question_from_a_row_starts_is_that_row_in_progress()
   -> Result<(), Box<dyn std::error::Error>> {
     let Ok(_turn) = crate::frames::serial_fixture();
-    let waking = crate::frames::WakeReceiver::open()?;
-    let (door, plain) = prepare_plain()?;
+    let (waking, door, plain) = task_fixture(("asked-from-a-row", ""))?;
     let typed = waiting_at(&door.path, "1234")?;
     let answering = typed.clone();
     let Ok(asks) = Handler::and_stay(move |showing| {
@@ -11150,7 +11766,7 @@ mod tests {
     let Ok(page) = Page::new("Bluetooth", Rows::Fixed(rows.clone()));
     let mut state = state_of(vec![page])?;
 
-    let Ok(_gone) = carried_out(&mut state, &rows, Outcome::Chose(0));
+    let Ok(_gone) = carried_out(&mut state, &rows, Outcome::Activate(0, Selection::Chose));
 
     state.at = Some(0);
 
@@ -11177,14 +11793,6 @@ mod tests {
     Ok(())
   }
 
-  #[cfg(test)]
-  fn prepare_plain()
-  -> Result<(Door, console_program_contract::Command), Box<dyn std::error::Error>> {
-    let door = a_door_held_shut("asked-from-a-row")?;
-    let plain = waiting_at(&door.path, "")?;
-    Ok((door, plain))
-  }
-
   #[test]
   fn what_a_row_asks_for_while_it_runs_is_what_the_panel_does_next() -> Result<(), Failure> {
     let Ok(does) = Handler::and_stay(|showing| {
@@ -11196,7 +11804,7 @@ mod tests {
     let Ok(there) = Page::new("Places", Rows::Fixed(Vec::new()));
     let mut state = state_of(vec![here, there])?;
 
-    let Ok(_gone) = carried_out(&mut state, &rows, Outcome::Chose(0));
+    let Ok(_gone) = carried_out(&mut state, &rows, Outcome::Activate(0, Selection::Chose));
 
     assert_eq!(state.here, 1, "the row asked for the tab beside it");
 
@@ -11418,6 +12026,35 @@ mod tests {
     Ok(())
   }
 
+  fn drawn_text<'a>(panel: &'a Panelled, words: &str) -> Result<&'a super::Text, Failure> {
+    let Ok(mut runs) = console_core_shapes::text_runs(&panel.shapes);
+    runs
+      .find(|text| text.said == words)
+      .ok_or_else(|| Failure::from(format!("missing text {words:?}")))
+  }
+
+  fn check_caption(panelled: &Panelled) -> Result<(), Failure> {
+    let picture = panelled.shapes.iter().find_map(|shape| match shape {
+      Shape::Picture(picture) => Some(picture.clone()),
+      Shape::Panel(_) | Shape::Text(_) | Shape::Cropped(_) | Shape::Line(_) | Shape::Clip(_) => {
+        None
+      }
+    });
+    let picture_drawn = picture.as_ref().ok_or("the frame was never drawn")?;
+    let caption_drawn = drawn_text(panelled, "Where are we?")?;
+    let Ok(left) = picture_drawn.left();
+    let Ok(middle) = left.midpoint();
+    let caption_y = f64::from(caption_drawn.at.y);
+    assert!(caption_y < left.end.y, "caption extends below picture");
+
+    assert!(
+      caption_y > middle.y,
+      "the words are not over the foot of the picture: {caption_drawn:?} on {picture:?}"
+    );
+
+    Ok(())
+  }
+
   #[test]
   fn what_a_film_says_is_drawn_over_the_foot_of_its_picture_and_goes_when_it_stops()
   -> Result<(), Failure> {
@@ -11438,42 +12075,12 @@ mod tests {
     let Ok(()) = crate::frames::insert(&film, frame.clone(), vec![String::from("Where are we?")]);
     let Ok(panelled) = drawn(&state, &card, &wearing);
 
-    let picture = panelled.shapes.iter().find_map(|shape| match shape {
-      Shape::Picture(picture) => Some(picture.clone()),
-      Shape::Panel(_) | Shape::Text(_) | Shape::Cropped(_) | Shape::Line(_) | Shape::Clip(_) => {
-        None
-      }
-    });
-    let words = panelled.shapes.iter().find_map(|shape| match shape {
-      Shape::Text(text) => (text.said == "Where are we?").then(|| text.clone()),
-      Shape::Panel(_)
-      | Shape::Picture(_)
-      | Shape::Cropped(_)
-      | Shape::Line(_)
-      | Shape::Clip(_) => None,
-    });
-    let picture_drawn = picture.as_ref().ok_or("the frame was never drawn")?;
-    let caption_drawn = words.as_ref().ok_or("what the film says was never drawn")?;
-    let Ok(left) = picture_drawn.left();
-    let Ok(middle) = left.midpoint();
-    let caption_y = f64::from(caption_drawn.at.y);
-    assert!(caption_y < left.end.y, "caption extends below picture");
-
-    assert!(
-      caption_y > middle.y,
-      "the words are not over the foot of the picture: {words:?} on {picture:?}"
-    );
+    check_caption(&panelled)?;
 
     let Ok(()) = crate::frames::insert(&film, frame, Vec::new());
     let Ok(panelled_2) = drawn(&state, &card, &wearing);
-    let still_said = panelled_2.shapes.iter().any(|shape| match shape {
-      Shape::Text(text) => text.said == "Where are we?",
-      Shape::Panel(_)
-      | Shape::Picture(_)
-      | Shape::Cropped(_)
-      | Shape::Line(_)
-      | Shape::Clip(_) => false,
-    });
+    let Ok(remaining) = visible_words(&panelled_2.shapes);
+    let still_said = remaining.contains(&"Where are we?");
 
     assert!(
       !still_said,
@@ -11698,6 +12305,68 @@ mod tests {
   }
 
   #[test]
+  fn direct_input_precedes_counts_and_navigation_restores_focused_enter() -> Result<(), Failure> {
+    use super::KeyPressKind::Initial;
+    use crate::page::KeyOutcome;
+    use console_input_event_devices::KeyCode;
+
+    let (record, chosen) = mpsc::sync_channel(2);
+    let Ok(buttons) = transport(&record);
+    let (typed, received) = mpsc::sync_channel(4);
+    let Ok(page) = Page::new("Keys", Rows::Fixed(vec![buttons]));
+    let Ok(keypad) = page.on_key(move |key| match key {
+      Keysym::_3 | Keysym::plus | Keysym::Return => {
+        assert_eq!(typed.try_send(key), Ok(()));
+        Ok(KeyOutcome::Handled)
+      }
+      _ => Ok(KeyOutcome::Ignored),
+    });
+    let mut state = state_of(vec![keypad])?;
+    state.at = Some(0);
+    let Ok(card) = card();
+    let wearing = sample_palette()?;
+    let Ok(view) = drawn(&state, &card, &wearing);
+    let Ok(mut reported) = focused_report();
+    let mut input = super::input::PanelInput {
+      state: &mut state,
+      step_sound: &mut |_| Ok(()),
+      view: &view,
+      card: &card,
+      room: card.height,
+      finger: &mut None,
+      reported: &mut reported,
+      dirty: &mut super::Dirty::No,
+      stale: &mut super::Stale::No,
+    };
+    let Ok(enter) = search_key_press(KeyCode::KEY_ENTER, Keysym::Return, Initial);
+    let Ok(three) = search_key_press(KeyCode::KEY_3, Keysym::_3, Initial);
+    let mut shortcut = three;
+    shortcut.translated.modifiers = super::KeyPress::CONTROL;
+    shortcut.depressed_modifiers = super::KeyPress::CONTROL;
+    let Ok(mut plus) = search_key_press(KeyCode::KEY_EQUAL, Keysym::plus, Initial);
+    plus.translated.modifiers = 1;
+    plus.depressed_modifiers = 1;
+    let Ok(right) = search_key_press(KeyCode::KEY_RIGHT, Keysym::Right, Initial);
+
+    assert_eq!(input.key(enter), Ok(ActionOutcome::Stay));
+    assert_eq!(chosen.try_recv(), Ok(1));
+    *input.stale = super::Stale::No;
+    assert_eq!(input.key(three), Ok(ActionOutcome::Stay));
+    assert_eq!(*input.stale, super::Stale::Yes);
+    assert_eq!(received.try_recv(), Ok(Keysym::_3));
+    assert_eq!(input.key(plus), Ok(ActionOutcome::Stay));
+    assert_eq!(received.try_recv(), Ok(Keysym::plus));
+    assert_eq!(input.key(shortcut), Ok(ActionOutcome::Stay));
+    assert_eq!(input.key(enter), Ok(ActionOutcome::Stay));
+    assert_eq!(received.try_recv(), Ok(Keysym::Return));
+    assert_eq!(input.key(right), Ok(ActionOutcome::Stay));
+    assert_eq!(input.key(enter), Ok(ActionOutcome::Stay));
+    assert_eq!(chosen.try_recv(), Ok(2));
+
+    Ok(())
+  }
+
+  #[test]
   fn escape_leaves_search_and_keeps_the_app_open() -> Result<(), Failure> {
     use super::KeyPressKind::{Initial, Repeated};
     use console_input_event_devices::KeyCode;
@@ -11859,31 +12528,9 @@ mod tests {
     let Ok(today) = crate::page::Cell::new("9", crate::page::Active::Yes);
     let Ok(row) = Row::celled(vec![before, today]);
     let Ok(page) = Page::new("Calendar", Rows::Fixed(vec![row]));
-    let wearing = sample_palette()?;
-    let Ok(card) = card();
-    let state = state_of(vec![page])?;
-
-    let Ok(panelled) = drawn(&state, &card, &wearing);
-    let said: Vec<&super::Text> = panelled
-      .shapes
-      .iter()
-      .flat_map(|shape| match shape {
-        super::Shape::Text(text) => Some(text),
-        super::Shape::Panel(_)
-        | super::Shape::Picture(_)
-        | super::Shape::Cropped(_)
-        | super::Shape::Line(_)
-        | super::Shape::Clip(_) => None,
-      })
-      .collect();
-    let eight = said
-      .iter()
-      .find(|text| text.said == "8")
-      .ok_or("the eighth was not drawn")?;
-    let nine = said
-      .iter()
-      .find(|text| text.said == "9")
-      .ok_or("the ninth was not drawn")?;
+    let (_, _, wearing, panelled) = rendered_page(page)?;
+    let eight = drawn_text(&panelled, "8")?;
+    let nine = drawn_text(&panelled, "9")?;
 
     assert!(
       eight.at.x < nine.at.x,
@@ -12129,23 +12776,9 @@ mod tests {
   #[test]
   fn a_trailing_headline_draws_its_number_at_the_right_and_under_the_title_strip()
   -> Result<(), Failure> {
-    let wearing = sample_palette()?;
-    let Ok(card) = card();
     let Ok(keypad) = keypad_page();
-    let state = state_of(vec![keypad])?;
-    let Ok(panelled) = drawn(&state, &card, &wearing);
-    let number = panelled
-      .shapes
-      .iter()
-      .find_map(|shape| match shape {
-        super::Shape::Text(text) => (text.said == "34").then_some(text),
-        super::Shape::Panel(_)
-        | super::Shape::Picture(_)
-        | super::Shape::Cropped(_)
-        | super::Shape::Line(_)
-        | super::Shape::Clip(_) => None,
-      })
-      .ok_or("the number was not drawn")?;
+    let (_, card, _, panelled) = rendered_page(keypad)?;
+    let number = drawn_text(&panelled, "34")?;
     let key = panelled
       .touching
       .iter()
@@ -12429,7 +13062,7 @@ mod tests {
     let mut state = a_folder_that_selects(selected.clone(), opens)?;
     let rows = state.rows.clone();
 
-    let Ok(_opens) = carried_out(&mut state, &rows, Outcome::Chose(0));
+    let Ok(_opens) = carried_out(&mut state, &rows, Outcome::Activate(0, Selection::Chose));
 
     assert_eq!(
       opened.try_recv(),
@@ -12443,9 +13076,9 @@ mod tests {
       super::effects::Source::Focused,
       |showing, _| showing.select(vec!["beach.jpg".to_string()]),
     );
-    let Ok(_marks) = carried_out(&mut state, &rows, Outcome::Chose(2));
-    let Ok(_marks) = carried_out(&mut state, &rows, Outcome::Chose(1));
-    let Ok(_unmarks) = carried_out(&mut state, &rows, Outcome::Chose(1));
+    let Ok(_marks) = carried_out(&mut state, &rows, Outcome::Activate(2, Selection::Chose));
+    let Ok(_marks) = carried_out(&mut state, &rows, Outcome::Activate(1, Selection::Chose));
+    let Ok(_unmarks) = carried_out(&mut state, &rows, Outcome::Activate(1, Selection::Chose));
 
     assert_eq!(
       opened.try_recv(),
@@ -12457,7 +13090,7 @@ mod tests {
       vec!["beach.jpg".to_string(), "sea.jpg".to_string()]
     );
 
-    let Ok(_asks) = carried_out(&mut state, &rows, Outcome::Else(0));
+    let Ok(_asks) = carried_out(&mut state, &rows, Outcome::Activate(0, Selection::Else));
     let Ok(_outcome) = super::took(&mut state.model, &state.rows, 1);
 
     assert_eq!(
@@ -12635,7 +13268,7 @@ mod tests {
 
     state.selected = vec!["dune.jpg".to_string()];
 
-    let Ok(_asks) = carried_out(&mut state, &rows, Outcome::Else(1));
+    let Ok(_asks) = carried_out(&mut state, &rows, Outcome::Activate(1, Selection::Else));
     let Ok(_outcome) = super::took(&mut state.model, &state.rows, 2);
 
     assert_eq!(state.selected.len(), 3, "{:?}", state.selected);
@@ -12794,11 +13427,7 @@ mod tests {
       let _test_checks_the_seek_fraction = seeked.try_send(fraction);
     });
     let Ok(page) = Page::new("Viewing", Rows::Fixed(vec![row_3]));
-    let wearing = sample_palette()?;
-    let Ok(card) = card();
-    let mut state = state_of(vec![page])?;
-
-    let Ok(panelled) = drawn(&state, &card, &wearing);
+    let (mut state, card, wearing, panelled) = rendered_page(page)?;
     let seek = panelled
       .touching
       .iter()
@@ -13012,9 +13641,9 @@ mod tests {
     let Ok(_gone) = carried_out(&mut state, &rows, already);
     let Ok(turning_off) = apply_meaning(&mut state, Meaning::Nudge(-1), &rows);
 
-    assert_eq!(turning_on, Outcome::Chose(0));
+    assert_eq!(turning_on, Outcome::Activate(0, Selection::Chose));
     assert_eq!(already, Outcome::None);
-    assert_eq!(turning_off, Outcome::Chose(1));
+    assert_eq!(turning_off, Outcome::Activate(1, Selection::Chose));
     assert_eq!(
       turned.try_iter().take(8).count(),
       1,
@@ -13196,8 +13825,7 @@ mod tests {
   #[test]
   fn choosing_a_picker_option_starts_its_task() -> Result<(), Failure> {
     let Ok(_turn) = crate::frames::serial_fixture();
-    let waking = crate::frames::WakeReceiver::open()?;
-    let (door, command) = prepare_picker_task()?;
+    let (waking, door, command) = task_fixture(("picked-task", "right"))?;
     let Ok(task) = crate::tasks::Task::of(command.clone());
     let Ok(choose) =
       crate::page::retained(
@@ -13232,13 +13860,6 @@ mod tests {
     ended_quietly(door, &state.tasks, &waking)?;
 
     Ok(())
-  }
-
-  #[cfg(test)]
-  fn prepare_picker_task() -> Result<(Door, console_program_contract::Command), Failure> {
-    let door = a_door_held_shut("picked-task")?;
-    let command = waiting_at(&door.path, "right")?;
-    Ok((door, command))
   }
 
   #[test]
@@ -13378,10 +13999,7 @@ mod tests {
     let Ok(picker) = picking(1, &record);
     let Ok(slider) = slid(2, &levels);
     let Ok(page) = Page::new("Settings", Rows::Fixed(vec![picker, slider]));
-    let mut state = state_of(vec![page])?;
-    let Ok(card) = card();
-    let wearing = sample_palette()?;
-    let Ok(view) = drawn(&state, &card, &wearing);
+    let (mut state, card, _, view) = rendered_page(page)?;
     let Ok(snapshot) = Snapshot::from_panel(&RandomState::new(), "Settings", &state, &view);
     let Ok(tree) = snapshot.changes(&Snapshot::default(), TreeChange::InitialTree);
     let Ok(room) = super::scroll_room(&state, &card);
@@ -13483,8 +14101,9 @@ mod tests {
         depressed_modifiers: 0,
         translated,
       };
+      let Ok(pending) = state.keys.navigation();
       let Ok(turn) = super::NavigationKeys::handle(
-        state.navigation,
+        pending,
         super::NavigationInput::Press {
           key: press,
           driving: Driving::Panel,
@@ -13719,7 +14338,7 @@ mod tests {
     let Ok(page) = Page::new("Files", Rows::Fixed(rows.clone()));
     let mut state = state_of(vec![page])?;
 
-    let Ok(_up) = carried_out(&mut state, &rows, Outcome::Chose(0));
+    let Ok(_up) = carried_out(&mut state, &rows, Outcome::Activate(0, Selection::Chose));
 
     assert_eq!(
       driving(&state),
@@ -13736,7 +14355,7 @@ mod tests {
     );
     assert_eq!(driving(&state), Ok(Driving::Panel), "and the list is back");
 
-    let Ok(_again) = carried_out(&mut state, &rows, Outcome::Chose(0));
+    let Ok(_again) = carried_out(&mut state, &rows, Outcome::Activate(0, Selection::Chose));
     let Ok(_leant) = pressed(&mut state, &rows, Keysym::Right);
     let Ok(_took) = pressed(&mut state, &rows, Keysym::Return);
 
@@ -13768,7 +14387,7 @@ mod tests {
     let Ok(page) = Page::new("Files", Rows::Fixed(rows.clone()));
     let mut state = state_of(vec![page])?;
 
-    let Ok(_up) = carried_out(&mut state, &rows, Outcome::Chose(0));
+    let Ok(_up) = carried_out(&mut state, &rows, Outcome::Activate(0, Selection::Chose));
 
     assert_eq!(driving(&state), Ok(Driving::Question));
 
@@ -13886,7 +14505,7 @@ mod tests {
     let Ok(page) = Page::new("Bluetooth", Rows::Fixed(rows.clone()));
     let mut state = state_of(vec![page])?;
 
-    let Ok(_) = carried_out(&mut state, &rows, Outcome::Chose(0));
+    let Ok(_) = carried_out(&mut state, &rows, Outcome::Activate(0, Selection::Chose));
     let Ok(_) = pressed(&mut state, &rows, Keysym::Return);
     let prompt = state
       .asking
@@ -13949,7 +14568,7 @@ mod tests {
     let Ok(page) = Page::new("Wi-Fi", Rows::Fixed(rows.clone()));
     let mut state = state_of(vec![page])?;
 
-    let Ok(_up) = carried_out(&mut state, &rows, Outcome::Chose(0));
+    let Ok(_up) = carried_out(&mut state, &rows, Outcome::Activate(0, Selection::Chose));
 
     for key in [Keysym::a, Keysym::b] {
       let Ok(_typed) = pressed(&mut state, &rows, key);
@@ -14143,7 +14762,7 @@ mod tests {
 
     let Ok(chose) = apply_meaning(&mut state, Meaning::Choose, &rows);
 
-    assert_eq!(chose, Outcome::Else(0));
+    assert_eq!(chose, Outcome::Activate(0, Selection::Else));
     assert_eq!(state.beside, Beside::No, "and it comes back to the row");
 
     let Ok(_ran) = carried_out(&mut state, &rows, chose);
@@ -14279,14 +14898,40 @@ mod tests {
 
   #[test]
   fn a_tabs_watch_runs_while_the_tab_is_in_front_and_not_after() -> Result<(), Failure> {
-    use console_core_atomic_writes::filesystem;
-    use console_waiting::{Outcome, Ready, Schedule, clock::LiveClock, until, until_some};
+    use console_waiting::{Outcome, Schedule, clock::LiveClock, until};
 
     let room = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("panel-tab-watch"),
     )?;
     let Ok(owner) = fixture_room(room);
     let pid_file = owner.join("pid");
+    let (mut watching, at) = selected_watch(&pid_file)?;
+    let Ok(patience) = Schedule::of(Duration::from_secs(5));
+    let Ok(()) = watching.select(None);
+    let Ok(stopped) = LiveClock::run(until(patience, || watch_gone(&at)));
+
+    let Ok(()) = LocalFiles::run(owner.cleanup());
+    assert_eq!(stopped, Outcome::Happened);
+
+    Ok(())
+  }
+
+  fn watch_gone(at: &std::path::Path) -> Result<console_waiting::Ready, Never> {
+    use console_waiting::Ready;
+    Ok(
+      match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(at)) {
+        Err(fault) => Ready::from(fault.kind() == std::io::ErrorKind::NotFound),
+        Ok(_running) => Ready::NotYet,
+      },
+    )
+  }
+
+  fn selected_watch(
+    pid_file: &std::path::Path,
+  ) -> Result<(crate::watch::Watches, PathBuf), Failure> {
+    use console_core_atomic_writes::filesystem;
+    use console_waiting::{Schedule, clock::LiveClock, until_some};
+
     let argument = pid_file.to_str().ok_or("the test directory is not UTF-8")?;
     let Ok(watch) = crate::page::Watch::command(&[
       "sh",
@@ -14299,7 +14944,7 @@ mod tests {
     let Ok(()) = watching.select(Some(&watch));
     let Ok(patience) = Schedule::of(Duration::from_secs(5));
     let Ok(process) = LiveClock::run(until_some(patience, || {
-      Ok(match LocalFiles::run(filesystem::read_text(&pid_file)) {
+      Ok(match LocalFiles::run(filesystem::read_text(pid_file)) {
         Ok(text) => text
           .trim()
           .parse::<u32>()
@@ -14311,30 +14956,17 @@ mod tests {
     let at = PathBuf::from(format!("/proc/{id}"));
     let _running = LocalFiles::run(filesystem::metadata(&at))?;
 
-    let Ok(()) = watching.select(None);
-    let Ok(stopped) = LiveClock::run(until(patience, || {
-      Ok(match LocalFiles::run(filesystem::metadata(&at)) {
-        Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-          std::cmp::Ordering::Equal => Ready::Yes,
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ready::NotYet,
-        },
-        Ok(_running) => Ready::NotYet,
-      })
-    }));
-
-    let Ok(()) = LocalFiles::run(owner.cleanup());
-    assert_eq!(stopped, Outcome::Happened);
-
-    Ok(())
+    Ok((watching, at))
   }
+
+  type TestRelay =
+    console_program_lifetime::threads::Fiber<std::fs::File, (), console_events_service::Unserved>;
 
   fn with_watched_pool(
     folder: &str,
     worth: console_events_client::again::Worthwhile,
   ) -> Result<crate::frames::FrameReceived, Failure> {
-    use console_operating_system::latch;
-    use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
-    use std::os::fd::AsFd;
+    use console_program_lifetime::threads::{Cause, Exit};
 
     let socket = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh(&format!("panel-{folder}-socket")),
@@ -14344,9 +14976,22 @@ mod tests {
       console_core_temporary_directories::fresh(&format!("panel-{folder}")),
     )?;
 
-    let serving = at.clone();
+    let relay = start_test_relay(at.clone())?;
+    let observed = observe_relay(&at, &into, worth);
+    let stopped = match relay.interrupt() {
+      Exit::Success(()) | Exit::Failure(Cause::Interrupt) => Ok(()),
+      Exit::Failure(fault) => Err(Failure::from(fault.to_string())),
+    };
+    finish_observation(observed, stopped, &into, &socket)
+  }
+
+  fn start_test_relay(serving: PathBuf) -> std::io::Result<TestRelay> {
+    use console_operating_system::latch;
+    use console_program_lifetime::threads::{Exit, Fiber, LocalThreads};
+    use std::os::fd::AsFd;
+
     let stop = latch::LocalWakeups::run(latch::pipe())?;
-    let relay = LocalThreads::run(Fiber::start(stop.saying, move || {
+    LocalThreads::run(Fiber::start(stop.saying, move || {
       let Ok(clock) = console_waiting::clock::LiveClock::started();
 
       match console_events_service::serving::LocalRelay::run(
@@ -14365,32 +15010,44 @@ mod tests {
         Ok(()) => Exit::Success(()),
         Err(cause) => Exit::Failure(cause),
       }
-    }))?;
+    }))
+  }
+
+  fn observe_relay(
+    at: &std::path::Path,
+    into: &std::path::Path,
+    worth: console_events_client::again::Worthwhile,
+  ) -> Result<crate::frames::FrameReceived, Failure> {
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(5));
     let Ok(ready) =
       console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
         Ok(
-          match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&at)) {
+          match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(at)) {
             Ok(_socket_is_named) => console_waiting::Ready::Yes,
             Err(_the_listener_is_starting) => console_waiting::Ready::NotYet,
           },
         )
       }));
-    let observed = match ready {
-      console_waiting::Outcome::Happened => told_after_writing(&at, &into, worth),
+
+    match ready {
+      console_waiting::Outcome::Happened => told_after_writing(at, into, worth),
       console_waiting::Outcome::RanOut => Err(Failure::from(
         "the test event relay did not open its socket",
       )),
-    };
-    let stopped = match relay.interrupt() {
-      Exit::Success(()) | Exit::Failure(Cause::Interrupt) => Ok(()),
-      Exit::Failure(fault) => Err(Failure::from(fault.to_string())),
-    };
+    }
+  }
+
+  fn finish_observation(
+    observed: Result<crate::frames::FrameReceived, Failure>,
+    stopped: Result<(), Failure>,
+    into: &std::path::Path,
+    socket: &std::path::Path,
+  ) -> Result<crate::frames::FrameReceived, Failure> {
     let files = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &into,
+      into,
     ));
     let listener = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &socket,
+      socket,
     ));
 
     match (observed, stopped, files, listener) {
@@ -14438,6 +15095,25 @@ mod tests {
     Ok(woke)
   }
 
+  fn write_and_check(
+    front: &super::InFront,
+    page: &Page,
+    waking: &crate::frames::WakeReceiver,
+    into: &std::path::Path,
+  ) -> Result<Option<crate::frames::FrameReceived>, Failure> {
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &into.join("changed"),
+      b"",
+    ))?;
+    let _woke = woke_within(waking, Duration::new(0, 50_000_000))?;
+    let Ok(change) = front.changed(Some(page));
+
+    Ok(match change {
+      console_events_client::again::Worth::Querying => Some(crate::frames::FrameReceived::Yes),
+      console_events_client::again::Worth::Ignoring => None,
+    })
+  }
+
   fn told_after_writing(
     at: &std::path::Path,
     into: &std::path::Path,
@@ -14464,29 +15140,51 @@ mod tests {
 
     let _replayed = woke_within(&waking, console_core_time::Duration::new(0, 100_000_000))?;
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(2));
-    let Ok(told) =
-      console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
-        let written = console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::whole(&into.join("changed"), b""),
-        );
-        let woke = woke_within(&waking, console_core_time::Duration::new(0, 50_000_000));
-
-        Ok(match (written, woke) {
-          (Ok(()), Ok(_woken)) => match front.changed(Some(&looking_3)) {
-            Ok(console_events_client::again::Worth::Querying) => {
-              Some(crate::frames::FrameReceived::Yes)
-            }
-            Ok(console_events_client::again::Worth::Ignoring) => None,
-          },
-          (Err(_unwritten), _) => None,
-          (Ok(()), Err(_unwaited)) => None,
-        })
-      }));
+    let told =
+      console_waiting::clock::LiveClock::run(console_waiting::until_some_handed_result(
+        patience,
+        &mut (&front, &looking_3, &waking, into),
+        |(session, tab, receiver, path)| write_and_check(session, tab, receiver, path),
+      ))?;
 
     Ok(match told {
       Some(received) => received,
       None => crate::frames::FrameReceived::No,
     })
+  }
+
+  #[test]
+  fn a_subscription_forwards_the_observation_and_invalidates_it_on_reconnect() {
+    use console_events_client::again::Worth;
+    use console_events_client::subscription::Received;
+    use console_program_contract::{Change, EventGroup};
+
+    let (observed, events) = mpsc::sync_channel(2);
+    let gap = observed.clone();
+    let Ok(tab) = page("Player", &[]);
+    let Ok(tab) = tab.with_subscription(EventGroup::Player, move |line| {
+      assert_eq!(observed.try_send(line.to_owned()), Ok(()));
+      Ok(Worth::Querying)
+    });
+    let Ok(tab) = tab.on_subscription_gap(move || {
+      assert_eq!(gap.try_send("gap".to_owned()), Ok(()));
+      Ok(())
+    });
+    for (group, wanted) in [
+      (EventGroup::Sound, Worth::Ignoring),
+      (EventGroup::Player, Worth::Querying),
+    ] {
+      let event = Received::Event(Change {
+        event_group: group,
+        text: "track".to_owned(),
+      });
+      assert_eq!(super::worth(&event, &tab), Ok(wanted));
+    }
+    assert_eq!(
+      super::worth(&Received::Connected, &tab),
+      Ok(Worth::Querying)
+    );
+    assert!(events.try_iter().eq(["track", "gap"]));
   }
 
   #[test]
@@ -14678,6 +15376,95 @@ mod tests {
   }
 
   #[test]
+  fn a_download_title_fits_beside_its_status_and_menu() -> Result<(), Failure> {
+    let title = "Audio — Substantial - To This Union A Sun Was Born - Executive Producer: \
+      Nujabes (Full Album) 2001";
+    let Ok(job) = Row::text(title, Aside("Running (Pause)"));
+    let Ok(with_menu) = job.offering(|_| ActionOutcome::Stay);
+    let Ok(next) = Row::text("Next download", Aside(""));
+    let drawn = written_on(vec![with_menu, next])?;
+    let label = drawn
+      .iter()
+      .find(|text| text.said.starts_with("Audio —"))
+      .ok_or("missing download title")?;
+    let status = drawn
+      .iter()
+      .find(|text| text.said == "Running (Pause)")
+      .ok_or("missing download status")?;
+    let following = drawn
+      .iter()
+      .find(|text| text.said == "Next download")
+      .ok_or("missing next download")?;
+    let Ok(lines) = console_draw_painting::wrapped(
+      super::Run {
+        said: &label.said,
+        weight: label.weight,
+        width: label.width,
+      },
+      &label.font,
+    );
+    let Ok(width) = fitted::<u32, i32>(label.width);
+
+    assert_eq!(lines.len(), 1);
+    assert!(label.said.ends_with(console_draw_painting::CUT));
+    assert!(label.at.x.within_limits_add(width) < status.at.x);
+    assert_eq!(
+      following.at.y.within_limits_subtract(label.at.y),
+      crate::fitting::ROW
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn an_unbroken_name_keeps_a_prefix_when_the_ellipsis_is_wider_than_two_letters()
+  -> Result<(), Failure> {
+    let Ok(face) = super::font(super::TextStyle::Body);
+    let weight = super::Weight::Plain;
+    let name = "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii.ogg";
+    let Ok(natural) = super::label_size(name, weight, &face);
+    let Ok(room) = super::label_size("iiiiiiiiiiii", weight, &face);
+    let run = super::Run {
+      said: name,
+      width: room.width,
+      weight,
+    };
+    let Ok(label) = super::row_label(run, natural, &face);
+    let (shown, size) = label.ok_or("missing filename")?;
+
+    assert!(shown.starts_with('i'));
+    assert!(shown.ends_with(console_draw_painting::CUT));
+    assert!(size.width <= room.width);
+    assert_eq!(size.height, room.height);
+
+    let Ok(narrow) = super::row_label(super::Run { width: 1, ..run }, natural, &face);
+    assert!(narrow.is_none());
+    Ok(())
+  }
+
+  #[test]
+  fn an_explicit_line_break_does_not_move_a_fixed_row_heading() -> Result<(), Failure> {
+    let Ok(heading) = Row::naming("First heading\nExtra line", Aside(""));
+    let Ok(next) = Row::naming("Next heading", Aside(""));
+    let drawn = written_on(vec![heading, next])?;
+    let first = drawn
+      .iter()
+      .find(|text| text.said.starts_with("First"))
+      .ok_or("missing first heading")?;
+    let following = drawn
+      .iter()
+      .find(|text| text.said == "Next heading")
+      .ok_or("missing next heading")?;
+
+    assert!(first.said.ends_with(console_draw_painting::CUT));
+    assert!(!first.said.contains('\n'));
+    assert_eq!(
+      following.at.y.within_limits_subtract(first.at.y),
+      crate::fitting::ROW
+    );
+    Ok(())
+  }
+
+  #[test]
   fn long_artist_credits_stay_on_one_line_beside_the_song() -> Result<(), Failure> {
     let artists = "Jules Hiero, Antônio Neves, Ed Santana, Antônio Neves, Julian Wackers, \
       Eduardo Sanatana, Luiz Octávio, Jules Hiero, Antônio Neves, Ed Santana";
@@ -14705,8 +15492,8 @@ mod tests {
     assert_eq!(lines.len(), 1);
     assert!(credit.said.ends_with(console_draw_painting::CUT));
     assert_eq!(
-      short.at.y.within_limits_subtract(credit.at.y),
-      crate::fitting::ROW
+      short.at.y.checked_sub(credit.at.y),
+      Some(crate::fitting::ROW)
     );
 
     Ok(())

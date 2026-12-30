@@ -1,6 +1,7 @@
 //! Start one renderer at a time, using the available alternatives when an
 //! automatically selected worker cannot start.
 
+use console_core_schema::{Effect, Identity, Schema};
 use std::io;
 
 use console_core_state_machine::{
@@ -11,6 +12,26 @@ use crate::renderer::Renderer;
 
 pub(crate) const PREFERENCE: [Renderer; 3] =
   [Renderer::Servo, Renderer::WebKit, Renderer::Chromium];
+
+fn fallback(first: Renderer, available: &[Renderer]) -> Result<Option<Renderer>, Never> {
+  let schema = Identity::<Renderer>::SCHEMA;
+  let Ok(position) = schema
+    .position_by_key(&PREFERENCE, &first, |item| item)
+    .run(&mut ());
+  let remaining = position.and_then(|number| {
+    let Ok(index) = console_core_number_conversion::index(number);
+    let remaining = PREFERENCE.get(index..)?;
+    let (_, after) = remaining.split_first()?;
+    Some(after)
+  });
+
+  Ok(remaining.into_iter().flatten().find_map(|candidate| {
+    let Ok(found) = schema
+      .first_by_key(available, candidate, |item| item)
+      .run(&mut ());
+    found.copied()
+  }))
+}
 
 pub(crate) struct Launch {
   pub(crate) first: Renderer,
@@ -56,6 +77,15 @@ impl EngineStart {
   }
 }
 
+#[doc = "Owner = Browser renderer host"]
+#[doc = "Lifetime = 1 engine launch sequence"]
+#[doc = "Cost = 1 start request at a time"]
+#[doc = "Failure = A failed launch without a fallback records its error."]
+#[doc = "Recovery = Try the configured fallback once."]
+#[doc = "Late events = Settled launches ignore additional replies."]
+#[doc = "Authorize Initialize by browser -> Start"]
+#[doc = "Authorize Ok by renderer -> none"]
+#[doc = "Authorize Err by renderer -> Start"]
 impl SingleEffectMachine for EngineStart {
   type Input = Launch;
   type State = State;
@@ -73,11 +103,7 @@ impl SingleEffectMachine for EngineStart {
         effect: None,
       }),
       (State::Starting(Launch { first, retry_with }), Err(fault)) => {
-        let next = PREFERENCE
-          .into_iter()
-          .skip_while(|renderer| *renderer != first)
-          .skip(1)
-          .find(|candidate| retry_with.contains(candidate));
+        let Ok(next) = fallback(first, &retry_with);
 
         match next {
           Some(renderer) => starting(renderer, retry_with, Some((first, fault))),

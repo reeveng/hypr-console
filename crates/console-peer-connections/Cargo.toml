@@ -17,6 +17,8 @@ path = "src/main.rs"
 console-core-application-programming-interface-compatibility.workspace = true
 console-core-arguments.workspace = true
 console-core-atomic-writes.workspace = true
+console-core-filesystem-contract = { path = "../console-core-filesystem-contract" }
+console-operating-system-unix.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-never.workspace = true
 console-core-time.workspace = true
@@ -26,6 +28,7 @@ ring = "0.17.14"
 rustls = { version = "0.23.46", default-features = false, features = ["std", "ring"] }
 
 [dev-dependencies]
+console-program-lifetime.workspace = true
 console-core-temporary-directories.workspace = true
 
 [lints]

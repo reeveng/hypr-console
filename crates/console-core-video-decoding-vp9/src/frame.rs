@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
+use console_core_synchronization::nonpoison::try_guard;
 
 use crate::places::{length, span};
 use crate::tables::{INTRA_FRAME, NONE};
@@ -497,11 +498,7 @@ impl<T, const LIMIT: usize> Default for Pool<T, LIMIT> {
 
 impl<T, const LIMIT: usize> Pool<T, LIMIT> {
   fn kept(&self) -> Result<Option<std::sync::MutexGuard<'_, Vec<Vec<T>>>>, Never> {
-    Ok(match self.bufs.try_lock() {
-      Ok(kept) => Some(kept),
-      Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
-      Err(std::sync::TryLockError::WouldBlock) => None,
-    })
+    Ok(try_guard(self.bufs.try_lock()))
   }
 
   fn recycle(&self, len: u64, kind: Reuse) -> Result<Option<Vec<T>>, Never> {

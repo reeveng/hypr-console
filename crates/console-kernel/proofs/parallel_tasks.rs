@@ -1,244 +1,161 @@
-//! A continuation has one owner. The queue and core handoffs model the
-//! scheduler's atomic actions, including checking for a wake before parking.
+//! Exercise the same continuation transitions the kernel exports.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Core {
-  First,
-  Second,
+use super::*;
+
+fn slot() -> RunSlot {
+  let slot: u32 = kani::any();
+  kani::assume(slot < crate::scheduling::RUN_SLOTS);
+  RunSlot(slot)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Lease {
-  core: Core,
-  generation: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum State {
-  Ready,
-  Running { lease: Lease, wake_pending: bool },
-  Parked,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Event {
-  Claim(Core),
-  Wake,
-  Park(Lease),
-  Yield(Lease),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Effect {
-  None,
-  Exhausted,
-  Start(Lease),
-  Enqueue,
-  Leave(Lease),
-  Requeue(Lease),
-}
-
-struct Task {
-  state: State,
-  generation: u64,
-}
-
-impl Task {
-  fn step(&mut self, event: Event) -> Effect {
-    let (state, effect) = match (self.state, event) {
-      (State::Ready, Event::Claim(core)) => {
-        let Some(generation) = self.generation.checked_add(1) else {
-          return Effect::Exhausted;
-        };
-        self.generation = generation;
-        let lease = Lease { core, generation };
-        (
-          State::Running {
-            lease,
-            wake_pending: false,
-          },
-          Effect::Start(lease),
-        )
-      }
-      (State::Running { lease, .. }, Event::Wake) => (
-        State::Running {
-          lease,
-          wake_pending: true,
-        },
-        Effect::None,
-      ),
-      (State::Parked, Event::Wake) => (State::Ready, Effect::Enqueue),
-      (
-        State::Running {
-          lease,
-          wake_pending,
-        },
-        Event::Park(reported),
-      ) if lease == reported => {
-        if wake_pending {
-          (State::Ready, Effect::Requeue(lease))
-        } else {
-          (State::Parked, Effect::Leave(lease))
-        }
-      }
-      (State::Running { lease, .. }, Event::Yield(reported)) if lease == reported => {
-        (State::Ready, Effect::Requeue(lease))
-      }
-      (state, _) => (state, Effect::None),
-    };
-    self.state = state;
-    effect
+fn lease() -> Lease {
+  Lease {
+    slot: slot(),
+    core: Core(kani::any()),
+    generation: kani::any(),
   }
 }
 
-fn core() -> Core {
-  if kani::any() {
-    Core::First
-  } else {
-    Core::Second
+fn running(owner: Lease, wake: Wake) -> Continuation {
+  Continuation {
+    slot: owner.slot,
+    phase: Phase::Running {
+      core: owner.core,
+      wake,
+    },
+    generation: owner.generation,
   }
+}
+
+fn step(task: &mut Continuation, event: Event) -> Option<Handoff> {
+  let Ok(effect) = task.observe(event);
+  effect
 }
 
 fn event(current: Lease) -> Event {
-  let lease = if kani::any() {
-    current
-  } else {
-    Lease {
-      core: core(),
-      generation: kani::any(),
-    }
-  };
+  let reported = if kani::any() { current } else { lease() };
   match kani::any::<u8>() % 4 {
-    0 => Event::Claim(core()),
+    0 => Event::Claim(Core(kani::any())),
     1 => Event::Wake,
-    2 => Event::Park(lease),
-    _ => Event::Yield(lease),
+    2 => Event::Park(reported),
+    _ => Event::Yield(reported),
   }
 }
 
 #[kani::proof]
 fn a_scheduler_step_preserves_unique_queue_or_core_ownership() {
-  let generation = kani::any();
-  let lease = Lease {
-    core: core(),
-    generation,
-  };
-  let state = match kani::any::<u8>() % 3 {
-    0 => State::Ready,
-    1 => State::Parked,
-    _ => State::Running {
-      lease,
-      wake_pending: kani::any(),
-    },
-  };
-  let mut task = Task { state, generation };
-  let mut queued = state == State::Ready;
-  let mut running = if matches!(state, State::Running { .. }) {
-    Some(lease)
+  let current = lease();
+  let wake = if kani::any() {
+    Wake::Pending
   } else {
-    None
+    Wake::Clear
   };
-  match task.step(event(lease)) {
-    Effect::None => {}
-    Effect::Exhausted => {
+  let mut task = running(current, wake);
+  task.phase = match kani::any::<u8>() % 3 {
+    0 => Phase::Ready,
+    1 => Phase::Parked,
+    _ => task.phase,
+  };
+  let mut queued = task.phase == Phase::Ready;
+  let mut owner = match task.phase {
+    Phase::Running { .. } => Some(current),
+    Phase::Ready | Phase::Parked => None,
+  };
+  let bit = 1_u64 << current.slot.0;
+  let mask: u64 = kani::any();
+  kani::assume((mask & bit != 0) == queued);
+  let Ok(effect) = task.observe(event(current));
+  match effect {
+    None => {}
+    Some(Handoff::Exhausted(slot)) => {
+      assert_eq!(slot, current.slot);
       assert!(queued);
-      assert!(running.is_none());
-      assert_eq!(generation, u64::MAX);
+      assert!(owner.is_none());
+      assert_eq!(current.generation, u64::MAX);
     }
-    Effect::Start(owner) => {
+    Some(Handoff::Start(next)) => {
       assert!(queued);
-      assert!(running.is_none());
-      assert!(owner.generation > generation);
+      assert!(owner.is_none());
+      assert!(next.generation > current.generation);
       queued = false;
-      running = Some(owner);
+      owner = Some(next);
     }
-    Effect::Enqueue => {
+    Some(Handoff::Enqueue(slot)) => {
+      assert_eq!(slot, current.slot);
       assert!(!queued);
-      assert!(running.is_none());
+      assert!(owner.is_none());
       queued = true;
     }
-    Effect::Leave(owner) => {
+    Some(Handoff::Leave(released)) => {
       assert!(!queued);
-      assert!(running == Some(owner));
-      running = None;
+      assert_eq!(owner, Some(released));
+      owner = None;
     }
-    Effect::Requeue(owner) => {
+    Some(Handoff::Requeue(released)) => {
       assert!(!queued);
-      assert!(running == Some(owner));
-      running = None;
+      assert_eq!(owner, Some(released));
+      owner = None;
       queued = true;
     }
   }
-  assert_eq!(queued, task.state == State::Ready);
+  let slots = RunnableSlots(mask);
+  let Ok(after) = match effect {
+    Some(work) => work.update(slots),
+    None => Ok(slots),
+  };
+  assert_eq!(after.0 & !bit, mask & !bit);
+  assert_eq!(after.0 & bit != 0, queued);
+  assert_eq!(task.slot, current.slot);
+  assert_eq!(queued, task.phase == Phase::Ready);
   assert_eq!(
-    running,
-    match task.state {
-      State::Running { lease, .. } => Some(lease),
-      State::Ready | State::Parked => None,
+    owner,
+    match task.phase {
+      Phase::Running { core, .. } => Some(Lease {
+        core,
+        slot: task.slot,
+        generation: task.generation
+      }),
+      Phase::Ready | Phase::Parked => None,
     }
   );
 }
 
 #[kani::proof]
 fn wake_and_park_in_either_order_enqueue_exactly_once() {
-  let generation = kani::any();
-  let lease = Lease {
-    core: core(),
-    generation,
-  };
-  let mut task = Task {
-    state: State::Running {
-      lease,
-      wake_pending: false,
-    },
-    generation,
-  };
+  let owner = lease();
+  let mut task = running(owner, Wake::Clear);
   if kani::any() {
-    assert_eq!(task.step(Event::Wake), Effect::None);
-    assert_eq!(task.step(Event::Park(lease)), Effect::Requeue(lease));
+    assert!(step(&mut task, Event::Wake) == None);
+    assert!(step(&mut task, Event::Park(owner)) == Some(Handoff::Requeue(owner)));
   } else {
-    assert_eq!(task.step(Event::Park(lease)), Effect::Leave(lease));
-    assert_eq!(task.step(Event::Wake), Effect::Enqueue);
+    assert!(step(&mut task, Event::Park(owner)) == Some(Handoff::Leave(owner)));
+    assert!(step(&mut task, Event::Wake) == Some(Handoff::Enqueue(owner.slot)));
   }
-  assert_eq!(task.step(Event::Wake), Effect::None);
-  assert_eq!(task.state, State::Ready);
+  assert!(step(&mut task, Event::Wake) == None);
+  assert_eq!(task.phase, Phase::Ready);
 }
 
 #[kani::proof]
 fn a_migrating_continuation_rejects_old_leases_and_exhausted_generations() {
-  let generation = kani::any();
-  let lease = Lease {
-    core: core(),
-    generation,
-  };
-  let mut task = Task {
-    state: State::Running {
-      lease,
-      wake_pending: false,
-    },
-    generation,
-  };
-  assert_eq!(task.step(Event::Yield(lease)), Effect::Requeue(lease));
-  let destination = core();
-  let effect = task.step(Event::Claim(destination));
-  if generation == u64::MAX {
-    assert_eq!(effect, Effect::Exhausted);
-    assert_eq!(task.state, State::Ready);
+  let previous = lease();
+  let mut task = running(previous, Wake::Clear);
+  assert!(step(&mut task, Event::Yield(previous)) == Some(Handoff::Requeue(previous)));
+  let destination = Core(kani::any());
+  let Ok(effect) = task.observe(Event::Claim(destination));
+  if previous.generation == u64::MAX {
+    assert_eq!(effect, Some(Handoff::Exhausted(previous.slot)));
+    assert_eq!(task.phase, Phase::Ready);
+    assert_eq!(task.generation, u64::MAX);
   } else {
     let current = Lease {
+      slot: previous.slot,
       core: destination,
-      generation: generation + 1,
+      generation: previous.generation + 1,
     };
-    assert_eq!(effect, Effect::Start(current));
-    assert_eq!(task.step(Event::Claim(lease.core)), Effect::None);
-    assert_eq!(task.step(Event::Park(lease)), Effect::None);
-    assert_eq!(task.step(Event::Yield(lease)), Effect::None);
-    assert_eq!(
-      task.state,
-      State::Running {
-        lease: current,
-        wake_pending: false
-      }
-    );
+    assert_eq!(effect, Some(Handoff::Start(current)));
+    assert!(step(&mut task, Event::Claim(previous.core)) == None);
+    assert!(step(&mut task, Event::Park(previous)) == None);
+    assert!(step(&mut task, Event::Yield(previous)) == None);
+    assert_eq!(task, running(current, Wake::Clear));
   }
 }

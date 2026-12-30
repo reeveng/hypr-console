@@ -2,7 +2,7 @@
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_iteration::reject::*;
-use console_core_time::DurationArithmetic;
+use console_core_time::{DurationArithmetic, ElapsedTime};
 mod comparison;
 mod interaction;
 mod overlays;
@@ -350,8 +350,8 @@ impl<'client> WindowBenchmark<'client> {
       match tag {
         0..=16 => {}
         17.. => {
-          intervals.push(delivered.duration_since(previous));
-          latencies.push(delivered.duration_since(started));
+          intervals.push(delivered.time_since_or_zero(previous));
+          latencies.push(delivered.time_since_or_zero(started));
         }
       }
 
@@ -575,7 +575,7 @@ impl<'host> NestedInput<'host> {
     let Ok(color) = self.sample_color();
     self.client._connection.flush()?;
     let Ok(committed) = SystemMonotonicClock::observe();
-    let commit = committed.duration_since(dispatched);
+    let commit = committed.time_since_or_zero(dispatched);
 
     match Equality::from(commit <= Duration::from_millis(1)) {
       Equality::Equal => {}
@@ -593,7 +593,7 @@ impl<'host> NestedInput<'host> {
     let Ok(pixel) = SystemMonotonicClock::elapsed_since(started);
 
     Ok(FeedbackSample {
-      delivery: dispatched.duration_since(started),
+      delivery: dispatched.time_since_or_zero(started),
       commit,
       callback,
       pixel,

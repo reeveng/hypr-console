@@ -7,10 +7,9 @@
 //! handle to the incoming file must not permit edits after publication.
 
 use console_core_atomic_writes::filesystem::TemporaryPath;
-use console_core_computer_concepts::Equality;
-use console_core_iteration::reject::*;
+use console_core_schema::{Identity, Schema, Text};
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -109,7 +108,7 @@ pub fn folder<Dependency: DownloadServices>() -> impl Effect<PathBuf, io::Error,
   |services: &mut Dependency| {
     let Ok(downloads) = Folder::Downloads.user().run(services.places());
     let directory = downloads
-      .reject(|path| !path.is_absolute())
+      .and_then(|path| path.is_absolute().then_some(path))
       .ok_or_else(|| io::Error::other("the Downloads folder is unavailable"))?;
     let root = directory.join("Console Browser");
     filesystem::create_folders(&root).run(services.files())?;
@@ -154,14 +153,7 @@ impl Staging {
 
     match services.create_private_directory(&pending) {
       Ok(()) => {}
-      Err(fault) => match fault.kind().cmp(&io::ErrorKind::AlreadyExists) {
-        ::core::cmp::Ordering::Equal => {
-          let metadata = filesystem::link_metadata(&pending).run(services.files())?;
-
-          (metadata.is_dir()).then_some(()).ok_or(fault)?;
-        }
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
-      },
+      Err(fault) => Self::check_pending(&pending, fault, services.files())?,
     }
 
     Self::beneath(
@@ -169,6 +161,20 @@ impl Staging {
       "browser-downloads",
       services.temporary_directories(),
     )
+  }
+
+  fn check_pending(
+    path: &Path,
+    fault: io::Error,
+    files: &mut impl filesystem::FileSystem,
+  ) -> io::Result<()> {
+    match fault.kind().cmp(&io::ErrorKind::AlreadyExists) {
+      std::cmp::Ordering::Equal => {
+        let metadata = filesystem::link_metadata(path).run(files)?;
+        metadata.is_dir().then_some(()).ok_or(fault)
+      }
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
+    }
   }
 
   fn beneath(
@@ -205,15 +211,26 @@ impl std::fmt::Display for InvalidId {
 
 impl std::error::Error for InvalidId {}
 
+const DOWNLOAD_ID: Text<InvalidId> = Text(|guid| {
+  let bytes = guid.as_bytes().as_array::<36>().ok_or(InvalidId)?;
+
+  for (position, byte) in (0u32..).zip(bytes) {
+    match (position, byte) {
+      (8 | 13 | 18 | 23, b'-') => {}
+      (8 | 13 | 18 | 23, _) => return Err(InvalidId),
+      (_, b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f') => {}
+      _ => return Err(InvalidId),
+    }
+  }
+
+  Ok(())
+});
+
 impl Id {
   pub fn parse(guid: &str) -> Result<Self, InvalidId> {
-    (guid.len() == 36
-      && guid.bytes().enumerate().all(|(index, byte)| match index {
-        8 | 13 | 18 | 23 => byte == b'-',
-        _ => byte.is_ascii_hexdigit(),
-      }))
-    .then(|| Self(guid.to_owned()))
-    .ok_or(InvalidId)
+    DOWNLOAD_ID
+      .validate_str(guid)
+      .map(|text| Self(text.to_owned()))
   }
 
   pub fn as_str(&self) -> Result<&str, Never> {
@@ -297,7 +314,7 @@ pub fn source_site(url: &str) -> Result<Option<&str>, Never> {
     None => part.split(':').next(),
   });
 
-  source_site_with_host(host)
+  site_name(host)
 }
 
 fn source_site_strip_prefix(url: &str) -> Result<&str, Never> {
@@ -307,21 +324,31 @@ fn source_site_strip_prefix(url: &str) -> Result<&str, Never> {
   })
 }
 
-fn source_site_with_host(host: Option<&str>) -> Result<Option<&str>, Never> {
-  match host {
-    Some(domain) => site_name(domain),
-    None => Ok(None),
+struct InvalidSite;
+
+const SITE: Text<InvalidSite> = Text(|host| {
+  match host.len() {
+    1..=253 => {}
+    _ => return Err(InvalidSite),
   }
-}
 
-fn site_name(host: &str) -> Result<Option<&str>, Never> {
-  let valid = !host.is_empty()
-    && host.len() <= 253
-    && host
-      .bytes()
-      .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b':'));
+  for byte in host.bytes() {
+    match byte {
+      b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b':' => {}
+      _ => return Err(InvalidSite),
+    }
+  }
 
-  Ok(valid.then_some(host))
+  Ok(())
+});
+
+fn site_name<T: AsRef<str>>(host: Option<T>) -> Result<Option<T>, Never> {
+  Ok(
+    host.and_then(|name| match SITE.validate_str(name.as_ref()) {
+      Ok(_) => Some(name),
+      Err(InvalidSite) => None,
+    }),
+  )
 }
 
 #[derive(Default)]
@@ -329,6 +356,26 @@ struct Details {
   name: Option<String>,
   site: Option<String>,
   saved_at: Option<i64>,
+}
+
+enum Detail {
+  Name,
+  Site,
+  SavedAt,
+}
+
+impl Detail {
+  fn parse(field: &str) -> io::Result<Self> {
+    match field {
+      "name" => Ok(Self::Name),
+      "site" => Ok(Self::Site),
+      "saved_at" => Ok(Self::SavedAt),
+      _ => Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("unknown download metadata field {field:?}"),
+      )),
+    }
+  }
 }
 
 impl Details {
@@ -341,17 +388,21 @@ impl Details {
       },
     };
 
-    Self::read_run_shared(&file)?;
+    Self::read_file(file)
+  }
+
+  fn read_file(file: File) -> io::Result<Self> {
+    Self::require_regular(&file)?;
 
     let bytes =
       console_core_bounded_reads::run(file, console_core_bounded_reads::bytes(DETAILS_LIMIT))?;
     Self::decode(&bytes)
   }
 
-  fn read_run_shared(file: &File) -> io::Result<()> {
+  fn require_regular(file: &File) -> io::Result<()> {
     let metadata = console_core_atomic_writes::run_shared(filesystem::file_metadata(), file)?;
 
-    match RegularFile::from(metadata.is_file()) {
+    match RegularFile::from(metadata.file_type()) {
       RegularFile::Regular => {}
       RegularFile::Other => {
         return Err(io::Error::other("download metadata is not a regular file"));
@@ -366,33 +417,36 @@ impl Details {
     let mut details = Self::default();
 
     for (field, value) in fields {
-      match field.as_str() {
-        "name" => {
-          let name = serde_json::from_str(value.get())?;
-          details.name = name;
-        }
-        "site" => {
-          let site: Option<String> = serde_json::from_str(value.get())?;
-
-          details.site = site.reject(|hostname| {
-            let Ok(valid) = site_name(hostname);
-            valid.is_none()
-          });
-        }
-        "saved_at" => {
-          let saved_at = serde_json::from_str(value.get())?;
-          details.saved_at = saved_at;
-        }
-        _ => {
-          return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("unknown download metadata field {field:?}"),
-          ));
-        }
-      }
+      let detail = Detail::parse(&field)?;
+      details.set(detail, value)?;
     }
 
     Ok(details)
+  }
+
+  fn set(&mut self, field: Detail, value: &RawValue) -> io::Result<()> {
+    let encoded = value.get();
+
+    match field {
+      Detail::Name => {
+        let name = serde_json::from_str(encoded)?;
+        self.name = name;
+      }
+      Detail::Site => return self.set_site(encoded),
+      Detail::SavedAt => {
+        let saved_at = serde_json::from_str(encoded)?;
+        self.saved_at = saved_at;
+      }
+    }
+
+    Ok(())
+  }
+
+  fn set_site(&mut self, encoded: &str) -> io::Result<()> {
+    let site: Option<String> = serde_json::from_str(encoded)?;
+    let Ok(valid) = site_name(site);
+    self.site = valid;
+    Ok(())
   }
 }
 
@@ -419,49 +473,57 @@ fn read_stored(
   let directory = root.join(id);
   let directory_metadata = filesystem::link_metadata(&directory).run(services.files())?;
 
-  match DirectoryKind::from(directory_metadata.is_dir()) {
-    DirectoryKind::Directory => {}
-    DirectoryKind::Other => return Ok(None),
+  match directory_metadata.is_dir().then_some(()) {
+    Some(()) => {}
+    None => return Ok(None),
   }
 
-  let details = match Details::read(&directory, services) {
-    Ok(details) => details,
-    Err(fault) => {
-      let Ok(id_text) = id.as_str();
-      console_core_logging::debug!("reading download metadata for {id_text}: {fault}");
-
-      Details::default()
-    }
-  };
-
+  let Ok(details) = Details::available(&directory, id, services);
   let found = stored_file(&directory, details.name.as_deref(), services.files())?;
-  Ok(found.map(
-    |DownloadFile {
-       filename,
-       path,
-       metadata,
-     }| {
-      let saved_at = details.saved_at.or_else(|| match metadata.modified() {
-        Ok(modified) => {
-          let Ok(seconds) = unix_seconds(modified);
-          seconds
-        }
-        Err(fault) => {
-          let Ok(id_text) = id.as_str();
-          console_core_logging::debug!("reading modification time for {id_text}: {fault}");
+  Ok(found.map(|file| {
+    let Ok(item) = file.stored(id, details);
+    item
+  }))
+}
 
-          None
-        }
-      });
+impl Details {
+  fn available(
+    directory: &Path,
+    id: &Id,
+    services: &mut impl DownloadServices,
+  ) -> Result<Self, Never> {
+    Ok(match Self::read(directory, services) {
+      Ok(details) => details,
+      Err(fault) => {
+        let Ok(id_text) = id.as_str();
+        console_core_logging::debug!("reading download metadata for {id_text}: {fault}");
 
-      Stored {
-        filename,
-        saved_at,
-        site: details.site,
-        path,
+        Details::default()
       }
-    },
-  ))
+    })
+  }
+}
+
+impl DownloadFile {
+  fn stored(self, id: &Id, details: Details) -> Result<Stored, Never> {
+    let saved_at = details.saved_at.or_else(|| match self.metadata.modified() {
+      Ok(modified) => {
+        let Ok(seconds) = unix_seconds(modified);
+        seconds
+      }
+      Err(fault) => {
+        let Ok(id_text) = id.as_str();
+        console_core_logging::debug!("reading modification time for {id_text}: {fault}");
+        None
+      }
+    });
+    Ok(Stored {
+      filename: self.filename,
+      saved_at,
+      site: details.site,
+      path: self.path,
+    })
+  }
 }
 
 struct DownloadFile {
@@ -490,78 +552,112 @@ fn stored_file(
 ) -> io::Result<Option<DownloadFile>> {
   let Ok(validated) = stored_file_validated(known_name);
 
-  match validated {
-    Some(name) => {
-      let path = directory.join(&name);
+  let named = match validated {
+    Some(name) => name.find(directory, files)?,
+    None => None,
+  };
 
-      match filesystem::link_metadata(&path).run(files) {
-        Ok(metadata) => match RegularFile::from(metadata.is_file()) {
-          RegularFile::Regular => {
-            return Ok(Some(DownloadFile {
-              filename: OsString::from(name.0),
-              metadata,
-              path,
-            }));
-          }
-          RegularFile::Other => {}
-        },
-        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-          ::core::cmp::Ordering::Equal => {}
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
-        },
-      }
-    }
-    None => {}
+  match named {
+    Some(file) => Ok(Some(file)),
+    None => scan_directory(directory, files),
+  }
+}
+
+impl MetadataName<'_> {
+  fn find(
+    self,
+    directory: &Path,
+    files: &mut impl filesystem::FileSystem,
+  ) -> io::Result<Option<DownloadFile>> {
+    let path = directory.join(&self);
+    let metadata = match filesystem::link_metadata(&path).run(files) {
+      Ok(metadata) => metadata,
+      Err(fault) => return Self::unavailable(fault),
+    };
+
+    Ok(match RegularFile::from(metadata.file_type()) {
+      RegularFile::Regular => Some(DownloadFile {
+        filename: OsString::from(self.0),
+        metadata,
+        path,
+      }),
+      RegularFile::Other => None,
+    })
   }
 
+  fn unavailable(fault: io::Error) -> io::Result<Option<DownloadFile>> {
+    match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => Ok(None),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
+    }
+  }
+}
+
+fn scan_directory(
+  directory: &Path,
+  files: &mut impl filesystem::FileSystem,
+) -> io::Result<Option<DownloadFile>> {
   let mut only = LocatedFile::NotFound;
   let dir = filesystem::read_directory(directory).run(files)?;
 
   for result in dir {
-    let entry = result?;
+    let next = only.consider(result)?;
 
-    match entry.file_name().as_encoded_bytes().first() {
-      Some(b'.') => continue,
-      Some(_) | None => {}
-    }
-
-    let file_type = entry.file_type()?;
-
-    match RegularFile::from(file_type.is_file()) {
-      RegularFile::Regular => {}
-      RegularFile::Other => continue,
-    }
-
-    only = match only {
-      LocatedFile::NotFound => LocatedFile::One(entry),
-      LocatedFile::One(_already_found) => return Ok(None),
+    only = match next {
+      Some(updated) => updated,
+      None => return Ok(None),
     };
   }
 
-  match only {
-    LocatedFile::One(entry) => {
-      let metadata = entry.metadata()?;
+  only.finish()
+}
 
-      Ok(Some(DownloadFile {
-        filename: entry.file_name(),
-        metadata,
-        path: entry.path(),
-      }))
+impl LocatedFile {
+  fn consider(self, result: io::Result<filesystem::DirectoryEntry>) -> io::Result<Option<Self>> {
+    let entry = result?;
+    let regular = visible_file(&entry)?;
+    Ok(match (self, regular) {
+      (current, RegularFile::Other) => Some(current),
+      (Self::NotFound, RegularFile::Regular) => Some(Self::One(entry)),
+      (Self::One(_), RegularFile::Regular) => None,
+    })
+  }
+
+  fn finish(self) -> io::Result<Option<DownloadFile>> {
+    match self {
+      Self::One(entry) => {
+        let metadata = entry.metadata()?;
+        Ok(Some(DownloadFile {
+          filename: entry.file_name(),
+          metadata,
+          path: entry.path(),
+        }))
+      }
+      Self::NotFound => Ok(None),
     }
-    LocatedFile::NotFound => Ok(None),
+  }
+}
+
+fn visible_file(entry: &filesystem::DirectoryEntry) -> io::Result<RegularFile> {
+  match entry.file_name().as_encoded_bytes().first() {
+    Some(b'.') => Ok(RegularFile::Other),
+    Some(_) | None => {
+      let file_type = entry.file_type()?;
+      Ok(RegularFile::from(file_type))
+    }
   }
 }
 
 fn stored_file_validated(
   known_name: Option<&str>,
 ) -> core::result::Result<Option<MetadataName<'_>>, Never> {
-  Ok(
-    known_name
-      .reject(|name| name.is_empty())
-      .reject(|name| name.starts_with('.'))
-      .reject(|name| name.contains(['/', '\0']))
-      .map(MetadataName),
-  )
+  Ok(known_name.and_then(|name| match name.as_bytes() {
+    [] | [b'.', ..] => None,
+    _ => match name.find(['/', '\0']) {
+      Some(_) => None,
+      None => Some(MetadataName(name)),
+    },
+  }))
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -571,13 +667,11 @@ pub fn locate<'location, Dependency: DownloadServices>(
 ) -> impl Effect<PathBuf, io::Error, Dependency> + 'location {
   move |services: &mut Dependency| {
     let found = stored(root, id).run(services)?;
-    let item = found.ok_or_else(|| {
-      io::Error::new(
-        io::ErrorKind::NotFound,
-        "Download has moved or been removed",
-      )
-    })?;
-    Ok(item.path)
+
+    match found {
+      Some(item) => Ok(item.path),
+      None => missing_download(),
+    }
   }
 }
 
@@ -589,9 +683,72 @@ pub fn trash_target<'location, Dependency: DownloadServices>(
   move |services: &mut Dependency| choose_trash_target(root, id, services)
 }
 
-enum SelectedFile {
-  NotFound,
+enum BundleEntry {
+  Selected,
+  Metadata,
+}
+
+enum Bundle {
+  Searching,
   Found,
+  Extras,
+}
+
+impl Bundle {
+  fn inspect(
+    self,
+    result: io::Result<filesystem::DirectoryEntry>,
+    selected: &Path,
+  ) -> io::Result<Self> {
+    let entry = result?;
+    let name = entry.file_name();
+
+    let roles = [
+      (selected.file_name(), BundleEntry::Selected),
+      (Some(OsStr::new(DETAILS)), BundleEntry::Metadata),
+    ];
+    let Ok(role) = Identity::<Option<&OsStr>>::SCHEMA
+      .first_by_key(&roles, &Some(name.as_os_str()), |row| row.0)
+      .run(&mut ());
+
+    match role {
+      Some((_, BundleEntry::Selected)) => Self::selected(&entry),
+      Some((_, BundleEntry::Metadata)) => self.metadata(&entry),
+      None => Ok(Self::Extras),
+    }
+  }
+
+  fn selected(entry: &filesystem::DirectoryEntry) -> io::Result<Self> {
+    let kind = entry.file_type()?;
+
+    match RegularFile::from(kind) {
+      RegularFile::Regular => Ok(Self::Found),
+      RegularFile::Other => missing_download(),
+    }
+  }
+
+  fn metadata(self, entry: &filesystem::DirectoryEntry) -> io::Result<Self> {
+    let kind = entry.file_type()?;
+    Ok(match RegularFile::from(kind) {
+      RegularFile::Regular => self,
+      RegularFile::Other => Self::Extras,
+    })
+  }
+
+  fn target(self, directory: PathBuf, file: PathBuf) -> io::Result<PathBuf> {
+    match self {
+      Self::Searching => missing_download(),
+      Self::Found => Ok(directory),
+      Self::Extras => Ok(file),
+    }
+  }
+}
+
+fn missing_download<T>() -> io::Result<T> {
+  Err(io::Error::new(
+    io::ErrorKind::NotFound,
+    "Download has moved or been removed",
+  ))
 }
 
 fn choose_trash_target(
@@ -601,45 +758,29 @@ fn choose_trash_target(
 ) -> io::Result<PathBuf> {
   let file = locate(root, id).run(services)?;
   let directory = root.join(id);
+  let bundle = inspect_bundle(&directory, &file, services.files())?;
+  bundle.target(directory, file)
+}
 
-  let mut found = SelectedFile::NotFound;
-  let dir = filesystem::read_directory(&directory).run(services.files())?;
+fn inspect_bundle(
+  directory: &Path,
+  file: &Path,
+  files: &mut impl filesystem::FileSystem,
+) -> io::Result<Bundle> {
+  let entries = filesystem::read_directory(directory).run(files)?;
+  let mut bundle = Bundle::Searching;
 
-  for entry in dir {
-    let entry_2 = entry?;
-    let name = entry_2.file_name();
+  for result in entries {
+    let inspected = bundle.inspect(result, file)?;
+    bundle = inspected;
 
-    match (
-      Equality::from(Some(name.as_os_str()) == file.file_name()),
-      Equality::from(name == DETAILS),
-    ) {
-      (Equality::Equal, _) => {
-        let file_type = entry_2.file_type()?;
-
-        match RegularFile::from(file_type.is_file()) {
-          RegularFile::Regular => found = SelectedFile::Found,
-          RegularFile::Other => break,
-        }
-      }
-      (Equality::Unequal, Equality::Equal) => {
-        let file_type = entry_2.file_type()?;
-
-        match RegularFile::from(file_type.is_file()) {
-          RegularFile::Regular => {}
-          RegularFile::Other => return Ok(file),
-        }
-      }
-      (Equality::Unequal, Equality::Unequal) => return Ok(file),
+    match bundle {
+      Bundle::Extras => break,
+      Bundle::Searching | Bundle::Found => {}
     }
   }
 
-  match found {
-    SelectedFile::Found => Ok(directory),
-    SelectedFile::NotFound => Err(io::Error::new(
-      io::ErrorKind::NotFound,
-      "Download has moved or been removed",
-    )),
-  }
+  Ok(bundle)
 }
 
 fn unix_seconds(time: SystemTime) -> Result<Option<i64>, Never> {
@@ -687,9 +828,13 @@ pub fn publish<'download, Dependency: DownloadServices>(
   site: Option<&'download str>,
   completed_at: SystemTime,
 ) -> impl Effect<(), io::Error, Dependency> + 'download {
-  move |services: &mut Dependency| {
-    publish_download(staging, id, name, site, completed_at, services)
-  }
+  let download = Publication {
+    id,
+    name,
+    site,
+    completed_at,
+  };
+  move |services: &mut Dependency| download.publish(staging, services)
 }
 
 fn copy_download(
@@ -724,43 +869,63 @@ fn copy_download(
   filesystem::sync_file().run(&mut &output)
 }
 
-fn publish_download(
-  staging: &Path,
-  id: &Id,
-  name: &Name,
-  site: Option<&str>,
+struct Publication<'a> {
+  id: &'a Id,
+  name: &'a Name,
+  site: Option<&'a str>,
   completed_at: SystemTime,
-  services: &mut impl DownloadServices,
-) -> io::Result<()> {
-  let root = staging
-    .parent()
-    .and_then(Path::parent)
-    .ok_or_else(|| io::Error::other("the Downloads folder is unavailable"))?;
-  let source = staging.join(id);
-  let file = services.open_without_following_links(&source)?;
+}
 
-  let metadata = publish_download_metadata(&file)?;
-
-  let completed = Staging::stage(root, services)?;
-  copy_download(file, &metadata, &completed.0.join(name), services.files())?;
-  filesystem::remove_file(&source).run(services.files())?;
-
-  match write_details(&completed.0, name, site, completed_at, services.files()) {
-    Ok(()) => {}
-    Err(fault) => {
-      let Ok(id_text) = id.as_str();
-      console_core_logging::warn!("could not store download metadata for {id_text}: {fault}");
-
-      let directory = filesystem::open_read_only(&completed.0).run(services.files())?;
-
-      filesystem::sync_file().run(&mut &directory)?;
-    }
+impl Publication<'_> {
+  fn publish(self, staging: &Path, services: &mut impl DownloadServices) -> io::Result<()> {
+    let root = staging
+      .parent()
+      .and_then(Path::parent)
+      .ok_or_else(|| io::Error::other("the Downloads folder is unavailable"))?;
+    let completed = self.prepare(root, &staging.join(self.id), services)?;
+    self.record(&completed.0, services.files())?;
+    services.rename_without_replacing(&completed.0, &root.join(self.id))?;
+    let Ok(()) = completed.0.moved();
+    sync_directory(root, services.files())
   }
 
-  services.rename_without_replacing(&completed.0, &root.join(id))?;
-  let Ok(()) = completed.0.moved();
-  let directory = filesystem::open_read_only(root).run(services.files())?;
+  fn prepare(
+    &self,
+    root: &Path,
+    source: &Path,
+    services: &mut impl DownloadServices,
+  ) -> io::Result<Staging> {
+    let file = services.open_without_following_links(source)?;
+    let metadata = publish_download_metadata(&file)?;
+    let completed = Staging::stage(root, services)?;
+    copy_download(
+      file,
+      &metadata,
+      &completed.0.join(self.name),
+      services.files(),
+    )?;
+    filesystem::remove_file(source).run(services.files())?;
+    Ok(completed)
+  }
 
+  fn record(
+    &self,
+    directory: &Path,
+    files: &mut (impl Writer + filesystem::FileSystem),
+  ) -> io::Result<()> {
+    match write_details(directory, self.name, self.site, self.completed_at, files) {
+      Ok(()) => Ok(()),
+      Err(fault) => {
+        let Ok(id_text) = self.id.as_str();
+        console_core_logging::warn!("could not store download metadata for {id_text}: {fault}");
+        sync_directory(directory, files)
+      }
+    }
+  }
+}
+
+fn sync_directory(path: &Path, files: &mut impl filesystem::FileSystem) -> io::Result<()> {
+  let directory = filesystem::open_read_only(path).run(files)?;
   filesystem::sync_file().run(&mut &directory)
 }
 
@@ -770,7 +935,7 @@ fn publish_download_metadata(file: &File) -> io::Result<Metadata> {
     file,
   )?;
 
-  match RegularFile::from(metadata.is_file()) {
+  match RegularFile::from(metadata.file_type()) {
     RegularFile::Regular => {}
     RegularFile::Other => {
       return Err(io::Error::other("Chromium download data is not a file"));
@@ -780,28 +945,14 @@ fn publish_download_metadata(file: &File) -> io::Result<Metadata> {
   Ok(metadata)
 }
 
-enum DirectoryKind {
-  Directory,
-  Other,
-}
-
-impl ::core::convert::From<bool> for DirectoryKind {
-  fn from(directory: bool) -> Self {
-    match directory {
-      true => Self::Directory,
-      false => Self::Other,
-    }
-  }
-}
-
 enum RegularFile {
   Regular,
   Other,
 }
 
-impl ::core::convert::From<bool> for RegularFile {
-  fn from(regular: bool) -> Self {
-    match regular {
+impl From<std::fs::FileType> for RegularFile {
+  fn from(kind: std::fs::FileType) -> Self {
+    match kind.is_file() {
       true => Self::Regular,
       false => Self::Other,
     }
@@ -879,6 +1030,49 @@ mod tests {
   }
 
   #[test]
+  fn a_site_from_saved_metadata_obeys_the_same_limits_as_a_url_host() -> io::Result<()> {
+    let longest = "a".repeat(253);
+    let oversized = "a".repeat(254);
+    let mut details = Details::default();
+
+    for (host, expected) in [
+      (longest.as_str(), Some(longest.as_str())),
+      (oversized.as_str(), None),
+      ("example.org", Some("example.org")),
+      ("with spaces", None),
+      ("", None),
+    ] {
+      let address = format!("https://{host}/file");
+      let encoded = serde_json::to_string(host)?;
+      details.set_site(&encoded)?;
+
+      assert_eq!(source_site(&address), Ok(expected));
+      assert_eq!(details.site.as_deref(), expected);
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn download_ids_require_every_hex_digit_and_separator() -> Result<(), InvalidId> {
+    let valid = "456789AB-cdef-4567-abcd-0123456789ab";
+    let id = Id::parse(valid)?;
+    assert_eq!(id.as_str(), Ok(valid));
+
+    for malformed in [
+      "456789ab0cdef-4567-abcd-0123456789ab",
+      "456789ab-cdef-4567-abcd-0123456789a-",
+      "456789ab-cdef-4567-abcd-0123456789ag",
+      "456789ab-cdef-4567-abcd-0123456789a",
+      "456789ab-cdef-4567-abcd-0123456789abc",
+    ] {
+      assert!(matches!(Id::parse(malformed), Err(InvalidId)));
+    }
+
+    Ok(())
+  }
+
+  #[test]
   fn site_names_cannot_choose_a_path_or_hide_the_download() {
     for (suggested, expected) in [
       ("../report.txt", "report.txt"),
@@ -920,6 +1114,16 @@ mod tests {
     fixture(&file, b"report")?;
     fixture(&directory.join(DETAILS), br#"{"name":"../outside.txt"}"#)?;
     Ok(file)
+  }
+
+  #[test]
+  fn a_missing_name_cannot_choose_between_two_visible_files() -> io::Result<()> {
+    let root = LocalTemporaryDirectories::run(Staging::temporary("download-ambiguous"))?;
+    fixture(&root.as_ref().join("first.txt"), b"first")?;
+    fixture(&root.as_ref().join("second.txt"), b"second")?;
+    let found = stored_file(root.as_ref(), Some("missing.txt"), &mut LocalFiles)?;
+    assert!(found.is_none());
+    Ok(())
   }
 
   #[test]

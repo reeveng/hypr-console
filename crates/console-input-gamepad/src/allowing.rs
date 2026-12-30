@@ -2,7 +2,6 @@
 
 use console_core_time::Duration;
 use std::ffi::{OsStr, OsString};
-use std::fmt;
 use std::fs::Permissions;
 use std::io;
 use std::num::NonZeroU32;
@@ -28,56 +27,28 @@ const REAP_TIME: Duration = Duration::from_secs(1);
 
 const RULED: &str = "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", GROUP=\"input\", MODE=\"0660\", OPTIONS+=\"static_node=uinput\"\n";
 
-#[derive(Debug)]
-pub enum InstallError {
-  NeedsRoot,
-  InvalidCaller,
-  MissingAclTool(io::Error),
-  Write(Unwritten),
-  Start(Program, io::Error),
-  Wait(Program, io::Error),
-  TimedOut(Program),
-  StopTimedOut(Program, io::Error),
-  Command(Program, ExitStatus),
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum InstallError {
+    NeedsRoot => "the installer requires root privileges",
+    InvalidCaller => "sudo supplied an invalid caller UID",
+    MissingAclTool(fault: io::Error) => "could not use /usr/bin/setfacl: {fault}",
+    Write(fault: Unwritten) => fault,
+    Start(program: Program, fault: io::Error) => ("could not start {}: {fault}", Executable(*program)),
+    Wait(program: Program, fault: io::Error) => ("could not wait for {}: {fault}", Executable(*program)),
+    TimedOut(program: Program) => ("{} timed out after {} seconds", Executable(*program),COMMAND_TIME.as_secs()),
+    StopTimedOut(program: Program, fault: io::Error) =>
+      ("{} timed out and could not be reaped: {fault}", Executable(*program)),
+    Command(program: Program, status: ExitStatus) => ("{} ended with {status}", Executable(*program)),
+  }
 }
 
-impl fmt::Display for InstallError {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::NeedsRoot => to.write_str("the installer requires root privileges"),
-      Self::InvalidCaller => to.write_str("sudo supplied an invalid caller UID"),
-      Self::MissingAclTool(fault) => write!(to, "could not use /usr/bin/setfacl: {fault}"),
-      Self::Write(fault) => fault.fmt(to),
-      Self::Start(program, fault) => {
-        let Ok(name) = program.name();
+struct Executable(Program);
 
-        write!(to, "could not start {name}: {fault}")
-      }
-      Self::Wait(program, fault) => {
-        let Ok(name) = program.name();
-
-        write!(to, "could not wait for {name}: {fault}")
-      }
-      Self::TimedOut(program) => {
-        let Ok(name) = program.name();
-
-        write!(
-          to,
-          "{name} timed out after {} seconds",
-          COMMAND_TIME.as_secs()
-        )
-      }
-      Self::StopTimedOut(program, fault) => {
-        let Ok(name) = program.name();
-
-        write!(to, "{name} timed out and could not be reaped: {fault}")
-      }
-      Self::Command(program, status) => {
-        let Ok(name) = program.name();
-
-        write!(to, "{name} ended with {status}")
-      }
-    }
+impl std::fmt::Display for Executable {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let Ok(name) = self.0.name();
+    to.write_str(name)
   }
 }
 
@@ -169,11 +140,29 @@ fn caller_with_uid(uid: u32) -> Result<Option<NonZeroU32>, InstallError> {
 enum Step {
   CheckAclTool,
   LoadModule,
-  PersistModule,
-  InstallDeviceRule,
-  InstallCallerRule(NonZeroU32),
+  Write(Configuration),
   ReloadRules,
   TriggerDevice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Configuration {
+  Module,
+  DeviceRule,
+  CallerRule(NonZeroU32),
+}
+
+impl Configuration {
+  fn write(self, installer: &mut impl UinputInstaller) -> Result<(), InstallError> {
+    match self {
+      Self::Module => installer.write(Path::new(MODULE), "uinput\n"),
+      Self::DeviceRule => installer.write(Path::new(RULE), RULED),
+      Self::CallerRule(uid) => {
+        let Ok((path, rule)) = caller_rule(uid);
+        installer.write(&path, &rule)
+      }
+    }
+  }
 }
 
 fn configure<Host, E>(
@@ -181,25 +170,21 @@ fn configure<Host, E>(
   host: &mut Host,
   mut perform: impl FnMut(&mut Host, Step) -> Result<(), E>,
 ) -> Result<(), E> {
-  let caller_rule = match caller {
-    Some(uid) => {
-      perform(host, Step::CheckAclTool)?;
-      Some(Step::InstallCallerRule(uid))
-    }
-    None => None,
-  };
+  let plan = [
+    caller.map(|_| Step::CheckAclTool),
+    Some(Step::LoadModule),
+    Some(Step::Write(Configuration::Module)),
+    Some(Step::Write(Configuration::DeviceRule)),
+    caller.map(|uid| Step::Write(Configuration::CallerRule(uid))),
+    Some(Step::ReloadRules),
+    Some(Step::TriggerDevice),
+  ];
 
-  perform(host, Step::LoadModule)?;
-  perform(host, Step::PersistModule)?;
-  perform(host, Step::InstallDeviceRule)?;
-
-  match caller_rule {
-    Some(step) => perform(host, step)?,
-    None => {}
+  for step in plan.into_iter().flatten() {
+    perform(host, step)?;
   }
 
-  perform(host, Step::ReloadRules)?;
-  perform(host, Step::TriggerDevice)
+  Ok(())
 }
 
 fn caller_rule(uid: NonZeroU32) -> Result<(PathBuf, String), Never> {
@@ -215,13 +200,7 @@ fn perform(installer: &mut impl UinputInstaller, step: Step) -> Result<(), Insta
   match step {
     Step::CheckAclTool => installer.check_acl_tool(),
     Step::LoadModule => installer.command(Program::Modprobe, &["uinput"]),
-    Step::PersistModule => installer.write(Path::new(MODULE), "uinput\n"),
-    Step::InstallDeviceRule => installer.write(Path::new(RULE), RULED),
-    Step::InstallCallerRule(uid) => {
-      let Ok((path, rule)) = caller_rule(uid);
-
-      installer.write(&path, &rule)
-    }
+    Step::Write(configuration) => configuration.write(installer),
     Step::ReloadRules => installer.command(Program::Udevadm, &["control", "--reload-rules"]),
     Step::TriggerDevice => installer.command(
       Program::Udevadm,
@@ -296,9 +275,9 @@ mod tests {
       [
         Step::CheckAclTool,
         Step::LoadModule,
-        Step::PersistModule,
-        Step::InstallDeviceRule,
-        Step::InstallCallerRule(uid),
+        Step::Write(Configuration::Module),
+        Step::Write(Configuration::DeviceRule),
+        Step::Write(Configuration::CallerRule(uid)),
         Step::ReloadRules,
         Step::TriggerDevice,
       ],
@@ -314,9 +293,9 @@ mod tests {
     let steps = [
       Step::CheckAclTool,
       Step::LoadModule,
-      Step::PersistModule,
-      Step::InstallDeviceRule,
-      Step::InstallCallerRule(uid),
+      Step::Write(Configuration::Module),
+      Step::Write(Configuration::DeviceRule),
+      Step::Write(Configuration::CallerRule(uid)),
       Step::ReloadRules,
       Step::TriggerDevice,
     ];

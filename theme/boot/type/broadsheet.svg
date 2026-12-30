@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1920" height="1200" viewBox="0 0 1600 1000">
+  <title>Console OS · Broadsheet</title>
+  <defs>
+    <g id="name" transform="translate(800 383) scale(1.235) translate(-579.5 -70)">
+    <path transform="translate(2)" d="M128 0 L128 56 L113 56 Q99 13 76 13 Q53 13 53 51 L81 71 L53 91 L53 94 Q53 125 79 125 Q107 125 115 89 L132 93 Q124 143 72 143 Q5 143 5 71 Q5 -3 73 -3 Q93 -3 108 7 Z"/>
+    <path transform="translate(141)" d="M59 34 Q114 34 114 89 Q114 143 59 143 Q5 143 5 89 Q5 34 59 34 Z M60 47 Q49 47 48 69 Q47 84 32 88 Q47 93 48 108 Q49 130 60 130 Q71 130 72 108 Q73 93 88 88 Q73 84 72 69 Q71 47 60 47 Z"/>
+    <path transform="translate(263)" d="M3 42 L53 34 L53 51 Q67 34 91 34 Q124 34 124 69 L124 124 L136 130 L136 140 L76 140 L76 130 L84 124 L84 71 Q84 55 73 55 Q55 55 55 81 L55 124 L63 130 L63 140 L3 140 L3 130 L15 124 L15 58 L3 52 Z"/>
+    <path transform="translate(407)" d="M91 34 L91 69 L80 69 Q68 47 48 47 Q33 47 33 55 Q33 63 58 69 Q98 78 98 105 Q98 143 50 143 Q36 143 21 137 L7 143 L7 104 L18 104 Q30 130 54 130 Q69 130 69 121 Q69 114 45 108 Q5 98 5 70 Q5 34 49 34 Q65 34 78 40 Z"/>
+    <path transform="translate(512)" d="M59 34 Q114 34 114 89 Q114 143 59 143 Q5 143 5 89 Q5 34 59 34 Z M60 47 Q49 47 48 69 Q47 84 32 88 Q47 93 48 108 Q49 130 60 130 Q71 130 72 108 Q73 93 88 88 Q73 84 72 69 Q71 47 60 47 Z"/>
+    <path transform="translate(633)" d="M4 5 L57 -4 L57 123 L70 130 L70 140 L4 140 L4 130 L17 123 L17 23 L4 16 Z"/>
+    <path transform="translate(709)" d="M46 94 Q46 125 70 125 Q91 125 100 104 L112 110 Q99 143 61 143 Q5 143 5 89 Q5 34 60 34 Q114 34 111 94 Z M42 80 L77 80 Q72 76 72 66 Q72 47 60 47 Q48 47 48 66 Q48 76 42 80 Z"/>
+    <path transform="translate(877)" d="M75 -3 Q146 -3 146 70 Q146 143 75 143 Q5 143 5 70 Q5 -3 75 -3 Z M75 11 Q58 11 57 39 Q55 64 32 70 Q55 76 57 101 Q58 129 75 129 Q93 129 94 101 Q96 76 119 70 Q96 64 94 39 Q93 11 75 11 Z"/>
+    <path transform="translate(1032)" d="M112 -2 L112 45 L98 45 Q87 12 58 12 Q37 12 37 25 Q37 35 71 45 Q119 59 119 92 Q119 143 61 143 Q43 143 25 135 L8 142 L8 90 L22 90 Q34 128 65 128 Q87 128 87 115 Q87 104 54 95 Q5 81 5 47 Q5 -3 60 -3 Q81 -3 96 5 Z"/>
+    </g>
+    <g id="ribbon" fill="none" stroke="currentColor" stroke-width="1.25">
+    <path d="M-612 0 C-550 40 -451 -88 -360 0 S-200 120 -121 0 Q-50 -80 0 0"/>
+    <path d="M-612 0 C-550 35 -451 -77 -360 0 S-200 105 -121 0 Q-50 -70 0 0"/>
+    <path d="M-612 0 C-550 30 -451 -66 -360 0 S-200 90 -121 0 Q-50 -60 0 0"/>
+    <path d="M-612 0 C-550 25 -451 -55 -360 0 S-200 75 -121 0 Q-50 -50 0 0"/>
+    <path d="M-612 0 C-550 20 -451 -44 -360 0 S-200 60 -121 0 Q-50 -40 0 0"/>
+    <path d="M-612 0 C-550 15 -451 -33 -360 0 S-200 45 -121 0 Q-50 -30 0 0"/>
+    <path d="M-612 0 C-550 10 -451 -22 -360 0 S-200 30 -121 0 Q-50 -20 0 0"/>
+    <path d="M-612 0 C-550 5 -451 -11 -360 0 S-200 15 -121 0 Q-50 -10 0 0"/>
+    <path d="M-612 0 C-550 0 -451 0 -360 0 S-200 0 -121 0 Q-50 0 0 0"/>
+    <path d="M-612 0 C-550 -5 -451 11 -360 0 S-200 -15 -121 0 Q-50 10 0 0"/>
+    <path d="M-612 0 C-550 -10 -451 22 -360 0 S-200 -30 -121 0 Q-50 20 0 0"/>
+    <path d="M-612 0 C-550 -15 -451 33 -360 0 S-200 -45 -121 0 Q-50 30 0 0"/>
+    <path d="M-612 0 C-550 -20 -451 44 -360 0 S-200 -60 -121 0 Q-50 40 0 0"/>
+    <path d="M-612 0 C-550 -25 -451 55 -360 0 S-200 -75 -121 0 Q-50 50 0 0"/>
+    <path d="M-612 0 C-550 -30 -451 66 -360 0 S-200 -90 -121 0 Q-50 60 0 0"/>
+    <path d="M-612 0 C-550 -35 -451 77 -360 0 S-200 -105 -121 0 Q-50 70 0 0"/>
+    <path d="M-612 0 C-550 -40 -451 88 -360 0 S-200 -120 -121 0 Q-50 80 0 0"/>
+    </g>
+    <path id="star" d="M0 -43Q3 -6 33 0Q3 6 0 43Q-3 6 -33 0Q-3 -6 0 -43Z"/>
+    <g id="crest">
+      <g color="#bc9676">
+        <use xlink:href="#ribbon" x="-54"/>
+        <use xlink:href="#ribbon" x="-54" transform="scale(-1 1)"/>
+      </g>
+      <path d="M-717 0L-701 -7L-674 0L-701 7Z M717 0L701 -7L674 0L701 7Z" fill="#f3e5c4"/>
+      <path d="M0 -53L44 0L0 53L-44 0Z" fill="none" stroke="#f3e5c4" stroke-width="2"/>
+      <use xlink:href="#star" fill="#ff804e"/>
+    </g>
+    <!-- Seven holes across, one row per letter of CONSOLE OS. -->
+    <g id="tape" fill="#caa082">
+      <g transform="translate(0 0)"><circle cx="0" r="3.6"/><circle cx="55" r="3.6"/><circle cx="66" r="3.6"/></g>
+      <g transform="translate(0 9)"><circle cx="0" r="3.6"/><circle cx="33" r="3.6"/><circle cx="44" r="3.6"/><circle cx="55" r="3.6"/><circle cx="66" r="3.6"/></g>
+      <g transform="translate(0 20)"><circle cx="0" r="3.6"/><circle cx="33" r="3.6"/><circle cx="44" r="3.6"/><circle cx="55" r="3.6"/></g>
+      <g transform="translate(0 30)"><circle cx="0" r="3.6"/><circle cx="22" r="3.6"/><circle cx="55" r="3.6"/><circle cx="66" r="3.6"/></g>
+      <g transform="translate(0 40)"><circle cx="0" r="3.6"/><circle cx="33" r="3.6"/><circle cx="44" r="3.6"/><circle cx="55" r="3.6"/><circle cx="66" r="3.6"/></g>
+      <g transform="translate(0 50)"><circle cx="0" r="3.6"/><circle cx="33" r="3.6"/><circle cx="44" r="3.6"/></g>
+      <g transform="translate(0 60)"><circle cx="0" r="3.6"/><circle cx="44" r="3.6"/><circle cx="66" r="3.6"/></g>
+      <g transform="translate(0 70)"><circle cx="11" r="3.6"/></g>
+      <g transform="translate(0 80)"><circle cx="0" r="3.6"/><circle cx="33" r="3.6"/><circle cx="44" r="3.6"/><circle cx="55" r="3.6"/><circle cx="66" r="3.6"/></g>
+      <g transform="translate(0 90)"><circle cx="0" r="3.6"/><circle cx="22" r="3.6"/><circle cx="55" r="3.6"/><circle cx="66" r="3.6"/></g>
+    </g>
+  </defs>
+  <rect width="1600" height="1000" fill="#151414"/>
+  <use xlink:href="#crest" x="800" y="164"/>
+  <use xlink:href="#crest" x="800" y="610"/>
+  <use xlink:href="#name" transform="translate(0 10)" fill="#b9704e" stroke="#b9704e" stroke-width="4"/>
+  <use xlink:href="#name" fill="#f8eaca" stroke="#151414" stroke-width="6"/>
+  <use xlink:href="#name" fill="#f8eaca"/>
+  <g stroke="#b28868" fill="none" stroke-width="1.5">
+    <path d="M92 754V894H222 M1378 894H1508V754"/>
+    <path d="M102 768V884H208 M1392 884H1498V768"/>
+  </g>
+  <use xlink:href="#tape" x="125" y="769"/>
+  <use xlink:href="#tape" x="1409" y="769"/>
+</svg>

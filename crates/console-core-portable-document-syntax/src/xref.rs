@@ -197,14 +197,14 @@ fn scan_xref<'a>(
       Some(b'<') => {
         let Ok(discovered) = probe_recovered_dict(&mut reader, &context, last_id, &mut map);
 
-        let (dictionary, catalog) = discovered;
+        let (dictionary, catalogue) = discovered;
 
         match dictionary {
           Some(dictionary_2) => trailers.push(dictionary_2),
           None => {}
         }
 
-        match catalog {
+        match catalogue {
           ContainsKeyAnswer::Yes => root = last_id,
           ContainsKeyAnswer::No => {}
         }
@@ -345,7 +345,7 @@ fn recover_dictionary<'a>(
   };
   let Ok(root) = dict.contains_key(ROOT);
   let Ok(object_type) = dict.get::<Name<'_>>(TYPE);
-  let catalog = match object_type.as_deref() {
+  let catalogue = match object_type.as_deref() {
     Some(b"Catalog") => ContainsKeyAnswer::Yes,
     Some(b"ObjStm") => {
       match last_id {
@@ -365,7 +365,7 @@ fn recover_dictionary<'a>(
     (ContainsKeyAnswer::Yes, ContainsKeyAnswer::Yes) => Some(dict),
     (ContainsKeyAnswer::No, _) | (_, ContainsKeyAnswer::No) => None,
   };
-  Ok((trailer, catalog))
+  Ok((trailer, catalogue))
 }
 
 #[cfg_attr(
@@ -437,7 +437,7 @@ fn recover_stream_entries_with_stream_number(
   dylint_lib = "explicit049_no_recursion",
   expect(
     explicit049_no_recursion,
-    reason = "Recovered catalog lookup traverses indirect fields through the bounded reader context"
+    reason = "Recovered catalogue lookup traverses indirect fields through the bounded reader context"
   )
 )]
 fn recovered_root_has_pages<'a>(
@@ -447,55 +447,57 @@ fn recovered_root_has_pages<'a>(
   trailer: &Dict<'a>,
 ) -> Result<ContainsKeyAnswer, Never> {
   let Ok(root) = trailer.get_raw::<Dict<'_>>(ROOT);
-  let Ok(location) = catalog_location(root, map);
+  let Ok(location) = catalogue_location(root, map);
 
   match location {
-    CatalogLocation::Inline(catalog) => catalog.contains_key(PAGES),
-    CatalogLocation::Normal(offset) => normal_root_has_pages(data, context, offset),
-    CatalogLocation::Compressed { offset, ordinal } => {
+    CatalogueLocation::Inline(catalogue) => catalogue.contains_key(PAGES),
+    CatalogueLocation::Normal(offset) => normal_root_has_pages(data, context, offset),
+    CatalogueLocation::Compressed { offset, ordinal } => {
       compressed_root_has_pages(data, context, offset, ordinal)
     }
-    CatalogLocation::Absent => Ok(ContainsKeyAnswer::No),
+    CatalogueLocation::Absent => Ok(ContainsKeyAnswer::No),
   }
 }
 
-enum CatalogLocation<'a> {
+enum CatalogueLocation<'a> {
   Inline(Dict<'a>),
   Normal(u64),
   Compressed { offset: u64, ordinal: u32 },
   Absent,
 }
 
-fn catalog_location<'a>(
+fn catalogue_location<'a>(
   root: Option<MaybeRef<Dict<'a>>>,
   map: &XrefMap,
-) -> Result<CatalogLocation<'a>, Never> {
+) -> Result<CatalogueLocation<'a>, Never> {
   match root {
-    Some(MaybeRef::NotRef(catalog)) => Ok(CatalogLocation::Inline(catalog)),
-    Some(MaybeRef::Ref(reference)) => referenced_catalog(map, ObjectIdentifier::from(reference)),
-    None => Ok(CatalogLocation::Absent),
+    Some(MaybeRef::NotRef(catalogue)) => Ok(CatalogueLocation::Inline(catalogue)),
+    Some(MaybeRef::Ref(reference)) => {
+      referenced_catalogue(map, ObjectIdentifier::from(reference))
+    }
+    None => Ok(CatalogueLocation::Absent),
   }
 }
 
-fn referenced_catalog<'a>(
+fn referenced_catalogue<'a>(
   map: &XrefMap,
   id: ObjectIdentifier,
-) -> Result<CatalogLocation<'a>, Never> {
+) -> Result<CatalogueLocation<'a>, Never> {
   Ok(match map.get(&id) {
-    Some(EntryType::Normal(offset)) => CatalogLocation::Normal(*offset),
+    Some(EntryType::Normal(offset)) => CatalogueLocation::Normal(*offset),
     Some(EntryType::ObjStream(number, ordinal)) => {
       let Ok(object_number) = console_core_number_conversion::wrapped::<_, i32>(*number);
       let Ok(stream_id) = ObjectIdentifier::new(object_number, 0);
 
       match map.get(&stream_id) {
-        Some(EntryType::Normal(offset)) => CatalogLocation::Compressed {
+        Some(EntryType::Normal(offset)) => CatalogueLocation::Compressed {
           offset: *offset,
           ordinal: *ordinal,
         },
-        Some(EntryType::ObjStream(_, _)) | None => CatalogLocation::Absent,
+        Some(EntryType::ObjStream(_, _)) | None => CatalogueLocation::Absent,
       }
     }
-    None => CatalogLocation::Absent,
+    None => CatalogueLocation::Absent,
   })
 }
 
@@ -509,8 +511,8 @@ fn normal_root_has_pages<'a>(
 
   match reader.read_with_context::<IndirectObject<Dict<'_>>>(context) {
     Some(indirect) => {
-      let Ok(catalog) = indirect.get();
-      catalog.contains_key(PAGES)
+      let Ok(catalogue) = indirect.get();
+      catalogue.contains_key(PAGES)
     }
     None => Ok(ContainsKeyAnswer::No),
   }
@@ -520,7 +522,7 @@ fn normal_root_has_pages<'a>(
   dylint_lib = "explicit049_no_recursion",
   expect(
     explicit049_no_recursion,
-    reason = "The catalog stream's references use the indirect-object depth limit"
+    reason = "The catalogue stream's references use the indirect-object depth limit"
   )
 )]
 fn compressed_root_has_pages<'a>(
@@ -539,7 +541,7 @@ fn compressed_root_has_pages<'a>(
   let bytes = match stream.decoded() {
     Ok(decoded) => decoded,
     Err(error) => {
-      warn!("couldn't decode recovered catalog stream {:?}", error);
+      warn!("couldn't decode recovered catalogue stream {:?}", error);
       return Ok(ContainsKeyAnswer::No);
     }
   };
@@ -548,13 +550,13 @@ fn compressed_root_has_pages<'a>(
     Some(objects) => objects,
     None => return Ok(ContainsKeyAnswer::No),
   };
-  let Ok(catalog) = objects.get::<Dict<'_>>(ordinal);
+  let Ok(catalogue) = objects.get::<Dict<'_>>(ordinal);
 
-  finish_catalog(catalog)
+  finish_catalogue(catalogue)
 }
 
-fn finish_catalog(catalog: Option<Dict<'_>>) -> Result<ContainsKeyAnswer, Never> {
-  match catalog {
+fn finish_catalogue(catalogue: Option<Dict<'_>>) -> Result<ContainsKeyAnswer, Never> {
+  match catalogue {
     Some(dictionary) => dictionary.contains_key(PAGES),
     None => Ok(ContainsKeyAnswer::No),
   }
@@ -1085,7 +1087,7 @@ fn document_fields(xref: &XRef, data: &[u8]) -> Result<DocumentFields, XRefError
   dylint_lib = "explicit049_no_recursion",
   expect(
     explicit049_no_recursion,
-    reason = "A recovered catalog resolves references under the indirect-object limit"
+    reason = "A recovered catalogue resolves references under the indirect-object limit"
   )
 )]
 fn recovered_document_fields(

@@ -84,6 +84,21 @@ fn owned_by_nobody(cx: &LateContext<'_>, definition: DefId) -> Option<&'static s
     }
 }
 
+// The standard Wake trait fixes its receivers to Arc<Self> and &Arc<Self>.
+// Keep checking every ownership decision inside the implementation.
+fn required_wake_receiver(cx: &LateContext<'_>, written: &Ty<'_>) -> bool {
+    let owner = written.hir_id.owner.def_id;
+    let Some(method) = cx.tcx.opt_associated_item(owner.to_def_id()).and_then(|item| item.trait_item_def_id()) else {
+        return false;
+    };
+    if !cx.tcx.is_diagnostic_item(rustc_span::Symbol::intern("Wake"), cx.tcx.parent(method)) {
+        return false;
+    }
+    let rustc_hir::Node::ImplItem(item) = cx.tcx.hir_node_by_def_id(owner) else { return false };
+    let rustc_hir::ImplItemKind::Fn(signature, _) = item.kind else { return false };
+    signature.decl.inputs.first().is_some_and(|receiver| receiver.span.contains(written.span))
+}
+
 impl<'tcx> LateLintPass<'tcx> for Explicit081NoSharedOwnership {
     fn check_ty(&mut self, cx: &LateContext<'tcx>, written: &'tcx Ty<'tcx, AmbigArg>) {
         let written: &Ty<'tcx> = written.as_unambig_ty();
@@ -103,6 +118,10 @@ impl<'tcx> LateLintPass<'tcx> for Explicit081NoSharedOwnership {
         let Some(what) = owned_by_nobody(cx, definition) else {
             return;
         };
+
+        if required_wake_receiver(cx, written) {
+            return;
+        }
 
         span_lint_and_help(cx, EXPLICIT081_NO_SHARED_OWNERSHIP, written.span, what, None, HELP_TEXT);
     }

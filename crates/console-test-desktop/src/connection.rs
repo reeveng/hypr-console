@@ -40,7 +40,26 @@ pub const A_PAINT: Duration = Duration::from_secs(8);
 
 const HEADLESS: &str = "HEADLESS-1";
 
-const WINDOWED: &str = "WAYLAND-1";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CaptureOutput {
+  Waiting,
+  Replace(&'static str),
+  Alone,
+}
+
+// Only retire the initial window or the guest's virtual connector. A failed
+// query, an unrelated display or a missing capture target cannot authorize it.
+fn capture_output(names: &BTreeSet<String>) -> Result<CaptureOutput, Never> {
+  Ok(match (names.contains(HEADLESS), names.len()) {
+    (true, 1) => CaptureOutput::Alone,
+    (true, 2) => match (names.contains("WAYLAND-1"), names.contains("Virtual-1")) {
+      (true, _) => CaptureOutput::Replace("WAYLAND-1"),
+      (false, true) => CaptureOutput::Replace("Virtual-1"),
+      (false, false) => CaptureOutput::Waiting,
+    },
+    _ => CaptureOutput::Waiting,
+  })
+}
 
 pub use console_waiting::Outcome;
 
@@ -179,29 +198,31 @@ impl Inside {
     Ok(monitors.into_iter().map(|monitor| monitor.named).collect())
   }
 
-  fn wait_for_monitors(&self, named: &str, want: Ready) -> Result<Outcome, Never> {
+  fn wait_for_monitors(&self, ready: impl Fn(CaptureOutput) -> bool) -> Result<Outcome, Never> {
     let Ok(patience) = Schedule::asking_every(A_MONITOR, Duration::from_millis(50));
 
     console_waiting::clock::LiveClock::run(until(patience, || {
       let Ok(monitors) = self.monitor_names();
 
-      Ok(
-        match Equality::from(monitors.contains(named) == (want == Ready::Yes)) {
-          Equality::Equal => Ready::Yes,
-          Equality::Unequal => Ready::NotYet,
-        },
-      )
+      let Ok(state) = capture_output(&monitors);
+      Ok(Ready::from(ready(state)))
     }))
   }
 
   pub fn make_the_screen(&self, screen: &Screen) -> Result<Outcome, Never> {
     let Ok(()) = self.create_headless();
-    let Ok(arrived) = self.wait_for_monitors(HEADLESS, Ready::Yes);
+    let Ok(arrived) = self.wait_for_monitors(|state| state != CaptureOutput::Waiting);
     let Ok(()) = self.note_arrival(arrived);
-    let Ok(sized) = self.apply_mode(screen);
-    let Ok(alone) = self.hide_windowed();
-
-    screen_outcome(arrived, sized, alone)
+    match arrived {
+      Outcome::RanOut => Ok(Outcome::RanOut),
+      Outcome::Happened => {
+        let Ok(sized) = self.apply_mode(screen);
+        match sized {
+          Outcome::RanOut => Ok(Outcome::RanOut),
+          Outcome::Happened => self.isolate_screen(),
+        }
+      }
+    }
   }
 
   fn create_headless(&self) -> Result<(), Never> {
@@ -224,7 +245,7 @@ impl Inside {
     match arrived {
       Outcome::Happened => Ok(()),
       Outcome::RanOut => {
-        console_core_logging::warn!("console-desktop: {HEADLESS} never appeared");
+        console_core_logging::warn!("console-desktop: unexpected outputs waiting for {HEADLESS}");
 
         Ok(())
       }
@@ -248,15 +269,24 @@ impl Inside {
     }
   }
 
-  fn hide_windowed(&self) -> Result<Outcome, Never> {
-    let Ok(disable) = console_compositor::lua::disable_monitor(WINDOWED);
+  fn isolate_screen(&self) -> Result<Outcome, Never> {
+    let Ok(monitors) = self.monitor_names();
+    let Ok(state) = capture_output(&monitors);
+    let initial = match state {
+      CaptureOutput::Waiting => return Ok(Outcome::RanOut),
+      CaptureOutput::Alone => return Ok(Outcome::Happened),
+      CaptureOutput::Replace(name) => name,
+    };
+    let Ok(disable) = console_compositor::lua::disable_monitor(initial);
     let Ok(_disabled) = self.request(Request::Script, &disable);
-    let Ok(alone) = self.wait_for_monitors(WINDOWED, Ready::NotYet);
+    let Ok(alone) = self.wait_for_monitors(|state| state == CaptureOutput::Alone);
 
     match alone {
       Outcome::Happened => Ok(alone),
       Outcome::RanOut => {
-        console_core_logging::warn!("console-desktop: {WINDOWED} would not go away");
+        console_core_logging::warn!(
+          "console-desktop: could not isolate {HEADLESS} from {initial}"
+        );
 
         Ok(alone)
       }
@@ -647,19 +677,6 @@ impl Inside {
   }
 }
 
-fn screen_outcome(arrived: Outcome, sized: Outcome, alone: Outcome) -> Result<Outcome, Never> {
-  Ok(match (arrived, sized, alone) {
-    (Outcome::Happened, Outcome::Happened, Outcome::Happened) => Outcome::Happened,
-    (
-      Outcome::RanOut,
-      Outcome::Happened | Outcome::RanOut,
-      Outcome::Happened | Outcome::RanOut,
-    )
-    | (Outcome::Happened, Outcome::RanOut, Outcome::Happened | Outcome::RanOut)
-    | (Outcome::Happened, Outcome::Happened, Outcome::RanOut) => Outcome::RanOut,
-  })
-}
-
 fn workspace_ready(
   inside: &Inside,
   commands: &mut impl Programs,
@@ -817,9 +834,12 @@ fn ground_painted<P: Programs>(
 }
 
 fn painted_answer(processes: &mut impl Programs, clearing: &mut Command) -> Result<Ready, Never> {
-  let answered = processes
-    .capture(clearing)
-    .is_ok_and(|done| done.status.success() && !done.stdout.is_empty());
+  let answered = processes.capture(clearing).is_ok_and(|done| {
+    matches!(
+      (done.status.success(), done.stdout.is_empty()),
+      (true, false)
+    )
+  });
 
   Ok(Ready::from(answered))
 }
@@ -839,6 +859,29 @@ mod tests {
   use std::os::unix::fs::PermissionsExt;
 
   type Failure = Box<dyn std::error::Error>;
+
+  #[test]
+  fn capture_output_only_replaces_a_known_display_after_the_target_arrives() {
+    for (names, expected) in [
+      (vec![], CaptureOutput::Waiting),
+      (vec!["Virtual-1"], CaptureOutput::Waiting),
+      (vec![HEADLESS, "DP-1"], CaptureOutput::Waiting),
+      (vec![HEADLESS, "Virtual-1", "DP-1"], CaptureOutput::Waiting),
+      (
+        vec![HEADLESS, "Virtual-1"],
+        CaptureOutput::Replace("Virtual-1"),
+      ),
+      (
+        vec!["WAYLAND-1", HEADLESS],
+        CaptureOutput::Replace("WAYLAND-1"),
+      ),
+      (vec![HEADLESS], CaptureOutput::Alone),
+    ] {
+      let names = names.into_iter().map(String::from).collect();
+      let Ok(state) = capture_output(&names);
+      assert_eq!(state, expected);
+    }
+  }
 
   fn executable(at: &Path, script: &str) -> Result<(), Failure> {
     LocalFiles::run(console_core_atomic_writes::whole_with_permissions(

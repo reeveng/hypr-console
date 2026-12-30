@@ -1,9 +1,11 @@
 //! Streaming forgiving Base64 decoding, with invalid input and writer failures
 //! kept distinct. Padding is accepted only after the alphabet has ended.
-//! The padded decoder accepts concatenated RFC 4648 blocks and checks unused
+//! [`decode_canonical`] requires a single RFC 4648 payload. [`decode_padded`]
+//! also accepts concatenated padded blocks for cover art. Both check unused
 //! trailing bits. Unpadded decoding requires only alphabet characters.
-//! Display streams standard padded Base64 directly to the formatter.
+//! [`encode`] returns a padded string and [`display`] streams it to a formatter.
 
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_never::Never;
@@ -85,43 +87,79 @@ pub fn decode(input: &[u8]) -> Result<Bytes, InvalidBase64> {
   decode_with(input, Whitespace::Forgiving)
 }
 
+pub fn decode_canonical(input: &[u8]) -> Result<Bytes, InvalidBase64> {
+  decode_blocks(input, Payloads::Single)
+}
+
 pub fn decode_padded(input: &[u8]) -> Result<Bytes, InvalidBase64> {
+  decode_blocks(input, Payloads::Concatenated)
+}
+
+enum Payloads {
+  Single,
+  Concatenated,
+  Finished,
+}
+
+fn decode_blocks(input: &[u8], mut state: Payloads) -> Result<Bytes, InvalidBase64> {
   let (blocks, tail) = input.as_chunks::<4>();
-
-  match tail {
-    [] => {}
-    [_, ..] => return Err(InvalidBase64(InvalidBase64Details::Padding)),
-  }
-
+  tail
+    .is_empty()
+    .then_some(())
+    .ok_or(InvalidBase64(InvalidBase64Details::Padding))?;
   let mut output = Vec::with_capacity(blocks.len().within_limits_multiply(3));
 
-  for &[first, second, rest @ ..] in blocks {
-    let a = alphabet_value(first)?;
-    let b = alphabet_value(second)?;
-    output.push(a.wrapping_shl(2) | b.wrapping_shr(4));
-
-    match rest {
-      [b'=', b'='] => {
-        check_trailing_bits(b & 0x0f)?;
-      }
-      [third, fourth] => {
-        let c = alphabet_value(third)?;
-        output.push(b.wrapping_shl(4) | c.wrapping_shr(2));
-
-        match fourth {
-          b'=' => {
-            check_trailing_bits(c & 0x03)?;
-          }
-          last_symbol => {
-            let d = alphabet_value(last_symbol)?;
-            output.push(c.wrapping_shl(6) | d);
-          }
-        }
-      }
-    }
+  for &block in blocks {
+    let next = state.read(block, &mut output)?;
+    state = next;
   }
 
   Ok(Bytes::from(output))
+}
+
+impl Payloads {
+  fn read(self, block: [u8; 4], output: &mut Vec<u8>) -> Result<Self, InvalidBase64> {
+    match self {
+      Self::Finished => Err(InvalidBase64(InvalidBase64Details::Padding)),
+      Self::Concatenated => decode_block(block, output).map(|_padding| Self::Concatenated),
+      Self::Single => decode_block(block, output).map(|padding| match padding {
+        Padding::None => Self::Single,
+        Padding::One | Padding::Two => Self::Finished,
+      }),
+    }
+  }
+}
+
+fn decode_block(
+  [first, second, third, fourth]: [u8; 4],
+  output: &mut Vec<u8>,
+) -> Result<Padding, InvalidBase64> {
+  let a = alphabet_value(first)?;
+  let b = alphabet_value(second)?;
+  output.push(a.wrapping_shl(2) | b.wrapping_shr(4));
+
+  match (third, fourth) {
+    (b'=', b'=') => check_trailing_bits(b & 0x0f).map(|()| Padding::Two),
+    (c, d) => decode_tail(b, [c, d], output),
+  }
+}
+
+fn decode_tail(
+  b: u8,
+  [third, fourth]: [u8; 2],
+  output: &mut Vec<u8>,
+) -> Result<Padding, InvalidBase64> {
+  let c = alphabet_value(third)?;
+  output.push(b.wrapping_shl(4) | c.wrapping_shr(2));
+
+  match fourth {
+    b'=' => check_trailing_bits(c & 0x03).map(|()| Padding::One),
+    last => {
+      let d = alphabet_value(last)?;
+      output.push(c.wrapping_shl(6) | d);
+      Ok(Padding::None)
+    }
+  }
 }
 
 fn check_trailing_bits(bits: u8) -> Result<(), InvalidBase64> {
@@ -149,14 +187,7 @@ fn decode_with(input: &[u8], mode: Whitespace) -> Result<Bytes, InvalidBase64> {
     Ok::<(), Never>(())
   });
 
-  match mode {
-    Whitespace::Forgiving => decoder.feed(input)?,
-    Whitespace::Reject => {
-      for &byte in input {
-        decoder.symbol(byte)?;
-      }
-    }
-  }
+  decoder.feed_with(input, mode)?;
 
   decoder.finish()?;
 
@@ -168,6 +199,12 @@ fn alphabet_value(byte: u8) -> Result<u8, InvalidBase64> {
     b'A'..=b'Z' => Ok(byte.wrapping_sub(b'A')),
     b'a'..=b'z' => Ok(byte.wrapping_sub(b'a').wrapping_add(26)),
     b'0'..=b'9' => Ok(byte.wrapping_sub(b'0').wrapping_add(52)),
+    other => punctuation_value(other),
+  }
+}
+
+fn punctuation_value(byte: u8) -> Result<u8, InvalidBase64> {
+  match byte {
     b'+' => Ok(62),
     b'/' => Ok(63),
     other => Err(InvalidBase64(InvalidBase64Details::UnexpectedSymbol(other))),
@@ -195,6 +232,19 @@ where
       buffer_bit_length: 0,
       padding_symbols: 0,
     })
+  }
+
+  fn feed_with(&mut self, input: &[u8], mode: Whitespace) -> Result<(), DecodeError<E>> {
+    match mode {
+      Whitespace::Forgiving => self.feed(input),
+      Whitespace::Reject => {
+        for &byte in input {
+          self.symbol(byte)?;
+        }
+
+        Ok(())
+      }
+    }
   }
 
   pub fn feed(&mut self, input: &[u8]) -> Result<(), DecodeError<E>> {
@@ -243,24 +293,25 @@ where
 
   pub fn finish(mut self) -> Result<(), DecodeError<E>> {
     match (self.buffer_bit_length, self.padding_symbols) {
-      (0, 0) => {}
+      (0, 0) => Ok(()),
       (12, 2) | (12, 0) => {
         let [_first, _second, _third, last] = self.bit_buffer.wrapping_shr(4).to_be_bytes();
-
-        (self.write_bytes)(&[last]).map_err(DecodeError::WriteError)?;
+        (self.write_bytes)(&[last]).map_err(DecodeError::WriteError)
       }
       (18, 1) | (18, 0) => {
         let [_first, _second, _third, first] = self.bit_buffer.wrapping_shr(10).to_be_bytes();
         let [_first, _second, _third, second] = self.bit_buffer.wrapping_shr(2).to_be_bytes();
-
-        (self.write_bytes)(&[first, second]).map_err(DecodeError::WriteError)?;
+        (self.write_bytes)(&[first, second]).map_err(DecodeError::WriteError)
       }
-      (6, _) => return Err(DecodeError::from(InvalidBase64Details::LoneAlphabetSymbol)),
-      _invalid_padding => return Err(DecodeError::from(InvalidBase64Details::Padding)),
+      (6, _) => Err(DecodeError::from(InvalidBase64Details::LoneAlphabetSymbol)),
+      _invalid_padding => Err(DecodeError::from(InvalidBase64Details::Padding)),
     }
-
-    Ok(())
   }
+}
+
+pub fn encode(input: impl AsRef<[u8]>) -> Result<String, Never> {
+  let Ok(encoded) = display(input.as_ref());
+  Ok(encoded.to_string())
 }
 
 #[must_use]

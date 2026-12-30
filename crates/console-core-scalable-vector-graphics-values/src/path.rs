@@ -1,5 +1,7 @@
 use crate::{Error, Stream};
 use alloc::collections::VecDeque;
+use console_core_geometry::Point;
+use console_core_never::Never;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoordinateMode {
@@ -109,43 +111,69 @@ pub enum PathSegment {
   },
 }
 
-impl PathSegment {
-  pub fn coordinate_mode(&self) -> Result<CoordinateMode, console_core_never::Never> {
-    Ok(match *self {
-      Self::MoveTo { abs, .. }
-      | Self::LineTo { abs, .. }
-      | Self::HorizontalLineTo { abs, .. }
-      | Self::VerticalLineTo { abs, .. }
-      | Self::CurveTo { abs, .. }
-      | Self::SmoothCurveTo { abs, .. }
-      | Self::Quadratic { abs, .. }
-      | Self::SmoothQuadratic { abs, .. }
-      | Self::EllipticalArc { abs, .. }
-      | Self::ClosePath { abs } => abs,
-    })
-  }
+#[cfg_attr(
+  dylint_lib = "explicit080_macro_budget",
+  expect(
+    explicit080_macro_budget,
+    reason = "one table keeps the SVG command letters and ordered numeric operands in sync for parsing, recognition and serialization"
+  )
+)]
+macro_rules! path_commands {
+  ($($letter:literal => $variant:ident { $($field:ident),* }),+ $(,)?) => {
+    impl PathSegment {
+      pub fn coordinate_mode(&self) -> Result<CoordinateMode, Never> {
+        match *self {
+          $(Self::$variant { abs, .. } |)+ Self::EllipticalArc { abs, .. } => Ok(abs),
+        }
+      }
 
-  pub fn command(&self) -> core::result::Result<u8, console_core_never::Never> {
-    let Ok(mode) = self.coordinate_mode();
+      pub fn command(&self) -> Result<u8, Never> {
+        let Ok(mode) = self.coordinate_mode();
+        let letter = match *self {
+          $(Self::$variant { .. } => $letter,)+
+          Self::EllipticalArc { .. } => b'A',
+        };
+        Ok(match mode {
+          CoordinateMode::Absolute => letter,
+          CoordinateMode::Relative => letter.to_ascii_lowercase(),
+        })
+      }
 
-    let command = match *self {
-      Self::MoveTo { .. } => b'M',
-      Self::LineTo { .. } => b'L',
-      Self::HorizontalLineTo { .. } => b'H',
-      Self::VerticalLineTo { .. } => b'V',
-      Self::CurveTo { .. } => b'C',
-      Self::SmoothCurveTo { .. } => b'S',
-      Self::Quadratic { .. } => b'Q',
-      Self::SmoothQuadratic { .. } => b'T',
-      Self::EllipticalArc { .. } => b'A',
-      Self::ClosePath { .. } => b'Z',
-    };
+      fn read(stream: &mut Stream<'_>, command: u8, start: u64) -> Result<Self, Error> {
+        let Ok(abs) = command_mode(command);
+        match command.to_ascii_uppercase() {
+          $($letter => {
+            $(let $field = stream.parse_list_number()?;)*
+            Ok(Self::$variant { abs, $($field),* })
+          },)+
+          b'A' => read_arc(stream, abs),
+          _ => {
+            let Ok(position) = stream.calc_char_pos_at(start);
+            Err(Error::UnexpectedData(position))
+          }
+        }
+      }
+    }
 
-    Ok(match mode {
-      CoordinateMode::Absolute => command,
-      CoordinateMode::Relative => command.to_ascii_lowercase(),
-    })
-  }
+    fn is_cmd(c: u8) -> Result<crate::IsCmdAnswer, Never> {
+      Ok(match c.to_ascii_uppercase() {
+        $($letter |)+ b'A' => crate::IsCmdAnswer::Yes,
+        _ => crate::IsCmdAnswer::No,
+      })
+    }
+  };
+}
+
+path_commands! {
+  b'M' => MoveTo { x, y },
+  b'L' => LineTo { x, y },
+  b'H' => HorizontalLineTo { x },
+  b'V' => VerticalLineTo { y },
+  b'C' => CurveTo { x1, y1, x2, y2, x, y },
+  b'S' => SmoothCurveTo { x2, y2, x, y },
+  b'Q' => Quadratic { x1, y1, x, y },
+  b'T' => SmoothQuadratic { x, y },
+  b'Z' => ClosePath {},
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -207,131 +235,56 @@ fn next_impl(s: &mut Stream<'_>, prev_cmd: &mut Option<u8>) -> Result<PathSegmen
 
       (first_char, first_char)
     }
-    crate::IsCmdAnswer::No => {
-      let Ok(number_start) = is_number_start(first_char);
-
-      match (number_start, *prev_cmd) {
-        (crate::IsNumberStartAnswer::Yes, Some(b'M')) => (b'L', b'M'),
-        (crate::IsNumberStartAnswer::Yes, Some(b'm')) => (b'l', b'm'),
-        (crate::IsNumberStartAnswer::Yes, Some(b'Z' | b'z') | None)
-        | (crate::IsNumberStartAnswer::No, _) => {
-          let Ok(position) = s.calc_char_pos_at(start);
-
-          return Err(Error::UnexpectedData(position));
-        }
-        (crate::IsNumberStartAnswer::Yes, Some(command)) => (command, command),
-      }
-    }
+    crate::IsCmdAnswer::No => repeated_command(s, *prev_cmd, first_char, start)?,
   };
 
-  let Ok(cmdl) = to_relative(cmd);
-  let Ok(mode) = command_mode(cmd);
-  let token = match cmdl {
-    b'm' => {
-      let x = s.parse_list_number()?;
-      let y = s.parse_list_number()?;
-
-      PathSegment::MoveTo { abs: mode, x, y }
-    }
-    b'l' => {
-      let x = s.parse_list_number()?;
-      let y = s.parse_list_number()?;
-
-      PathSegment::LineTo { abs: mode, x, y }
-    }
-    b'h' => {
-      let x = s.parse_list_number()?;
-
-      PathSegment::HorizontalLineTo { abs: mode, x }
-    }
-    b'v' => {
-      let y = s.parse_list_number()?;
-
-      PathSegment::VerticalLineTo { abs: mode, y }
-    }
-    b'c' => {
-      let x1 = s.parse_list_number()?;
-      let y1 = s.parse_list_number()?;
-      let x2 = s.parse_list_number()?;
-      let y2 = s.parse_list_number()?;
-      let x = s.parse_list_number()?;
-      let y = s.parse_list_number()?;
-
-      PathSegment::CurveTo {
-        abs: mode,
-        x1,
-        y1,
-        x2,
-        y2,
-        x,
-        y,
-      }
-    }
-    b's' => {
-      let x2 = s.parse_list_number()?;
-      let y2 = s.parse_list_number()?;
-      let x = s.parse_list_number()?;
-      let y = s.parse_list_number()?;
-
-      PathSegment::SmoothCurveTo {
-        abs: mode,
-        x2,
-        y2,
-        x,
-        y,
-      }
-    }
-    b'q' => {
-      let x1 = s.parse_list_number()?;
-      let y1 = s.parse_list_number()?;
-      let x = s.parse_list_number()?;
-      let y = s.parse_list_number()?;
-
-      PathSegment::Quadratic {
-        abs: mode,
-        x1,
-        y1,
-        x,
-        y,
-      }
-    }
-    b't' => {
-      let x = s.parse_list_number()?;
-      let y = s.parse_list_number()?;
-
-      PathSegment::SmoothQuadratic { abs: mode, x, y }
-    }
-    b'a' => {
-      let rx = s.parse_list_number()?;
-      let ry = s.parse_list_number()?;
-      let x_axis_rotation = s.parse_list_number()?;
-      let checked_value = parse_flag(s)?;
-      let (large_arc, sweep) = next_impl_large_arc(s, checked_value)?;
-      let x = s.parse_list_number()?;
-      let y = s.parse_list_number()?;
-
-      PathSegment::EllipticalArc {
-        abs: mode,
-        rx,
-        ry,
-        x_axis_rotation,
-        large_arc,
-        sweep,
-        x,
-        y,
-      }
-    }
-    b'z' => PathSegment::ClosePath { abs: mode },
-    _ => {
-      let Ok(position) = s.calc_char_pos_at(start);
-
-      return Err(Error::UnexpectedData(position));
-    }
-  };
-
+  let token = PathSegment::read(s, cmd, start)?;
   *prev_cmd = Some(next_previous);
-
   Ok(token)
+}
+
+fn repeated_command(
+  stream: &Stream<'_>,
+  previous: Option<u8>,
+  first: u8,
+  start: u64,
+) -> Result<(u8, u8), Error> {
+  let Ok(number_start) = is_number_start(first);
+
+  match (number_start, previous) {
+    (crate::IsNumberStartAnswer::Yes, Some(b'M')) => Ok((b'L', b'M')),
+    (crate::IsNumberStartAnswer::Yes, Some(b'm')) => Ok((b'l', b'm')),
+    (crate::IsNumberStartAnswer::Yes, Some(b'Z' | b'z') | None)
+    | (crate::IsNumberStartAnswer::No, _) => {
+      let Ok(position) = stream.calc_char_pos_at(start);
+      Err(Error::UnexpectedData(position))
+    }
+    (crate::IsNumberStartAnswer::Yes, Some(command)) => Ok((command, command)),
+  }
+}
+
+fn read_point(stream: &mut Stream<'_>) -> Result<Point<f64>, Error> {
+  let x = stream.parse_list_number()?;
+  let y = stream.parse_list_number()?;
+  Ok(Point { x, y })
+}
+
+fn read_arc(stream: &mut Stream<'_>, abs: CoordinateMode) -> Result<PathSegment, Error> {
+  let Point { x: rx, y: ry } = read_point(stream)?;
+  let x_axis_rotation = stream.parse_list_number()?;
+  let size = parse_flag(stream)?;
+  let (large_arc, sweep) = next_impl_large_arc(stream, size)?;
+  let Point { x, y } = read_point(stream)?;
+  Ok(PathSegment::EllipticalArc {
+    abs,
+    rx,
+    ry,
+    x_axis_rotation,
+    large_arc,
+    sweep,
+    x,
+    y,
+  })
 }
 
 fn next_impl_first_char(
@@ -370,32 +323,8 @@ fn next_impl_large_arc(
 }
 
 #[inline]
-fn is_cmd(c: u8) -> Result<crate::IsCmdAnswer, console_core_never::Never> {
-  Ok(match c {
-    b'M' | b'm' | b'Z' | b'z' | b'L' | b'l' | b'H' | b'h' | b'V' | b'v' | b'C' | b'c' | b'S'
-    | b's' | b'Q' | b'q' | b'T' | b't' | b'A' | b'a' => crate::IsCmdAnswer::Yes,
-    _ => crate::IsCmdAnswer::No,
-  })
-}
-
-#[inline]
-fn command_mode(c: u8) -> Result<CoordinateMode, console_core_never::Never> {
-  Ok(match c {
-    b'M' | b'Z' | b'L' | b'H' | b'V' | b'C' | b'S' | b'Q' | b'T' | b'A' => {
-      CoordinateMode::Absolute
-    }
-    _ => CoordinateMode::Relative,
-  })
-}
-
-#[inline]
-fn to_relative(c: u8) -> core::result::Result<u8, console_core_never::Never> {
-  let Ok(mode) = command_mode(c);
-
-  Ok(match mode {
-    CoordinateMode::Absolute => c.to_ascii_lowercase(),
-    CoordinateMode::Relative => c,
-  })
+fn command_mode(c: u8) -> Result<CoordinateMode, Never> {
+  Ok(CoordinateMode::from(c.is_ascii_uppercase()))
 }
 
 #[inline]
@@ -689,17 +618,20 @@ pub enum SimplePathSegment {
   ClosePath,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Previous {
+  Closed,
+  Open,
+  Cubic(Point<f64>),
+  Quadratic(Point<f64>),
+}
+
 #[derive(Clone, Debug)]
 pub struct SimplifyingPathParser<'a> {
   parser: PathParser<'a>,
-
-  previous_move: kurbo::Point,
-  previous_control: kurbo::Point,
-  previous_point: kurbo::Point,
-
-  prev_seg: PathSegment,
-  prev_simple_seg: Option<SimplePathSegment>,
-
+  previous_move: Point<f64>,
+  previous_point: Point<f64>,
+  previous: Previous,
   buffer: VecDeque<SimplePathSegment>,
 }
 
@@ -708,15 +640,9 @@ impl<'a> From<&'a str> for SimplifyingPathParser<'a> {
   fn from(v: &'a str) -> Self {
     SimplifyingPathParser {
       parser: PathParser::from(v),
-      previous_move: kurbo::Point::ORIGIN,
-      previous_control: kurbo::Point::ORIGIN,
-      previous_point: kurbo::Point::ORIGIN,
-      prev_seg: PathSegment::MoveTo {
-        abs: CoordinateMode::Absolute,
-        x: 0.0,
-        y: 0.0,
-      },
-      prev_simple_seg: None,
+      previous_move: Point::default(),
+      previous_point: Point::default(),
+      previous: Previous::Open,
       buffer: VecDeque::new(),
     }
   }
@@ -727,303 +653,66 @@ impl Iterator for SimplifyingPathParser<'_> {
 
   fn next(&mut self) -> Option<Self::Item> {
     match self.buffer.pop_front() {
-      Some(segment) => return Some(Ok(segment)),
-      None => {}
+      Some(segment) => Some(Ok(segment)),
+      None => self.read_pending().transpose(),
     }
+  }
+}
 
-    let Ok(remaining) = self.parser.stream.remaining();
-
-    for _ in 0..remaining {
-      let next = self.parser.next()?;
-      let segment = match next {
-        Ok(segment) => segment,
-        Err(fault) => return Some(Err(fault)),
-      };
-      let Ok(()) = self.append(segment);
-
-      match self.buffer.pop_front() {
-        Some(segment_2) => return Some(Ok(segment_2)),
-        None => {}
-      }
-    }
-
-    None
+impl CoordinateMode {
+  fn resolve(self, origin: Point<f64>, point: Point<f64>) -> Result<Point<f64>, Never> {
+    Ok(match self {
+      Self::Absolute => point,
+      Self::Relative => Point {
+        x: point.x + origin.x,
+        y: point.y + origin.y,
+      },
+    })
   }
 }
 
 impl SimplifyingPathParser<'_> {
-  fn append(&mut self, segment: PathSegment) -> Result<(), console_core_never::Never> {
-    match (self.prev_simple_seg, segment) {
-      (
-        Some(SimplePathSegment::ClosePath),
-        PathSegment::LineTo { .. }
-        | PathSegment::HorizontalLineTo { .. }
-        | PathSegment::VerticalLineTo { .. }
-        | PathSegment::CurveTo { .. }
-        | PathSegment::SmoothCurveTo { .. }
-        | PathSegment::Quadratic { .. }
-        | PathSegment::SmoothQuadratic { .. }
-        | PathSegment::EllipticalArc { .. },
-      ) => {
-        let implicit = SimplePathSegment::MoveTo {
-          x: self.previous_move.x,
-          y: self.previous_move.y,
-        };
-        self.buffer.push_back(implicit);
-        self.prev_simple_seg = Some(implicit);
+  fn read_pending(&mut self) -> Result<Option<SimplePathSegment>, Error> {
+    let Ok(remaining) = self.parser.stream.remaining();
+
+    for _ in 0..remaining {
+      let segment = match self.parser.next() {
+        Some(next) => next,
+        None => break,
+      };
+
+      match self.emit(segment).transpose() {
+        None => {}
+        Some(output) => return output.map(Some),
       }
-      (
-        Some(SimplePathSegment::ClosePath),
-        PathSegment::MoveTo { .. } | PathSegment::ClosePath { .. },
-      )
-      | (
-        Some(
-          SimplePathSegment::MoveTo { .. }
-          | SimplePathSegment::LineTo { .. }
-          | SimplePathSegment::CurveTo { .. }
-          | SimplePathSegment::Quadratic { .. },
-        ),
-        _,
-      )
-      | (None, _) => {}
     }
 
+    Ok(None)
+  }
+
+  fn emit(
+    &mut self,
+    segment: Result<PathSegment, Error>,
+  ) -> Result<Option<SimplePathSegment>, Error> {
+    let input = segment?;
+    let Ok(()) = self.append(input);
+    Ok(self.buffer.pop_front())
+  }
+
+  fn append(&mut self, segment: PathSegment) -> Result<(), Never> {
+    let Ok(()) = self.reopen(segment);
+
     match segment {
-      PathSegment::MoveTo { abs, mut x, mut y } => {
-        match abs {
-          CoordinateMode::Relative => match self.prev_simple_seg {
-            Some(SimplePathSegment::ClosePath) => {
-              x += self.previous_move.x;
-              y += self.previous_move.y;
-            }
-            Some(
-              SimplePathSegment::MoveTo { .. }
-              | SimplePathSegment::LineTo { .. }
-              | SimplePathSegment::CurveTo { .. }
-              | SimplePathSegment::Quadratic { .. },
-            )
-            | None => {
-              x += self.previous_point.x;
-              y += self.previous_point.y;
-            }
-          },
-          CoordinateMode::Absolute => {}
-        }
-
-        self.buffer.push_back(SimplePathSegment::MoveTo { x, y });
-        self.prev_seg = segment;
-      }
-      PathSegment::LineTo { abs, mut x, mut y } => {
-        match abs {
-          CoordinateMode::Relative => {
-            x += self.previous_point.x;
-            y += self.previous_point.y;
-          }
-          CoordinateMode::Absolute => {}
-        }
-
-        self.buffer.push_back(SimplePathSegment::LineTo { x, y });
-        self.prev_seg = segment;
-      }
-      PathSegment::HorizontalLineTo { abs, mut x } => {
-        match abs {
-          CoordinateMode::Relative => {
-            x += self.previous_point.x;
-          }
-          CoordinateMode::Absolute => {}
-        }
-
-        self.buffer.push_back(SimplePathSegment::LineTo {
-          x,
-          y: self.previous_point.y,
+      PathSegment::MoveTo { abs, x, y } => {
+        let Ok(point) = abs.resolve(self.previous_point, Point { x, y });
+        self.previous = Previous::Open;
+        self.buffer.push_back(SimplePathSegment::MoveTo {
+          x: point.x,
+          y: point.y,
         });
-        self.prev_seg = segment;
       }
-      PathSegment::VerticalLineTo { abs, mut y } => {
-        match abs {
-          CoordinateMode::Relative => {
-            y += self.previous_point.y;
-          }
-          CoordinateMode::Absolute => {}
-        }
-
-        self.buffer.push_back(SimplePathSegment::LineTo {
-          x: self.previous_point.x,
-          y,
-        });
-        self.prev_seg = segment;
-      }
-      PathSegment::CurveTo {
-        abs,
-        mut x1,
-        mut y1,
-        mut x2,
-        mut y2,
-        mut x,
-        mut y,
-      } => {
-        match abs {
-          CoordinateMode::Relative => {
-            x1 += self.previous_point.x;
-            y1 += self.previous_point.y;
-            x2 += self.previous_point.x;
-            y2 += self.previous_point.y;
-            x += self.previous_point.x;
-            y += self.previous_point.y;
-          }
-          CoordinateMode::Absolute => {}
-        }
-
-        self.buffer.push_back(SimplePathSegment::CurveTo {
-          x1,
-          y1,
-          x2,
-          y2,
-          x,
-          y,
-        });
-
-        self.prev_seg = PathSegment::CurveTo {
-          abs: CoordinateMode::Absolute,
-          x1,
-          y1,
-          x2,
-          y2,
-          x,
-          y,
-        };
-      }
-      PathSegment::SmoothCurveTo {
-        abs,
-        mut x2,
-        mut y2,
-        mut x,
-        mut y,
-      } => {
-        let (x1, y1) = match self.prev_seg {
-          PathSegment::CurveTo {
-            x2: x2_2,
-            y2: y2_2,
-            x: x_2,
-            y: y_2,
-            ..
-          }
-          | PathSegment::SmoothCurveTo {
-            x2: x2_2,
-            y2: y2_2,
-            x: x_2,
-            y: y_2,
-            ..
-          } => (x_2 * 2.0 - x2_2, y_2 * 2.0 - y2_2),
-          PathSegment::MoveTo { .. }
-          | PathSegment::LineTo { .. }
-          | PathSegment::HorizontalLineTo { .. }
-          | PathSegment::VerticalLineTo { .. }
-          | PathSegment::Quadratic { .. }
-          | PathSegment::SmoothQuadratic { .. }
-          | PathSegment::EllipticalArc { .. }
-          | PathSegment::ClosePath { .. } => (self.previous_point.x, self.previous_point.y),
-        };
-
-        match abs {
-          CoordinateMode::Relative => {
-            x2 += self.previous_point.x;
-            y2 += self.previous_point.y;
-            x += self.previous_point.x;
-            y += self.previous_point.y;
-          }
-          CoordinateMode::Absolute => {}
-        }
-
-        self.buffer.push_back(SimplePathSegment::CurveTo {
-          x1,
-          y1,
-          x2,
-          y2,
-          x,
-          y,
-        });
-
-        self.prev_seg = PathSegment::SmoothCurveTo {
-          abs: CoordinateMode::Absolute,
-          x2,
-          y2,
-          x,
-          y,
-        };
-      }
-      PathSegment::Quadratic {
-        abs,
-        mut x1,
-        mut y1,
-        mut x,
-        mut y,
-      } => {
-        match abs {
-          CoordinateMode::Relative => {
-            x1 += self.previous_point.x;
-            y1 += self.previous_point.y;
-            x += self.previous_point.x;
-            y += self.previous_point.y;
-          }
-          CoordinateMode::Absolute => {}
-        }
-
-        self
-          .buffer
-          .push_back(SimplePathSegment::Quadratic { x1, y1, x, y });
-
-        self.prev_seg = PathSegment::Quadratic {
-          abs: CoordinateMode::Absolute,
-          x1,
-          y1,
-          x,
-          y,
-        };
-      }
-      PathSegment::SmoothQuadratic { abs, mut x, mut y } => {
-        let (x1, y1) = match self.prev_seg {
-          PathSegment::Quadratic {
-            x1,
-            y1,
-            x: x_3,
-            y: y_3,
-            ..
-          } => (x_3 * 2.0 - x1, y_3 * 2.0 - y1),
-          PathSegment::SmoothQuadratic { x: x_4, y: y_4, .. } => (
-            kurbo::bezier::reflected_control_doubled(x_4, self.previous_control.x),
-            kurbo::bezier::reflected_control_doubled(y_4, self.previous_control.y),
-          ),
-          PathSegment::MoveTo { .. }
-          | PathSegment::LineTo { .. }
-          | PathSegment::HorizontalLineTo { .. }
-          | PathSegment::VerticalLineTo { .. }
-          | PathSegment::CurveTo { .. }
-          | PathSegment::SmoothCurveTo { .. }
-          | PathSegment::EllipticalArc { .. }
-          | PathSegment::ClosePath { .. } => (self.previous_point.x, self.previous_point.y),
-        };
-
-        self.previous_control.x = x1;
-        self.previous_control.y = y1;
-
-        match abs {
-          CoordinateMode::Relative => {
-            x += self.previous_point.x;
-            y += self.previous_point.y;
-          }
-          CoordinateMode::Absolute => {}
-        }
-
-        self
-          .buffer
-          .push_back(SimplePathSegment::Quadratic { x1, y1, x, y });
-
-        self.prev_seg = PathSegment::SmoothQuadratic {
-          abs: CoordinateMode::Absolute,
-          x,
-          y,
-        };
+      PathSegment::ClosePath { .. } => {
+        let Ok(()) = self.close();
       }
       PathSegment::EllipticalArc {
         abs,
@@ -1032,84 +721,199 @@ impl SimplifyingPathParser<'_> {
         x_axis_rotation,
         large_arc,
         sweep,
-        mut x,
-        mut y,
+        x,
+        y,
       } => {
-        match abs {
-          CoordinateMode::Relative => {
-            x += self.previous_point.x;
-            y += self.previous_point.y;
-          }
-          CoordinateMode::Absolute => {}
-        }
-
-        let svg_arc = kurbo::SvgArc {
-          from: kurbo::Point::new(self.previous_point.x, self.previous_point.y),
-          to: kurbo::Point::new(x, y),
+        let Ok(end) = abs.resolve(self.previous_point, Point { x, y });
+        let arc = kurbo::SvgArc {
+          from: kurbo::Point::from(self.previous_point),
+          to: kurbo::Point::from(end),
           radii: kurbo::Vec2::new(rx, ry),
           x_rotation: x_axis_rotation.to_radians(),
           large_arc: matches!(large_arc, ArcSize::Large),
           sweep: matches!(sweep, ArcSweep::Positive),
         };
-
-        let Ok(()) = self.append_arc(&svg_arc);
-
-        self.prev_seg = segment;
+        let Ok(()) = self.append_arc(&arc);
+        self.previous = Previous::Open;
       }
-      PathSegment::ClosePath { .. } => {
-        match self.prev_simple_seg {
-          Some(SimplePathSegment::ClosePath) => {}
-          Some(
-            SimplePathSegment::MoveTo { .. }
-            | SimplePathSegment::LineTo { .. }
-            | SimplePathSegment::CurveTo { .. }
-            | SimplePathSegment::Quadratic { .. },
-          )
-          | None => {
-            self.buffer.push_back(SimplePathSegment::ClosePath);
-          }
-        }
-
-        self.prev_seg = segment;
+      PathSegment::LineTo { .. }
+      | PathSegment::HorizontalLineTo { .. }
+      | PathSegment::VerticalLineTo { .. } => {
+        let Ok(()) = self.line(segment);
+      }
+      PathSegment::CurveTo { .. }
+      | PathSegment::SmoothCurveTo { .. }
+      | PathSegment::Quadratic { .. }
+      | PathSegment::SmoothQuadratic { .. } => {
+        let Ok(()) = self.curve(segment);
       }
     }
 
-    match self.buffer.back() {
-      Some(new_segment) => {
-        self.prev_simple_seg = Some(*new_segment);
+    self.advance()
+  }
 
-        match *new_segment {
-          SimplePathSegment::MoveTo { x, y } => {
-            self.previous_point.x = x;
-            self.previous_point.y = y;
-            self.previous_move.x = self.previous_point.x;
-            self.previous_move.y = self.previous_point.y;
-          }
-          SimplePathSegment::LineTo { x, y } => {
-            self.previous_point.x = x;
-            self.previous_point.y = y;
-          }
-          SimplePathSegment::CurveTo { x, y, .. } => {
-            self.previous_point.x = x;
-            self.previous_point.y = y;
-          }
-          SimplePathSegment::Quadratic { x, y, .. } => {
-            self.previous_point.x = x;
-            self.previous_point.y = y;
-          }
-          SimplePathSegment::ClosePath => {
-            self.previous_point.x = self.previous_move.x;
-            self.previous_point.y = self.previous_move.y;
-          }
+  fn reopen(&mut self, segment: PathSegment) -> Result<(), Never> {
+    match (self.previous, segment) {
+      (Previous::Closed, PathSegment::MoveTo { .. } | PathSegment::ClosePath { .. }) => {}
+      (Previous::Closed, _) => {
+        self.buffer.push_back(SimplePathSegment::MoveTo {
+          x: self.previous_move.x,
+          y: self.previous_move.y,
+        });
+      }
+      (Previous::Open | Previous::Cubic(_) | Previous::Quadratic(_), _) => {}
+    }
+
+    Ok(())
+  }
+
+  fn close(&mut self) -> Result<(), Never> {
+    match self.previous {
+      Previous::Closed => {}
+      Previous::Open | Previous::Cubic(_) | Previous::Quadratic(_) => {
+        self.buffer.push_back(SimplePathSegment::ClosePath);
+      }
+    }
+
+    self.previous = Previous::Closed;
+    Ok(())
+  }
+
+  fn line(&mut self, segment: PathSegment) -> Result<(), Never> {
+    let origin = self.previous_point;
+    let Point { x, y } = match segment {
+      PathSegment::LineTo { abs, x, y } => {
+        let Ok(end) = abs.resolve(origin, Point { x, y });
+        end
+      }
+      PathSegment::HorizontalLineTo { abs, x } => {
+        let Ok(end) = abs.resolve(origin, Point { x, y: 0.0 });
+        Point {
+          x: end.x,
+          y: origin.y,
         }
       }
+      PathSegment::VerticalLineTo { abs, y } => {
+        let Ok(end) = abs.resolve(origin, Point { x: 0.0, y });
+        Point {
+          x: origin.x,
+          y: end.y,
+        }
+      }
+      PathSegment::MoveTo { .. }
+      | PathSegment::CurveTo { .. }
+      | PathSegment::SmoothCurveTo { .. }
+      | PathSegment::Quadratic { .. }
+      | PathSegment::SmoothQuadratic { .. }
+      | PathSegment::EllipticalArc { .. }
+      | PathSegment::ClosePath { .. } => return Ok(()),
+    };
+    self.buffer.push_back(SimplePathSegment::LineTo { x, y });
+    self.previous = Previous::Open;
+    Ok(())
+  }
+
+  fn curve(&mut self, segment: PathSegment) -> Result<(), Never> {
+    let origin = self.previous_point;
+
+    match segment {
+      PathSegment::CurveTo {
+        abs,
+        x1,
+        y1,
+        x2,
+        y2,
+        x,
+        y,
+      } => {
+        let Ok(first) = abs.resolve(origin, Point { x: x1, y: y1 });
+        let Ok(second) = abs.resolve(origin, Point { x: x2, y: y2 });
+        let Ok(end) = abs.resolve(origin, Point { x, y });
+        self.cubic(first, second, end)
+      }
+      PathSegment::SmoothCurveTo { abs, x2, y2, x, y } => {
+        let Ok(first) = self.smooth_control(segment);
+        let Ok(second) = abs.resolve(origin, Point { x: x2, y: y2 });
+        let Ok(end) = abs.resolve(origin, Point { x, y });
+        self.cubic(first, second, end)
+      }
+      PathSegment::Quadratic { abs, x1, y1, x, y } => {
+        let Ok(first) = abs.resolve(origin, Point { x: x1, y: y1 });
+        let Ok(end) = abs.resolve(origin, Point { x, y });
+        self.quadratic(first, end)
+      }
+      PathSegment::SmoothQuadratic { abs, x, y } => {
+        let Ok(first) = self.smooth_control(segment);
+        let Ok(end) = abs.resolve(origin, Point { x, y });
+        self.quadratic(first, end)
+      }
+      PathSegment::MoveTo { .. }
+      | PathSegment::LineTo { .. }
+      | PathSegment::HorizontalLineTo { .. }
+      | PathSegment::VerticalLineTo { .. }
+      | PathSegment::EllipticalArc { .. }
+      | PathSegment::ClosePath { .. } => Ok(()),
+    }
+  }
+
+  fn smooth_control(&self, segment: PathSegment) -> Result<Point<f64>, Never> {
+    match (segment, self.previous) {
+      (PathSegment::SmoothCurveTo { .. }, Previous::Cubic(control))
+      | (PathSegment::SmoothQuadratic { .. }, Previous::Quadratic(control)) => {
+        control.reflected_across(self.previous_point)
+      }
+      _ => Ok(self.previous_point),
+    }
+  }
+
+  fn cubic(
+    &mut self,
+    first: Point<f64>,
+    second: Point<f64>,
+    end: Point<f64>,
+  ) -> Result<(), Never> {
+    self.buffer.push_back(SimplePathSegment::CurveTo {
+      x1: first.x,
+      y1: first.y,
+      x2: second.x,
+      y2: second.y,
+      x: end.x,
+      y: end.y,
+    });
+    self.previous = Previous::Cubic(second);
+    Ok(())
+  }
+
+  fn quadratic(&mut self, control: Point<f64>, end: Point<f64>) -> Result<(), Never> {
+    self.buffer.push_back(SimplePathSegment::Quadratic {
+      x1: control.x,
+      y1: control.y,
+      x: end.x,
+      y: end.y,
+    });
+    self.previous = Previous::Quadratic(control);
+    Ok(())
+  }
+
+  fn advance(&mut self) -> Result<(), Never> {
+    match self.buffer.back().copied() {
+      Some(SimplePathSegment::MoveTo { x, y }) => {
+        self.previous_point = Point { x, y };
+        self.previous_move = self.previous_point;
+      }
+      Some(
+        SimplePathSegment::LineTo { x, y }
+        | SimplePathSegment::CurveTo { x, y, .. }
+        | SimplePathSegment::Quadratic { x, y, .. },
+      ) => self.previous_point = Point { x, y },
+      Some(SimplePathSegment::ClosePath) => self.previous_point = self.previous_move,
       None => {}
     }
 
     Ok(())
   }
 
-  fn append_arc(&mut self, svg: &kurbo::SvgArc) -> Result<(), console_core_never::Never> {
+  fn append_arc(&mut self, svg: &kurbo::SvgArc) -> Result<(), Never> {
     let arc = match kurbo::Arc::from_svg_arc(svg) {
       Some(arc) => arc,
       None => {
@@ -1171,6 +975,14 @@ mod simple_tests {
             Ok(SimplePathSegment::LineTo { x: 50.0, y: 60.0 }),
         ]);
     }
+
+    parse_case!(close_resets_control_before_smooth_curve, SimplifyingPathParser; "M1 2 Q4 5 6 7 Z t3 4",
+        SimplePathSegment::MoveTo { x: 1.0, y: 2.0 },
+        SimplePathSegment::Quadratic { x1: 4.0, y1: 5.0, x: 6.0, y: 7.0 },
+        SimplePathSegment::ClosePath,
+        SimplePathSegment::MoveTo { x: 1.0, y: 2.0 },
+        SimplePathSegment::Quadratic { x1: 1.0, y1: 2.0, x: 4.0, y: 6.0 }
+    );
 
     parse_case!(relative_move_to, SimplifyingPathParser; "m 30 40 110 120 -20 -130",
         SimplePathSegment::MoveTo { x: 30.0, y: 40.0 },

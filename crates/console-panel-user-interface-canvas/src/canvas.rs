@@ -330,12 +330,7 @@ impl<A: Copy + PartialEq> Frame<A> {
       .map_err(SurfaceError::Memory)?;
     let Ok(hover) = self.hover(surface);
 
-    match hover.as_ref() {
-      Some(indicator) => console_draw_painting::over(&mut pixels, frame, indicator)
-        .map_err(std::io::Error::other)
-        .map_err(SurfaceError::Memory)?,
-      None => {}
-    }
+    paint_hover(&mut pixels, frame, hover.as_ref()).map_err(SurfaceError::Memory)?;
 
     surface.perform(Surface::draw_retained(move |retained, size| {
       retained.replace(size, pixels)
@@ -355,16 +350,20 @@ impl<A: Copy + PartialEq> Frame<A> {
         [] => true,
         _ => backdrop.iter().any(|shape| matches!(shape, Shape::Clip(_))),
       });
-    let (background, foreground) = match layers {
-      Some(parts) => parts,
-      None => {
-        let mut pixels = blank_pixels(frame.device)?;
-        console_draw_painting::onto(&mut pixels, frame, &self.shapes)
-          .map_err(std::io::Error::other)?;
-        return Ok(pixels);
+
+    match layers {
+      Some((background, foreground)) => {
+        Self::render_foreground(frame, cache, background, foreground)
       }
-    };
-    Self::render_foreground(frame, cache, background, foreground)
+      None => self.render_uncached(frame),
+    }
+  }
+
+  fn render_uncached(&self, frame: console_draw_painting::Frame) -> std::io::Result<Vec<u8>> {
+    let mut pixels = blank_pixels(frame.device)?;
+    console_draw_painting::onto(&mut pixels, frame, &self.shapes)
+      .map_err(std::io::Error::other)?;
+    Ok(pixels)
   }
 
   fn render_foreground(
@@ -441,6 +440,19 @@ impl PaintCache {
   }
 }
 
+fn paint_hover(
+  pixels: &mut [u8],
+  frame: console_draw_painting::Frame,
+  hover: Option<&[Shape; 2]>,
+) -> std::io::Result<()> {
+  match hover {
+    Some(indicator) => {
+      console_draw_painting::over(pixels, frame, indicator).map_err(std::io::Error::other)
+    }
+    None => Ok(()),
+  }
+}
+
 fn blank_pixels(size: Size<u32>) -> std::io::Result<Vec<u8>> {
   const MAX_WAYLAND_BUFFER_BYTES: u64 = 2_147_483_647;
   let count = u64::from(size.width)
@@ -508,15 +520,12 @@ pub enum Face {
 impl Face {
   #[must_use]
   pub fn font(self, height: u32) -> Result<(Font, Weight), Never> {
-    let family = match self {
-      Self::Body | Self::Medium => LETTERS,
-      Self::Title => SERIF,
-      Self::Mono => MONOSPACED,
-      Self::Symbol => ICONS,
-    };
-    let weight = match self {
-      Self::Medium => Weight::Bold,
-      Self::Body | Self::Title | Self::Mono | Self::Symbol => Weight::Plain,
+    let (family, weight) = match self {
+      Self::Body => (LETTERS, Weight::Plain),
+      Self::Medium => (LETTERS, Weight::Bold),
+      Self::Title => (SERIF, Weight::Plain),
+      Self::Mono => (MONOSPACED, Weight::Plain),
+      Self::Symbol => (ICONS, Weight::Plain),
     };
 
     Ok((
@@ -613,6 +622,13 @@ pub struct Interaction<A> {
 }
 
 #[derive(Clone, Copy)]
+pub struct TextPaint {
+  pub height: u32,
+  pub face: Face,
+  pub ink: Oklch,
+}
+
+#[derive(Clone, Copy)]
 pub struct TextLayout {
   pub align: Align,
   pub lines: Lines,
@@ -699,9 +715,7 @@ impl<A: Copy + PartialEq> Canvas<A> {
     &mut self,
     area: Area,
     title: &str,
-    height: u32,
-    face: Face,
-    ink: Oklch,
+    paint: TextPaint,
     alignment: Align,
   ) -> core::result::Result<(), console_core_never::Never> {
     match area.size.width.cmp(&3) {
@@ -709,9 +723,7 @@ impl<A: Copy + PartialEq> Canvas<A> {
       Ordering::Equal | Ordering::Greater => self.draw_text(
         area,
         title,
-        height,
-        face,
-        ink,
+        paint,
         TextLayout {
           align: alignment,
           lines: Lines(1),
@@ -724,16 +736,14 @@ impl<A: Copy + PartialEq> Canvas<A> {
     &mut self,
     area: Area,
     text: &str,
-    height: u32,
-    face: Face,
-    ink: Oklch,
+    paint: TextPaint,
     layout: TextLayout,
   ) -> Result<(), Never> {
     let Ok(visible) = area.inside(self.clip);
 
     match (visible, text) {
       (None, _) | (Some(_), "") => Ok(()),
-      (Some(_), _) => self.draw_text(area, text, height, face, ink, layout),
+      (Some(_), _) => self.draw_text(area, text, paint, layout),
     }
   }
 
@@ -741,11 +751,10 @@ impl<A: Copy + PartialEq> Canvas<A> {
     &mut self,
     area: Area,
     text: &str,
-    height: u32,
-    face: Face,
-    ink: Oklch,
+    paint: TextPaint,
     layout: TextLayout,
   ) -> Result<(), Never> {
+    let TextPaint { height, face, ink } = paint;
     let width = i32::cast_unsigned(area.size.width);
     let Ok((font, weight)) = face.font(height);
     let Ok(said) = at_most(
@@ -886,9 +895,11 @@ impl<A: Copy + PartialEq> Canvas<A> {
       Align::Left => self.paragraph(
         style.label_area,
         text,
-        style.height,
-        Face::Medium,
-        style.ink,
+        TextPaint {
+          height: style.height,
+          face: Face::Medium,
+          ink: style.ink,
+        },
         TextLayout {
           align: Align::Left,
           lines: Lines(1),
@@ -897,9 +908,11 @@ impl<A: Copy + PartialEq> Canvas<A> {
       Align::Center | Align::Right => self.text(
         style.label_area,
         text,
-        style.height,
-        Face::Medium,
-        style.ink,
+        TextPaint {
+          height: style.height,
+          face: Face::Medium,
+          ink: style.ink,
+        },
         style.align,
       ),
     };

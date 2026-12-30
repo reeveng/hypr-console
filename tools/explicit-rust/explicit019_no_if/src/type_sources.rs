@@ -2,11 +2,10 @@ use console_core_arithmetic::WithinLimitsSubtract;
 use clippy_utils::is_hir_ty_cfg_dependant;
 use clippy_utils::visitors::for_each_expr_without_closures;
 use rustc_hir::attrs::AttributeKind;
-use rustc_hir::def::{CtorOf, DefKind, Res};
-use rustc_hir::def_id::{DefId, LocalDefId};
+use rustc_hir::def::Res;
+use rustc_hir::def_id::LocalDefId;
 use rustc_hir::{
-    Attribute, Expr, ExprKind, FnRetTy, HirId, ItemKind, Node, PatKind, Path, QPath, Ty, TyKind,
-    UseKind,
+    Attribute, Expr, ExprKind, HirId, ItemKind, Node, Path, QPath, Ty, TyKind, UseKind,
 };
 use rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 use rustc_lint::{LateContext, LintContext};
@@ -104,36 +103,6 @@ pub(super) fn uses_conditional_binding<'tcx>(
     .is_some()
 }
 
-fn primitive_annotation(cx: &LateContext<'_>, ty: &Ty<'_>) -> bool {
-    matches!(ty.kind, TyKind::Path(ref path)
-        if matches!(cx.qpath_res(path, ty.hir_id), Res::PrimTy(_)))
-}
-
-fn primitive_output(cx: &LateContext<'_>, definition: DefId) -> bool {
-    let Some(definition) = definition.as_local() else {
-        return false;
-    };
-    !conditional_definition(cx, definition)
-        && matches!(cx.tcx.hir_node_by_def_id(definition).fn_decl(),
-            Some(declaration) if matches!(declaration.output, FnRetTy::Return(ty)
-                if primitive_annotation(cx, ty)))
-}
-
-fn fixed_method_receiver(cx: &LateContext<'_>, receiver: &Expr<'_>) -> bool {
-    match receiver.kind {
-        ExprKind::Path(ref path) => {
-            matches!(cx.qpath_res(path, receiver.hir_id), Res::Local(binding)
-            if binding_annotation(cx, binding).is_some_and(|ty| !conditional_type(cx, ty)))
-        }
-        ExprKind::Call(callee, _) => matches!(callee.kind, ExprKind::Path(ref path)
-            if !matches!(path, QPath::Resolved(None, path) if conditional_import(cx, callee.hir_id, path))
-                && matches!(cx.qpath_res(path, callee.hir_id),
-                    Res::Def(DefKind::Ctor(CtorOf::Struct, _), constructor)
-                        if constructor.as_local().is_some_and(|id| !conditional_definition(cx, id)))),
-        _ => false,
-    }
-}
-
 // Inactive local declarations are absent from HIR. Scan the prefixes of the
 // enclosing blocks for attributes that could introduce a different binding.
 pub(super) fn cfg_can_shadow_locals(cx: &LateContext<'_>, operand: &Expr<'_>) -> bool {
@@ -171,62 +140,4 @@ pub(super) fn cfg_can_shadow_locals(cx: &LateContext<'_>, operand: &Expr<'_>) ->
         }
         false
     })
-}
-
-pub(super) fn fixed_primitive_source<'tcx>(
-    cx: &LateContext<'tcx>,
-    operand: &'tcx Expr<'tcx>,
-) -> bool {
-    match operand.kind {
-        ExprKind::Lit(_) => true,
-        ExprKind::Cast(_, ty) => primitive_annotation(cx, ty),
-        ExprKind::Block(block, None) => block
-            .expr
-            .is_some_and(|tail| fixed_primitive_source(cx, tail)),
-        ExprKind::Path(ref path) => {
-            let Res::Local(binding) = cx.qpath_res(path, operand.hir_id) else {
-                return false;
-            };
-            if let Some(ty) = binding_annotation(cx, binding) {
-                return primitive_annotation(cx, ty);
-            }
-            matches!(cx.tcx.parent_hir_node(binding), Node::LetStmt(binding)
-                if matches!(binding.pat.kind, PatKind::Binding(_, _, _, None))
-                    && binding.init.is_some_and(|init| fixed_primitive_source(cx, init)))
-        }
-        ExprKind::Call(function, _) => matches!(function.kind, ExprKind::Path(ref path)
-            if !matches!(path, QPath::Resolved(None, path) if conditional_import(cx, function.hir_id, path))
-                && cx.qpath_res(path, function.hir_id).opt_def_id()
-                    .is_some_and(|definition| primitive_output(cx, definition))),
-        ExprKind::MethodCall(_, receiver, _, _) => {
-            fixed_method_receiver(cx, receiver)
-                && cx
-                    .typeck_results()
-                    .type_dependent_def_id(operand.hir_id)
-                    .is_some_and(|definition| primitive_output(cx, definition))
-        }
-        ExprKind::Field(base, _) => {
-            let Some(adt) = cx
-                .typeck_results()
-                .expr_ty_adjusted(base)
-                .peel_refs()
-                .ty_adt_def()
-            else {
-                return false;
-            };
-            if adt.is_enum() || !adt.did().is_local() {
-                return false;
-            }
-            let Some(field) = cx.typeck_results().opt_field_index(operand.hir_id) else {
-                return false;
-            };
-            let Some(definition) = adt.non_enum_variant().fields[field].did.as_local() else {
-                return false;
-            };
-            !conditional_definition(cx, definition)
-                && matches!(cx.tcx.hir_node_by_def_id(definition),
-                    Node::Field(field) if primitive_annotation(cx, field.ty))
-        }
-        _ => false,
-    }
 }

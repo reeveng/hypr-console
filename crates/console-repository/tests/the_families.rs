@@ -8,7 +8,7 @@
 //! without taking the desktop with it.
 //!
 //! Nothing was enforcing that. It was true, and it was true the way a rule kept
-//! by memory is true -- `console-core-reconnect` starts a thread, and a sweep
+//! by memory is true -- the former reconnect worker started a thread, and a sweep
 //! for EXPLICIT035 nearly gave it a dependency on `console-program-lifetime`
 //! before anyone noticed which family it was in. A dependency added in a hurry
 //! is exactly how a layer goes, and nothing about it looks wrong in the diff it
@@ -83,11 +83,11 @@ const HOST_PROVIDERS: &[(&str, &str)] = &[
   ("console-core-tracing", "console-waiting"),
   (
     "console-core-external-programs",
-    "console-operating-system-files",
+    "console-operating-system-files-local",
   ),
   (
     "console-core-internal-programs",
-    "console-operating-system-files",
+    "console-operating-system-files-local",
   ),
   ("console-core-font-database", "console-concurrency"),
   (
@@ -100,15 +100,15 @@ const HOST_PROVIDERS: &[(&str, &str)] = &[
   ),
   (
     "console-core-byte-sources",
-    "console-operating-system-files",
+    "console-operating-system-files-local",
   ),
   (
     "console-core-byte-streams",
-    "console-operating-system-files",
+    "console-operating-system-files-local",
   ),
   (
     "console-core-font-database",
-    "console-operating-system-files",
+    "console-operating-system-files-local",
   ),
   (
     "console-core-logging",
@@ -124,7 +124,7 @@ const HOST_PROVIDERS: &[(&str, &str)] = &[
   ),
   (
     "console-core-temporary-directories",
-    "console-operating-system-files",
+    "console-operating-system-files-local",
   ),
   ("console-core-text-layout", "console-operating-system-fonts"),
   (
@@ -260,7 +260,7 @@ fn a_core_crate_depends_on_nothing_but_the_core() -> Result<(), Box<dyn Error>> 
       on.into_iter()
         .reject(move |(kind, dependency)| {
           let file_transactions = match (named.as_str(), kind, dependency.as_str()) {
- ("console-core-directory-listing" | "console-core-places", DependencyKind::Library, "console-operating-system-files") => said.contains("console-operating-system-files = { workspace = true, features = [\"transactions\"] }"),
+ ("console-core-directory-listing" | "console-core-places", DependencyKind::Library, "console-operating-system-files-local") => said.contains("console-operating-system-files-local = { workspace = true, features = [\"transactions\"] }"),
  _ => false,
 };
           let Ok(compute) = hosted_compute(named);

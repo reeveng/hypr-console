@@ -1,0 +1,43 @@
+warning: an endless repetition of `()` is driving a sequence of steps
+  --> $DIR/steps.rs:6:13
+   |
+LL |     let _ = steps(()).try_fold(0, |n, ()| ControlFlow::Break(n));
+   |             ^^^^^^^^^
+   |
+   = help: use `console_core_iteration::iterate` with `Step::Again` and `Step::Halt`. Carry the stopping condition in the state
+   = note: `#[warn(explicit124_owned_iteration)]` on by default
+
+warning: an endless repetition of `()` is driving a sequence of steps
+  --> $DIR/steps.rs:8:36
+   |
+LL |     let _ = Iterator::try_for_each(&mut ticks, |()| Ok::<_, ()>(()));
+   |                                    ^^^^^^^^^^
+   |
+   = help: use `console_core_iteration::iterate` with `Step::Again` and `Step::Halt`. Carry the stopping condition in the state
+
+warning: an endless repetition of `()` is driving a sequence of steps
+  --> $DIR/steps.rs:9:15
+   |
+LL |     for () in steps(()) { break; }
+   |               ^^^^^^^^^
+   |
+   = help: use `console_core_iteration::iterate` with `Step::Again` and `Step::Halt`. Carry the stopping condition in the state
+
+warning: an endless repetition of `()` is driving a sequence of steps
+  --> $DIR/steps.rs:10:13
+   |
+LL |     let _ = steps(()).scan(0, |state, ()| Some(*state));
+   |             ^^^^^^^^^
+   |
+   = help: use `console_core_iteration::iterate` with `Step::Again` and `Step::Halt`. Carry the stopping condition in the state
+
+warning: an endless repetition of `()` is driving a sequence of steps
+  --> $DIR/steps.rs:11:13
+   |
+LL |     let _ = core::iter::repeat_with(|| ()).any(|()| true);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_iteration::iterate` with `Step::Again` and `Step::Halt`. Carry the stopping condition in the state
+
+warning: 5 warnings emitted
+

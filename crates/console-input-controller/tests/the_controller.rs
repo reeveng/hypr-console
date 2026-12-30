@@ -7,7 +7,6 @@
 //! here is a statement about the profile as much as about the daemon.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
-use console_core_iteration::reject::*;
 mod harness;
 mod workspace;
 
@@ -137,10 +136,10 @@ fn the_paddle_held_goes_on_scrolling() -> Result<(), Failure> {
     "held, it turned the wheel {} time(s)",
     notches.len()
   );
-  assert!(
-    notches.iter().all(|notch| *notch == ONE_NOTCH_DOWN),
-    "every one of them downwards"
-  );
+
+  for notch in notches {
+    assert_eq!(notch, ONE_NOTCH_DOWN, "every step must scroll downwards");
+  }
 
   Ok(())
 }
@@ -218,8 +217,10 @@ fn keys_of(go: &mut Go) -> Result<Vec<u16>, Failure> {
   Ok(
     arrived
       .iter()
-      .reject(|event| event.kind != EventType::KEY)
-      .map(|event| event.code)
+      .flat_map(|event| match event.kind {
+        EventType::KEY => Some(event.code),
+        EventType(_) => None,
+      })
       .collect(),
   )
 }
@@ -736,7 +737,7 @@ fn the_pad_is_picked_up_again_when_it_comes_back() -> Result<(), Failure> {
 fn every_file(under: &Path, (skipping, only): (&str, &str)) -> Result<Vec<PathBuf>, Never> {
   let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
     console_core_directory_listing::recursive(under, |at| {
-      match Equality::from(at.file_name().is_some_and(|name| name == skipping)) {
+      match Equality::from(at.file_name() == Some(std::ffi::OsStr::new(skipping))) {
         Equality::Equal => Descend::Past,
         Equality::Unequal => Descend::Into,
       }
@@ -747,13 +748,19 @@ fn every_file(under: &Path, (skipping, only): (&str, &str)) -> Result<Vec<PathBu
     listing
       .flat_map(|entry| match entry {
         Ok(path) => {
-          let file = console_core_atomic_writes::LocalFiles::run(
+          let text = path.to_str()?;
+          let _matched = text.find(only)?;
+          let metadata = console_core_atomic_writes::LocalFiles::run(
             console_core_atomic_writes::filesystem::metadata(&path),
-          )
-          .is_ok_and(|metadata| !metadata.is_dir());
-          let matches = path.to_str().is_some_and(|text| text.contains(only));
+          );
 
-          (file && matches).then_some(path)
+          match metadata {
+            Ok(info) => match info.file_type().is_dir().then_some(()) {
+              Some(()) => None,
+              None => Some(path),
+            },
+            Err(_unreadable) => None,
+          }
         }
         Err(_unreadable_folder) => None,
       })
@@ -777,13 +784,31 @@ fn lines_saying(
     Err(_outside_the_tree) => path.display().to_string(),
   };
 
+  let Ok(lines) = active_lines((&held, comment));
+
+  Ok(
+    lines
+      .flat_map(|line| {
+        for word in said {
+          let _position = line.find(word)?;
+        }
+
+        Some(format!("{here}: {}", line.trim()))
+      })
+      .collect(),
+  )
+}
+
+fn active_lines<'a>(
+  (held, comment): (&'a str, &'a str),
+) -> Result<impl Iterator<Item = &'a str>, Never> {
   Ok(
     held
       .lines()
-      .reject(|line| line.trim_start().starts_with(comment))
-      .reject(|line| !said.iter().all(|word| line.contains(word)))
-      .map(|line| format!("{here}: {}", line.trim()))
-      .collect(),
+      .flat_map(move |line| match line.trim_start().strip_prefix(comment) {
+        Some(_) => None,
+        None => Some(line),
+      }),
   )
 }
 
@@ -821,10 +846,12 @@ fn no_program_here_stops_a_unit_with_a_signal() {
   let Ok(every) = every_file(&crates, ("target", "/src/"));
   let mut signals = Vec::new();
 
-  for path in every
-    .iter()
-    .reject(|path| !path.extension().is_some_and(|kind| kind == "rs"))
-  {
+  for path in &every {
+    match path.extension().and_then(std::ffi::OsStr::to_str) {
+      Some("rs") => {}
+      Some(_) | None => continue,
+    }
+
     let Ok(quoted) = lines_saying(&crates, path, ("//", &["\"STOP\""]));
     let Ok(named) = lines_saying(&crates, path, ("//", &["signal=STOP"]));
 
@@ -846,13 +873,13 @@ fn the_keyboard_runs_no_hook_when_it_appears_or_goes() -> Result<(), Failure> {
       root.join("files/etc/systemd/user/console-input-keyboard.service"),
     ),
   )?;
-  let hooks: Vec<&str> = held
-    .lines()
-    .reject(|line| line.trim_start().starts_with('#'))
-    .reject(|line| {
-      ["WVKBD_ON_", "osk-hook"]
-        .into_iter()
-        .all(|needle| !line.contains(needle))
+  let Ok(lines) = active_lines((&held, "#"));
+  let hooks: Vec<&str> = lines
+    .flat_map(|line| {
+      line
+        .find("WVKBD_ON_")
+        .or_else(|| line.find("osk-hook"))
+        .map(|_| line)
     })
     .collect();
 

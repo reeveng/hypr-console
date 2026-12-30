@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="168" viewBox="0 0 480 168">
+  <title>Console OS — Night Edition</title>
+  <!-- The stripes cut through the crescent to the background. -->
+  <defs>
+    <clipPath id="crescent">
+      <path d="M138 42A67 67 0 1 0 121 140C38 143 39 6 138 42Z"/>
+    </clipPath>
+  </defs>
+  <g fill="#ffc2e7" clip-path="url(#crescent)">
+    <path d="M0 0h152v81H0zm0 83h152v10H0zm0 13h152v9H0zm0 13h152v8H0zm0 13h152v7H0zm0 13h152v6H0zm0 12h152v5H0Z"/>
+  </g>
+  <path fill="#f7e7f3" d="M106 40c0 31 7 39 38 39-31 0-38 8-38 39 0-31-7-39-38-39 31 0 38-8 38-39Z"/>
+  <g fill="#f7e7f3" font-family="URW Bookman, serif" font-style="italic" font-weight="bold" letter-spacing="-4">
+    <text x="151" y="96" font-size="82">Console</text>
+    <text x="344" y="145" font-size="59" fill="#ffc2e7">OS</text>
+  </g>
+  <path fill="#ffc2e7" d="M152 111h183l-3 7H149zm-5 13h183l-2 5H145zm-5 11h184l-1 3H141z"/>
+</svg>

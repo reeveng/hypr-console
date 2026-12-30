@@ -2,7 +2,7 @@
 //!
 //! See <https://developer.apple.com/fonts/TrueType-Reference-Manual/RM06/Chap6Tables.html>
 
-use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_arithmetic::{OutsideRange, WithinLimitsSubtract, checked_in};
 include!("../../../../generated/console-core-font-reading/generated_aat.rs");
 
 pub mod class {
@@ -60,21 +60,21 @@ where
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<LookupSegment2<u16>>() == 6);
-  assert!(core::mem::align_of::<LookupSegment2<u16>>() == 1);
-  assert!(core::mem::offset_of!(LookupSegment2<u16>, last_glyph) == 0);
-  assert!(core::mem::offset_of!(LookupSegment2<u16>, first_glyph) == 2);
-  assert!(core::mem::offset_of!(LookupSegment2<u16>, value) == 4);
-  assert!(core::mem::size_of::<LookupSegment2<u32>>() == 8);
-  assert!(core::mem::align_of::<LookupSegment2<u32>>() == 1);
-  assert!(core::mem::offset_of!(LookupSegment2<u32>, last_glyph) == 0);
-  assert!(core::mem::offset_of!(LookupSegment2<u32>, first_glyph) == 2);
-  assert!(core::mem::offset_of!(LookupSegment2<u32>, value) == 4);
-  assert!(core::mem::size_of::<LookupSegment2<GlyphId16>>() == 6);
-  assert!(core::mem::align_of::<LookupSegment2<GlyphId16>>() == 1);
-  assert!(core::mem::offset_of!(LookupSegment2<GlyphId16>, last_glyph) == 0);
-  assert!(core::mem::offset_of!(LookupSegment2<GlyphId16>, first_glyph) == 2);
-  assert!(core::mem::offset_of!(LookupSegment2<GlyphId16>, value) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<LookupSegment2<u16>>()];
+  let _: [(); 1] = [(); core::mem::align_of::<LookupSegment2<u16>>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(LookupSegment2<u16>, last_glyph)];
+  let _: [(); 2] = [(); core::mem::offset_of!(LookupSegment2<u16>, first_glyph)];
+  let _: [(); 4] = [(); core::mem::offset_of!(LookupSegment2<u16>, value)];
+  let _: [(); 8] = [(); core::mem::size_of::<LookupSegment2<u32>>()];
+  let _: [(); 1] = [(); core::mem::align_of::<LookupSegment2<u32>>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(LookupSegment2<u32>, last_glyph)];
+  let _: [(); 2] = [(); core::mem::offset_of!(LookupSegment2<u32>, first_glyph)];
+  let _: [(); 4] = [(); core::mem::offset_of!(LookupSegment2<u32>, value)];
+  let _: [(); 6] = [(); core::mem::size_of::<LookupSegment2<GlyphId16>>()];
+  let _: [(); 1] = [(); core::mem::align_of::<LookupSegment2<GlyphId16>>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(LookupSegment2<GlyphId16>, last_glyph)];
+  let _: [(); 2] = [(); core::mem::offset_of!(LookupSegment2<GlyphId16>, first_glyph)];
+  let _: [(); 4] = [(); core::mem::offset_of!(LookupSegment2<GlyphId16>, value)];
 };
 
 impl<T: LookupValue> FixedSize for LookupSegment2<T> {
@@ -227,18 +227,18 @@ where
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<LookupSingle<u16>>() == 4);
-  assert!(core::mem::align_of::<LookupSingle<u16>>() == 1);
-  assert!(core::mem::offset_of!(LookupSingle<u16>, glyph) == 0);
-  assert!(core::mem::offset_of!(LookupSingle<u16>, value) == 2);
-  assert!(core::mem::size_of::<LookupSingle<u32>>() == 6);
-  assert!(core::mem::align_of::<LookupSingle<u32>>() == 1);
-  assert!(core::mem::offset_of!(LookupSingle<u32>, glyph) == 0);
-  assert!(core::mem::offset_of!(LookupSingle<u32>, value) == 2);
-  assert!(core::mem::size_of::<LookupSingle<GlyphId16>>() == 4);
-  assert!(core::mem::align_of::<LookupSingle<GlyphId16>>() == 1);
-  assert!(core::mem::offset_of!(LookupSingle<GlyphId16>, glyph) == 0);
-  assert!(core::mem::offset_of!(LookupSingle<GlyphId16>, value) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<LookupSingle<u16>>()];
+  let _: [(); 1] = [(); core::mem::align_of::<LookupSingle<u16>>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(LookupSingle<u16>, glyph)];
+  let _: [(); 2] = [(); core::mem::offset_of!(LookupSingle<u16>, value)];
+  let _: [(); 6] = [(); core::mem::size_of::<LookupSingle<u32>>()];
+  let _: [(); 1] = [(); core::mem::align_of::<LookupSingle<u32>>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(LookupSingle<u32>, glyph)];
+  let _: [(); 2] = [(); core::mem::offset_of!(LookupSingle<u32>, value)];
+  let _: [(); 4] = [(); core::mem::size_of::<LookupSingle<GlyphId16>>()];
+  let _: [(); 1] = [(); core::mem::align_of::<LookupSingle<GlyphId16>>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(LookupSingle<GlyphId16>, glyph)];
+  let _: [(); 2] = [(); core::mem::offset_of!(LookupSingle<GlyphId16>, value)];
 };
 
 impl<T: LookupValue> FixedSize for LookupSingle<T> {
@@ -496,9 +496,9 @@ fn state_cell<T: Copy>(
   ClassColumn(class): ClassColumn,
 ) -> Result<T, ReadError> {
   let column = u64::from(class);
-  let offset = match column.cmp(&classes) {
-    core::cmp::Ordering::Less => column,
-    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => u64::from(class::OUT_OF_BOUNDS),
+  let offset = match checked_in(column, ..classes) {
+    Ok(valid) => valid,
+    Err(OutsideRange(_)) => u64::from(class::OUT_OF_BOUNDS),
   };
   let cell = u64::from(state).wrapping_mul(classes).wrapping_add(offset);
   let Ok(position) = console_core_number_conversion::index(cell);
@@ -1080,10 +1080,10 @@ mod tests {
   }
 
   const _: () = {
-    assert!(core::mem::size_of::<ContextualData>() == 4);
-    assert!(core::mem::align_of::<ContextualData>() == 1);
-    assert!(core::mem::offset_of!(ContextualData, _mark_index) == 0);
-    assert!(core::mem::offset_of!(ContextualData, current_index) == 2);
+    let _: [(); 4] = [(); core::mem::size_of::<ContextualData>()];
+    let _: [(); 1] = [(); core::mem::align_of::<ContextualData>()];
+    let _: [(); 0] = [(); core::mem::offset_of!(ContextualData, _mark_index)];
+    let _: [(); 2] = [(); core::mem::offset_of!(ContextualData, current_index)];
   };
 
   impl FixedSize for ContextualData {

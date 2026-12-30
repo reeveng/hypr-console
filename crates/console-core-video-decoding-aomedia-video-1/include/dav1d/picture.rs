@@ -644,13 +644,13 @@ mod picture_abi {
   const DISPLAY: NativeSize = CONTENT.wrapping_add(POINTER);
   const ITUT: NativeSize = DISPLAY.wrapping_add(POINTER);
   const ITUT_COUNT: NativeSize = ITUT.wrapping_add(POINTER);
-  const RESERVED: NativeSize = ITUT_COUNT.wrapping_add(POINTER);
+  const RESERVED: NativeSize = ITUT_COUNT.strict_add(POINTER);
   const FRAME_REF: NativeSize = RESERVED.wrapping_add(POINTER.wrapping_mul(4));
   const SEQUENCE_REF: NativeSize = FRAME_REF.wrapping_add(POINTER);
   const CONTENT_REF: NativeSize = SEQUENCE_REF.wrapping_add(POINTER);
   const DISPLAY_REF: NativeSize = CONTENT_REF.wrapping_add(POINTER);
   const ITUT_REF: NativeSize = DISPLAY_REF.wrapping_add(POINTER);
-  const RESERVED_REF: NativeSize = ITUT_REF.wrapping_add(POINTER);
+  const RESERVED_REF: NativeSize = ITUT_REF.strict_add(POINTER);
   const PICTURE_REF: NativeSize = RESERVED_REF.wrapping_add(POINTER.wrapping_mul(4));
   const ALLOCATOR_COOKIE: NativeSize = PICTURE_REF.wrapping_add(POINTER);
   const PICTURE_BYTES: NativeSize = ALLOCATOR_COOKIE
@@ -1651,6 +1651,45 @@ struct GuardedRows {
   mode: PictureGuardMode,
 }
 
+impl GuardedRows {
+  #[track_caller]
+  fn probe<BD: BitDepth>(
+    &self,
+    data: &Rav1dPictureDataComponent,
+    access: GuardAccess,
+  ) -> Result<(), RowLayoutError> {
+    use console_core_number_conversion::{checked_index, checked_offset, fixed_index};
+
+    let Ok(pixel_bytes) = fixed_index(mem::size_of::<BD::Pixel>());
+    let first = self
+      .origin
+      .checked_mul(pixel_bytes)
+      .ok_or(RowLayoutError::Bounds)?;
+    let width = self
+      .extent
+      .width
+      .checked_mul(pixel_bytes)
+      .ok_or(RowLayoutError::Bounds)?;
+    let stride = self
+      .pitch
+      .checked_mul(pixel_bytes.cast_signed())
+      .ok_or(RowLayoutError::Bounds)?;
+    let start = checked_index(first).map_err(|_| RowLayoutError::Bounds)?;
+    let bytes = checked_index(width).map_err(|_| RowLayoutError::Bounds)?;
+    let height = checked_index(self.extent.height).map_err(|_| RowLayoutError::Bounds)?;
+    let stride_bytes = checked_offset(stride).map_err(|_| RowLayoutError::Bounds)?;
+    data.dm().probe_eval_rect(
+      core::panic::Location::caller(),
+      matches!(access, GuardAccess::Mutable),
+      start,
+      bytes,
+      height,
+      stride_bytes,
+    );
+    Ok(())
+  }
+}
+
 #[track_caller]
 #[cfg_attr(
   dylint_lib = "explicit004_no_panic",
@@ -2116,52 +2155,33 @@ at t=1: collapsing the per-row loops in the loopfilter, `ipred` and
     access: GuardAccess,
   ) -> Result<Option<GuardedRows>, Never> {
     use crate::src::strided::Strided;
-    use console_core_number_conversion::{fixed_index, fixed_offset, index, wrapped_offset};
+    use console_core_number_conversion::{fixed_index, fixed_offset};
 
-    let Ok(width) = index(extent.width);
-    let Ok(height) = index(extent.height);
-
-    match (width, height) {
+    match (extent.width, extent.height) {
       (0, _) | (_, 0) => return Ok(None),
       _ => {}
     }
 
-    let Ok(visible_width) = fixed_index(width);
-    let Ok(visible_height) = fixed_index(height);
     let Ok(origin) = fixed_index(self.offset);
     let Ok(pitch) = fixed_offset(match self.data.pixel_stride::<BD>() {
       Ok(stride) => stride,
     });
     let Ok(mode) = self.data.guard_mode();
+    let rows = GuardedRows {
+      extent,
+      origin,
+      pitch,
+      mode,
+    };
 
     match mode {
       PictureGuardMode::SeparateRows => {
-        let Ok(pixel_bytes) = fixed_index(mem::size_of::<BD::Pixel>());
-        let Ok(start) = index(origin.wrapping_mul(pixel_bytes));
-        let Ok(bytes) = index(visible_width.wrapping_mul(pixel_bytes));
-        let Ok(stride_bytes) = wrapped_offset(pitch.wrapping_mul(pixel_bytes.cast_signed()));
-        let writable = matches!(access, GuardAccess::Mutable);
-        self.data.dm().probe_eval_rect(
-          core::panic::Location::caller(),
-          writable,
-          start,
-          bytes,
-          height,
-          stride_bytes,
-        );
+        let Ok(()) = require_picture_layout(rows.probe::<BD>(self.data, access));
       }
       PictureGuardMode::WholeHull => {}
     }
 
-    Ok(Some(GuardedRows {
-      extent: Size {
-        width: visible_width,
-        height: visible_height,
-      },
-      origin,
-      pitch,
-      mode,
-    }))
+    Ok(Some(rows))
   }
 
   #[doc = "Visits guarded rows with the caller's mutable context passed explicitly."]

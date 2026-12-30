@@ -56,6 +56,8 @@ impl Commands for LocalCommands {
   }
 
   fn suspend(&mut self) -> io::Result<()> {
+    use console_operating_system::recovery::{self, Reason};
+    let Ok(()) = recovery::best_effort(Reason::Sleep, Duration::from_secs(2));
     let Ok(command) = idle_sleep();
     run(command)
   }
@@ -217,7 +219,6 @@ pub struct SleepDelay {
 
 impl SleepDelay {
   pub fn hold() -> io::Result<Self> {
-    const WAIT: console_core_time::Duration = console_core_time::Duration::new(2, 0);
     let Ok(mut command) = Program::SystemdInhibit.command();
     let Ok(cat) = Program::Cat.name();
     command
@@ -238,19 +239,20 @@ impl SleepDelay {
     let mut output =
       output_pipe.ok_or_else(|| io::Error::other("sleep inhibitor has no output pipe"))?;
 
-    input.write_all(b"1")?;
-    let mut pending = [WatchSource::from((&output, Conditions::READABLE))];
+    Self::handshake(&mut input, &mut output)?;
+    Ok(Self {
+      _child: child,
+      _input: input,
+      _output: output,
+    })
+  }
 
-    match wait_sources(&mut pending, Some(&WAIT)) {
-      Ok(0) => {
-        return Err(io::Error::new(
-          io::ErrorKind::TimedOut,
-          "acquiring the sleep inhibitor",
-        ));
-      }
-      Ok(_ready) => {}
-      Err(fault) => return Err(io::Error::from(fault)),
-    }
+  fn handshake(
+    input: &mut std::process::ChildStdin,
+    output: &mut std::process::ChildStdout,
+  ) -> io::Result<()> {
+    input.write_all(b"1")?;
+    Self::wait_for_acknowledgment(output)?;
 
     let mut reply = [0];
     #[cfg_attr(
@@ -263,15 +265,29 @@ impl SleepDelay {
     output.read_exact(&mut reply)?;
 
     match reply {
-      [b'1'] => Ok(Self {
-        _child: child,
-        _input: input,
-        _output: output,
-      }),
+      [b'1'] => Ok(()),
       [_invalid] => Err(io::Error::other(
         "sleep inhibitor returned an invalid acknowledgment",
       )),
     }
+  }
+
+  fn wait_for_acknowledgment(output: &std::process::ChildStdout) -> io::Result<()> {
+    const WAIT: console_core_time::Duration = console_core_time::Duration::new(2, 0);
+    let mut pending = [WatchSource::from((output, Conditions::READABLE))];
+
+    match wait_sources(&mut pending, Some(&WAIT)) {
+      Ok(0) => {
+        return Err(io::Error::new(
+          io::ErrorKind::TimedOut,
+          "acquiring the sleep inhibitor",
+        ));
+      }
+      Ok(_ready) => {}
+      Err(fault) => return Err(io::Error::from(fault)),
+    }
+
+    Ok(())
   }
 }
 

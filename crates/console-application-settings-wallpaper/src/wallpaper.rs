@@ -83,22 +83,19 @@ pub enum Rotation {
   Retain,
 }
 
+pub struct WallpaperActions {
+  pub sets: Handler,
+  pub take: Handler,
+  pub find: Handler,
+}
+
 pub fn wallpaper_rows(
   found: &Found<'_>,
   follow: impl Fn(Rotation) -> Handler,
   show: impl Fn(Choice<'_>) -> Handler,
-  sets: Handler,
-  take: Handler,
-  find: Handler,
+  actions: WallpaperActions,
 ) -> Result<Vec<Row>, Never> {
-  let &Found {
-    pictures,
-    scenes,
-    selection,
-    up,
-    dropped,
-  } = found;
-  let (weather_status, enable_following) = match selection {
+  let (weather_status, enable_following) = match found.selection {
     ActiveWallpaper::Following => (NOW, Rotation::Retain),
     ActiveWallpaper::Still | ActiveWallpaper::Live(_) => ("", Rotation::Follow),
   };
@@ -107,75 +104,86 @@ pub fn wallpaper_rows(
     Aside(weather_status),
     follow(enable_following),
   );
-  let Ok(sets_2) = Row::new(SETS, Aside(""), sets);
+  let Ok(sets_2) = Row::new(SETS, Aside(""), actions.sets);
   let Ok(sets_3) = sets_2.opening();
   let mut rows = vec![weather, sets_3];
 
-  for offered in scenes {
-    let aside = match selection {
-      ActiveWallpaper::Live(name) => match name.cmp(offered.name.as_str()) {
+  let Ok(()) = found.add_choices(&mut rows, show);
+  let Ok(()) = add_dropped(&mut rows, found.dropped, actions.take);
+  let Ok(finding) = Row::new("Find a picture in the files", Aside(""), actions.find);
+  rows.push(finding);
+
+  Ok(rows)
+}
+
+impl Found<'_> {
+  fn add_choices(
+    &self,
+    rows: &mut Vec<Row>,
+    show: impl Fn(Choice<'_>) -> Handler,
+  ) -> Result<(), Never> {
+    for scene in self.scenes {
+      let Ok(aside) = self.scene_status(scene);
+      let Ok(row) = Row::new(&scene.says, Aside(aside), show(Choice::Scene(&scene.name)));
+      rows.push(row);
+    }
+
+    for picture in self.pictures {
+      let Ok(aside) = self.picture_status(picture);
+      let Ok(row) = Row::new(
+        &picture.says,
+        Aside(aside),
+        show(Choice::Picture(&picture.name)),
+      );
+      rows.push(row);
+    }
+
+    match (self.pictures, self.scenes) {
+      ([], []) => {
+        let Ok(row) = Row::placeholder("There are no pictures on this machine");
+        rows.push(row);
+      }
+      ([_, ..], _) | (_, [_, ..]) => {}
+    }
+
+    Ok(())
+  }
+
+  fn scene_status(&self, scene: &Offered) -> Result<&'static str, Never> {
+    Ok(match self.selection {
+      ActiveWallpaper::Live(name) => match name.cmp(scene.name.as_str()) {
         std::cmp::Ordering::Equal => NOW,
         std::cmp::Ordering::Less | std::cmp::Ordering::Greater => "Live",
       },
       ActiveWallpaper::Following | ActiveWallpaper::Still => "Live",
-    };
-    let Ok(row) = Row::new(
-      &offered.says,
-      Aside(aside),
-      show(Choice::Scene(&offered.name)),
-    );
-    rows.push(row);
+    })
   }
 
-  for picture in pictures {
-    let aside = match selection {
-      ActiveWallpaper::Live(_) => picture.by.as_str(),
+  fn picture_status<'a>(&self, picture: &'a Offered) -> Result<&'a str, Never> {
+    Ok(match self.selection {
+      ActiveWallpaper::Live(_) => &picture.by,
       ActiveWallpaper::Following | ActiveWallpaper::Still => {
-        match picture.name.as_str().cmp(up) {
+        match picture.name.as_str().cmp(self.up) {
           std::cmp::Ordering::Equal => NOW,
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => picture.by.as_str(),
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => &picture.by,
         }
       }
-    };
-    let Ok(row) = Row::new(
-      &picture.says,
-      Aside(aside),
-      show(Choice::Picture(&picture.name)),
-    );
-
-    rows.push(row);
+    })
   }
+}
 
-  match (pictures, scenes) {
-    ([], []) => {
-      let Ok(row) = Row::placeholder("There are no pictures on this machine");
-
-      rows.push(row);
-    }
-    ([_, ..], _) | (_, [_, ..]) => {}
-  }
-
-  match dropped {
-    1.. => {
-      let Ok(row) = match dropped {
-        1 => Row::new("Add the picture in Pictures/Wallpapers", Aside(""), take),
-        many => Row::new(
-          &format!("Add the {many} pictures in Pictures/Wallpapers"),
-          Aside(""),
-          take,
-        ),
-      };
-
-      rows.push(row);
-    }
-    0 => {}
-  }
-
-  let Ok(finding) = Row::new("Find a picture in the files", Aside(""), find);
-
-  rows.push(finding);
-
-  Ok(rows)
+fn add_dropped(rows: &mut Vec<Row>, dropped: u32, take: Handler) -> Result<(), Never> {
+  let Ok(row) = match dropped {
+    0 => return Ok(()),
+    1 => Row::new("Add the picture in Pictures/Wallpapers", Aside(""), take),
+    many => Row::new(
+      &format!("Add the {many} pictures in Pictures/Wallpapers"),
+      Aside(""),
+      take,
+    ),
+  };
+  rows.push(row);
+  Ok(())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -226,40 +234,7 @@ pub fn rule_rows(
   let mut rows = vec![back_2, title, automatic];
 
   for category in Category::EVERY {
-    let Ok(tags) = rule.tags(category);
-    let selected_tags: HashSet<_> = tags
-      .iter()
-      .map(|entry| entry.trim().to_ascii_lowercase())
-      .collect();
-    let Ok(category_label) = category.label();
-    let Ok(heading) = Row::naming(
-      category_label,
-      Aside(match tags {
-        [] => "Any",
-        [_, ..] => "",
-      }),
-    );
-    rows.push(heading);
-
-    let Ok(options) = category.options();
-
-    for tag in options {
-      let Ok(label) = Offered::of(tag);
-      let name = match tag {
-        "cloud" => "Cloudy",
-        _tag => &label.says,
-      };
-      let selected = ConditionStatus::from(selected_tags.contains(&tag.to_ascii_lowercase()));
-      let Ok(row) = Row::new(
-        name,
-        Aside(match selected {
-          ConditionStatus::Selected => NOW,
-          ConditionStatus::NotSelected => "",
-        }),
-        edit(Edit::Condition(category, tag)),
-      );
-      rows.push(row);
-    }
+    let Ok(()) = category_rows(&mut rows, rule, category, &edit);
   }
 
   match source {
@@ -271,6 +246,59 @@ pub fn rule_rows(
   }
 
   Ok(rows)
+}
+
+fn category_rows(
+  rows: &mut Vec<Row>,
+  rule: &Rule,
+  category: Category,
+  edit: &impl Fn(Edit) -> Handler,
+) -> Result<(), Never> {
+  let Ok(tags) = rule.tags(category);
+  let selected_tags: HashSet<_> = tags
+    .iter()
+    .map(|entry| entry.trim().to_ascii_lowercase())
+    .collect();
+  let Ok(category_label) = category.label();
+  let Ok(heading) = Row::naming(
+    category_label,
+    Aside(match tags {
+      [] => "Any",
+      [_, ..] => "",
+    }),
+  );
+  rows.push(heading);
+
+  let Ok(options) = category.options();
+
+  for tag in options {
+    let Ok(row) = tag_row(category, tag, &selected_tags, edit);
+    rows.push(row);
+  }
+
+  Ok(())
+}
+
+fn tag_row(
+  category: Category,
+  tag: &'static str,
+  selected_tags: &HashSet<String>,
+  edit: &impl Fn(Edit) -> Handler,
+) -> Result<Row, Never> {
+  let Ok(label) = Offered::of(tag);
+  let name = match tag {
+    "cloud" => "Cloudy",
+    _tag => &label.says,
+  };
+  let selected = ConditionStatus::from(selected_tags.contains(&tag.to_ascii_lowercase()));
+  Row::new(
+    name,
+    Aside(match selected {
+      ConditionStatus::Selected => NOW,
+      ConditionStatus::NotSelected => "",
+    }),
+    edit(Edit::Condition(category, tag)),
+  )
 }
 
 #[cfg(test)]
@@ -313,9 +341,11 @@ mod tests {
 
         does
       },
-      choose.clone(),
-      choose,
-      follow,
+      WallpaperActions {
+        sets: choose.clone(),
+        take: choose,
+        find: follow,
+      },
     )
   }
 

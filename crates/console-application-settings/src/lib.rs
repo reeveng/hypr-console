@@ -13,9 +13,12 @@
 
 pub mod card;
 pub mod command;
+#[cfg(test)]
+mod factory;
 pub mod platform;
 pub use console_application_settings_navigation::choosing;
 pub mod rows;
+pub mod search;
 
 pub use console_application_settings_battery::{adaptive_sleep, power, power_profile, stopping};
 pub use console_application_settings_controls::{level, words};

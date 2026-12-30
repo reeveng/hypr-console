@@ -1,6 +1,48 @@
+use console_core_geometry::{Point, Size};
 use console_kernel::screen::{
-  Appearance, Capture, Panel, Pixels, Presentation, Screen, ScreenError,
+  Appearance, Capture, Channels, DARK, Panel, Pixels, Presentation, Screen, ScreenError,
 };
+
+#[test]
+fn saved_spans_keep_full_intensity_and_leave_padding_alone() -> Result<(), ScreenError> {
+  let panel = Panel {
+    width: Pixels(96),
+    height: Pixels(32),
+    scan_line: Pixels(100),
+  };
+  let mut pixels = [0; 3200];
+  let surfaces: [Box<[u32]>; 2] = [Box::new([0; 3200]), Box::new([0; 3200])];
+  let mut buffers = surfaces.into_iter();
+  let mut screen = Screen::new(&mut pixels, panel)?;
+  let Ok(result) = screen.prepare_capture(move |_count| Ok(buffers.next()));
+  assert_eq!(result, Presentation::Presented);
+  let Ok(()) = screen.channels(Channels::RedFirst);
+  let appearance = Appearance::try_from([1, 50])?;
+  assert_eq!(screen.appearance(appearance), Ok(()));
+  let Ok(()) = screen.rectangle(
+    Point { x: 92, y: 1 },
+    Size {
+      width: 10,
+      height: 2,
+    },
+    0x123456,
+  );
+  let Ok(saved) = screen.capture(Capture::Save);
+  assert_eq!(saved, Presentation::Presented);
+  let Ok(()) = screen.reset();
+  let Ok(shown) = screen.capture(Capture::Show);
+  assert_eq!(shown, Presentation::Presented);
+
+  for (offset, pixel) in (0_u64..).zip(&pixels) {
+    let expected = match offset {
+      192..=195 | 292..=295 => 0x2b1a09,
+      _ => DARK,
+    };
+    assert_eq!(*pixel, expected);
+  }
+
+  Ok(())
+}
 
 #[test]
 fn snapshot_survives_redraw_and_forgetting_prevents_replay() -> Result<(), ScreenError> {

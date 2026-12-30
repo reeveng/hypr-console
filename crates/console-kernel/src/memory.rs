@@ -31,6 +31,7 @@ use console_core_arithmetic::WithinLimitsSubtract;
 use core::alloc::Layout;
 use core::fmt;
 use core::mem::MaybeUninit;
+use core::num::NonZero;
 use core::ptr::NonNull;
 use core::slice::ChunksExact;
 
@@ -96,20 +97,15 @@ impl Region {
 }
 
 impl<'a> MemoryMap<'a> {
-  #[cfg_attr(
-    dylint_lib = "explicit056_no_hidden_panic_api",
-    expect(
-      explicit056_no_hidden_panic_api,
-      reason = "only a stride at least the firmware descriptor size reaches chunks_exact"
-    )
-  )]
   pub fn new(bytes: &'a [u8], descriptor_size: u64) -> Result<Self, MemoryError> {
-    let () = (descriptor_size >= DESCRIPTOR_SIZE)
-      .then_some(())
-      .ok_or(MemoryError::DescriptorTooSmall(descriptor_size))?;
-    let stride = console_core_number_conversion::checked_index(descriptor_size)
-      .map_err(|_too_wide| MemoryError::Overflow)?;
-    let descriptors = bytes.chunks_exact(stride);
+    let descriptors = match (
+      descriptor_size,
+      console_core_number_conversion::checked_index(descriptor_size).map(NonZero::new),
+    ) {
+      (DESCRIPTOR_SIZE.., Ok(Some(width))) => bytes.chunks_exact(width.get()),
+      (_, Ok(_)) => return Err(MemoryError::DescriptorTooSmall(descriptor_size)),
+      (_, Err(_too_wide)) => return Err(MemoryError::Overflow),
+    };
 
     checked_descriptors(descriptors)
   }
@@ -288,6 +284,7 @@ impl<'a> Heap<'a> {
   #[must_use]
   #[doc = "# Safety"]
   #[doc = "Keep every conventional frame in the cursor identity-mapped, writable and exclusively owned by this heap for its lifetime."]
+  // SAFETY REVIEW: owner=heap taking the frame cursor | bounds=caller supplies disjoint writable conventional regions | lifetime=identity mappings retained for heap lifetime | synchronization=exclusive cursor ownership
   pub unsafe fn new(frames: Frames<'a>) -> Result<Self, Never> {
     let Ok(blocks) = crate::heap::Heap::new();
 
@@ -320,6 +317,7 @@ impl<'a> Heap<'a> {
       reason = "the global allocator passes a live allocation with its original layout and the block owner is checked before returning it"
     )
   )]
+  // SAFETY REVIEW: owner=allocator receiving a live pointer | bounds=original layout from heap or firmware pool | lifetime=all client access ended before return | synchronization=exclusive allocator borrow
   pub unsafe fn deallocate(
     &mut self,
     at: NonNull<u8>,
@@ -330,6 +328,7 @@ impl<'a> Heap<'a> {
     match ownership {
       Ownership::Here => {
         // SAFETY: the caller supplies a live allocation and its original layout; ownership was checked before forwarding it to the heap.
+        // SAFETY REVIEW: owner=block heap after region check | bounds=original layout for this allocation | lifetime=live until this single return | synchronization=exclusive block heap borrow
         unsafe { self.blocks.deallocate(at, layout) }.map_err(MemoryError::Heap)
       }
       Ownership::Elsewhere => Ok(()),
@@ -353,15 +352,17 @@ impl<'a> Heap<'a> {
   fn grow(&mut self, layout: Layout) -> Result<(), MemoryError> {
     let ByteCount(needed) = crate::heap::Heap::required(layout).map_err(MemoryError::Heap)?;
     let pages = needed.div_ceil(PAGE).max(CHUNK_PAGES);
-    let start = self.frames.take(pages)?;
     let bytes = pages.checked_mul(PAGE).ok_or(MemoryError::Overflow)?;
-    let address = console_core_number_conversion::checked_index(start)
-      .map_err(|_too_wide| MemoryError::Overflow)?;
     let length = console_core_number_conversion::checked_index(bytes)
+      .map_err(|_too_wide| MemoryError::Overflow)?;
+    let _layout = Layout::array::<MaybeUninit<u8>>(length).map_err(|_| MemoryError::Overflow)?;
+    let start = self.frames.take(pages)?;
+    let address = console_core_number_conversion::checked_index(start)
       .map_err(|_too_wide| MemoryError::Overflow)?;
     let pointer = core::ptr::with_exposed_provenance_mut::<MaybeUninit<u8>>(address);
 
     // SAFETY: the frame cursor lends disjoint conventional-memory pages, identity-mapped by UEFI and owned by the kernel after boot services exit; they stay mapped for the heap's lifetime.
+    // SAFETY REVIEW: owner=physical heap | bounds=nonzero disjoint pages with checked byte extent | lifetime=identity mapped until heap drop | synchronization=monotonic cursor lends each page once
     let memory = unsafe { core::slice::from_raw_parts_mut(pointer, length) };
 
     self.blocks.add(memory).map_err(MemoryError::Heap)
@@ -593,12 +594,12 @@ mod tests {
   fn a_descriptor_smaller_than_the_specifications_is_refused() -> Result<(), Missed> {
     let bytes = firmware()?;
 
-    let refused = MemoryMap::new(&bytes, 32);
-
-    assert!(
-      matches!(refused, Err(MemoryError::DescriptorTooSmall(32))),
-      "{refused:?}"
-    );
+    for size in [0, 32, 39] {
+      assert_eq!(
+        MemoryMap::new(&bytes, size).map(|_map| ()),
+        Err(MemoryError::DescriptorTooSmall(size))
+      );
+    }
 
     Ok(())
   }
@@ -701,6 +702,7 @@ mod tests {
     let Ok(frames) = Frames::new(map);
 
     // SAFETY: the map describes only the aligned interior of the live buffer, exclusively lent to this heap until it is dropped before the buffer.
+    // SAFETY REVIEW: owner=test heap | bounds=aligned interior of the backing vector | lifetime=fixture outlives heap | synchronization=no other buffer access during exercise
     let Ok(mut heap) = unsafe { Heap::new(frames) };
     let wanted = layout((0x30_0000, 4096))?;
     let first = heap.allocate(wanted)?;
@@ -725,6 +727,7 @@ mod tests {
   )]
   fn reuse_block(mut heap: Heap<'_>, wanted: Layout, first: NonNull<u8>) -> Result<(), Missed> {
     // SAFETY: first is a live allocation from this heap, the layout is unchanged, and no references into it exist.
+    // SAFETY REVIEW: owner=test returning first block | bounds=original wanted layout | lifetime=no references survive reuse | synchronization=heap moved into this function
     unsafe { heap.deallocate(first, wanted) }?;
 
     let reused = heap.allocate(wanted)?;

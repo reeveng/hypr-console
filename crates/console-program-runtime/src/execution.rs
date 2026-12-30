@@ -7,6 +7,11 @@
 //! backwards is a fault rather than a timer silently moved into the future.
 //! The clock supplies monotonic time relative to the start of the run.
 //!
+//! A run owns its job scope before starting the platform. This makes even a
+//! partial startup responsible for cleanup. The waits machine owns event
+//! registrations and indexes timers by key and deadline. It chooses one
+//! action from an observed time, the run cutoff and the remaining sources.
+//!
 //! The loop keeps each fork's invocation live until its matching reply arrives. This also
 //! keeps a program alive while it awaits its last job. The platform runs and
 //! interrupts the job. `Platform::start` opens the platform for one run.
@@ -20,23 +25,31 @@
 //! returns the next state and ordered effects before the loop continues.
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
-use console_core_arithmetic::WithinLimitsAdd;
-use console_core_iteration::reject::*;
 use core::error::Error;
 use core::fmt;
 
 use console_core_iteration::Step;
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Transition};
-use console_program_contract::{
-  Answer, Effect, EffectKind, Elapsed, Event, EventGroup, Exit, Subscription, Task, Timer,
+use console_core_state_machine::{
+  EffectDependencies, MultiEffectMachine, SingleEffectMachine, Transition,
 };
+use console_program_contract::{
+  Answer, Effect, EffectKind, Elapsed, Event, Exit, Subscription, Task, Timer,
+};
+
+mod admission;
+mod rotation;
+mod waits;
+
+use admission::{Admission, Charge};
+use rotation::{Probe, Rotation};
 
 use crate::jobs::{StartError, Tasks};
 use crate::{Invocation, ReplyStatus, Subscribed};
+use waits::{Action, Cadence, Mode, Request, Waits};
 
 type RunResult<State, PlatformError, TransitionError> =
   Result<Completed<State>, ExecutionError<PlatformError, TransitionError>>;
@@ -100,6 +113,12 @@ pub trait Platform: Clock {
 
   fn listening(&self) -> Result<Subscribed, Never>;
 
+  #[doc = "Take at most one ready arrival without waiting or advancing the clock."]
+  #[doc = "Platforms with an external inbox implement this to prevent starvation during reply bursts."]
+  fn try_receive(&mut self) -> Result<Option<Wake<Self::Event>>, Self::Error> {
+    Ok(None)
+  }
+
   fn receive(&mut self, deadline: Option<Elapsed>) -> Result<Wake<Self::Event>, Self::Error>;
 
   fn perform(
@@ -129,7 +148,7 @@ pub trait Platform: Clock {
   }
 }
 
-pub trait TransitionExecutor<M: Machine> {
+pub trait TransitionExecutor<M: MultiEffectMachine> {
   type Error;
 
   fn initialize(
@@ -146,7 +165,7 @@ pub trait TransitionExecutor<M: Machine> {
 
 pub struct Inline;
 
-impl<M: Machine> TransitionExecutor<M> for Inline {
+impl<M: MultiEffectMachine> TransitionExecutor<M> for Inline {
   type Error = Never;
 
   fn initialize(&mut self, input: &M::Input) -> Result<Transition<M::State, M::Effect>, Never> {
@@ -203,29 +222,19 @@ pub enum ExecutionError<E, T = Never> {
   JobInvocationsExhausted,
 }
 
-#[derive(Clone, Copy)]
-enum Cadence {
-  Once,
-  Repeating,
-}
-
-#[derive(Clone, Copy)]
-struct ScheduledTimer {
-  due: Elapsed,
-  cadence: Cadence,
+enum Queued<E> {
+  Reply(Wake<E>),
+  Callback(Event<E>),
 }
 
 struct Execution<'a, S, P: Platform> {
   state: S,
   platform: &'a mut P,
-  queue: VecDeque<Wake<P::Event>>,
-  timers: BTreeMap<(&'static str, Elapsed), ScheduledTimer>,
-  subscriptions: BTreeSet<EventGroup>,
+  queue: VecDeque<Queued<P::Event>>,
+  waits: Waits,
+  rotation: Rotation,
   jobs: &'a mut Tasks,
-  previous: Elapsed,
-  turns: u64,
-  offered: u64,
-  limit: Limit,
+  admission: Admission,
 }
 
 type Turn<'a, S, P, T> =
@@ -242,8 +251,10 @@ pub fn execute<MachineDriver, ProgramPlatform>(
 >
 where
   ProgramPlatform: Platform,
-  MachineDriver:
-    Machine<Request = Event<ProgramPlatform::Event>, Effect = Effect<ProgramPlatform::Effect>>,
+  MachineDriver: MultiEffectMachine<
+      Request = Event<ProgramPlatform::Event>,
+      Effect = Effect<ProgramPlatform::Effect>,
+    >,
 {
   move |platform: &mut ProgramPlatform| {
     drive::<MachineDriver, ProgramPlatform, _>(input, platform, limit, &mut Inline)
@@ -274,8 +285,10 @@ pub fn execute_with<'dependency, MachineDriver, ProgramPlatform, TransitionRunne
 >
 where
   ProgramPlatform: Platform,
-  MachineDriver:
-    Machine<Request = Event<ProgramPlatform::Event>, Effect = Effect<ProgramPlatform::Effect>>,
+  MachineDriver: MultiEffectMachine<
+      Request = Event<ProgramPlatform::Event>,
+      Effect = Effect<ProgramPlatform::Effect>,
+    >,
   TransitionRunner: TransitionExecutor<MachineDriver>,
 {
   move |services: &mut Services<'dependency, ProgramPlatform, TransitionRunner>| {
@@ -296,41 +309,25 @@ fn drive<M, P, X>(
 ) -> RunResult<M::State, P::Error, X::Error>
 where
   P: Platform,
-  M: Machine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
+  M: MultiEffectMachine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
   X: TransitionExecutor<M>,
 {
-  let mut jobs = Tasks::default();
-  let result = match platform.start() {
-    Ok(()) => run_loop::<M, P, X>(input, platform, &mut jobs, limit, transitions),
-    Err(error) => Err(ExecutionError::Start(error)),
-  };
-
-  match platform.finish(&jobs.live) {
-    Ok(()) => result,
-    Err(error) => Err(ExecutionError::Cleanup {
-      error,
-      outcome: result.map(|completed| completed.exit).map_err(Box::new),
-    }),
-  }
-}
-
-fn step_turn<'a, 'runner, M, P, X>(
-  running: Execution<'a, M::State, P>,
-  runner: &'runner mut X,
-) -> Result<
-  Step<(Execution<'a, M::State, P>, &'runner mut X), RunResult<M::State, P::Error, X::Error>>,
-  Never,
->
-where
-  P: Platform,
-  M: Machine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
-  X: TransitionExecutor<M>,
-{
-  Ok(match turn::<M, P, X>(running, runner) {
-    Ok(Step::Again(next)) => Step::Again((next, runner)),
-    Ok(Step::Halt(completed)) => Step::Halt(Ok(completed)),
-    Err(error) => Step::Halt(Err(error)),
-  })
+  let Ok(outcome) = console_core_state_machine::scope::run(
+    &mut (platform, transitions),
+    |_| Ok(Tasks::default()),
+    |(host, runner), jobs| {
+      host.start().map_err(ExecutionError::Start)?;
+      run_loop::<M, P, X>(input, host, jobs, limit, runner)
+    },
+    |(host, _), jobs, result| match host.finish(&jobs.live) {
+      Ok(()) => result,
+      Err(error) => Err(ExecutionError::Cleanup {
+        error,
+        outcome: result.map(|completed| completed.exit).map_err(Box::new),
+      }),
+    },
+  );
+  outcome
 }
 
 fn finish_steps<State, PlatformError, TransitionError, Failure>(
@@ -351,30 +348,28 @@ fn run_loop<M, P, X>(
 ) -> RunResult<M::State, P::Error, X::Error>
 where
   P: Platform,
-  M: Machine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
+  M: MultiEffectMachine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
   X: TransitionExecutor<M>,
 {
   let initialized = transitions
     .initialize(input)
     .map_err(ExecutionError::Transition)?;
   let Ok(previous) = platform.elapsed();
+  let Ok(admission) = Admission::initialize(&(limit, previous), None);
   let mut execution = Execution {
     state: initialized.state,
     platform,
     queue: VecDeque::new(),
-    timers: BTreeMap::new(),
-    subscriptions: BTreeSet::new(),
+    waits: Waits::default(),
+    rotation: Rotation::default(),
     jobs,
-    previous,
-    turns: 0,
-    offered: 0,
-    limit,
+    admission: admission.state,
   };
   let ending = execution.carry(&initialized.effects)?;
 
   match ending {
     Some(exit) => {
-      let Ok(completed) = execution.complete(exit);
+      let Ok(completed) = execution.into_outcome(exit);
 
       return Ok(completed);
     }
@@ -384,24 +379,14 @@ where
   execution.enqueue(Wake::Event(Event::Opened))?;
 
   let stepped = console_core_iteration::iterate((execution, transitions), |(running, runner)| {
-    step_turn::<M, P, X>(running, runner)
+    Ok(match turn::<M, P, X>(running, runner) {
+      Ok(Step::Again(next)) => Step::Again((next, runner)),
+      Ok(Step::Halt(completed)) => Step::Halt(Ok(completed)),
+      Err(error) => Step::Halt(Err(error)),
+    })
   });
 
   finish_steps(stepped)
-}
-
-enum Idle {
-  Disconnected,
-  Waiting,
-}
-
-impl From<bool> for Idle {
-  fn from(disconnected: bool) -> Self {
-    match disconnected {
-      true => Self::Disconnected,
-      false => Self::Waiting,
-    }
-  }
 }
 
 enum TurnState {
@@ -418,44 +403,6 @@ impl From<bool> for TurnState {
   }
 }
 
-fn under_turns<E, T>(
-  UnderTurnsArguments { turns, maximum }: UnderTurnsArguments,
-) -> Result<(), ExecutionError<E, T>> {
-  match turns.cmp(&maximum) {
-    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
-      Err(ExecutionError::TurnLimit(maximum))
-    }
-    core::cmp::Ordering::Less => Ok(()),
-  }
-}
-
-struct UnderTurnsArguments {
-  turns: u64,
-  maximum: u64,
-}
-
-fn within_limit<S, P, T>(
-  execution: &Execution<'_, S, P>,
-) -> Result<(), ExecutionError<P::Error, T>>
-where
-  P: Platform,
-{
-  match execution.limit {
-    Limit::Turns(maximum) | Limit::Budget { turns: maximum, .. } => {
-      under_turns(self::UnderTurnsArguments {
-        turns: execution.turns,
-        maximum,
-      })
-    }
-    Limit::Unbounded => Ok(()),
-  }
-}
-
-enum Due {
-  Fired,
-  Idle,
-}
-
 enum Arrived<E> {
   Wake(Wake<E>),
   Again,
@@ -466,111 +413,29 @@ enum Heard<E> {
   Event(Event<E>, Option<Exit>),
 }
 
-fn fire_due<S, P, T>(
-  execution: &mut Execution<'_, S, P>,
-) -> Result<Due, ExecutionError<P::Error, T>>
-where
-  P: Platform,
-{
-  let now = execution.now()?;
-  let due = execution
-    .timers
-    .iter()
-    .reject(|(_timer, scheduled)| scheduled.due > now)
-    .min_by_key(|(_timer, scheduled)| scheduled.due)
-    .map(|((name, interval), scheduled)| {
-      let timer = Timer {
-        name,
-        interval: *interval,
-      };
-
-      (timer, scheduled.cadence)
-    });
-
-  match due {
-    Some((timer, cadence)) => {
-      let Ok(()) = execution.fired(timer, cadence, now);
-      let events = execution
-        .platform
-        .tick(&timer, now)
-        .map_err(|error| ExecutionError::Tick { timer, error })?;
-
-      for event in events {
-        execution.enqueue(Wake::Event(event))?;
-      }
-
-      execution.enqueue(Wake::Event(Event::Tick(timer, now)))?;
-
-      Ok(Due::Fired)
-    }
-    None => Ok(Due::Idle),
-  }
-}
-
-fn idle_state<S, P: Platform>(
-  execution: &Execution<'_, S, P>,
-  listening: Subscribed,
-) -> Result<Idle, Never> {
-  Ok(Idle::from(matches!(
-    (
-      &(
-        execution.timers.len(),
-        execution.subscriptions.len(),
-        execution.jobs.live.len()
-      ),
-      listening
-    ),
-    ((0, 0, 0), Subscribed::No)
-  )))
-}
-
-fn idle_wake<S, P, T>(
-  execution: &mut Execution<'_, S, P>,
-) -> Result<Wake<P::Event>, ExecutionError<P::Error, T>>
-where
-  P: Platform,
-{
-  let Ok(listening) = execution.platform.listening();
-  let Ok(idle) = idle_state(execution, listening);
-
-  match idle {
-    Idle::Disconnected => Ok(Wake::Disconnected),
-    Idle::Waiting => {
-      let cutoff = match execution.limit {
-        Limit::Budget { deadline, .. } => Some(deadline),
-        Limit::Turns(_) | Limit::Unbounded => None,
-      };
-      let deadline = execution
-        .timers
-        .values()
-        .map(|scheduled| scheduled.due)
-        .chain(cutoff)
-        .min();
-
-      execution
-        .platform
-        .receive(deadline)
-        .map_err(ExecutionError::Receive)
-    }
-  }
-}
-
 fn wake_when_idle<S, P, T>(
   execution: &mut Execution<'_, S, P>,
 ) -> Result<Arrived<P::Event>, ExecutionError<P::Error, T>>
 where
   P: Platform,
 {
-  let fired = fire_due(execution)?;
-
-  match fired {
-    Due::Fired => Ok(Arrived::Again),
-    Due::Idle => {
-      let wake = idle_wake(execution)?;
-
-      Ok(Arrived::Wake(wake))
-    }
-  }
+  let Ok(_no_probe) = execution.rotation.observe(rotation::Request::Idle);
+  let now = execution.now()?;
+  let Ok(platform) = execution.platform.listening();
+  let Ok(cutoff) = execution.admission.cutoff();
+  let jobs = match execution.jobs.live.len() {
+    0 => Subscribed::No,
+    1.. => Subscribed::Yes,
+  };
+  let request = Request::Poll {
+    now,
+    mode: Mode::Idle {
+      cutoff,
+      platform,
+      jobs,
+    },
+  };
+  execution.wait_action(request)
 }
 
 fn next_wake<S, P, T>(
@@ -579,17 +444,21 @@ fn next_wake<S, P, T>(
 where
   P: Platform,
 {
-  match execution.queue.pop_front() {
-    Some(wake) => Ok(Arrived::Wake(wake)),
+  match execution.queue.front() {
     None => wake_when_idle(execution),
+    Some(Queued::Reply(_)) => execution.next_queued(rotation::Request::Next),
+    Some(Queued::Callback(_)) => execution.next_queued(rotation::Request::Callback),
   }
 }
 
-fn event_wake<E>(event: Event<E>) -> Result<Heard<E>, Never> {
+fn event_wake<E>(rotation: &mut Rotation, event: Event<E>) -> Result<Heard<E>, Never> {
   Ok(match event {
     Event::Replied(Answer { job: Some(_), .. }) => Heard::Again,
-    Event::Opened
-    | Event::Modified(_)
+    Event::Opened => {
+      let Ok(_no_probe) = rotation.observe(rotation::Request::Opened);
+      Heard::Event(event, None)
+    }
+    Event::Modified(_)
     | Event::Tick(..)
     | Event::Replied(Answer { job: None, .. })
     | Event::Written(_)
@@ -621,7 +490,7 @@ where
 {
   match wake {
     Wake::Event(event) => {
-      let Ok(returned) = event_wake(event);
+      let Ok(returned) = event_wake(&mut execution.rotation, event);
 
       Ok(returned)
     }
@@ -644,7 +513,7 @@ fn advance_turn<'a, M, P, X>(
 ) -> Turn<'a, M::State, P, X::Error>
 where
   P: Platform,
-  M: Machine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
+  M: MultiEffectMachine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
   X: TransitionExecutor<M>,
 {
   let turn_state = TurnState::from(matches!(event, Event::Stopping));
@@ -658,12 +527,12 @@ where
 
   match (exit, turn_state) {
     (Some(exit_2), TurnState::Running | TurnState::Stopping) => {
-      let Ok(completed) = advanced.complete(exit_2);
+      let Ok(completed) = advanced.into_outcome(exit_2);
 
       Ok(Step::Halt(completed))
     }
     (None, TurnState::Stopping) => {
-      let Ok(completed) = advanced.complete(Exit::Success);
+      let Ok(completed) = advanced.into_outcome(Exit::Success);
 
       Ok(Step::Halt(completed))
     }
@@ -678,7 +547,7 @@ fn apply_wake<'a, M, P, X>(
 ) -> Turn<'a, M::State, P, X::Error>
 where
   P: Platform,
-  M: Machine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
+  M: MultiEffectMachine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
   X: TransitionExecutor<M>,
 {
   let heard = match arrived {
@@ -699,11 +568,10 @@ fn turn<'a, M, P, X>(
 ) -> Turn<'a, M::State, P, X::Error>
 where
   P: Platform,
-  M: Machine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
+  M: MultiEffectMachine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
   X: TransitionExecutor<M>,
 {
-  within_limit(&execution)?;
-  execution.turns = execution.turns.within_limits_add(1);
+  execution.admission.admit(Charge::Turn)?;
   execution.check_time()?;
   let arrived = next_wake(&mut execution)?;
   execution.check_time()?;
@@ -715,11 +583,6 @@ enum Carried {
   Stop(Exit),
   Skip,
   Ready(Option<Invocation>),
-}
-
-enum TimerAction {
-  Schedule(Timer, Cadence),
-  Drop(Timer),
 }
 
 impl<E, T> From<StartError> for ExecutionError<E, T> {
@@ -743,58 +606,7 @@ where
   Ok(Carried::Ready(Some(started)))
 }
 
-fn run_timer<S, P, T>(
-  execution: &mut Execution<'_, S, P>,
-  action: TimerAction,
-) -> Result<(), ExecutionError<P::Error, T>>
-where
-  P: Platform,
-{
-  match action {
-    TimerAction::Schedule(timer, cadence) => execution.schedule(timer, cadence),
-    TimerAction::Drop(timer) => {
-      let _ = execution.timers.remove(&(timer.name, timer.interval));
-
-      Ok(())
-    }
-  }
-}
-
-fn apply_timer<S, P, T>(
-  execution: &mut Execution<'_, S, P>,
-  effect: &Effect<P::Effect>,
-) -> Result<Option<Carried>, ExecutionError<P::Error, T>>
-where
-  P: Platform,
-{
-  let action = match effect {
-    Effect::Subscribe(Subscription::Timer(timer)) => {
-      TimerAction::Schedule(*timer, Cadence::Repeating)
-    }
-    Effect::Subscribe(Subscription::Once(timer)) => TimerAction::Schedule(*timer, Cadence::Once),
-    Effect::Unsubscribe(Subscription::Timer(timer) | Subscription::Once(timer)) => {
-      TimerAction::Drop(*timer)
-    }
-    Effect::Run(_)
-    | Effect::Stream(_)
-    | Effect::Fork(_)
-    | Effect::Interrupt(_)
-    | Effect::Prompt(_)
-    | Effect::Spawn(_)
-    | Effect::Subscribe(Subscription::EventGroup(_))
-    | Effect::Unsubscribe(Subscription::EventGroup(_))
-    | Effect::Write(_)
-    | Effect::Notify(_)
-    | Effect::Print(_)
-    | Effect::Stop(_)
-    | Effect::Custom(_) => return Ok(None),
-  };
-  run_timer(execution, action)?;
-
-  Ok(Some(Carried::Skip))
-}
-
-fn other_effect<S, P, T>(
+fn prepare<S, P, T>(
   execution: &mut Execution<'_, S, P>,
   effect: &Effect<P::Effect>,
 ) -> Result<Carried, ExecutionError<P::Error, T>>
@@ -803,17 +615,9 @@ where
 {
   match effect {
     Effect::Stop(exit) => Ok(Carried::Stop(exit.clone())),
-    Effect::Subscribe(Subscription::EventGroup(group)) => {
-      let _ = execution.subscriptions.insert(group.clone());
-
-      Ok(Carried::Ready(None))
-    }
-    Effect::Unsubscribe(Subscription::EventGroup(group)) => {
-      let _ = execution.subscriptions.remove(group);
-
-      Ok(Carried::Ready(None))
-    }
     Effect::Fork(fork) => fork_invocation(execution, fork.job),
+    Effect::Subscribe(source) => execution.subscribe(source),
+    Effect::Unsubscribe(source) => execution.unsubscribe(source),
     Effect::Run(_)
     | Effect::Stream(_)
     | Effect::Interrupt(_)
@@ -822,80 +626,45 @@ where
     | Effect::Write(_)
     | Effect::Notify(_)
     | Effect::Print(_)
-    | Effect::Custom(_)
-    | Effect::Subscribe(Subscription::Timer(_) | Subscription::Once(_))
-    | Effect::Unsubscribe(Subscription::Timer(_) | Subscription::Once(_)) => {
-      Ok(Carried::Ready(None))
-    }
-  }
-}
-
-fn prepare<S, P, T>(
-  execution: &mut Execution<'_, S, P>,
-  effect: &Effect<P::Effect>,
-) -> Result<Carried, ExecutionError<P::Error, T>>
-where
-  P: Platform,
-{
-  let skipped = apply_timer(execution, effect)?;
-
-  match skipped {
-    Some(carried) => Ok(carried),
-    None => other_effect(execution, effect),
+    | Effect::Custom(_) => Ok(Carried::Ready(None)),
   }
 }
 
 impl<S, P: Platform> Execution<'_, S, P> {
-  fn enqueue<T>(&mut self, wake: Wake<P::Event>) -> Result<(), ExecutionError<P::Error, T>> {
-    match self.limit {
-      Limit::Budget { queued, .. } => {
-        let used =
-          u32::try_from(self.queue.len()).map_err(|_| ExecutionError::QueueLimit(queued))?;
-        (used < queued)
-          .then_some(())
-          .ok_or(ExecutionError::QueueLimit(queued))?;
-      }
-      Limit::Turns(_) | Limit::Unbounded => {}
-    }
+  fn reserve_wake<T>(&mut self) -> Result<(), ExecutionError<P::Error, T>> {
+    self.admission.admit(Charge::Enqueue {
+      pending: u32::try_from(self.queue.len()),
+    })?;
+    Ok(())
+  }
 
-    self.queue.push_back(wake);
+  fn enqueue<T>(&mut self, wake: Wake<P::Event>) -> Result<(), ExecutionError<P::Error, T>> {
+    self.reserve_wake()?;
+    self.queue.push_back(Queued::Reply(wake));
     Ok(())
   }
 
   fn check_time<T>(&mut self) -> Result<(), ExecutionError<P::Error, T>> {
-    match self.limit {
+    match self.admission.limit {
       Limit::Budget { .. } => self.now().map(|_| ()),
       Limit::Turns(_) | Limit::Unbounded => Ok(()),
     }
   }
 
-  fn complete(self, exit: Exit) -> Result<Completed<S>, Never> {
+  fn into_outcome(self, exit: Exit) -> Result<Completed<S>, Never> {
+    let Ok(turns) = self.admission.turns();
     Ok(Completed {
       state: self.state,
       exit,
-      turns: self.turns,
+      turns,
     })
   }
 
   fn now<T>(&mut self) -> Result<Elapsed, ExecutionError<P::Error, T>> {
     let Ok(current) = self.platform.elapsed();
 
-    match current.cmp(&self.previous) {
-      core::cmp::Ordering::Less => Err(ExecutionError::ClockBackwards {
-        previous: self.previous,
-        current,
-      }),
-      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
-        self.previous = current;
-
-        match self.limit {
-          Limit::Budget { deadline, .. } => (current < deadline)
-            .then_some(current)
-            .ok_or(ExecutionError::Deadline(deadline)),
-          Limit::Turns(_) | Limit::Unbounded => Ok(current),
-        }
-      }
-    }
+    self.admission.admit(Charge::Observe(current))?;
+    Ok(current)
   }
 
   fn carry<T>(
@@ -904,28 +673,14 @@ impl<S, P: Platform> Execution<'_, S, P> {
   ) -> Result<Option<Exit>, ExecutionError<P::Error, T>> {
     self.check_time()?;
 
-    match self.limit {
-      Limit::Budget {
-        effects: maximum, ..
-      } => {
-        let count =
-          u64::try_from(effects.len()).map_err(|_| ExecutionError::EffectLimit(maximum))?;
-        let offered = self
-          .offered
-          .checked_add(count)
-          .reject(|total| *total > maximum)
-          .ok_or(ExecutionError::EffectLimit(maximum))?;
-        self.offered = offered;
-      }
-      Limit::Turns(_) | Limit::Unbounded => {}
-    }
+    self
+      .admission
+      .admit(Charge::Offer(u64::try_from(effects.len())))?;
 
     let Ok(()) = self.platform.effects(effects);
 
     for effect in effects {
-      self.check_time()?;
       let ending = self.carry_one(effect)?;
-      self.check_time()?;
 
       match ending {
         Some(exit) => return Ok(Some(exit)),
@@ -940,8 +695,18 @@ impl<S, P: Platform> Execution<'_, S, P> {
     &mut self,
     effect: &Effect<P::Effect>,
   ) -> Result<Option<Exit>, ExecutionError<P::Error, T>> {
+    self.check_time()?;
     let carried = prepare(self, effect)?;
+    let ending = self.dispatch(effect, carried)?;
+    self.check_time()?;
+    Ok(ending)
+  }
 
+  fn dispatch<T>(
+    &mut self,
+    effect: &Effect<P::Effect>,
+    carried: Carried,
+  ) -> Result<Option<Exit>, ExecutionError<P::Error, T>> {
     match carried {
       Carried::Stop(exit) => Ok(Some(exit)),
       Carried::Skip => Ok(None),
@@ -971,47 +736,144 @@ impl<S, P: Platform> Execution<'_, S, P> {
     Ok(None)
   }
 
+  fn subscribe<T>(
+    &mut self,
+    source: &Subscription,
+  ) -> Result<Carried, ExecutionError<P::Error, T>> {
+    match source {
+      Subscription::EventGroup(group) => {
+        self.registration(Request::Subscribe(group.clone()), Carried::Ready(None))
+      }
+      Subscription::Timer(timer) => self.schedule(*timer, Cadence::Repeating),
+      Subscription::Once(timer) => self.schedule(*timer, Cadence::Once),
+    }
+  }
+
+  fn unsubscribe<T>(
+    &mut self,
+    source: &Subscription,
+  ) -> Result<Carried, ExecutionError<P::Error, T>> {
+    match source {
+      Subscription::EventGroup(group) => {
+        self.registration(Request::Unsubscribe(group.clone()), Carried::Ready(None))
+      }
+      Subscription::Timer(timer) | Subscription::Once(timer) => {
+        self.registration(Request::Cancel(*timer), Carried::Skip)
+      }
+    }
+  }
+
   fn schedule<T>(
     &mut self,
     timer: Timer,
     cadence: Cadence,
-  ) -> Result<(), ExecutionError<P::Error, T>> {
+  ) -> Result<Carried, ExecutionError<P::Error, T>> {
     let now = self.now()?;
-
-    match self.timers.entry((timer.name, timer.interval)) {
-      Entry::Occupied(_) => {}
-      Entry::Vacant(entry) => {
-        let due = now
-          .checked_add(timer.interval)
-          .reject(|_due| timer.interval.is_zero())
-          .ok_or(ExecutionError::InvalidTimer(timer))?;
-
-        let _ = entry.insert(ScheduledTimer { due, cadence });
-      }
-    }
-
-    Ok(())
+    self.registration(
+      Request::Schedule {
+        timer,
+        cadence,
+        now,
+      },
+      Carried::Skip,
+    )
   }
 
-  fn fired(&mut self, timer: Timer, cadence: Cadence, now: Elapsed) -> Result<(), Never> {
-    let next = match cadence {
-      Cadence::Once => None,
-      Cadence::Repeating => now.checked_add(timer.interval),
-    };
+  fn registration<T>(
+    &mut self,
+    request: Request,
+    carried: Carried,
+  ) -> Result<Carried, ExecutionError<P::Error, T>> {
+    let arrival = self.wait_action(request)?;
 
-    match next {
-      Some(due) => {
-        let _ = self.timers.insert(
-          (timer.name, timer.interval),
-          ScheduledTimer { due, cadence },
-        );
-      }
-      None => {
-        let _ = self.timers.remove(&(timer.name, timer.interval));
-      }
+    match arrival {
+      Arrived::Wake(wake) => self.enqueue(wake)?,
+      Arrived::Again => {}
     }
 
-    Ok(())
+    Ok(carried)
+  }
+
+  fn wait_action<T>(
+    &mut self,
+    request: Request,
+  ) -> Result<Arrived<P::Event>, ExecutionError<P::Error, T>> {
+    let Ok(action) = Waits::apply_to(&mut self.waits, request);
+
+    match action {
+      Some(Action::InvalidTimer(timer)) => Err(ExecutionError::InvalidTimer(timer)),
+      Some(Action::Disconnect) => Ok(Arrived::Wake(Wake::Disconnected)),
+      Some(Action::Receive(deadline)) => self
+        .platform
+        .receive(deadline)
+        .map(Arrived::Wake)
+        .map_err(ExecutionError::Receive),
+      Some(Action::Tick(timer, now)) => self.tick(timer, now),
+      None => Ok(Arrived::Again),
+    }
+  }
+
+  fn next_queued<T>(
+    &mut self,
+    request: rotation::Request,
+  ) -> Result<Arrived<P::Event>, ExecutionError<P::Error, T>> {
+    let arrival = self.probe(request)?;
+
+    match arrival {
+      Arrived::Wake(wake) => Ok(Arrived::Wake(wake)),
+      Arrived::Again => Ok(self.queue.pop_front().map_or(Arrived::Again, |item| {
+        Arrived::Wake(match item {
+          Queued::Reply(wake) => wake,
+          Queued::Callback(event) => Wake::Event(event),
+        })
+      })),
+    }
+  }
+
+  fn probe<T>(
+    &mut self,
+    request: rotation::Request,
+  ) -> Result<Arrived<P::Event>, ExecutionError<P::Error, T>> {
+    let Ok(probe) = self.rotation.observe(request);
+
+    match probe {
+      Some(Probe::Inbox) => self
+        .platform
+        .try_receive()
+        .map(|wake| wake.map_or(Arrived::Again, Arrived::Wake))
+        .map_err(ExecutionError::Receive),
+      Some(Probe::Timers) => {
+        let now = self.now()?;
+        self.wait_action(Request::Poll {
+          now,
+          mode: Mode::Busy,
+        })
+      }
+      None => Ok(Arrived::Again),
+    }
+  }
+
+  fn tick<T>(
+    &mut self,
+    timer: Timer,
+    now: Elapsed,
+  ) -> Result<Arrived<P::Event>, ExecutionError<P::Error, T>> {
+    let events = self
+      .platform
+      .tick(&timer, now)
+      .map_err(|error| ExecutionError::Tick { timer, error })?;
+
+    self.reserve_wake()?;
+    self
+      .queue
+      .push_front(Queued::Callback(Event::Tick(timer, now)));
+
+    for event in events.into_iter().rev() {
+      self.reserve_wake()?;
+      self.queue.push_front(Queued::Callback(event));
+    }
+
+    Ok(Arrived::Again)
   }
 }
 

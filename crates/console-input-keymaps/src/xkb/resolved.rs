@@ -12,7 +12,8 @@ use crate::xkb::group_component::GroupComponent;
 use crate::xkb::indicator::IndicatorIdx;
 use crate::xkb::interner::Interned;
 use crate::xkb::keymap::KeyOverlay;
-use crate::xkb::keymap::actions::Affect;
+use crate::xkb::keymap::RadioSelection;
+use crate::xkb::keymap::actions::{Affect, ClearLocks, SecondLatch};
 use crate::xkb::level::Level;
 use crate::xkb::mod_component::ModComponentMask;
 use crate::xkb::modmap::ModifierTree;
@@ -21,6 +22,7 @@ use crate::xkb::radio_group::RadioGroup;
 use crate::xkb::span::Span;
 use crate::xkb::span::Spanned;
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::Emptiness;
 use console_core_never::Never;
 use hashbrown::DefaultHashBuilder;
 use hashbrown::HashMap;
@@ -132,13 +134,26 @@ pub(crate) struct InterpWithKey {
   pub(crate) interp: Interp,
 }
 
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub(crate) enum RepeatSetting {
+  LayoutDefault,
+  Enabled,
+  Disabled,
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Locking {
+  Enabled,
+  Disabled,
+}
+
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Interp {
   pub(crate) actions: Option<Spanned<Vec<Spanned<ResolvedAction>>>>,
   pub(crate) virtual_modifier: Option<Spanned<ModifierIndex>>,
-  pub(crate) repeat: Option<Spanned<bool>>,
-  pub(crate) level_one_only: Option<Spanned<bool>>,
-  pub(crate) locking: Option<Spanned<bool>>,
+  pub(crate) repeat: Option<Spanned<RepeatSetting>>,
+  pub(crate) reachability: Option<Spanned<Reachability>>,
+  pub(crate) locking: Option<Spanned<Locking>>,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -149,9 +164,9 @@ pub(crate) enum Reachability {
 
 impl Interp {
   pub(crate) fn reach(&self) -> Result<Reachability, Never> {
-    Ok(match self.level_one_only {
-      Some(Spanned { val: true, .. }) => Reachability::LevelOne,
-      Some(Spanned { val: false, .. }) | None => Reachability::EveryLevel,
+    Ok(match self.reachability {
+      Some(setting) => setting.val,
+      None => Reachability::EveryLevel,
     })
   }
 }
@@ -183,7 +198,7 @@ pub(crate) struct SymbolsKey {
   pub(crate) groups: Vec<SymbolsKeyGroup>,
   pub(crate) default_key_type: Option<Spanned<KeyTypeRef>>,
   pub(crate) virtualmodifiers: Option<Spanned<ModifierMask>>,
-  pub(crate) repeating: Option<Spanned<Option<bool>>>,
+  pub(crate) repeating: Option<Spanned<RepeatSetting>>,
   pub(crate) groups_redirect: Option<Spanned<GroupsRedirect>>,
   pub(crate) modmap: ModifierMask,
   pub(crate) behavior: Option<Spanned<SymbolsKeyBehavior>>,
@@ -192,9 +207,9 @@ pub(crate) struct SymbolsKey {
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(crate) enum SymbolsKeyBehavior {
-  Locks(bool),
+  Locks(Locking),
   Overlay((KeyOverlay, Interned, Keycode)),
-  RadioGroup(bool, RadioGroup),
+  RadioGroup(RadioSelection, RadioGroup),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -347,14 +362,14 @@ pub(crate) enum ResolvedActionMods {
 
 #[derive(Clone, Default, Debug)]
 pub(crate) struct ResolvedModsSet {
-  pub(crate) clear_locks: Option<Spanned<bool>>,
+  pub(crate) clear_locks: Option<Spanned<ClearLocks>>,
   pub(crate) modifiers: Option<Spanned<ResolvedActionMods>>,
 }
 
 #[derive(Clone, Default, Debug)]
 pub(crate) struct ResolvedModsLatch {
-  pub(crate) clear_locks: Option<Spanned<bool>>,
-  pub(crate) latch_to_lock: Option<Spanned<bool>>,
+  pub(crate) clear_locks: Option<Spanned<ClearLocks>>,
+  pub(crate) latch_to_lock: Option<Spanned<SecondLatch>>,
   pub(crate) modifiers: Option<Spanned<ResolvedActionMods>>,
 }
 
@@ -367,14 +382,14 @@ pub(crate) struct ResolvedModsLock {
 #[derive(Copy, Clone, Default, Debug)]
 pub(crate) struct ResolvedGroupSet {
   pub(crate) group: Option<Spanned<GroupChange>>,
-  pub(crate) clear_locks: Option<Spanned<bool>>,
+  pub(crate) clear_locks: Option<Spanned<ClearLocks>>,
 }
 
 #[derive(Copy, Clone, Default, Debug)]
 pub(crate) struct ResolvedGroupLatch {
   pub(crate) group: Option<Spanned<GroupChange>>,
-  pub(crate) clear_locks: Option<Spanned<bool>>,
-  pub(crate) latch_to_lock: Option<Spanned<bool>>,
+  pub(crate) clear_locks: Option<Spanned<ClearLocks>>,
+  pub(crate) latch_to_lock: Option<Spanned<SecondLatch>>,
 }
 
 #[derive(Copy, Clone, Default, Debug)]
@@ -411,4 +426,26 @@ pub(crate) struct ResolvedSetControls {
 pub(crate) struct ResolvedLockControls {
   pub(crate) controls: Option<Spanned<ControlMask>>,
   pub(crate) affect: Option<Spanned<Affect>>,
+}
+
+pub(crate) fn without_trailing<T>(
+  entries: &mut Vec<T>,
+  contents: impl Fn(&T) -> Emptiness,
+) -> Result<(), Never> {
+  let trailing = entries
+    .iter()
+    .rev()
+    .map_while(|entry| match contents(entry) {
+      Emptiness::Empty => Some(()),
+      Emptiness::NonEmpty => None,
+    });
+  entries.truncate(entries.len().within_limits_subtract(trailing.count()));
+  Ok(())
+}
+
+pub(crate) fn level_contents<S, A>(symbols: &[S], actions: &[A]) -> Result<Emptiness, Never> {
+  Ok(match (symbols, actions) {
+    ([], []) => Emptiness::Empty,
+    ([_, ..], _) | (_, [_, ..]) => Emptiness::NonEmpty,
+  })
 }

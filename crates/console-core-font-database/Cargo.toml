@@ -11,7 +11,7 @@ host-services = ["Configuration", "FileSystem"]
 
 [features]
 default = ["std", "fs", "memmap", "fontconfig"]
-std = ["console-core-logging/std"]
+std = ["console-core-font-reading/std", "console-core-logging/std"]
 fs = ["std", "dep:console-concurrency", "dep:console-core-places", "dep:console-core-atomic-writes", "dep:console-operating-system-files-local", "dep:serde", "dep:serde_json"]
 memmap = ["fs"]
 fontconfig = ["fs", "dep:console-core-font-configuration"]

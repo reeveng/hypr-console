@@ -1,0 +1,75 @@
+warning: `saturating_add` bypasses the workspace arithmetic policy
+  --> $DIR/arithmetic.rs:3:27
+   |
+LL | const MAX: u32 = u32::MAX.saturating_add(1);
+   |                           ^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_arithmetic::WithinLimits(value).add(...)` in constants
+   = note: `#[warn(explicit126_owned_arithmetic)]` on by default
+
+warning: `saturating_mul` bypasses the workspace arithmetic policy
+  --> $DIR/arithmetic.rs:5:41
+   |
+LL | const PERIOD: Duration = Duration::ZERO.saturating_mul(3);
+   |                                         ^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_time::WithinLimitsDuration(value).multiply(...)` in constants
+
+warning: `duration_since` bypasses the workspace arithmetic policy
+  --> $DIR/arithmetic.rs:12:17
+   |
+LL |     let _ = end.duration_since(start);
+   |                 ^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_time::ElapsedTime::time_since_or_zero` for reversed observations
+
+warning: `saturating_duration_since` bypasses the workspace arithmetic policy
+  --> $DIR/arithmetic.rs:13:13
+   |
+LL |     let _ = Instant::saturating_duration_since;
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_time::ElapsedTime::time_since_or_zero` for reversed observations
+
+warning: `saturating_sub` bypasses the workspace arithmetic policy
+  --> $DIR/arithmetic.rs:19:18
+   |
+LL |     let _ = 3u32.saturating_sub(7);
+   |                  ^^^^^^^^^^^^^^
+   |
+   = help: for intentional saturation use `console_core_arithmetic::WithinLimitsSubtract::within_limits_subtract`. Use checked arithmetic when overflow is a failure
+
+warning: `saturating_add` bypasses the workspace arithmetic policy
+  --> $DIR/arithmetic.rs:20:13
+   |
+LL |     let _ = Count::saturating_add;
+   |             ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for intentional saturation use `console_core_arithmetic::WithinLimitsAdd::within_limits_add`. Use checked arithmetic when overflow is a failure
+
+warning: `saturating_neg` bypasses the workspace arithmetic policy
+  --> $DIR/arithmetic.rs:21:13
+   |
+LL |     let _ = i64::saturating_neg(-8);
+   |             ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for intentional saturation use `console_core_arithmetic::SignedValue::within_limits_reverse_sign`. Use checked arithmetic when overflow is a failure
+
+warning: `saturating_sub` bypasses the workspace arithmetic policy
+  --> $DIR/arithmetic.rs:22:28
+   |
+LL |     let _ = Duration::ZERO.saturating_sub(PERIOD);
+   |                            ^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_time::DurationArithmetic::within_limits_subtract` for spans of time
+
+warning: `saturating_add` bypasses the workspace arithmetic policy
+  --> $DIR/arithmetic.rs:23:13
+   |
+LL |     let _ = Duration::saturating_add;
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_time::DurationArithmetic::within_limits_add` for spans of time
+
+warning: 9 warnings emitted
+

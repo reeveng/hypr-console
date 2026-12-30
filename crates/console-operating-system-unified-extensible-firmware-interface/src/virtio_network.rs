@@ -4,11 +4,8 @@
 use console_core_arithmetic::WithinLimitsMultiply;
 mod clients;
 mod device;
-mod dhcp;
 mod host;
-mod protocol;
-mod resolver;
-mod ring;
+use console_network_service::local_network;
 mod supervision;
 
 use crate::serial::Serial;
@@ -18,16 +15,18 @@ use crate::{amd_vi, timer};
 use console_core_effect::portable::Effect;
 use console_core_never::Never;
 use console_core_time::Duration;
-use protocol::Attempt;
-#[cfg(feature = "consoleos")]
-pub(crate) use protocol::Resource;
+use local_network::Attempt;
+#[cfg(feature = "installed-generation")]
+pub(crate) use local_network::Resource;
 pub(super) use supervision::Error;
 use supervision::{Stage, Transport};
 
-const MAC: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
 pub(super) type Frame = [u8; 1524];
 
 pub(super) struct LocalNetwork;
+
+#[cfg(all(feature = "native-session", feature = "native-network"))]
+pub(crate) use host::Session;
 
 struct Ethernet {
   first: u64,
@@ -94,21 +93,21 @@ pub(super) fn check() -> impl Effect<[u8; 4], Error, LocalNetwork> {
   }
 }
 
-#[cfg(feature = "consoleos")]
+#[cfg(feature = "installed-generation")]
 pub(crate) enum Link {
   New,
   Ready { base: u64, port: u16 },
   Retired,
 }
 
-#[cfg(feature = "consoleos")]
+#[cfg(feature = "installed-generation")]
 impl Link {
   pub(crate) fn fetch(&mut self) -> Result<[u8; 4], Error> {
     let response = self.request(Resource::Token)?;
 
     match response {
-      protocol::Response::Value(token) => Ok(token),
-      protocol::Response::Part(_) => Err(Error::Frame),
+      local_network::Response::Value(token) => Ok(token),
+      local_network::Response::Part(_) => Err(Error::Frame),
     }
   }
 
@@ -116,18 +115,18 @@ impl Link {
     let response = self.request(resource)?;
 
     match response {
-      protocol::Response::Part(bytes) => Ok(bytes),
-      protocol::Response::Value(_) => Err(Error::Frame),
+      local_network::Response::Part(bytes) => Ok(bytes),
+      local_network::Response::Value(_) => Err(Error::Frame),
     }
   }
 
-  fn request(&mut self, resource: Resource) -> Result<protocol::Response, Error> {
+  fn request(&mut self, resource: Resource) -> Result<local_network::Response, Error> {
     let _timer = timer::LocalInterruptTimer::run(timer::SchedulingTimer::start())
       .map_err(|_| Error::Timeout)?;
     let (base, port) = self.begin()?;
     let result = host::download(base, Attempt::Fetch(port, resource));
 
-    let Ok(next) = protocol::next_port(port, &result);
+    let Ok(next) = supervision::next_port(port, &result);
     *self = match next {
       Some(next_port) => Self::Ready {
         base,

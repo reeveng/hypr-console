@@ -247,11 +247,14 @@ fn the_touchpad_is_not_in_the_profile_loop_at_all() -> Result<(), Box<dyn Error>
     touched.first().map(|w| (w.kind, w.code, w.value)),
     Some((EventType::KEY, KeyCode::BTN_TOUCH.0, 1))
   );
-  assert!(
-    touched
-      .iter()
-      .any(|w| matches!((w.kind, w.value), (EventType::ABSOLUTE, 300)))
-  );
+
+  for (code, value) in [(0, 300), (1, 400)] {
+    assert!(touched.contains(&Written {
+      kind: EventType::ABSOLUTE,
+      code,
+      value,
+    }));
+  }
 
   Ok(())
 }
@@ -285,12 +288,9 @@ fn a_profile_nothing_has_says_which_there_are() -> Result<(), Box<dyn Error>> {
     Err(fault) => {
       let said = fault.to_string();
 
-      assert!(
-        ["router", "gaming"]
-          .into_iter()
-          .all(|needle| said.contains(needle)),
-        "{said}"
-      );
+      for needle in ["router", "gaming"] {
+        assert!(said.contains(needle), "{said}");
+      }
 
       Ok(())
     }

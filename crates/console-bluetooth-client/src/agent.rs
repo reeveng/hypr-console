@@ -259,50 +259,76 @@ fn request_member(asked: &Message) -> Result<&str, RequestError> {
 }
 
 fn arguments(method: Method, values: &[Value]) -> Result<Option<Request>, Never> {
-  let Ok(asking) = about(values.first());
+  match method {
+    Method::Release => Ok(Some(Request::Release)),
+    Method::Cancel => Ok(Some(Request::Cancel)),
+    Method::RequestPinCode
+    | Method::RequestPasskey
+    | Method::RequestAuthorization
+    | Method::DisplayPinCode
+    | Method::AuthorizeService
+    | Method::RequestConfirmation
+    | Method::DisplayPasskey => {
+      let Ok(asking) = about(values.first());
+      Ok(asking.and_then(|device| {
+        let Ok(request) = device_request(method, device, values);
+        request
+      }))
+    }
+  }
+}
+
+fn device_request(
+  method: Method,
+  device: Address,
+  values: &[Value],
+) -> Result<Option<Request>, Never> {
+  Ok(match method {
+    Method::RequestPinCode => Some(Request::RequestPinCode { device }),
+    Method::RequestPasskey => Some(Request::RequestPasskey { device }),
+    Method::RequestAuthorization => Some(Request::RequestAuthorization { device }),
+    Method::Release | Method::Cancel => None,
+    Method::DisplayPinCode
+    | Method::AuthorizeService
+    | Method::RequestConfirmation
+    | Method::DisplayPasskey => return with_value(method, device, values),
+  })
+}
+
+fn with_value(
+  method: Method,
+  device: Address,
+  values: &[Value],
+) -> Result<Option<Request>, Never> {
   let Ok(second_text) = text(values.get(1));
   let Ok(second_number) = number::<u32>(values.get(1));
   let Ok(third_number) = number::<u16>(values.get(2));
-
   Ok(match method {
-    Method::Release => Some(Request::Release),
-    Method::Cancel => Some(Request::Cancel),
-    Method::RequestPinCode => asking.map(|from| Request::RequestPinCode { device: from }),
-    Method::RequestPasskey => asking.map(|from| Request::RequestPasskey { device: from }),
-    Method::RequestAuthorization => {
-      asking.map(|from| Request::RequestAuthorization { device: from })
-    }
-    Method::DisplayPinCode => asking.zip(second_text).and_then(|(device, shown)| {
+    Method::DisplayPinCode => second_text.and_then(|shown| {
       let Ok(code) = PinCode::read(&shown);
-
       code.map(|pin_code| Request::DisplayPinCode { device, pin_code })
     }),
     Method::AuthorizeService => {
-      asking
-        .zip(second_text)
-        .map(|(from, uuid)| Request::AuthorizeService {
-          device: from,
-          service: uuid,
-        })
+      second_text.map(|service| Request::AuthorizeService { device, service })
     }
-    Method::RequestConfirmation => {
-      asking
-        .zip(second_number)
-        .map(|(from, compared)| Request::RequestConfirmation {
-          device: from,
-          passkey: Passkey(compared),
-        })
-    }
+    Method::RequestConfirmation => second_number.map(|compared| Request::RequestConfirmation {
+      device,
+      passkey: Passkey(compared),
+    }),
     Method::DisplayPasskey => {
-      asking
-        .zip(second_number)
+      second_number
         .zip(third_number)
-        .map(|((from, shown), typed)| Request::DisplayPasskey {
-          device: from,
+        .map(|(shown, entered)| Request::DisplayPasskey {
+          device,
           passkey: Passkey(shown),
-          entered: typed,
+          entered,
         })
     }
+    Method::Release
+    | Method::Cancel
+    | Method::RequestPinCode
+    | Method::RequestPasskey
+    | Method::RequestAuthorization => None,
   })
 }
 

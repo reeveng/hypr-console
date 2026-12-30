@@ -109,7 +109,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn supported_theme_names_match_typed_catalog() {
+    fn supported_theme_names_match_typed_catalogue() {
         assert_eq!(
             MermaidThemeId::NAMES,
             &[

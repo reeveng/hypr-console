@@ -91,7 +91,7 @@ pub fn assert_pair(
             let capability = diagram_family_capabilities()
                 .iter()
                 .find(|fact| fact.diagram_type == typed.metadata().diagram_type)
-                .expect("built-in parse identity belongs to the family catalog");
+                .expect("built-in parse identity belongs to the family catalogue");
             assert!(
                 capability.has_semantic_parser && capability.has_render_parser,
                 "{source}"
@@ -99,7 +99,7 @@ pub fn assert_pair(
             assert_eq!(
                 Some(typed.model().kind()),
                 capability.render_model_kind,
-                "catalog model kind: {source}"
+                "catalogue model kind: {source}"
             );
             let projected = typed.compatibility_json().unwrap_or_else(|error| {
                 panic!("accepted typed model has no lossless projection: {error}\n{source}")

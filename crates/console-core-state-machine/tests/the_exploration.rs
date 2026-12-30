@@ -6,7 +6,7 @@ use console_core_state_machine::exploration::{
 use console_core_state_machine::refresh::{
   Activity, Effect, Policy, Publish, Refresh, Request, State,
 };
-use console_core_state_machine::{Machine, Service};
+use console_core_state_machine::{MultiEffectMachine, Service};
 
 const ACTIONS: [Request<u8>; 4] = [
   Request::Refresh,

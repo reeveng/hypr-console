@@ -184,7 +184,7 @@ const USER_TEXT_KEYS: &[(&str, StandardTagKey)] = &[
   ("ACOUSTID FINGERPRINT", StandardTagKey::AcoustidFingerprint),
   ("ACOUSTID ID", StandardTagKey::AcoustidId),
   ("BARCODE", StandardTagKey::IdentBarcode),
-  ("CATALOGNUMBER", StandardTagKey::IdentCatalogNumber),
+  ("CATALOGNUMBER", StandardTagKey::IdentCatalogueNumber),
   ("LICENSE", StandardTagKey::License),
   (
     "MUSICBRAINZ ALBUM ARTIST ID",

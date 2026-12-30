@@ -86,48 +86,6 @@ impl UnitProperties<'_> {
   }
 }
 
-enum PieceLabel {
-  UnitName,
-  FriendlyName,
-}
-
-impl From<bool> for PieceLabel {
-  fn from(unit_name: bool) -> Self {
-    match unit_name {
-      true => Self::UnitName,
-      false => Self::FriendlyName,
-    }
-  }
-}
-
-enum UpdateRecord {
-  Unfinished,
-  Finished,
-}
-
-impl From<bool> for UpdateRecord {
-  fn from(unfinished: bool) -> Self {
-    match unfinished {
-      true => Self::Unfinished,
-      false => Self::Finished,
-    }
-  }
-}
-
-enum DiskSpace {
-  Cramped,
-  Enough,
-}
-
-impl From<bool> for DiskSpace {
-  fn from(cramped: bool) -> Self {
-    match cramped {
-      true => Self::Cramped,
-      false => Self::Enough,
-    }
-  }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Piece {
   pub said: String,
@@ -151,9 +109,11 @@ impl Piece {
   }
 
   fn label(&self) -> Result<String, Never> {
-    Ok(match PieceLabel::from(self.said == self.unit) {
-      PieceLabel::UnitName => self.unit.clone(),
-      PieceLabel::FriendlyName => format!("{} ({})", self.said, self.unit),
+    Ok(match self.said.cmp(&self.unit) {
+      std::cmp::Ordering::Equal => self.unit.clone(),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        format!("{} ({})", self.said, self.unit)
+      }
     })
   }
 }
@@ -307,53 +267,24 @@ impl Standing {
   }
 
   fn summary(&self) -> Result<String, Never> {
-    match UpdateRecord::from(self.unfinished.is_some()) {
-      UpdateRecord::Unfinished => return Ok("Update didn't finish".to_string()),
-      UpdateRecord::Finished => {}
-    }
+    let message = match (
+      &self.unfinished,
+      self.midway.as_slice(),
+      self.leftovers.as_slice(),
+      &self.cramped,
+      self.adrift.as_slice(),
+      self.failing.as_slice(),
+    ) {
+      (Some(_), _, _, _, _, _) => "Update didn't finish",
+      (None, [_, ..], _, _, _, _) => "Update stopped halfway",
+      (None, [], [_, ..], _, _, _) => "Update didn't finish",
+      (None, [], [], Some(_), _, _) => "Running out of room",
+      (None, [], [], None, [_, ..], _) => "Files have changed",
+      (None, [], [], None, [], [_, ..]) => "Something didn't start",
+      (None, [], [], None, [], []) => "Something keeps restarting",
+    };
 
-    Self::summary_continued(self)
-  }
-
-  fn summary_continued(&self) -> Result<String, Never> {
-    match self.midway.len() {
-      1.. => return Ok("Update stopped halfway".to_string()),
-      0 => {}
-    }
-
-    Self::summary_continued_continued(self)
-  }
-
-  fn summary_continued_continued(&self) -> Result<String, Never> {
-    match self.leftovers.len() {
-      1.. => return Ok("Update didn't finish".to_string()),
-      0 => {}
-    }
-
-    Self::summary_continued_continued_continued(self)
-  }
-
-  fn summary_continued_continued_continued(&self) -> Result<String, Never> {
-    match DiskSpace::from(self.cramped.is_some()) {
-      DiskSpace::Cramped => return Ok("Running out of room".to_string()),
-      DiskSpace::Enough => {}
-    }
-
-    Self::summary_continued_continued_continued_continued(self)
-  }
-
-  fn summary_continued_continued_continued_continued(&self) -> Result<String, Never> {
-    match self.adrift.len() {
-      1.. => return Ok("Files have changed".to_string()),
-      0 => {}
-    }
-
-    match self.failing.len() {
-      1.. => return Ok("Something didn't start".to_string()),
-      0 => {}
-    }
-
-    Ok("Something keeps restarting".to_string())
+    Ok(message.to_owned())
   }
 }
 

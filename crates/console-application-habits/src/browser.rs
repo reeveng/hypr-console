@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{whole_with_folders, whole_with_folders_and_permissions};
-use console_core_iteration::{Step, iterate};
+use console_core_iteration::{Reject, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
@@ -93,6 +93,22 @@ fn socket_path(paths: &Paths) -> core::result::Result<PathBuf, Never> {
   Ok(paths.runtime.join("sites.sock"))
 }
 
+enum Packet {
+  Drained,
+  Invalid,
+  Received(Site),
+}
+
+impl Packet {
+  fn parse(bytes: Option<&[u8]>) -> core::result::Result<Self, Never> {
+    Ok(match bytes.map(serde_json::from_slice::<SiteRecord>) {
+      Some(Ok(record)) => Self::Received(Site::from(record)),
+      Some(Err(_invalid)) => Self::Invalid,
+      None => Self::Invalid,
+    })
+  }
+}
+
 impl Sites {
   #[must_use = "this effect does nothing until it is run"]
   pub fn bind<Files: FileSystem, Sockets: unix_datagram::Datagrams>(
@@ -101,15 +117,7 @@ impl Sites {
     move |(files, sockets): &mut (Files, Sockets)| {
       let Ok(path) = socket_path(paths);
 
-      match filesystem::remove_file(&path).run(files) {
-        Ok(()) => {}
-        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-          ::core::cmp::Ordering::Equal => {}
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-            return Err(Failure::from(fault));
-          }
-        },
-      }
+      Self::remove_socket(&path, files)?;
 
       let socket = unix_datagram::bind(&path).run(sockets)?;
       run_shared(unix_datagram::nonblocking(), &socket)?;
@@ -117,6 +125,16 @@ impl Sites {
         socket,
         signals: BTreeMap::new(),
       })
+    }
+  }
+
+  fn remove_socket(path: &Path, files: &mut impl FileSystem) -> Result<()> {
+    match filesystem::remove_file(path).run(files) {
+      Ok(()) => Ok(()),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        Ordering::Equal => Ok(()),
+        Ordering::Less | Ordering::Greater => Err(Failure::from(fault)),
+      },
     }
   }
 
@@ -141,41 +159,44 @@ impl Sites {
     let mut bytes = [0; 1024];
 
     for _ in 0..64 {
-      let ::core::result::Result::Ok(received) = ::console_core_number_conversion::fixed_index(
-        match run_shared(unix_datagram::receive(&mut bytes), &self.socket) {
-          Ok(length) => length,
-          Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
-            ::core::cmp::Ordering::Equal => break,
-            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-              return Err(Box::new(fault));
-            }
-          },
-        },
-      );
+      let packet = self.packet(&mut bytes)?;
 
-      let datagram = match bytes.get(
-        ..{
-          let Ok(native_position) = ::console_core_number_conversion::index(received);
-          native_position
-        },
-      ) {
-        Some(bytes_2) => bytes_2,
-        None => continue,
-      };
-      let signal = match serde_json::from_slice::<SiteRecord>(datagram) {
-        Ok(record) => Site::from(record),
-        Err(_invalid_signal) => continue,
-      };
-
-      match ::core::cmp::PartialOrd::partial_cmp(&(signal.at.abs_diff(at)), &(FRESH_SECONDS)) {
-        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
-          self.signals.insert(signal.pid, signal);
+      match packet {
+        Packet::Drained => break,
+        Packet::Invalid => {}
+        Packet::Received(signal) => {
+          let Ok(()) = self.record(signal, at);
         }
-        Some(::core::cmp::Ordering::Greater) | None => {}
       }
     }
 
     Ok(())
+  }
+
+  fn record(&mut self, signal: Site, at: u64) -> core::result::Result<(), Never> {
+    match signal.at.abs_diff(at).cmp(&FRESH_SECONDS) {
+      Ordering::Less | Ordering::Equal => {
+        self.signals.insert(signal.pid, signal);
+      }
+      Ordering::Greater => {}
+    }
+
+    Ok(())
+  }
+
+  fn packet(&self, bytes: &mut [u8]) -> Result<Packet> {
+    match run_shared(unix_datagram::receive(bytes), &self.socket) {
+      Ok(received) => {
+        let Ok(count) = fixed_index(received);
+        let Ok(size) = index(count);
+        let Ok(parsed) = Packet::parse(bytes.get(..size));
+        Ok(parsed)
+      }
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+        Ordering::Equal => Ok(Packet::Drained),
+        Ordering::Less | Ordering::Greater => Err(Box::new(fault)),
+      },
+    }
   }
 
   #[must_use]
@@ -202,6 +223,10 @@ fn normalized_domain(text: &str) -> core::result::Result<Option<String>, Never> 
     (Ordering::Greater, _) | (_, Some(_)) => return Ok(None),
   }
 
+  parse_domain(text)
+}
+
+fn parse_domain(text: &str) -> core::result::Result<Option<String>, Never> {
   let host = match url::Host::parse(text) {
     Ok(host) => host,
     Err(_invalid_host) => return Ok(None),
@@ -215,11 +240,13 @@ fn normalized_domain(text: &str) -> core::result::Result<Option<String>, Never> 
     Equality::Equal => {}
   }
 
-  let normalized_2 = normalized.trim_end_matches('.');
-  Ok(Some(match normalized_2.strip_prefix("www.") {
-    Some(short) => short.to_owned(),
-    None => normalized_2.to_owned(),
-  }))
+  let domain = normalized.trim_end_matches('.');
+  Ok(Some(
+    domain
+      .strip_prefix("www.")
+      .map_or(domain, |short| short)
+      .to_owned(),
+  ))
 }
 
 struct ProcessLineage {
@@ -234,50 +261,54 @@ enum Ownership {
 
 #[must_use]
 fn owns_window(check: ProcessLineage) -> core::result::Result<Ownership, Never> {
-  let mut parent = check.ancestor;
+  let mut current = check;
 
   for _ in 0..8 {
-    match parent.cmp(&1) {
-      Ordering::Less | Ordering::Equal => {
-        break;
-      }
-      Ordering::Greater => {}
+    let Ok(step) = current.trace();
+
+    match step {
+      Step::Halt(ownership) => return Ok(ownership),
+      Step::Again(next) => current = next,
     }
-
-    match parent.cmp(&check.window) {
-      Ordering::Equal => {
-        return Ok(Ownership::Matches);
-      }
-      Ordering::Less | Ordering::Greater => {}
-    }
-
-    let stat = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(format!("/proc/{parent}/stat")),
-    ) {
-      Ok(stat) => stat,
-      Err(_parent_unavailable) => break,
-    };
-
-    let fields = {
-      let optional_fields = stat.rsplit_once(") ");
-
-      match optional_fields {
-        Some((_, matched_fields)) => matched_fields,
-        None => break,
-      }
-    };
-
-    let next = match fields.split_whitespace().nth(1) {
-      Some(next) => next,
-      None => break,
-    };
-    parent = match next.parse() {
-      Ok(pid_2) => pid_2,
-      Err(_invalid_pid) => break,
-    };
   }
 
   Ok(Ownership::OutsideLineage)
+}
+
+impl ProcessLineage {
+  fn trace(self) -> core::result::Result<Step<Self, Ownership>, Never> {
+    match (self.ancestor, self.ancestor.cmp(&self.window)) {
+      (0 | 1, _) => return Ok(Step::Halt(Ownership::OutsideLineage)),
+      (_, Ordering::Equal) => return Ok(Step::Halt(Ownership::Matches)),
+      (_, Ordering::Less | Ordering::Greater) => {}
+    }
+
+    let Ok(parent) = parent_of(self.ancestor);
+    Ok(match parent {
+      Some(ancestor) => Step::Again(Self { ancestor, ..self }),
+      None => Step::Halt(Ownership::OutsideLineage),
+    })
+  }
+}
+
+fn parent_of(process: u32) -> core::result::Result<Option<u32>, Never> {
+  let stat = match LocalFiles::run(filesystem::read_text(format!("/proc/{process}/stat"))) {
+    Ok(stat) => stat,
+    Err(_parent_unavailable) => return Ok(None),
+  };
+  parent_number(&stat)
+}
+
+fn parent_number(stat: &str) -> core::result::Result<Option<u32>, Never> {
+  let field = stat
+    .rsplit_once(") ")
+    .and_then(|(_, fields)| fields.split_whitespace().nth(1));
+
+  Ok(match field.map(str::parse) {
+    Some(Ok(pid)) => Some(pid),
+    Some(Err(_invalid)) => None,
+    None => None,
+  })
 }
 
 fn relay(
@@ -286,34 +317,52 @@ fn relay(
   message: Message,
   sockets: &mut impl unix_datagram::Datagrams,
 ) -> Result<()> {
+  let connected = recorder(paths, sockets)?;
+  let socket = match connected {
+    Some(socket) => socket,
+    None => return Ok(()),
+  };
+  let window = console_compositor::LocalCompositor::run(focused())?;
+  relay_focused(&socket, parent, window, &message)
+}
+
+fn recorder(
+  paths: &Paths,
+  sockets: &mut impl unix_datagram::Datagrams,
+) -> Result<Option<UnixDatagram>> {
   let socket = unix_datagram::unbound().run(sockets)?;
   run_shared(unix_datagram::nonblocking(), &socket)?;
-
   let Ok(path) = socket_path(paths);
 
   match run_shared(unix_datagram::connect(&path), &socket) {
-    Ok(()) => {}
-    Err(fault) => match Equality::from(matches!(
-      fault.kind(),
-      io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-    )) {
-      Equality::Equal => return Ok(()),
-      Equality::Unequal => return Err(Box::new(fault)),
-    },
+    Ok(()) => Ok(Some(socket)),
+    Err(fault) => unavailable_recorder(fault),
   }
+}
 
-  let window = {
-    let optional_window = console_compositor::LocalCompositor::run(focused())?;
+fn unavailable_recorder(fault: io::Error) -> Result<Option<UnixDatagram>> {
+  match Equality::from(matches!(
+    fault.kind(),
+    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+  )) {
+    Equality::Equal => Ok(None),
+    Equality::Unequal => Err(Box::new(fault)),
+  }
+}
 
-    match optional_window {
-      Some(matched_window) => matched_window,
-      None => return Ok(()),
-    }
-  };
-
-  let pid = match window.pid {
-    Some(pid) => pid,
-    None => return Ok(()),
+fn relay_focused(
+  socket: &UnixDatagram,
+  parent: u32,
+  focused: Option<Window>,
+  message: &Message,
+) -> Result<()> {
+  let (pid, address) = match focused {
+    Some(Window {
+      pid: Some(pid),
+      address,
+      ..
+    }) => (pid, address),
+    Some(Window { pid: None, .. }) | None => return Ok(()),
   };
   let Ok(ownership) = owns_window(ProcessLineage {
     ancestor: parent,
@@ -325,16 +374,16 @@ fn relay(
     Ownership::OutsideLineage => return Ok(()),
   }
 
-  let Ok(domain) = relay_domain(&message);
+  let Ok(domain) = relay_domain(message);
   let Ok(at) = run_shared(now(), &SystemWallClock);
   let signal = Site {
     pid,
-    address: window.address,
+    address,
     at,
     domain,
   };
 
-  relay_with_signal(&socket, &signal)
+  relay_with_signal(socket, &signal)
 }
 
 fn relay_domain(message: &Message) -> core::result::Result<Option<String>, Never> {
@@ -375,21 +424,37 @@ pub fn host<Input: AsFd, Sockets: unix_datagram::Datagrams>(
     let fd = input.as_fd();
     console_operating_system_descriptors::nonblocking(fd)?;
 
-    iterate(sockets, |transport| {
-      Ok(match next_message(fd) {
-        Ok(Some(message)) => {
-          match relay(paths, parent, message, transport) {
-            Ok(()) => {}
-            Err(fault) => console_core_logging::warn!("Browser companion: {fault}"),
-          }
-
-          Step::Again(transport)
-        }
-        Ok(None) => Step::Halt(Ok(())),
-        Err(fault) => Step::Halt(Err(fault)),
-      })
-    })?
+    forward_messages(fd, paths, parent, sockets)
   }
+}
+
+fn forward_messages(
+  fd: BorrowedFd<'_>,
+  paths: &Paths,
+  parent: u32,
+  sockets: &mut impl unix_datagram::Datagrams,
+) -> Result<()> {
+  iterate(sockets, |transport| {
+    Ok(match next_message(fd) {
+      Ok(Some(message)) => {
+        let result = relay(paths, parent, message, transport);
+        let Ok(()) = report_relay(result);
+
+        Step::Again(transport)
+      }
+      Ok(None) => Step::Halt(Ok(())),
+      Err(fault) => Step::Halt(Err(fault)),
+    })
+  })?
+}
+
+fn report_relay(result: Result<()>) -> core::result::Result<(), Never> {
+  match result {
+    Ok(()) => {}
+    Err(fault) => console_core_logging::warn!("Browser companion: {fault}"),
+  }
+
+  Ok(())
 }
 
 fn next_message(fd: BorrowedFd<'_>) -> Result<Option<Message>> {
@@ -459,28 +524,30 @@ fn read_native(fd: BorrowedFd<'_>, bytes: &mut [u8]) -> Result<NativeRead> {
       [_, ..] => {}
     }
 
-    let received =
-      console_operating_system_descriptors::read_available(fd, &mut *remaining).map(|length| {
-        let Ok(count) = fixed_index(length);
-        count
-      });
-
-    Ok(match received {
-      Ok(0) => Step::Halt(Ok(NativeRead::Closed)),
-      Ok(count) => {
-        let Ok(offset) = index(count);
-
-        match remaining.get_mut(offset..) {
-          Some(rest) => Step::Again(rest),
-          None => Step::Halt(Err(Box::from("invalid companion read length"))),
-        }
-      }
-      Err(fault) => match retry_read(fd, fault) {
-        Ok(()) => Step::Again(remaining),
-        Err(failure) => Step::Halt(Err(failure)),
-      },
+    Ok(match read_part(fd, remaining) {
+      Ok(step) => step,
+      Err(failure) => Step::Halt(Err(failure)),
     })
   })?
+}
+
+fn read_part<'a>(
+  fd: BorrowedFd<'_>,
+  remaining: &'a mut [u8],
+) -> Result<Step<&'a mut [u8], Result<NativeRead>>> {
+  match console_operating_system_descriptors::read_available(fd, remaining) {
+    Ok(0) => Ok(Step::Halt(Ok(NativeRead::Closed))),
+    Ok(count) => {
+      let rest = remaining
+        .get_mut(count..)
+        .ok_or("invalid companion read length")?;
+      Ok(Step::Again(rest))
+    }
+    Err(fault) => {
+      retry_read(fd, fault)?;
+      Ok(Step::Again(remaining))
+    }
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -504,6 +571,12 @@ fn manifests(paths: &Paths, name: &str) -> Result<(BrowserFamily, Vec<PathBuf>)>
       BrowserFamily::Chromium,
       vec![config.join("google-chrome/NativeMessagingHosts")],
     ),
+    other => return gecko_manifests(paths, other),
+  })
+}
+
+fn gecko_manifests(paths: &Paths, name: &str) -> Result<(BrowserFamily, Vec<PathBuf>)> {
+  Ok(match name {
     "firefox" | "zen" => (
       BrowserFamily::Gecko,
       vec![paths.home.join(".mozilla/native-messaging-hosts")],
@@ -556,23 +629,31 @@ pub(crate) fn update_installed_launcher(
     },
   };
 
+  replace_previous_launcher(paths, installed, source, &launcher, &contents)
+}
+
+fn replace_previous_launcher(
+  paths: &Paths,
+  installed: &Path,
+  source: &Path,
+  launcher: &Path,
+  contents: &[u8],
+) -> Result<()> {
   let local = paths.home.join(".local/bin");
 
   for previous in [
     local.join("habits"),
     local.join(env!("CARGO_BIN_NAME")),
     source.with_file_name("habits"),
-  ] {
-    match Equality::from(previous == installed) {
-      Equality::Equal => continue,
-      Equality::Unequal => {}
-    }
-
+  ]
+  .into_iter()
+  .reject(|previous| previous == installed)
+  {
     let script = launcher_script(&previous)?;
 
     match Equality::from(contents == script.as_bytes()) {
       Equality::Equal => {
-        return write_launcher(&launcher, installed);
+        return write_launcher(launcher, installed);
       }
       Equality::Unequal => {}
     }
@@ -583,14 +664,43 @@ pub(crate) fn update_installed_launcher(
 
 pub fn setup(paths: &Paths, name: &str) -> Result<()> {
   let (family, manifest_directories) = manifests(paths, name)?;
+  let extension = extension_directory(paths, family)?;
+  let launcher = install_launcher(paths)?;
+  install_companion(family, &launcher, &extension, manifest_directories)?;
+  instructions(family, &extension)
+}
+
+fn install_companion(
+  family: BrowserFamily,
+  launcher: &Path,
+  extension: &Path,
+  directories: Vec<PathBuf>,
+) -> Result<()> {
+  let (extension_manifest, host_manifest) = companion_manifests(family, launcher)?;
+  install_extension(extension, &extension_manifest)?;
+  install_hosts(directories, &host_manifest)
+}
+
+fn extension_directory(paths: &Paths, family: BrowserFamily) -> Result<PathBuf> {
   let extension = match family {
     BrowserFamily::Gecko => paths.state.join("firefox-extension"),
     BrowserFamily::Chromium => paths.state.join("chromium-extension"),
   };
   LocalFiles::run(filesystem::create_private_folders(&extension))?;
+  Ok(extension)
+}
+
+fn install_launcher(paths: &Paths) -> Result<PathBuf> {
   let launcher = paths.state.join("native-messaging");
   let current_exe = crate::setup::executable().run(&mut crate::setup::LocalLauncher)?;
   write_launcher(&launcher, &current_exe)?;
+  Ok(launcher)
+}
+
+fn companion_manifests(
+  family: BrowserFamily,
+  launcher: &Path,
+) -> Result<(serde_json::Value, serde_json::Value)> {
   let mut extension_manifest = json!({
     "manifest_version": 3,
     "name": "Habits Companion",
@@ -637,24 +747,33 @@ pub fn setup(paths: &Paths, name: &str) -> Result<()> {
     }
   }
 
-  let extension_manifest_2 = serde_json::to_vec_pretty(&extension_manifest)?;
-  LocalFiles::run(whole_with_folders(
-    &extension.join("manifest.json"),
-    &extension_manifest_2,
-  ))?;
+  Ok((extension_manifest, host_manifest))
+}
+
+fn install_extension(extension: &Path, manifest: &serde_json::Value) -> Result<()> {
+  let bytes = serde_json::to_vec_pretty(manifest)?;
+  LocalFiles::run(whole_with_folders(&extension.join("manifest.json"), &bytes))?;
   LocalFiles::run(whole_with_folders(
     &extension.join("companion.js"),
     companion::SCRIPT.as_bytes(),
   ))?;
+  Ok(())
+}
 
-  for directory in manifest_directories {
-    let host_manifest_2 = serde_json::to_vec_pretty(&host_manifest)?;
+fn install_hosts(directories: Vec<PathBuf>, manifest: &serde_json::Value) -> Result<()> {
+  let bytes = serde_json::to_vec_pretty(manifest)?;
+
+  for directory in directories {
     LocalFiles::run(whole_with_folders(
       &directory.join("org.console.habits.json"),
-      &host_manifest_2,
+      &bytes,
     ))?;
   }
 
+  Ok(())
+}
+
+fn instructions(family: BrowserFamily, extension: &Path) -> Result<()> {
   match family {
     BrowserFamily::Gecko => {
       println!(
@@ -676,6 +795,13 @@ pub fn setup(paths: &Paths, name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_process_name_can_contain_parentheses_and_spaces() {
+    assert_eq!(parent_number("19 (browser) worker) S 15 0 0"), Ok(Some(15)));
+    assert_eq!(parent_number("19 (browser) S"), Ok(None));
+    assert_eq!(parent_number("19 (browser) S bad"), Ok(None));
+  }
 
   #[test]
   fn accepts_hosts_and_rejects_urls_and_paths() {

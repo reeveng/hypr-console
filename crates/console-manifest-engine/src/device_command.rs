@@ -5,7 +5,6 @@
 //! the terminal. InputPlumber replies before releasing a chord, so the chord
 //! command gives it time to release before a caller can repeat the chord.
 
-use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
 use std::collections::{BTreeSet, VecDeque};
@@ -33,71 +32,6 @@ use crate::migration_files::{self, HomeMove, Move, MovePaths};
 enum CompositeDevices {
   Found,
   Absent,
-}
-
-impl From<bool> for CompositeDevices {
-  fn from(found: bool) -> Self {
-    match found {
-      true => Self::Found,
-      false => Self::Absent,
-    }
-  }
-}
-
-enum DeviceClaim {
-  Claimed,
-  Unclaimed,
-}
-
-impl From<bool> for DeviceClaim {
-  fn from(claimed: bool) -> Self {
-    match claimed {
-      true => Self::Claimed,
-      false => Self::Unclaimed,
-    }
-  }
-}
-
-enum Visit {
-  New,
-  Seen,
-}
-
-impl From<bool> for Visit {
-  fn from(new: bool) -> Self {
-    match new {
-      true => Self::New,
-      false => Self::Seen,
-    }
-  }
-}
-
-enum ThemePath {
-  BeneathRoot,
-  OutsideRoot,
-}
-
-impl From<bool> for ThemePath {
-  fn from(beneath_root: bool) -> Self {
-    match beneath_root {
-      true => Self::BeneathRoot,
-      false => Self::OutsideRoot,
-    }
-  }
-}
-
-enum IconEntry {
-  Directory,
-  File,
-}
-
-impl From<bool> for IconEntry {
-  fn from(directory: bool) -> Self {
-    match directory {
-      true => Self::Directory,
-      false => Self::File,
-    }
-  }
 }
 
 #[must_use]
@@ -396,12 +330,15 @@ fn boot_menu() -> io::Result<()> {
         .get(4..)
         .ok_or_else(|| io::Error::other("truncated EFI variable"))?;
       let (words, _) = contents.as_chunks::<2>();
-      let text: Vec<u16> = words
-        .iter()
-        .copied()
-        .map(u16::from_le_bytes)
-        .take_while(|word| *word != 0)
-        .collect();
+      let mut text = Vec::new();
+
+      for word in words.iter().copied().map(u16::from_le_bytes) {
+        match word {
+          0 => break,
+          unit => text.push(unit),
+        }
+      }
+
       String::from_utf16(&text)
         .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?
     }
@@ -484,15 +421,15 @@ fn inspect_controllers(objects: &str) -> io::Result<()> {
   let mut composites = objects
     .lines()
     .map(str::trim)
-    .reject(|object| {
-      let Ok(kind) = composite_device(object);
-      kind == CompositeDevices::Absent
+    .flat_map(|object| match composite_device(object) {
+      Ok(CompositeDevices::Found) => Some(object),
+      Ok(CompositeDevices::Absent) => None,
     })
     .peekable();
 
-  match CompositeDevices::from(composites.peek().is_some()) {
-    CompositeDevices::Found => query_claims(composites).and_then(list_claims),
-    CompositeDevices::Absent => list_claims(BTreeSet::new()),
+  match composites.peek() {
+    Some(_) => query_claims(composites).and_then(list_claims),
+    None => list_claims(BTreeSet::new()),
   }
 }
 
@@ -558,10 +495,9 @@ fn list_claims(claimed: BTreeSet<String>) -> io::Result<()> {
   let Ok(nodes) = controller_nodes(&devices);
 
   for node in nodes {
-    let status = match DeviceClaim::from(claimed.contains(format!("/dev/input/{node}").as_str()))
-    {
-      DeviceClaim::Claimed => "claimed",
-      DeviceClaim::Unclaimed => "unclaimed",
+    let status = match claimed.get(format!("/dev/input/{node}").as_str()) {
+      Some(_) => "claimed",
+      None => "unclaimed",
     };
     println!("{node} {status}");
   }
@@ -602,27 +538,36 @@ fn source_paths(reply: &Message) -> io::Result<&[Value]> {
   }
 }
 
+fn controller_name(line: &str) -> Result<Option<&str>, Never> {
+  let name = line
+    .strip_prefix("N: Name=\"Legion-Controller ")
+    .and_then(|suffix| suffix.strip_suffix('"'));
+
+  Ok(match name {
+    Some("") | None => None,
+    Some(identifier) => match identifier.find([' ', '"']) {
+      Some(_) => None,
+      None => Some(identifier),
+    },
+  })
+}
+
 #[must_use = "iterators are lazy and must be consumed"]
 fn controller_nodes(devices: &str) -> Result<impl Iterator<Item = &str>, Never> {
   Ok(
     devices
       .split("\n\n")
-      .reject(|device| {
-        !device.lines().any(|line| {
-          line
-            .strip_prefix("N: Name=\"Legion-Controller ")
-            .and_then(|name| name.strip_suffix('"'))
-            .reject(|name| name.is_empty())
-            .is_some_and(|name| !name.contains([' ', '"']))
-        })
-      })
       .flat_map(|device| {
-        device
-          .lines()
-          .flat_map(|line| line.strip_prefix("H: Handlers="))
-          .flat_map(str::split_whitespace)
-          .reject(|name| !name.starts_with("event"))
-      }),
+        let controller = device.lines().find_map(|line| {
+          let Ok(name) = controller_name(line);
+          name
+        });
+        controller.map(|_| device)
+      })
+      .flat_map(str::lines)
+      .flat_map(|line| line.strip_prefix("H: Handlers="))
+      .flat_map(str::split_whitespace)
+      .flat_map(|name| name.strip_prefix("event").map(|_| name)),
   )
 }
 
@@ -659,11 +604,26 @@ fn missing_icons(root: &Path, theme: &str, icons: &[&str]) -> io::Result<()> {
   })
   .map_err(io::Error::other)?;
 
-  for icon in icons.iter().reject(|icon| found.contains(**icon)) {
-    println!("{icon}");
+  for icon in icons {
+    match found.get(*icon) {
+      Some(_) => {}
+      None => println!("{icon}"),
+    }
   }
 
   Ok(())
+}
+
+fn under_root(root: &Path, path: &Path) -> Result<Option<PathBuf>, Never> {
+  let resolved = match LocalFiles::run(filesystem::canonicalize(path)) {
+    Ok(resolved) => resolved,
+    Err(_unavailable) => return Ok(None),
+  };
+
+  Ok(match resolved.strip_prefix(root) {
+    Ok(_) => Some(resolved),
+    Err(_outside_root) => None,
+  })
 }
 
 struct ThemeWalk {
@@ -679,22 +639,18 @@ impl ThemeWalk {
       Err(_invalid_theme_name) => return Ok(()),
     };
 
-    match Visit::from(self.seen.insert(theme.to_owned())) {
-      Visit::New => {}
-      Visit::Seen => return Ok(()),
+    match self.seen.replace(theme.to_owned()) {
+      Some(_) => return Ok(()),
+      None => {}
     }
 
-    let at = match LocalFiles::run(filesystem::canonicalize(&root.join(name))) {
-      Ok(resolved) => resolved,
-      Err(_unavailable_theme) => return Ok(()),
-    };
-
-    match ThemePath::from(at.starts_with(root)) {
-      ThemePath::BeneathRoot => self.directories.push_back(at.clone()),
-      ThemePath::OutsideRoot => return Ok(()),
+    match under_root(root, &root.join(name)) {
+      Ok(Some(at)) => {
+        self.directories.push_back(at.clone());
+        self.visit_inherited(at)
+      }
+      Ok(None) => Ok(()),
     }
-
-    self.visit_inherited(at)
   }
 
   fn visit_inherited(&mut self, at: PathBuf) -> Result<(), Never> {
@@ -732,23 +688,16 @@ struct IconWalk {
 
 impl IconWalk {
   fn visit(&mut self, root: &Path, directory: &Path) -> Result<(), Never> {
-    let real = match LocalFiles::run(filesystem::canonicalize(&directory)) {
-      Ok(resolved) => resolved,
-      Err(_directory_unavailable) => return Ok(()),
-    };
-
-    match ThemePath::from(real.starts_with(root)) {
-      ThemePath::OutsideRoot => return Ok(()),
-      ThemePath::BeneathRoot => {}
+    match under_root(root, directory) {
+      Ok(Some(real)) => self.visit_real(real),
+      Ok(None) => Ok(()),
     }
-
-    self.visit_real(real)
   }
 
   fn visit_real(&mut self, real: PathBuf) -> Result<(), Never> {
-    match Visit::from(self.walked.insert(real.clone())) {
-      Visit::New => {}
-      Visit::Seen => return Ok(()),
+    match self.walked.replace(real.clone()) {
+      Some(_) => return Ok(()),
+      None => {}
     }
 
     let entries = match console_core_atomic_writes::LocalFiles::run(
@@ -767,18 +716,9 @@ impl IconWalk {
   }
 
   fn inspect(&mut self, path: PathBuf) -> Result<(), Never> {
-    let directory = match LocalFiles::run(filesystem::metadata(&path)) {
-      Ok(metadata) => IconEntry::from(metadata.is_dir()),
-      Err(_metadata_unavailable) => IconEntry::File,
-    };
-
-    Self::inspect_continued(self, path, directory)
-  }
-
-  fn inspect_continued(&mut self, path: PathBuf, directory: IconEntry) -> Result<(), Never> {
-    match directory {
-      IconEntry::Directory => self.directories.push_back(path),
-      IconEntry::File => match path.extension().and_then(|extension| extension.to_str()) {
+    match crate::machine::directory(&path) {
+      Ok(Some(_)) => self.directories.push_back(path),
+      Ok(None) => match path.extension().and_then(|extension| extension.to_str()) {
         Some("svg" | "png") => {
           self.found.extend(
             path
@@ -879,6 +819,18 @@ mod tests {
 
     assert_eq!(seen, [Send, Release, Send, Release]);
     Ok(())
+  }
+
+  #[test]
+  fn only_the_named_controller_contributes_event_handlers() {
+    let devices = concat!(
+      "N: Name=\"Legion-Controller 1\"\nH: Handlers=js0 event4 event8\n\n",
+      "N: Name=\"Legion-Controller \"\nH: Handlers=event7\n\n",
+      "N: Name=\"Legion-Controller A B\"\nH: Handlers=event6\n\n",
+      "N: Name=\"Another pad\"\nH: Handlers=event5\n",
+    );
+    let Ok(nodes) = controller_nodes(devices);
+    assert_eq!(nodes.collect::<Vec<_>>(), ["event4", "event8"]);
   }
 
   #[test]

@@ -4,6 +4,7 @@
 //! same file, including when that caller last observed an older head. A
 //! refusal leaves the head and keeps the unsaved edit.
 
+use console_core_effect::channel_schema::{Equivalence, Identity, Schema};
 use console_core_state_machine::identity::Operation;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
@@ -97,6 +98,18 @@ impl State {
   }
 }
 
+#[doc = "Owner = the editor holding the file grant and one pending edit"]
+#[doc = "Lifetime = 1 transition per request, with external waits bounded by the file provider"]
+#[doc = "Cost = 1 fixed-size edit and at most one file effect per turn"]
+#[doc = "Failure = hold the unsaved edit and retain the previous head"]
+#[doc = "Recovery = look up the receipt before retrying an uncertain commit"]
+#[doc = "Late events = require the pending operation and validate the returned file and revision"]
+#[doc = "Authorize Initialize by the editor reopening this file -> Lookup"]
+#[doc = "Authorize Save by the editor with write access to the base -> Commit"]
+#[doc = "Authorize Lost by the transport for this operation -> Lookup"]
+#[doc = "Authorize Committed by the file owner -> none"]
+#[doc = "Authorize Refused by the file owner -> none"]
+#[doc = "Authorize Receipt by the file owner -> none"]
 impl SingleEffectMachine for Save {
   type Input = Version;
   type State = State;
@@ -109,9 +122,9 @@ impl SingleEffectMachine for Save {
       Some(saved) => {
         let Ok(file) = saved.file();
 
-        match Fit::from(file == head.file) {
-          Fit::Same => restore(saved),
-          Fit::Other => current(*head, Notice::Quiet),
+        match Identity::SCHEMA.equivalent(&file, &head.file) {
+          Ok(Equivalence::Equal) => restore(saved),
+          Ok(Equivalence::Different) => current(*head, Notice::Quiet),
         }
       }
     }
@@ -120,25 +133,17 @@ impl SingleEffectMachine for Save {
   fn handle(state: State, event: Event) -> Result<Turn, Never> {
     match event {
       Event::Save(edit) => begin(state, edit),
-      Event::Committed(operation, version) => committed(state, operation, version),
-      Event::Refused(operation, reason) => refused(state, operation, reason),
-      Event::Lost(operation) => lost(state, operation),
-      Event::Receipt(operation, found) => receipt(state, operation, found),
-    }
-  }
-}
-
-#[derive(Clone, Copy)]
-enum Fit {
-  Same,
-  Other,
-}
-
-impl From<bool> for Fit {
-  fn from(same: bool) -> Self {
-    match same {
-      true => Self::Same,
-      false => Self::Other,
+      Event::Committed(operation, version) => {
+        complete(state, operation, |head, edit| adopt(head, edit, version))
+      }
+      Event::Refused(operation, reason) => {
+        complete(state, operation, |head, edit| held(head, edit, reason))
+      }
+      Event::Lost(operation) => complete(state, operation, lookup),
+      Event::Receipt(operation, found) => complete(state, operation, |head, edit| match found {
+        Some(version) => adopt(head, edit, version),
+        None => held(head, edit, Reason::Unrecorded),
+      }),
     }
   }
 }
@@ -194,39 +199,34 @@ fn begin(state: State, edit: Edit) -> Result<Turn, Never> {
       edit: saved,
       reason,
     } => held_save(head, saved, reason, edit),
-    State::Saving { head, edit: saved } => busy(State::Saving { head, edit: saved }, saved, edit),
-    State::Checking { head, edit: saved } => {
-      busy(State::Checking { head, edit: saved }, saved, edit)
-    }
+    State::Saving { .. } | State::Checking { .. } => stay(state),
   }
 }
 
 fn open_save(head: Version, edit: Edit) -> Result<Turn, Never> {
-  match Fit::from(edit.base == head) {
-    Fit::Same => commit(head, edit),
-    Fit::Other => held(head, edit, Reason::Stale),
+  match Identity::SCHEMA.equivalent(&edit.base, &head) {
+    Ok(Equivalence::Equal) => commit(head, edit),
+    Ok(Equivalence::Different) => held(head, edit, Reason::Stale),
   }
 }
 
 fn held_save(head: Version, saved: Edit, reason: Reason, edit: Edit) -> Result<Turn, Never> {
-  match Fit::from(edit.operation == saved.operation) {
-    Fit::Same => held(head, saved, reason),
-    Fit::Other => open_save(head, edit),
+  match Identity::SCHEMA.equivalent(&edit.operation, &saved.operation) {
+    Ok(Equivalence::Equal) => held(head, saved, reason),
+    Ok(Equivalence::Different) => open_save(head, edit),
   }
 }
 
-fn busy(state: State, saved: Edit, edit: Edit) -> Result<Turn, Never> {
-  match Fit::from(edit.operation == saved.operation) {
-    Fit::Same | Fit::Other => stay(state),
-  }
-}
-
-fn committed(state: State, operation: Operation, version: Version) -> Result<Turn, Never> {
+fn complete(
+  state: State,
+  operation: Operation,
+  settle: impl FnOnce(Version, Edit) -> Result<Turn, Never>,
+) -> Result<Turn, Never> {
   match state {
     State::Saving { head, edit } | State::Checking { head, edit } => {
-      match Fit::from(edit.operation == operation) {
-        Fit::Same => adopt(head, edit, version),
-        Fit::Other => stay(state),
+      match Identity::SCHEMA.equivalent(&edit.operation, &operation) {
+        Ok(Equivalence::Equal) => settle(head, edit),
+        Ok(Equivalence::Different) => stay(state),
       }
     }
     State::Open { .. } | State::Held { .. } => stay(state),
@@ -234,61 +234,13 @@ fn committed(state: State, operation: Operation, version: Version) -> Result<Tur
 }
 
 fn adopt(head: Version, edit: Edit, version: Version) -> Result<Turn, Never> {
-  match same_edit(edit, version) {
-    Ok(Fit::Same) => current(version, Notice::Saved(version)),
-    Ok(Fit::Other) => held(head, edit, Reason::Mismatch),
-  }
-}
+  let expected = Version {
+    file: edit.base.file,
+    revision: edit.revision,
+  };
 
-fn same_edit(
-  edit: Edit,
-  version: Version,
-) -> ::core::result::Result<Fit, ::console_core_never::Never> {
-  Ok(match Fit::from(version.file == edit.base.file) {
-    Fit::Other => Fit::Other,
-    Fit::Same => Fit::from(version.revision == edit.revision),
-  })
-}
-
-fn refused(state: State, operation: Operation, reason: Reason) -> Result<Turn, Never> {
-  match state {
-    State::Saving { head, edit } | State::Checking { head, edit } => {
-      match Fit::from(edit.operation == operation) {
-        Fit::Same => held(head, edit, reason),
-        Fit::Other => stay(state),
-      }
-    }
-    State::Open { .. } | State::Held { .. } => stay(state),
-  }
-}
-
-fn lost(state: State, operation: Operation) -> Result<Turn, Never> {
-  match state {
-    State::Saving { head, edit } | State::Checking { head, edit } => {
-      match Fit::from(edit.operation == operation) {
-        Fit::Same => lookup(head, edit),
-        Fit::Other => stay(state),
-      }
-    }
-    State::Open { .. } | State::Held { .. } => stay(state),
-  }
-}
-
-fn receipt(state: State, operation: Operation, found: Option<Version>) -> Result<Turn, Never> {
-  match state {
-    State::Saving { head, edit } | State::Checking { head, edit } => {
-      match Fit::from(edit.operation == operation) {
-        Fit::Same => recorded(head, edit, found),
-        Fit::Other => stay(state),
-      }
-    }
-    State::Open { .. } | State::Held { .. } => stay(state),
-  }
-}
-
-fn recorded(head: Version, edit: Edit, found: Option<Version>) -> Result<Turn, Never> {
-  match found {
-    Some(version) => adopt(head, edit, version),
-    None => held(head, edit, Reason::Unrecorded),
+  match Identity::SCHEMA.equivalent(&version, &expected) {
+    Ok(Equivalence::Equal) => current(version, Notice::Saved(version)),
+    Ok(Equivalence::Different) => held(head, edit, Reason::Mismatch),
   }
 }

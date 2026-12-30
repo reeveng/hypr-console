@@ -94,17 +94,18 @@ struct PageCounts {
 }
 
 impl PageCounts {
-  fn add(&mut self, count: Count) -> Result<(), Never> {
-    match (
-      count.title.len(),
-      self.title.len(),
-      count.title.cmp(&self.title),
-    ) {
+  fn consider_title(&mut self, title: Box<str>) -> Result<(), Never> {
+    match (title.len(), self.title.len(), title.cmp(&self.title)) {
       (0, _, _) => {}
-      (_, 0, _) | (_, _, std::cmp::Ordering::Less) => self.title = count.title,
+      (_, 0, _) | (_, _, std::cmp::Ordering::Less) => self.title = title,
       (_, _, std::cmp::Ordering::Equal | std::cmp::Ordering::Greater) => {}
     }
 
+    Ok(())
+  }
+
+  fn add(&mut self, count: Count) -> Result<(), Never> {
+    let Ok(()) = self.consider_title(count.title);
     self.month = self.month.within_limits_add(count.visits);
 
     match count.bucket {
@@ -222,20 +223,32 @@ fn read(
 
   let sqlite = match LocalPrograms::run(Program::Sqlite3.provide()) {
     Ok(command) => command,
-    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-      ::core::cmp::Ordering::Equal => return Ok(History::NoReader),
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-        console_core_logging::warn!("Habits could not start the system SQLite reader: {fault}");
-        return Ok(History::Invalid);
-      }
-    },
+    Err(fault) => return unavailable(fault),
   };
+  scan(sqlite.get_program(), &profiles, bounds, publish)
+}
+
+fn unavailable(fault: std::io::Error) -> Result<History, Never> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    std::cmp::Ordering::Equal => Ok(History::NoReader),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+      console_core_logging::warn!("Habits could not start the system SQLite reader: {fault}");
+      Ok(History::Invalid)
+    }
+  }
+}
+
+fn scan(
+  sqlite: &std::ffi::OsStr,
+  profiles: &[Profile],
+  bounds: Bounds,
+  publish: impl Fn(History) -> Result<(), Never> + Sync,
+) -> Result<History, Never> {
   let Ok(cores) = Cores::limited(NonZeroU32::MIN.within_limits_add(3));
   let Ok(profile_count) = fitted::<_, u32>(profiles.len());
   let collected = Mutex::new(Collection::default());
-  let scanned = console_concurrency::for_each(cores, &profiles, |profile: &Profile| {
-    let outcome =
-      reader::LocalHistory::run(reader::counts(sqlite.get_program(), profile, bounds));
+  let scanned = console_concurrency::for_each(cores, profiles, |profile: &Profile| {
+    let outcome = reader::LocalHistory::run(reader::counts(sqlite, profile, bounds));
     #[cfg_attr(
       dylint_lib = "explicit057_no_unbounded_wait",
       expect(

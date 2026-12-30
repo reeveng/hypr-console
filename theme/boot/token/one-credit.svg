@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 600 400">
+  <title>One Credit</title>
+  <desc>A hand with a directional pad on its cufflink slips a numbered token into an arcade machine.</desc>
+  <style>
+    .paper { fill: #ffefd0 }
+    .ink { fill: #191821 }
+    .red { fill: #f65232 }
+    .gold { fill: #ffb737 }
+    .cut { fill: none; stroke: #191821; stroke-linecap: round; stroke-linejoin: round }
+    .edge { stroke: #191821; stroke-width: 7; stroke-linejoin: round }
+  </style>
+  <g class="paper">
+    <!-- The index wraps over the top of the token. -->
+    <path d="M75 186Q115 163 154 112C174 86 208 75 250 42Q262 33 288 30L373 17Q402 13 423 28L483 66Q504 76 515 99L550 146Q581 196 542 212Q508 220 475 170L450 134L373 99Q323 99 297 133L285 204L234 292L157 324Z"/>
+    <path class="ink" d="M135 196Q189 139 284 75L342 52Q261 89 259 123L355 102L319 247L212 301L157 300Z"/>
+    <path class="edge" d="M198 178Q242 122 282 100L371 64Q399 53 425 85L461 140L449 179L367 129L304 184Z"/>
+    <path class="edge" d="M199 181Q249 150 281 143L352 104Q376 96 395 118L438 182L397 200L348 178L281 217Z"/>
+    <path class="edge" d="M222 206Q273 185 299 161L334 146Q351 146 366 169L395 210L369 238L311 212L244 244Z"/>
+    <g class="ink">
+      <path d="M142 158Q203 104 239 86L207 134L171 171L152 185Z"/>
+      <path d="M170 148Q226 91 290 65L272 77L299 70Q267 88 258 115Z"/>
+      <path d="M259 52Q271 39 296 38L335 34Q267 45 259 52Z"/>
+      <path d="M369 62L396 36L385 56L409 45L398 61Q415 56 441 104L401 74Z"/>
+      <path d="M309 95Q356 75 372 77L341 86L354 90Q326 116 291 130Q319 106 309 95Z"/>
+      <path d="M287 148L318 139L311 151L277 174Z"/>
+      <path d="M466 139L461 107L474 119L477 94L485 111L494 84Q491 111 506 145Z"/>
+      <path d="M523 138L517 112Q563 185 537 194Z"/>
+    </g>
+    <g class="cut" stroke-width="3">
+      <path d="M389 70Q414 95 450 126M391 82L417 111M405 44L422 35M412 48L428 43M420 50L434 50"/>
+      <path d="M350 121L352 137M359 115L362 132M368 113L382 135M340 128L330 141M265 148L244 170M269 157L253 173M277 161L264 174"/>
+      <path d="M220 130L246 110M228 134L248 118M498 104L506 124M506 99L516 131M350 51L374 35L369 48"/>
+    </g>
+    <!-- Milled token -->
+    <g transform="translate(442 231) rotate(12)">
+      <ellipse class="gold edge" cx="16" rx="85" ry="101"/>
+      <path class="cut" stroke-width="3" d="M23 -97h14M34 -92h14M44 -86h14M54 -78h14M62 -69h14M70 -58h14M76 -46h14M80 -34h14M83 -20h14M85 -7h14M85 7h14M83 20h14M80 34h14M76 46h14M70 58h14M62 69h14M54 78h14M44 86h14M34 92h14M23 97h14"/>
+      <ellipse class="gold edge" rx="85" ry="101"/>
+      <ellipse class="cut" stroke-width="4" rx="69" ry="84"/>
+      <ellipse class="cut" stroke-width="4" stroke-dasharray="0.5 9.4" rx="77" ry="93"/>
+      <path class="ink" d="M-33 -36L3 -59H18V32L36 42V53H-33V42L-16 32V-22L-33 -16Z"/>
+      <path class="paper" d="M-12 -37L7 -50V29L1 -40Z"/>
+    </g>
+    <!-- Slot lip overlaps the bottom edge of the token. -->
+    <path class="ink" d="M305 320H568V351H305Z"/>
+    <path d="M300 298H353L330 320H524L504 298H558L589 340H263Z"/>
+    <path class="red" d="M280 348H574L551 356H304Z"/>
+    <!-- Thumb -->
+    <path class="edge" d="M95 211Q137 177 180 171Q221 152 269 170Q301 187 324 180L362 167C413 158 421 199 391 220Q373 235 337 239L294 257Q265 288 228 295L167 336Z"/>
+    <path class="cut" stroke-width="4" d="M337 195Q339 183 366 179Q391 175 390 199Q376 210 345 211Q339 209 337 195Z"/>
+    <path class="ink" d="M191 188Q228 156 287 188Q237 178 191 188ZM174 233Q232 273 281 242Q249 271 206 278Q225 271 234 260Q200 257 174 233ZM276 258Q308 238 319 228Q352 229 378 218Q353 237 334 241L228 309Z"/>
+    <path class="cut" stroke-width="3" d="M311 193Q309 212 326 222M303 196L307 216M331 182Q322 206 334 218M354 190L378 186"/>
+    <path class="ink" d="M183 306Q235 289 269 264L288 252L256 315H188Z"/>
+    <path class="cut" stroke-width="3" d="M183 276L199 254M186 285L211 258M190 292L219 259M289 201L299 224M282 211L289 225"/>
+    <!-- Turned cuff and stud -->
+    <path class="red edge" d="M18 219L94 141Q164 205 208 325L91 386Q77 282 18 219Z"/>
+    <path class="ink" d="M75 162Q146 227 187 337L177 342Q145 238 75 162ZM32 222L76 182L53 216Q93 278 101 365Q82 276 32 222Z"/>
+    <circle class="ink" cx="130" cy="312" r="24"/>
+    <g transform="translate(130 312) rotate(-23)">
+      <path d="M-17 -6H-6V-17H6V-6H17V6H6V17H-6V6H-17Z"/>
+      <path class="ink" d="M-4 -9L0 -14L4 -9ZM9 -4L14 0L9 4ZM4 9L0 14L-4 9ZM-9 4L-14 0L-9 -4Z"/>
+    </g>
+    <path class="cut" stroke-width="3" d="M107 294A29 29 0 0 0 150 333"/>
+  </g>
+</svg>

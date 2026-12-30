@@ -564,7 +564,7 @@ mod tests {
     }
 
     #[test]
-    fn bounded_flowchart_css_stops_before_class_catalog_after_prefix_rejection() {
+    fn bounded_flowchart_css_stops_before_class_catalogue_after_prefix_rejection() {
         let policy = RenderResourcePolicy::unbounded_for_trusted_input()
             .with_limit(ResourceLimitId::MaxSvgBytes, 32)
             .expect("valid Flowchart CSS byte ceiling");

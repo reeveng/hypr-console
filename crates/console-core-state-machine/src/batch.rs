@@ -62,6 +62,15 @@ impl<T: Merge> Batch<T> {
   }
 }
 
+#[doc = "Owner = The parent owns one merged value and one flush obligation."]
+#[doc = "Lifetime = 1 burst ending at the next flush or parent drop"]
+#[doc = "Cost = 1 merge or emitted effect per request"]
+#[doc = "Failure = An empty flush is silent and merging is infallible."]
+#[doc = "Recovery = Restoring pending work schedules a new flush."]
+#[doc = "Late events = Flush takes the current value once even if the wake was scheduled earlier."]
+#[doc = "Authorize Initialize by batch owner -> Schedule"]
+#[doc = "Authorize Push by producer -> Schedule"]
+#[doc = "Authorize Flush by parent scheduler -> Ready"]
 impl<T: Merge> SingleEffectMachine for Batch<T> {
   type Input = ();
   type State = Self;

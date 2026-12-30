@@ -120,18 +120,17 @@ impl<'a> Post<'a> {
     }
 
     pub fn string_data(&self) -> Result<Option<VarLenArray<'a, PString<'a>>>, Never> {
-        let Ok(range) = self.string_data_byte_range();
-        let value_7 = (!range.is_empty())
-            .then(|| {
-                let Ok(value_9) = self.data
-                    .split_off(range.start);
+        let Ok(mut range) = self.string_data_byte_range();
+        let start = match range.next() {
+            Some(position) => position,
+            None => return Ok(None),
+        };
+        let Ok(rest) = self.data.split_off(start);
 
-                value_9
-                    .and_then(|d| match VarLenArray::read(d) { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None })
-            });
-
-        Ok(value_7
-            .flatten())
+        Ok(rest.and_then(|data| match VarLenArray::read(data) {
+            Ok(strings) => Some(strings),
+            Err(_unreadable_font_data) => None,
+        }))
     }
 
     pub fn version_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -251,7 +250,7 @@ impl<'a> Post<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Post::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Post::MIN_SIZE;
 
 impl Default for Post<'_> {
     fn default() -> Self {

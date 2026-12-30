@@ -13,6 +13,7 @@ use console_lock_screen::idle::service::{self, Host, Work};
 use console_lock_screen::idle::{self, Action, Profile};
 use console_lock_screen::{LocalPreferences, LockScreen, Preferences};
 use console_operating_system::battery::LocalBattery;
+use console_operating_system::recovery::{Preparation, Reason};
 use console_operating_system::wayland::LocalWayland;
 use console_operating_system::{Effect, run_shared, unix_datagram};
 use console_operating_system_battery::{Battery, power_source};
@@ -130,29 +131,8 @@ pub(super) fn run<Dependency: Services>() -> impl Effect<(), Failure, Dependency
 }
 
 fn run_with(services: &mut impl Services) -> Result<()> {
-  let mut seat = services.seat()?;
-  let (login, logind_idle) = services.login()?;
-  let screen_saver = services.screen_saver()?;
-  let power = services.power_watch()?;
-  let Ok(source) = power_source().run(services.battery());
-  let Ok(config) = Configuration::read().run(services.preferences());
-  seat.reset(&config.timers)?;
-  let input = Input {
-    power: Profile::from(source),
-    lock_before_sleep: config.suspend_lock,
-    logind_idle,
-  };
-  let actions = services.actions()?;
-  let host = Serving {
-    seat,
-    login,
-    screen_saver,
-    delay: None,
-    actions,
-    config,
-    services,
-    power,
-  };
+  let seat = services.seat()?;
+  let (input, host) = prepare(services, seat)?;
   service::serve(input)
     .provide_scoped(
       move |_: &mut ()| Ok(host),
@@ -165,12 +145,44 @@ fn run_with(services: &mut impl Services) -> Result<()> {
     .map_err(Failure::from)
 }
 
+fn prepare<D: Services>(services: &mut D, mut seat: Seat) -> Result<(Input, Serving<'_, D>)> {
+  let (login, logind_idle) = services.login()?;
+  let screen_saver = services.screen_saver()?;
+  let power = services.power_watch()?;
+  let Ok(source) = power_source().run(services.battery());
+  let config = Configuration::install(services.preferences(), &mut seat)?;
+  let input = Input {
+    power: Profile::from(source),
+    lock_before_sleep: config.suspend_lock,
+    logind_idle,
+  };
+  let actions = services.actions()?;
+  let host = Serving {
+    seat,
+    login,
+    screen_saver,
+    delay: None,
+    preparing: None,
+    actions,
+    config,
+    services,
+    power,
+  };
+  Ok((input, host))
+}
+
 struct Configuration {
   timers: Vec<(Timer, u32)>,
   suspend_lock: LockScreen,
 }
 
 impl Configuration {
+  fn install(preferences: &mut impl Preferences, seat: &mut Seat) -> Result<Self> {
+    let Ok(config) = Self::read().run(preferences);
+    seat.reset(&config.timers)?;
+    Ok(config)
+  }
+
   #[must_use = "this effect does nothing until it is run"]
   fn read<Dependency: Preferences>() -> impl Effect<Self, Never, Dependency> {
     |preferences: &mut Dependency| Self::read_with(preferences)
@@ -179,33 +191,41 @@ impl Configuration {
   fn read_with(preferences: &mut impl Preferences) -> core::result::Result<Self, Never> {
     let mut timers = Vec::new();
 
-    let Ok(available) = console_lock_screen::current().run(preferences);
+    let Ok(pattern) = console_lock_screen::session_pattern().run(preferences);
+    let Ok(snapshot) = console_defaults::snapshot().run(preferences);
+    let Ok(available) = console_lock_screen::from_snapshot(&snapshot, &pattern);
 
-    for profile in Profile::ALL {
-      'action: for action in Action::ALL {
+    for &profile in Profile::VARIANTS {
+      'action: for &action in Action::VARIANTS {
         match (action, available) {
           (Action::Lock, LockScreen::Off) => continue 'action,
           (Action::Dim | Action::Blank | Action::Suspend, _) | (Action::Lock, LockScreen::On) => {
           }
         }
 
-        let Ok(delay) = action.delay(profile).run(preferences);
+        let Ok(delay) = action.resolve(profile, &snapshot);
         let Ok(millis) = delay.milliseconds();
         timers.extend(millis.map(|ms| (Timer { action, profile }, ms)));
       }
     }
 
-    let suspend_lock = match available {
-      LockScreen::On => {
-        let Ok(choice) = idle::on_suspend().run(preferences);
-        choice
-      }
-      LockScreen::Off => LockScreen::Off,
-    };
-
+    let Ok(suspend_lock) = Self::suspend_policy(available, &snapshot);
     Ok(Self {
       timers,
       suspend_lock,
+    })
+  }
+
+  fn suspend_policy(
+    available: LockScreen,
+    snapshot: &console_defaults::Profile,
+  ) -> core::result::Result<LockScreen, Never> {
+    Ok(match available {
+      LockScreen::On => {
+        let Ok(choice) = idle::SUSPEND_LOCK.resolve(snapshot);
+        choice
+      }
+      LockScreen::Off => LockScreen::Off,
     })
   }
 }
@@ -216,9 +236,38 @@ struct Serving<'a, Dependency: Services> {
   screen_saver: Option<ScreenSaver>,
   actions: Actions,
   delay: Option<Dependency::Delay>,
+  preparing: Option<Preparation>,
   config: Configuration,
   services: &'a mut Dependency,
   power: PowerWatch,
+}
+
+impl<Dependency: Services> Serving<'_, Dependency> {
+  #[doc = "Start before the lock worker without extending the delay granted by logind."]
+  fn prepare_sleep(&mut self) -> core::result::Result<(), Never> {
+    use console_core_time::Duration;
+
+    match (&self.preparing, &self.delay) {
+      (Some(_), _) => Ok(()),
+      (None, Some(_)) => self.start_checkpoint(Duration::from_secs(1)),
+      (None, None) => {
+        let Ok(()) = self.start_checkpoint(Duration::from_millis(100));
+        self.release_sleep_delay()
+      }
+    }
+  }
+
+  fn start_checkpoint(
+    &mut self,
+    budget: console_core_time::Duration,
+  ) -> core::result::Result<(), Never> {
+    match Preparation::begin(Reason::Sleep, budget) {
+      Ok(batch) => self.preparing = Some(batch),
+      Err(fault) => console_core_logging::warn!("preparing for sleep: {fault}"),
+    }
+
+    Ok(())
+  }
 }
 
 impl<Dependency: Services> Host for Serving<'_, Dependency> {
@@ -248,7 +297,25 @@ impl<Dependency: Services> Host for Serving<'_, Dependency> {
   }
 
   fn next_login(&mut self) -> Result<Option<Request>> {
-    self.login.next()
+    let request = self.login.next()?;
+
+    match &request {
+      Some(Request::PreparingForSleep) => {
+        let Ok(()) = self.prepare_sleep();
+      }
+      Some(Request::ResumedFromSleep) => self.preparing = None,
+      Some(
+        Request::LockRequested
+        | Request::Session(_)
+        | Request::Idled(_)
+        | Request::Activity
+        | Request::Power(_)
+        | Request::Inhibit(_, _),
+      )
+      | None => {}
+    }
+
+    Ok(request)
   }
 
   fn next_screen_saver(&mut self, session: Session) -> Result<Option<Request>> {
@@ -293,7 +360,17 @@ impl<Dependency: Services> Host for Serving<'_, Dependency> {
   }
 
   fn release_sleep_delay(&mut self) -> core::result::Result<(), Never> {
-    self.delay = None;
+    let _delay = self.delay.take();
+
+    let batch = match self.preparing.take() {
+      Some(batch) => batch,
+      None => return Ok(()),
+    };
+
+    match batch.finish().and_then(|report| report.require_current()) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("checkpoint before sleep: {fault}"),
+    }
 
     Ok(())
   }
@@ -353,15 +430,12 @@ impl PowerWatch {
     let Ok((subscriptions, events)) = subscription.split();
     let worker = workers.start("idle-power".to_owned(), move || {
       for _event in events {
-        match run_shared(unix_datagram::send(b"p"), &writer) {
+        match Self::notify(&writer) {
           Ok(()) => {}
-          Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
-            ::core::cmp::Ordering::Equal => continue,
-            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-              console_core_logging::warn!("Could not forward a power-source change: {fault}");
-              break;
-            }
-          },
+          Err(fault) => {
+            console_core_logging::warn!("Could not forward a power-source change: {fault}");
+            break;
+          }
         }
       }
     })?;
@@ -370,6 +444,16 @@ impl PowerWatch {
       reader,
       worker: Some((subscriptions, worker)),
     })
+  }
+
+  fn notify(writer: &UnixDatagram) -> io::Result<()> {
+    match run_shared(unix_datagram::send(b"p"), writer) {
+      Ok(()) => Ok(()),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+        core::cmp::Ordering::Equal => Ok(()),
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => Err(fault),
+      },
+    }
   }
 
   #[must_use = "this effect does nothing until it is run"]

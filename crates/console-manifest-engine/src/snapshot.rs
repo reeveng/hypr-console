@@ -193,20 +193,47 @@ pub enum Running {
   Snapshot(SnapshotNumber),
 }
 
+fn parts(source: &[u8], delimiter: u8) -> Result<impl Iterator<Item = &[u8]>, Never> {
+  use console_core_arithmetic::WithinLimitsAdd;
+  use std::cmp::Ordering;
+
+  Ok(
+    source
+      .iter()
+      .enumerate()
+      .flat_map(move |(position, byte)| match byte.cmp(&delimiter) {
+        Ordering::Equal => Some(position),
+        Ordering::Less | Ordering::Greater => None,
+      })
+      .chain(std::iter::once(source.len()))
+      .scan(0, move |start, end| {
+        let part = source.get(*start..end);
+        *start = end.within_limits_add(1);
+
+        part
+      }),
+  )
+}
+
 #[must_use]
 pub fn root_in(mounts: &[u8]) -> Result<Option<&[u8]>, Never> {
-  Ok(mounts.rsplit(|byte| *byte == b'\n').find_map(|line| {
+  let Ok(lines) = parts(mounts, b'\n');
+  let mut root = None;
+
+  for line in lines {
     let record = match line.strip_suffix(b"\r") {
       Some(record) => record,
       None => line,
     };
-    let mut fields = record.split(|byte| *byte == b' ');
+    let Ok(mut fields) = parts(record, b' ');
 
     match (fields.nth(3), fields.next()) {
-      (Some(held), Some(b"/")) => Some(held),
-      (Some(_), Some(_) | None) | (None, _) => None,
+      (Some(held), Some(b"/")) => root = Some(held),
+      (Some(_), Some(_) | None) | (None, _) => {}
     }
-  }))
+  }
+
+  Ok(root)
 }
 
 pub fn running(mounts: &str) -> Result<Running, Never> {
@@ -227,7 +254,7 @@ pub fn running(mounts: &str) -> Result<Running, Never> {
 }
 
 fn why(said: &str) -> Result<String, Never> {
-  Ok(match said.lines().find(|line| !line.trim().is_empty()) {
+  Ok(match said.trim_start().lines().next() {
     Some(first) => first.trim().to_string(),
     None => "snapper would not, and would not say why".to_string(),
   })
@@ -265,6 +292,18 @@ mod tests {
     let Ok(root) = root_in(mounts);
 
     assert_eq!(root, Some(b"/@".as_slice()));
+  }
+
+  #[test]
+  fn the_last_root_wins_even_with_non_utf8_bytes_and_crlf() {
+    let mounts = b"22 1 0:23 /old / rw\n26 1 0:28 /\xff / rw\r\n27 1 0:23 /last /elsewhere rw";
+
+    assert_eq!(root_in(mounts), Ok(Some(b"/\xff".as_slice())));
+    assert_eq!(
+      root_in(b"26 1 0:28 /last /\r"),
+      Ok(Some(b"/last".as_slice()))
+    );
+    assert_eq!(root_in(b"26 1 0:28 /last  / rw"), Ok(None));
   }
 
   #[test]

@@ -183,7 +183,6 @@ pub enum Recorded {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_arithmetic::WithinLimitsSubtract;
 
   fn ever(entries: &[(Section, &str)]) -> Result<BTreeMap<String, Section>, Never> {
     Ok(
@@ -309,10 +308,10 @@ mod tests {
 
   #[test]
   fn a_commit_before_the_generations_began_is_one_no_machine_remembers() {
-    let Ok(before) = recording_state(RECORDED_SINCE.within_limits_subtract(1));
+    let before = RECORDED_SINCE.checked_sub(1).map(recording_state);
     let Ok(since) = recording_state(RECORDED_SINCE);
 
-    assert_eq!(before, Recorded::No);
+    assert_eq!(before, Some(Ok(Recorded::No)));
     assert_eq!(since, Recorded::Yes);
   }
 

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::admission::ThemeCapability;
 use super::application::RootThemePlan;
-use super::assets::{FontCatalog, FontCatalogError};
+use super::assets::{FontCatalogue, FontCatalogueError};
 use super::mechanisms::{
     collect_effect_graph_capabilities, collect_style_patch_capabilities,
     collect_typography_capabilities,
@@ -62,9 +62,9 @@ impl DiagramThemeCompiler {
         source_map: super::source::ThemeSourceMap,
     ) -> Result<super::DiagramTheme, ThemeCompileError> {
         self.validate_spec(&spec)?;
-        let catalog = match spec.assets().font_catalog() {
-            Some(catalog) => catalog.clone().compile(&self.resources)?,
-            None => FontCatalog::system_fonts(),
+        let catalogue = match spec.assets().font_catalogue() {
+            Some(catalogue) => catalogue.clone().compile(&self.resources)?,
+            None => FontCatalogue::system_fonts(),
         };
         let root_plan = Arc::new(RootThemePlan::from_spec(&spec));
         let inferred_capabilities = infer_required_capabilities(&spec, &root_plan);
@@ -78,14 +78,14 @@ impl DiagramThemeCompiler {
             Arc::clone(&spec_2),
         ));
         let fingerprint =
-            super::canonical::recipe_fingerprint(&spec_2, &catalog, &effective_requirements);
+            super::canonical::recipe_fingerprint(&spec_2, &catalogue, &effective_requirements);
         let compatibility_recipe = merman_model::presentation::ThemeCompatibilityRecipe::try_new(
             fingerprint,
             mermaid_config,
         )?;
         let report = ThemeRecipeReport::compiled(
             ThemeRecipeFingerprint::from_bytes(fingerprint),
-            catalog.fingerprint(),
+            catalogue.fingerprint(),
             effective_requirements
                 .required_capabilities()
                 .collect::<BTreeSet<_>>(),
@@ -96,7 +96,7 @@ impl DiagramThemeCompiler {
         Ok(super::DiagramTheme(Arc::new(super::CompiledDiagramTheme {
             source_map,
             spec: spec_2,
-            catalog,
+            catalogue,
             resource_restriction: self.resources.clone(),
             requirements: effective_requirements,
             compatibility_recipe,
@@ -287,7 +287,7 @@ pub enum ThemeCompileError {
     Validation(#[from] ThemeCompileValidationError),
 
     #[error(transparent)]
-    FontCatalog(#[from] FontCatalogError),
+    FontCatalogue(#[from] FontCatalogueError),
 
     #[error(transparent)]
     ResourceLimit(#[from] ThemeResourceLimitExceeded),
@@ -683,7 +683,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_text_layout_requirements_survive_system_catalog_compilation() {
+    fn explicit_text_layout_requirements_survive_system_catalogue_compilation() {
         use crate::diagram_theme::{TextLayoutCapability, ThemeRequirements};
 
         let compiler = DiagramThemeCompiler::new();

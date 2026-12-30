@@ -59,3 +59,89 @@ pub fn run<Context: ?Sized, Resource, Body, Outcome>(
 
   closing.close(context)
 }
+
+#[doc = "Acquire a provisional resource and commit it in one serialized turn."]
+#[doc = "A failed acquisition owns nothing. A failed commit returns the resource"]
+#[doc = "to rollback exactly once. A rollback fault takes precedence over the"]
+#[doc = "commit fault. On success the caller owns the resource and the receipt."]
+#[must_use = "run the effect to acquire and commit the resource"]
+pub fn provision<Context: ?Sized, Resource, Receipt, Fault, Error: From<Fault>>(
+  acquire: impl FnOnce(&mut Context) -> Result<Resource, Fault>,
+  commit: impl FnOnce(&mut Context, &Resource) -> Result<Receipt, Error>,
+  rollback: impl FnOnce(&mut Context, Resource) -> Result<(), Fault>,
+) -> impl crate::portable::Effect<(Resource, Receipt), Error, Context> {
+  move |provider: &mut Context| {
+    let Ok(result) = run(
+      provider,
+      |context| acquire(context).map_err(|fault| Err(Error::from(fault))),
+      |context, resource| commit(context, resource),
+      |context, resource, outcome| match outcome {
+        Ok(receipt) => Ok((resource, receipt)),
+        Err(fault) => {
+          rollback(context, resource)?;
+          Err(fault)
+        }
+      },
+    );
+    result
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::provision;
+  use crate::portable::Effect;
+
+  #[derive(Debug, PartialEq, Eq)]
+  enum Fault {
+    Acquire,
+    Commit,
+    Rollback,
+  }
+
+  #[derive(Debug, PartialEq, Eq)]
+  struct Resource;
+
+  #[test]
+  fn rollback_owns_only_an_acquired_resource_whose_commit_failed() {
+    for (acquire, commit, rollback, expected, steps) in [
+      (Err(Fault::Acquire), Ok(1), Ok(()), Err(Fault::Acquire), 1),
+      (Ok(Resource), Ok(2), Ok(()), Ok((Resource, 2)), 2),
+      (
+        Ok(Resource),
+        Err(Fault::Commit),
+        Ok(()),
+        Err(Fault::Commit),
+        3,
+      ),
+      (
+        Ok(Resource),
+        Err(Fault::Commit),
+        Err(Fault::Rollback),
+        Err(Fault::Rollback),
+        3,
+      ),
+    ] {
+      let mut step = 0;
+      let effect = provision(
+        |at| {
+          assert_eq!(*at, 0);
+          *at = 1;
+          acquire
+        },
+        |at, resource| {
+          assert_eq!((*at, resource), (1, &Resource));
+          *at = 2;
+          commit
+        },
+        |at, resource| {
+          assert_eq!((*at, resource), (2, Resource));
+          *at = 3;
+          rollback
+        },
+      );
+      assert_eq!(effect.run(&mut step), expected);
+      assert_eq!(step, steps);
+    }
+  }
+}

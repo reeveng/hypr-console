@@ -3,40 +3,54 @@
 
 #![forbid(unsafe_code)]
 
-pub mod storage;
 pub mod supervised;
-pub mod system_call;
 
-use crate::document_store::OperationIdentifier;
 use console_core_computer_concepts::Equality;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc = "An opaque, nonzero operation tag carried across retries."]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OperationIdentifier(u64);
+
+impl OperationIdentifier {
+  pub fn from_wire(value: u64) -> Result<Option<Self>, Never> {
+    Ok(match value {
+      0 => None,
+      1.. => Some(Self(value)),
+    })
+  }
+
+  pub fn wire_number(self) -> Result<u64, Never> {
+    Ok(self.0)
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RequestIdentifier(pub u64);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Packet {
   pub identifier: RequestIdentifier,
   pub operation: Option<OperationIdentifier>,
   pub value: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Outcome {
   Reply(u64),
   Cancelled,
   PeerExited,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Receipt {
   pub packet: Packet,
   pub outcome: Outcome,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Slot {
   Free,
   Queued(Packet),
@@ -44,7 +58,7 @@ pub enum Slot {
   Ready(Receipt),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct State {
   last: RequestIdentifier,
   slot: Slot,
@@ -107,6 +121,20 @@ impl EffectDependencies for Effect {
 
 pub struct Call;
 
+#[doc = "Owner = One channel reserves one client credit for a queued or received packet."]
+#[doc = "Lifetime = 1 call through reply, cancellation or peer exit"]
+#[doc = "Cost = 1 fixed packet or receipt per slot and at most one effect per turn"]
+#[doc = "Failure = Mismatched packets leave state and credit unchanged."]
+#[doc = "Recovery = Cancellation or exit refunds once. Discard queued work when the client abandons it."]
+#[doc = "Late events = Require fresh submission identifiers and match the packet, reply and receipt before use."]
+#[doc = "Authorize Initialize by channel supervisor -> none"]
+#[doc = "Authorize Submit by authenticated client -> Reserved"]
+#[doc = "Authorize Receive by bound server -> Received"]
+#[doc = "Authorize Reply by bound server with the live request identifier -> Refunded"]
+#[doc = "Authorize Cancel by submitting client -> Refunded"]
+#[doc = "Authorize ServerExit by server supervisor -> Refunded"]
+#[doc = "Authorize ClientExit by client supervisor -> Refunded"]
+#[doc = "Authorize Take by submitting client -> Claimed"]
 impl SingleEffectMachine for Call {
   type Input = ();
   type State = State;

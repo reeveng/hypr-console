@@ -48,23 +48,12 @@ impl Context {
     ip_repr: InternetRepresentation,
     ip_payload: &'frame [u8],
   ) -> core::result::Result<Option<Packet<'frame>>, console_core_never::Never> {
+    match handled_by_raw_socket {
+      crate::explicit_answers::RawSocket::Handled => return Ok(None),
+      crate::explicit_answers::RawSocket::Unhandled => {}
+    }
+
     Ok(match ip_repr {
-      InternetRepresentation::InternetProtocolVersion4(_)
-        if matches!(
-          handled_by_raw_socket,
-          crate::explicit_answers::RawSocket::Handled
-        ) =>
-      {
-        None
-      }
-      InternetRepresentation::InternetProtocolVersion6(_)
-        if matches!(
-          handled_by_raw_socket,
-          crate::explicit_answers::RawSocket::Handled
-        ) =>
-      {
-        None
-      }
       InternetRepresentation::InternetProtocolVersion4(ipv4_repr) => {
         let Ok(payload_len) =
           icmp_reply_payload_len(ip_payload, InternetVersion::InternetProtocolVersion4);

@@ -374,11 +374,17 @@ impl Turning {
     let Ok(held) = self.held.wake();
 
     let Ok(mut missing) = self.devices.missing();
-    let discovery = missing
-      .find(|which| matches!(which.wants(), Ok(Wants::One)))
-      .map_or(Wake::OnInput, |_| Wake::Within(HUNT_SECONDS));
+    let discovery = missing.find_map(|which| match which.wants() {
+      Ok(Wants::One) => Some(Wake::Within(HUNT_SECONDS)),
+      Ok(Wants::Every) => None,
+    });
 
-    held.sooner(discovery)
+    let wake = match discovery {
+      Some(deadline) => deadline,
+      None => Wake::OnInput,
+    };
+
+    held.sooner(wake)
   }
 
   pub fn hunt_now(&mut self) -> Result<(), Never> {
@@ -574,7 +580,6 @@ fn one_device(which: From, said: &[DeviceInfo]) -> Result<Vec<&DeviceInfo>, Neve
 mod tests {
   use super::*;
   use crate::effect::Reconnected;
-  use console_core_iteration::reject::*;
   use std::collections::BTreeSet;
 
   #[derive(Default)]
@@ -651,8 +656,9 @@ mod tests {
   fn a_pad_that_is_missing_is_looked_for_on_a_clock() {
     let Ok(paths) = sample_paths();
     let mut machine = Machine {
-      plugged: paths.values().reject(|at| *at == PAD).cloned().collect(),
+      plugged: paths.values().cloned().collect(),
     };
+    machine.plugged.remove(PAD);
     let Ok(mut turning) = Turning::pointed_at(paths);
     let Ok(_) = turned(&mut turning, &mut machine, Seconds(1000.0));
 
@@ -663,8 +669,9 @@ mod tests {
   fn something_plugged_in_is_looked_for_at_once_rather_than_after_the_hunt() {
     let Ok(paths) = sample_paths();
     let mut machine = Machine {
-      plugged: paths.values().reject(|at| *at == PAD).cloned().collect(),
+      plugged: paths.values().cloned().collect(),
     };
+    machine.plugged.remove(PAD);
     let Ok(mut turning) = Turning::pointed_at(paths);
     let Ok(_) = turned(&mut turning, &mut machine, Seconds(1000.0));
 

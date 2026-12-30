@@ -22,7 +22,7 @@ impl std::fmt::Display for WindowMismatch {
 
 fn check_complementary(window: &[f32]) -> Result<(), WindowMismatch> {
   for (&left, &right) in window.iter().zip(window.iter().rev()) {
-    (left.is_finite() && (0.0..=1.0).contains(&left))
+    ((0.0..=1.0).contains(&left))
       .then_some(())
       .ok_or(WindowMismatch::Coefficient { value: left })?;
     ((left * left + right * right - 1.0).abs() < 2e-6)

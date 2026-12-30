@@ -12,7 +12,9 @@
 use console_core_time::Duration;
 
 use console_core_external_programs::Program;
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service,
+};
 use console_operating_system_linux::program_runtime::{
   Clock, Interpreter, Subscribed, Tell, run,
 };
@@ -86,7 +88,23 @@ fn listening(deadline: Deadline) -> Result<Option<Subscription>, Never> {
   })
 }
 
-impl Machine for Plan {
+#[doc = "Owner = The fork test runtime owns its child jobs and optional deadline timer."]
+#[doc = "Lifetime = 1 test plan through reply or shutdown"]
+#[doc = "Cost = 2 jobs and up to three effects per event"]
+#[doc = "Failure = A failed command reports its status through the reply log."]
+#[doc = "Recovery = An enforced deadline interrupts the first job and its reply cancels the timer."]
+#[doc = "Late events = Two-job replies report the responding job without interrupting its sibling."]
+#[doc = "Authorize Initialize by test harness -> none"]
+#[doc = "Authorize Opened by runtime -> Fork, Subscribe, Interrupt"]
+#[doc = "Authorize Custom by test interpreter -> Custom, Interrupt"]
+#[doc = "Authorize Tick by deadline timer -> Custom, Interrupt"]
+#[doc = "Authorize Replied by child monitor -> Custom, Unsubscribe, Stop"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Authorize Chosen by runtime -> none"]
+#[doc = "Authorize Stopping by runtime -> none"]
+#[doc = "Forbid Notify, Print, Prompt, Run, Spawn, Stream, Write"]
+impl MultiEffectMachine for Plan {
   type Input = Plan;
   type State = Plan;
   type Request = Event<()>;
@@ -95,7 +113,7 @@ impl Machine for Plan {
   fn initialize(
     input: &Plan,
     _previous: Option<Plan>,
-    _effects: &mut Queue<Effect<Logged>>,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Plan, Never> {
     Ok(input.clone())
   }
@@ -103,7 +121,7 @@ impl Machine for Plan {
   fn handle(
     state: Plan,
     event: Event<()>,
-    effects: &mut Queue<Effect<Logged>>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Plan, Never> {
     let Ok(first) = start(FIRST_JOB, &state.command);
     let decided = match event {

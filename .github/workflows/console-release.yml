@@ -34,22 +34,48 @@ jobs:
           component='(0|[1-9][0-9]*)'
           [[ "$GITHUB_REF_NAME" =~ ^console-v$component\.$component\.$component$ ]]
 
-      - name: Build Console binaries
+      - name: Build operating systems
+        env:
+          OPERATING_SYSTEMS: linux
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p target
           docker run --rm --volume "$PWD:/build" --workdir /build \
-            --env CARGO_BUILD_JOBS=4 --env RUSTUP_TOOLCHAIN archlinux:base-devel bash -euc '
-              pacman -Syu --needed --noconfirm git libxcrypt pam rustup seatd wayland
+            --env CARGO_BUILD_JOBS=4 --env TMPDIR=/build/target --env RUSTUP_TOOLCHAIN --env OPERATING_SYSTEMS \
+            archlinux:base-devel bash -euc '
+              read -r -a systems <<< "$OPERATING_SYSTEMS"
+              packages=(git rustup)
+              targets=()
+              for os in "${systems[@]}"; do
+                case "$os" in
+                  linux) packages+=(libxcrypt pam seatd wayland) ;;
+                  consoleos)
+                    packages+=(llvm)
+                    targets+=(--target x86_64-unknown-uefi)
+                    ;;
+                  *) echo "Unknown operating system: $os" >&2; exit 1 ;;
+                esac
+              done
+              pacman -Syu --needed --noconfirm "${packages[@]}"
               pacman -Scc --noconfirm
-              rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+              rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal "${targets[@]}"
               git config --global --add safe.directory /build
-              rustc --edition=2024 -O tools/console-bundle.rs -o target/console-bundle
-              target/console-bundle /build/console-x86_64.tar.gz
+              # Reuse host tools for the image builder. Each OS has a separate target.
+              host=/build/target/consoleos/host
+              cargo test --locked --target-dir "$host" -p console-development-tasks --example distribution
+              CARGO_TARGET_DIR="$host" cargo os package "${systems[@]}"
+              cd target/console-release
+              sha256sum --check checksums.sha256
+              # The runner uploads files written as root in the container.
+              chmod 0644 checksums.sha256 release.json
+              while read -r _ archive; do
+                chmod 0644 -- "$archive"
+              done < checksums.sha256
+              df -h .
             '
 
-      - name: Publish the bundle
+      - name: Publish operating systems
         if: github.ref_type == 'tag'
         shell: bash
         env:
@@ -57,7 +83,13 @@ jobs:
         run: |
           set -euo pipefail
           tag=$GITHUB_REF_NAME
-          archive=console-x86_64.tar.gz
+          directory=target/console-release
+          assets=("$directory/release.json" "$directory/checksums.sha256")
+          while read -r digest archive; do
+            [[ "$digest" =~ ^[0-9a-f]{64}$ && "$archive" =~ ^[a-z0-9_-]+\.(tar|img)\.gz$ ]]
+            assets+=("$directory/$archive")
+          done < "$directory/checksums.sha256"
+          (( ${#assets[@]} > 2 ))
           latest=true
           if [[ "$(git cat-file -t FETCH_HEAD)" == tag ]]; then
             trailers=$(git cat-file tag FETCH_HEAD | git interpret-trailers --parse)
@@ -69,9 +101,9 @@ jobs:
             if [[ "$draft" == false ]]; then
               exit 0
             fi
-            gh release upload "$tag" "$archive" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$tag" "$archive" \
+            gh release create "$tag" "${assets[@]}" \
               --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes
           fi
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"

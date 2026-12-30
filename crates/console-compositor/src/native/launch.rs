@@ -62,8 +62,13 @@ fn placement(rules: &LaunchRules) -> Result<Placement, Never> {
     let Ok(()) = applied_rule(&mut policy, &mut position, &mut size, key, value);
   }
 
-  let Ok(geometry) = placed_geometry(policy.floating, position, size);
-  policy.geometry = geometry;
+  policy.geometry = match policy.floating {
+    Some(true) => {
+      let Ok(geometry) = placed_geometry(position, size);
+      geometry
+    }
+    Some(false) | None => None,
+  };
   Ok(policy)
 }
 
@@ -150,12 +155,11 @@ fn launch_workspace(name: &str) -> Result<Option<AbsoluteWorkspace>, Never> {
 }
 
 fn placed_geometry(
-  floating: Option<bool>,
   position: Option<(i32, i32)>,
   size: Option<(i32, i32)>,
 ) -> Result<Option<Geometry>, Never> {
-  Ok(match (floating, position, size) {
-    (Some(true), Some((x, y)), Some((width @ 1.., height @ 1..))) => Some(Geometry {
+  Ok(match (position, size) {
+    (Some((x, y)), Some((width @ 1.., height @ 1..))) => Some(Geometry {
       x,
       y,
       width,

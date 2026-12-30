@@ -24,7 +24,6 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_iteration::reject::*;
 
 use core::ops::Range;
 
@@ -33,7 +32,7 @@ use console_core_number_conversion::fitted;
 use console_input_key_symbols::{KeyPress, Keysym};
 
 use crate::boundaries;
-use crate::field::{Movement, TextField, Typed};
+use crate::field::{Movement, TextField, TextKind, Typed};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextArea {
@@ -95,11 +94,7 @@ impl TextArea {
   }
 
   pub fn paste(&mut self, text: &str) -> Result<Typed, Never> {
-    let lines = text.replace("\r\n", "\n").replace('\r', "\n");
-    let inserted: String = lines
-      .chars()
-      .reject(|letter| letter.is_control() && !matches!(letter, '\n' | '\t'))
-      .collect();
+    let Ok(inserted) = TextKind::Paragraphs.cleaned(text);
 
     self.field.insert_text(&inserted)
   }
@@ -117,23 +112,22 @@ impl TextArea {
       Keysym::Return | Keysym::KP_Enter => self.field.insert('\n'),
       Keysym::Up => self.step_caret(rows, Way::Up, 1, movement),
       Keysym::Down => self.step_caret(rows, Way::Down, 1, movement),
-      Keysym::Home => {
-        let Ok(row) = self.row(rows);
-
-        self
-          .field
-          .move_caret(row.map_or(0, |current| current.start), movement)
-      }
-      Keysym::End => {
-        let Ok(row) = self.row(rows);
-        let Ok(last) = self.field.letters();
-
-        self
-          .field
-          .move_caret(row.map_or(last, |current| current.end), movement)
-      }
+      Keysym::Home | Keysym::End => self.row_edge(press.key, rows, movement),
       _ => self.field.typed_press(press),
     }
+  }
+
+  fn row_edge(&mut self, key: Keysym, rows: &[Row], movement: Movement) -> Result<Typed, Never> {
+    let Ok(row) = self.row(rows);
+    let at = match key {
+      Keysym::Home => row.map_or(0, |current| current.start),
+      Keysym::End => {
+        let Ok(last) = self.field.letters();
+        row.map_or(last, |current| current.end)
+      }
+      _ => return Ok(Typed::None),
+    };
+    self.field.move_caret(at, movement)
   }
 
   pub fn stepped(&mut self, rows: &[Row], way: Way, by: u32) -> Result<Typed, Never> {
@@ -150,36 +144,41 @@ impl TextArea {
     let Ok(caret) = self.field.caret();
     let Ok(at) = row_at(rows, caret);
 
-    let (at_3, row) = match at {
-      Some(at_2) => at_2,
+    let (position, row) = match at {
+      Some(current) => current,
       None => return Ok(Typed::None),
     };
-
-    let into = caret.within_limits_subtract(row.start);
-    let Ok(count) = fitted::<_, u32>(rows.len());
-    let Ok(last) = self.field.letters();
-
     let landing = match way {
-      Way::Up => at_3.checked_sub(by),
-      Way::Down => at_3.checked_add(by).reject(|landing| *landing >= count),
+      Way::Up => position.checked_sub(by),
+      Way::Down => position.checked_add(by),
     };
 
-    let Ok(landing_3) = console_core_number_conversion::index(match landing {
-      Some(landing_2) => landing_2,
-      None => {
-        let Ok(edge) = Self::step_caret_edge(way, last);
-        return self.field.move_caret(edge, movement);
-      }
+    let column = caret.within_limits_subtract(row.start);
+    self.land(rows, landing, column, (way, movement))
+  }
+
+  fn land(
+    &mut self,
+    rows: &[Row],
+    landing: Option<u32>,
+    column: u32,
+    (way, movement): (Way, Movement),
+  ) -> Result<Typed, Never> {
+    let destination = landing.and_then(|position| {
+      let Ok(offset) = console_core_number_conversion::index(position);
+      rows.get(offset)
     });
 
-    let to = match rows.get(landing_3) {
-      Some(to) => to,
-      None => return Ok(Typed::None),
-    };
-
-    self
-      .field
-      .move_caret(to.start.within_limits_add(into).min(to.end), movement)
+    match destination {
+      Some(row) => self
+        .field
+        .move_caret(row.start.within_limits_add(column).min(row.end), movement),
+      None => {
+        let Ok(last) = self.field.letters();
+        let Ok(edge) = Self::step_caret_edge(way, last);
+        self.field.move_caret(edge, movement)
+      }
+    }
   }
 
   fn step_caret_edge(way: Way, last: u32) -> Result<u32, Never> {
@@ -216,23 +215,20 @@ pub fn between(text: &str, letters: Range<u32>) -> Result<&str, Never> {
 }
 
 pub fn row_at(rows: &[Row], caret: u32) -> Result<Option<(u32, Row)>, Never> {
-  Ok(
-    (0_u32..)
-      .zip(rows.iter().copied())
-      .reject(|(_, row)| row.start > caret)
-      .last(),
-  )
+  Ok(rows.iter().enumerate().rev().find_map(|(offset, row)| {
+    let Ok(position) = fitted(offset);
+    (row.start..).contains(&caret).then_some((position, *row))
+  }))
 }
 
 pub fn rows(text: &str, wrap: Wrap<'_>) -> Result<Vec<Row>, Never> {
   let mut found = Vec::new();
   let mut from = 0_u32;
 
-  let trailing = text
-    .as_bytes()
-    .first()
-    .is_none_or(|_| text.ends_with('\n'))
-    .then_some("");
+  let trailing = match text.as_bytes().last() {
+    None | Some(b'\n') => Some(""),
+    Some(_) => None,
+  };
   let paragraphs = text.split_inclusive('\n').chain(trailing);
 
   for (paragraph, line) in (0_u32..).zip(paragraphs) {
@@ -278,8 +274,10 @@ fn starts(said: &str, pieces: &[String], long: u32) -> Result<Vec<u32>, Never> {
     let Ok(letters) = boundaries::at_or_after(said, after);
     let Ok(wide) = fitted::<_, u32>(piece.len());
 
-    let start = Some(letters).reject(|letter| {
-      *letter >= long || !found.last().is_some_and(|previous| previous < letter)
+    let start = found.last().and_then(|previous| {
+      (previous.within_limits_add(1)..long)
+        .contains(&letters)
+        .then_some(letters)
     });
     found.extend(start);
 
@@ -344,6 +342,33 @@ mod tests {
     let Ok(_moved) = area.placed(caret);
 
     Ok(area)
+  }
+
+  #[test]
+  fn pasting_preserves_only_the_controls_supported_by_each_editor() {
+    let pasted = "a\t\0b\r\nc\rd\u{85}";
+    let mut area = TextArea::default();
+    let mut field = TextField::default();
+    let Ok(_) = area.paste(pasted);
+    let Ok(_) = field.paste(pasted);
+
+    assert_eq!(area.text(), Ok("a\tb\nc\nd"));
+    assert_eq!(field.text(), Ok("ab"));
+  }
+
+  #[test]
+  fn movement_past_either_end_lands_on_the_text_boundary() {
+    let Ok(mut area) = TextArea::holding("a\ne\u{301}x");
+    let Ok(wrap) = every(TWO);
+    let Ok(rows) = area.rows(&wrap);
+    let Ok(_) = area.placed(1);
+    let Ok(_) = area.stepped(&rows, Way::Down, 2);
+
+    assert_eq!(area.caret(), Ok(4));
+
+    let Ok(_) = area.stepped(&rows, Way::Up, u32::MAX);
+
+    assert_eq!(area.caret(), Ok(0));
   }
 
   #[test]

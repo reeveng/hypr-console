@@ -3,7 +3,9 @@
 use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{FontData, FontRead, ReadError};
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_font_types::{BigEndian, Compatible, FixedSize, Tag, Version16Dot16};
+use console_core_font_types::{
+  BigEndian, Compatibility, Compatible, FixedSize, Tag, Version16Dot16,
+};
 use console_core_never::Never;
 use core::ops::Range;
 
@@ -22,15 +24,6 @@ impl FixedSize for Prefix {
 enum Profile {
   PostScript,
   TrueType,
-}
-
-impl From<bool> for Profile {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::TrueType,
-      false => Self::PostScript,
-    }
-  }
 }
 
 #[derive(Clone)]
@@ -54,11 +47,10 @@ impl<'a> FontRead<'a> for Maxp<'a> {
     let prefix_2 = *prefix;
     let Ok(version) = prefix_2.version.get();
     let Ok(has_limits) = version.compatibility((1u16, 0u16));
-    let has_limits_2 = matches!(
-      has_limits,
-      console_core_font_types::Compatibility::Compatible
-    );
-    let profile = Profile::from(has_limits_2);
+    let profile = match has_limits {
+      Compatibility::Compatible => Profile::TrueType,
+      Compatibility::Incompatible => Profile::PostScript,
+    };
     let Ok(bytes) = data.as_bytes();
     let minimum = bytes.get(..6).ok_or(ReadError::OutOfBounds)?;
 

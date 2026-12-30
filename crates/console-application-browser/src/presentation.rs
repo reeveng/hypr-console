@@ -4,6 +4,7 @@
 use std::{error::Error, io};
 
 use console_core_geometry::Size;
+use console_core_schema::{Equivalence, Identity, Schema};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
@@ -16,12 +17,12 @@ pub(crate) enum Redraw {
   Current,
 }
 
-impl From<bool> for Redraw {
-  fn from(requested: bool) -> Self {
-    match requested {
-      true => Self::Requested,
-      false => Self::Current,
-    }
+impl Redraw {
+  pub(crate) fn including(self, other: Self) -> Result<Self, Never> {
+    Ok(match (self, other) {
+      (Self::Current, Self::Current) => Self::Current,
+      (Self::Requested, _) | (_, Self::Requested) => Self::Requested,
+    })
   }
 }
 
@@ -108,6 +109,15 @@ impl Presentation {
   }
 }
 
+#[doc = "Owner = Browser frame presenter"]
+#[doc = "Lifetime = 1 frame presentation"]
+#[doc = "Cost = 1 draw, patch or clear per step"]
+#[doc = "Failure = A rendering error ends presentation."]
+#[doc = "Recovery = An unavailable layer or toolbar patch falls back to a combined draw."]
+#[doc = "Late events = Settled frames ignore further visibility reports."]
+#[doc = "Authorize Initialize by repaint scheduler -> DrawPageLayer, DrawCombined, PatchToolbar"]
+#[doc = "Authorize Ok by drawing driver -> PatchToolbar, DrawCombined, ClearPageLayer"]
+#[doc = "Authorize Err by drawing driver -> none"]
 impl SingleEffectMachine for Presentation {
   type Input = Repaint;
   type State = State;
@@ -143,13 +153,13 @@ impl SingleEffectMachine for Presentation {
 
 impl Repaint {
   fn parent(&self) -> Result<Parent, Never> {
-    Ok(
-      match (self.before == Backdrop::Split(self.geometry), self.toolbar) {
-        (true, Redraw::Current) => Parent::Current,
-        (true, Redraw::Requested) => Parent::Patch,
-        (false, _) => Parent::Full,
-      },
-    )
+    let Ok(layout) = Identity::SCHEMA.equivalent(&self.before, &Backdrop::Split(self.geometry));
+
+    Ok(match (layout, self.toolbar) {
+      (Equivalence::Equal, Redraw::Current) => Parent::Current,
+      (Equivalence::Equal, Redraw::Requested) => Parent::Patch,
+      (Equivalence::Different, _) => Parent::Full,
+    })
   }
 }
 

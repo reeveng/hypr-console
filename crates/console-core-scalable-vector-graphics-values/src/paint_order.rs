@@ -53,31 +53,25 @@ impl core::str::FromStr for PaintOrder {
   }
 }
 
-impl PaintOrderKind {
-  fn keyword(self) -> Result<&'static str, console_core_never::Never> {
-    Ok(match self {
-      Self::Fill => "fill",
-      Self::Stroke => "stroke",
-      Self::Markers => "markers",
-    })
-  }
-}
-
 struct InvalidOrder;
 
 fn select<'a>(
   remaining: &'a mut [PaintOrderKind],
   word: &str,
 ) -> Result<&'a mut [PaintOrderKind], InvalidOrder> {
-  match word {
+  let requested = match word {
     "" => return Ok(remaining),
-    _ => {}
-  }
+    "fill" => PaintOrderKind::Fill,
+    "stroke" => PaintOrderKind::Stroke,
+    "markers" => PaintOrderKind::Markers,
+    _ => return Err(InvalidOrder),
+  };
 
-  match remaining.iter().position(|kind| {
-    let Ok(name) = kind.keyword();
-    name == word
-  }) {
+  match remaining
+    .iter()
+    .enumerate()
+    .find_map(|(index, kind)| (*kind == requested).then_some(index))
+  {
     Some(position) => {
       let prefix = remaining.get_mut(..=position).ok_or(InvalidOrder)?;
       prefix.rotate_right(1);

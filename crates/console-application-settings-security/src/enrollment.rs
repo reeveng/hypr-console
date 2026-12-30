@@ -1,19 +1,20 @@
-use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
-use std::sync::{Mutex, TryLockError};
-
 use console_core_never::Never;
 use console_panel_user_interface::page::{Aside, Handler, Row};
-use console_panel_user_interface::tasks::Task;
+use console_panel_user_interface::tasks::TaskFeedback;
 use console_program_contract::{Answer, ExitStatus};
 
 const ADD: &str = "Add Fingerprint";
 const SCANNING: &str = "Scan your right index finger after approval";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, console_core_words::Words)]
 enum Status {
+  #[words(label = "May require your password")]
   Ready,
+  #[words(label = "Fingerprint added")]
   Enrolled,
+  #[words(label = "Canceled")]
   Cancelled,
+  #[words(label = "Could not add fingerprint")]
   Failed,
 }
 
@@ -32,37 +33,13 @@ impl Status {
       }
     })
   }
-
-  fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Ready => "May require your password",
-      Self::Enrolled => "Fingerprint added",
-      Self::Cancelled => "Canceled",
-      Self::Failed => "Could not add fingerprint",
-    })
-  }
 }
 
-struct Feedback {
-  replies: Receiver<Status>,
-  status: Status,
-}
-
-pub(super) struct Enrollment {
-  finished: SyncSender<Status>,
-  feedback: Mutex<Feedback>,
-}
+pub(super) struct Enrollment(TaskFeedback<Status>);
 
 impl Enrollment {
   pub(super) fn new() -> Result<Self, Never> {
-    let (finished, replies) = sync_channel(1);
-    Ok(Self {
-      finished,
-      feedback: Mutex::new(Feedback {
-        replies,
-        status: Status::Ready,
-      }),
-    })
+    TaskFeedback::new(Status::from_answer).map(Self)
   }
 
   pub(super) fn row<P: crate::Security>(&self) -> Result<Row, Never> {
@@ -70,40 +47,13 @@ impl Enrollment {
       Ok(Some(command)) => command,
       Ok(None) => return Row::text(ADD, Aside("Requires fprintd")),
     };
-    let Ok(task) = Task::of(command.clone());
-    let finished = self.finished.clone();
-    let Ok(task_with_feedback) = task.then(move |answer| {
-      let Ok(status) = Status::from_answer(answer);
-
-      match finished.try_send(status) {
-        Ok(()) => {}
-        Err(TrySendError::Disconnected(_)) => return Ok(None),
-        Err(TrySendError::Full(_)) => {
-          console_core_logging::warn!("fingerprint enrollment feedback was still pending");
-        }
-      }
-
-      Ok(None)
-    });
-    let Ok(run) = Handler::and_stay(move |showing| showing.run(task_with_feedback.clone()));
-    let Ok(status) = self.status();
-    let Ok(aside) = status.label();
+    let Ok(task) = self.0.task(command.clone());
+    let Ok(run) = Handler::and_stay(move |showing| showing.run(task.clone()));
+    let Ok(latest) = self.0.status();
+    let Ok(aside) = latest
+      .map_or(Status::Ready, core::convert::identity)
+      .label();
     let Ok(row) = Row::new(ADD, Aside(aside), run);
     row.while_running(&command, SCANNING)
-  }
-
-  fn status(&self) -> Result<Status, Never> {
-    let mut feedback = match self.feedback.try_lock() {
-      Ok(held) => held,
-      Err(TryLockError::WouldBlock) => return Ok(Status::Ready),
-      Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-    };
-
-    match feedback.replies.try_recv() {
-      Ok(status) => feedback.status = status,
-      Err(TryRecvError::Empty | TryRecvError::Disconnected) => return Ok(feedback.status),
-    }
-
-    Ok(feedback.status)
   }
 }

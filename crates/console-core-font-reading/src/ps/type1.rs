@@ -17,6 +17,7 @@ use alloc::{string::String, vec::Vec};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, indices, wrapped};
+use console_core_schema::{Effect, Identity, Schema};
 use core::ops::Range;
 
 pub struct Type1Font {
@@ -725,12 +726,21 @@ enum PrivateDataEncoding {
   Binary,
 }
 
-impl From<bool> for PrivateDataEncoding {
-  fn from(hexadecimal: bool) -> Self {
-    match hexadecimal {
-      true => Self::Hexadecimal,
-      false => Self::Binary,
+impl PrivateDataEncoding {
+  fn detect(data: &[u8]) -> Result<Self, Never> {
+    let prefix = match data.first_chunk::<4>() {
+      Some(prefix) => prefix,
+      None => return Ok(Self::Binary),
+    };
+
+    for byte in prefix {
+      match byte {
+        b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f' => {}
+        _other => return Ok(Self::Binary),
+      }
     }
+
+    Ok(Self::Hexadecimal)
   }
 }
 
@@ -811,11 +821,7 @@ impl<'a> RawDicts<'a> {
   }
 
   fn prepare_private_dict(raw_private_dict: &[u8]) -> core::result::Result<Vec<u8>, Never> {
-    let encoding = PrivateDataEncoding::from(
-      raw_private_dict
-        .first_chunk::<4>()
-        .is_some_and(|prefix| prefix.iter().all(u8::is_ascii_hexdigit)),
-    );
+    let Ok(encoding) = PrivateDataEncoding::detect(raw_private_dict);
     Ok(match encoding {
       PrivateDataEncoding::Hexadecimal => {
         let Ok(hex) = decode_hex(raw_private_dict);
@@ -842,22 +848,15 @@ enum HeaderValidity {
   Invalid,
 }
 
-impl From<bool> for HeaderValidity {
-  fn from(recognized: bool) -> Self {
-    match recognized {
-      true => Self::Recognized,
-      false => Self::Invalid,
-    }
-  }
-}
-
 #[must_use]
 fn verify_header(data: &[u8]) -> Result<HeaderValidity, Never> {
-  Ok(HeaderValidity::from(
-    [b"%!PS-AdobeFont".as_slice(), b"%!FontType"]
-      .into_iter()
-      .any(|prefix| data.starts_with(prefix)),
-  ))
+  let header = data
+    .strip_prefix(b"%!PS-AdobeFont")
+    .or_else(|| data.strip_prefix(b"%!FontType"));
+  Ok(match header {
+    Some(_) => HeaderValidity::Recognized,
+    None => HeaderValidity::Invalid,
+  })
 }
 
 const PFB_TEXT_SEGMENT_TAG: u16 = 0x8001;
@@ -982,15 +981,17 @@ fn eexec_payload_start(data: &[u8], start: u64) -> Result<Option<u64>, Never> {
 }
 
 fn find_linefeed(bytes: Option<&[u8]>, from: u64) -> Result<u64, Never> {
-  Ok(
-    match bytes.and_then(|tail| tail.iter().position(|&byte| byte == b'\n')) {
-      Some(offset) => {
-        let Ok(fixed_offset) = fitted::<_, u64>(offset);
-        from.wrapping_add(fixed_offset)
-      }
-      None => 0,
-    },
-  )
+  let tail = match bytes {
+    Some(tail) => tail,
+    None => return Ok(0),
+  };
+  let Ok(linefeed) = Identity::<u8>::SCHEMA
+    .position_by_key(tail, &b'\n', |byte| byte)
+    .run(&mut ());
+  Ok(match linefeed {
+    Some(offset) => from.wrapping_add(offset),
+    None => 0,
+  })
 }
 
 #[must_use = "iterators are lazy and must be consumed"]
@@ -1578,15 +1579,15 @@ impl<'a> Parser<'a> {
       Some(bytes) => bytes,
       None => &[],
     };
-    let ::core::result::Result::Ok(count) = ::console_core_number_conversion::fixed_index(
-      remaining
-        .iter()
-        .take_while(|&&byte| matches!(token_boundary(byte), Ok(TokenBoundary::Content)))
-        .count(),
-    );
-    let Ok(length) = fitted::<_, u64>(match ::console_core_number_conversion::index(count) {
-      ::core::result::Result::Ok(native_position) => native_position,
-    });
+    let mut length = 0u64;
+
+    for byte in remaining {
+      match token_boundary(*byte) {
+        Ok(TokenBoundary::Separator) => break,
+        Ok(TokenBoundary::Content) => length = length.wrapping_add(1),
+      }
+    }
+
     self.pos = self.pos.wrapping_add(length);
     Ok(length.wrapping_add(1))
   }
@@ -2585,19 +2586,17 @@ fn decode_int_prefix(
   let Ok(value_72) = console_core_number_conversion::indices_from(start..);
 
   Ok(bytes.get(value_72).and_then(|tail| {
-    let ::core::result::Result::Ok(end_index) = ::console_core_number_conversion::fixed_index(
-      match tail.iter().position(|c| !matches!(c, b'-' | b'0'..=b'9')) {
-        Some(delimiter) => delimiter,
-        None => tail.len(),
-      },
-    );
-    let Ok(end) = console_core_number_conversion::fitted::<_, u64>({
-      let Ok(native_position) = ::console_core_number_conversion::index(end_index);
-      native_position
-    });
-    let Ok(value_89) = console_core_number_conversion::indices_to(..end);
+    let mut end = 0u64;
 
-    let checked_value = tail.get(value_89)?;
+    for byte in tail {
+      match byte {
+        b'-' | b'0'..=b'9' => end = end.wrapping_add(1),
+        _delimiter => break,
+      }
+    }
+
+    let Ok(prefix) = console_core_number_conversion::indices_to(..end);
+    let checked_value = tail.get(prefix)?;
     let int = {
       let Ok(explicit_value) = decode_int(checked_value);
 
@@ -2682,7 +2681,12 @@ fn decode_fixed_fraction(
     Some(_) | None => &[],
   };
 
-  for &byte in digits.iter().take_while(|byte| byte.is_ascii_digit()) {
+  for &byte in digits {
+    match byte {
+      b'0'..=b'9' => {}
+      _delimiter => break,
+    }
+
     idx = idx.wrapping_add(1);
 
     match (

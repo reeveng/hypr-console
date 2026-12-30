@@ -161,22 +161,18 @@ fn copy_item(source: &Path, owner: &filesystem::TemporaryPath) -> io::Result<std
 }
 
 fn copied(status: std::process::ExitStatus) -> io::Result<()> {
-  let _copied = status
+  status
     .success()
     .then_some(())
-    .ok_or_else(|| io::Error::other("copy failed"))?;
-
-  Ok(())
+    .ok_or_else(|| io::Error::other("copy failed"))
 }
 
 fn publish_staged(staged: &Path, destination: &Path) -> io::Result<()> {
   LocalFiles::run(rename_without_overwriting(staged, destination))?;
-  let _synced = LocalFiles::run(console_core_atomic_writes::sync_parent_directory(
+  LocalFiles::run(console_core_atomic_writes::sync_parent_directory(
     destination,
   ))
-  .map_err(io::Error::other)?;
-
-  Ok(())
+  .map_err(io::Error::other)
 }
 
 fn finish(
@@ -195,10 +191,7 @@ fn trash_if_moved(entry: &Entry, source: &Path, operation: &FileOperation) -> io
   match operation {
     FileOperation::Move { .. } => {
       entry.verify()?;
-      let _trashed =
-        console_operating_system::gio::Gio::run(console_applications::service::trash(source))?;
-
-      Ok(())
+      console_operating_system::gio::Gio::run(console_applications::service::trash(source))
     }
     FileOperation::Copy { .. } => Ok(()),
     FileOperation::Extract { .. }

@@ -49,7 +49,7 @@
 //! words are what is true now, so a program that missed some of them holds a
 //! picture that is wrong and has no way to find out -- dropping a line is
 //! silent and permanent. Being let go is the recoverable one, and every piece
-//! of that is already here: `console-core-reconnect` brings the program back,
+//! of that is already here: `console-core-effect-reconnect` brings the program back,
 //! `Client` asks for its event groups again, the pool replays the last word on
 //! each, and `Heard::GotIn` tells it there was a gap. It comes back knowing
 //! what is true instead of carrying on with what it missed.
@@ -120,7 +120,7 @@ use crate::workspace::{self, Published};
 
 #[doc = "Uses no services."]
 mod lifecycle;
-use lifecycle::{Input, Relay, Work};
+use lifecycle::{Admission, ClientEvent, Delivery, Input, Relay, Subscription, Work};
 const BREATH: Duration = Duration::from_millis(200);
 
 pub const OUTBOX: u64 = 4 << 20;
@@ -254,7 +254,12 @@ impl Drop for PublicationWait<'_> {
 }
 
 pub(crate) struct Publications {
-  events: Option<Receiver<Change>>,
+  events: Receiver<Change>,
+  notify: WakeOnDisconnect,
+}
+
+#[doc = "Declared after the receiver so producers see disconnection before the wake."]
+struct WakeOnDisconnect {
   #[cfg_attr(
     dylint_lib = "explicit081_no_shared_ownership",
     expect(
@@ -267,30 +272,22 @@ pub(crate) struct Publications {
 
 impl Publications {
   pub(crate) fn try_recv(&self) -> Result<Change, TryRecvError> {
-    let receiver = self.events.as_ref().ok_or(TryRecvError::Disconnected)?;
-    let change = receiver.try_recv()?;
-    let Ok(()) = self.space.wake();
+    let change = self.events.try_recv()?;
+    let Ok(()) = self.notify.space.wake();
 
     Ok(change)
   }
 
   #[cfg(test)]
   pub(crate) fn try_iter(&self) -> Result<impl Iterator<Item = Change> + '_, Never> {
-    Ok(
-      self
-        .events
-        .iter()
-        .flat_map(Receiver::try_iter)
-        .inspect(|_| {
-          let Ok(()) = self.space.wake();
-        }),
-    )
+    Ok(self.events.try_iter().inspect(|_| {
+      let Ok(()) = self.notify.space.wake();
+    }))
   }
 }
 
-impl Drop for Publications {
+impl Drop for WakeOnDisconnect {
   fn drop(&mut self) {
-    drop(self.events.take());
     let Ok(()) = self.space.wake();
   }
 }
@@ -315,8 +312,8 @@ pub(crate) fn publication_channel(wake: File) -> Result<(Publisher, Publications
   Ok((
     publisher,
     Publications {
-      events: Some(published),
-      space,
+      events: published,
+      notify: WakeOnDisconnect { space },
     },
   ))
 }
@@ -409,9 +406,11 @@ pub fn serve_traced<Dependency: Host>(
     let ended = scoped(
       socket,
       holding,
-      trace,
-      &clock,
-      None,
+      RelayConfiguration {
+        trace,
+        clock: &clock,
+        stopped: None,
+      },
       None::<(Descriptor, fn(Observation))>,
       host,
     );
@@ -437,13 +436,21 @@ pub fn serve_until<Dependency: Host>(
     outcome(scoped(
       socket,
       holding,
-      trace,
-      clock,
-      Some(stopped),
+      RelayConfiguration {
+        trace,
+        clock,
+        stopped: Some(stopped),
+      },
       None::<(Descriptor, fn(Observation))>,
       host,
     ))
   }
+}
+
+pub struct RelayConfiguration<'a, C> {
+  pub trace: Trace,
+  pub clock: &'a C,
+  pub stopped: Option<BorrowedFd<'a>>,
 }
 
 #[doc = "Serve the supplied sources with the relay clock and journal tracing."]
@@ -451,22 +458,18 @@ pub fn serve_until<Dependency: Host>(
 pub fn serve_live<Dependency: Host>(
   socket: &Path,
   holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
-  trace: Trace,
-  clock: &impl Clock,
+  configuration: RelayConfiguration<'_, impl Clock>,
   descriptor: Descriptor,
-  stopped: Option<BorrowedFd<'_>>,
 ) -> impl Effect<(), Cause<Unserved>, Dependency> {
   move |host: &mut Dependency| {
-    let tracing = match trace {
+    let tracing = match configuration.trace {
       Trace::Disabled => None,
       Trace::Enabled => Some((descriptor, |observation| {
         let Ok(()) = log(observation);
       })),
     };
 
-    outcome(scoped(
-      socket, holding, trace, clock, stopped, tracing, host,
-    ))
+    outcome(scoped(socket, holding, configuration, tracing, host))
   }
 }
 
@@ -482,9 +485,8 @@ where
   C: Clock,
   R: Fn(Observation),
 {
-  clock: &'a C,
+  configuration: RelayConfiguration<'a, C>,
   holding: H,
-  trace: Trace,
   _span: Option<Span<'a, C, R>>,
 }
 
@@ -492,24 +494,21 @@ where
 pub(crate) fn scoped<Dependency: Host>(
   socket: &Path,
   holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
-  trace: Trace,
-  clock: &impl Clock,
-  stopped: Option<BorrowedFd<'_>>,
+  configuration: RelayConfiguration<'_, impl Clock>,
   tracing: Option<(Descriptor, impl Fn(Observation))>,
   host: &mut Dependency,
 ) -> Exit<(), Unserved> {
   let Ok(service_layer) = Layer::scoped(
     |_: &mut Dependency| {
       let span = tracing.map(|(descriptor, record)| {
-        let Ok(span) = Span::started(clock, record, descriptor);
+        let Ok(span) = Span::started(configuration.clock, record, descriptor);
 
         span
       });
 
       Ok(Services {
-        clock,
+        configuration,
         holding,
-        trace,
         _span: span,
       })
     },
@@ -528,15 +527,7 @@ pub(crate) fn scoped<Dependency: Host>(
         |workers: Workers, _exit: &Exit<(), Unserved>| close_workers(workers),
       );
       worker_resource.scoped(relay_host, |worker_host, workers| {
-        let served = run(
-          listener,
-          &services.holding,
-          services.trace,
-          services.clock,
-          stopped,
-          workers,
-          worker_host,
-        );
+        let served = run(listener, services, workers, worker_host);
 
         match served {
           Ok(exit) => exit,
@@ -562,6 +553,10 @@ fn close_workers(workers: Workers) -> Result<(), Unserved> {
     });
   }
 
+  worker_result(failure)
+}
+
+fn worker_result(failure: Option<Cause<Unserved>>) -> Result<(), Unserved> {
   match failure {
     None => Ok(()),
     Some(Cause::Fail(fault)) => Err(fault),
@@ -571,13 +566,16 @@ fn close_workers(workers: Workers) -> Result<(), Unserved> {
 
 fn run(
   listening: &UnixListener,
-  holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
-  trace: Trace,
-  clock: &impl Clock,
-  stopped: Option<BorrowedFd<'_>>,
+  services: &Services<
+    '_,
+    impl Clock,
+    impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
+    impl Fn(Observation),
+  >,
   workers: &mut Workers,
   host: &mut impl Host,
 ) -> Result<Exit<(), Unserved>, Unserved> {
+  let clock = services.configuration.clock;
   let waking = latch::pipe()
     .run(host.wakeups())
     .map_err(Unserved::Waking)?;
@@ -592,7 +590,7 @@ fn run(
     clients: BTreeMap::new(),
     sources,
     published,
-    holding: &holding,
+    holding: &services.holding,
     workers,
     pending_resume: None,
     carried: 0,
@@ -602,21 +600,26 @@ fn run(
       line: String::new(),
       wake: workspace_wake,
     },
-    trace,
+    trace: services.configuration.trace,
+  };
+  let watched_sources = Sources {
+    listening,
+    waiting: &waiting,
+    stopped: services.configuration.stopped,
   };
 
-  let served = iterate((serving, host), |(mut serving_2, services)| {
+  drive(serving, host, watched_sources, clock)
+}
+
+fn drive(
+  serving: Serving<'_>,
+  host: &mut impl Host,
+  watched_sources: Sources<'_>,
+  clock: &impl Clock,
+) -> Result<Exit<(), Unserved>, Unserved> {
+  let served = iterate((serving, host), |(mut serving_2, driver)| {
     let Ok(before_wait) = clock.elapsed();
-    let ready = match ready(
-      &serving_2,
-      Sources {
-        listening,
-        waiting: &waiting,
-        stopped,
-      },
-      before_wait,
-      services,
-    ) {
+    let ready = match ready(&serving_2, watched_sources, before_wait, driver) {
       Ok(ready) => ready,
       Err(fault) => return Ok(Step::Halt(Exit::Failure(Cause::Fail(fault)))),
     };
@@ -624,42 +627,64 @@ fn run(
     let Ok(()) = dispatch(&mut serving_2, Input::Woke(now));
 
     for (watched, flags) in ready {
-      match watched {
-        Watched::Stop => return Ok(Step::Halt(Exit::Failure(Cause::Interrupt))),
-        Watched::Latch => {
-          let Ok(()) = latch::drain(&waiting).run(services.wakeups());
-          let Ok(()) = dispatch(&mut serving_2, Input::Queued);
-          let Ok(()) = workspace_updates(&mut serving_2);
-
-          match Readiness::from(
-            flags & (Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID),
-          ) {
-            Readiness::Idle => {}
-            Readiness::Ready(_) => {
-              let fault = std::io::Error::from(ErrorKind::BrokenPipe);
-
-              return Ok(Step::Halt(Exit::Failure(Cause::Fail(Unserved::Waking(
-                fault,
-              )))));
-            }
-          }
-        }
-        Watched::Door => {
-          let Ok(()) = let_in(&mut serving_2, listening, services.sockets());
-        }
-        Watched::Client(who) => {
-          let Ok(()) = read_client(&mut serving_2, who, flags, now, services.monotonic());
-        }
+      match handle_ready(
+        &mut serving_2,
+        (watched, flags),
+        now,
+        &watched_sources,
+        driver,
+      ) {
+        Ok(()) => {}
+        Err(cause) => return Ok(Step::Halt(Exit::Failure(cause))),
       }
     }
 
-    let Ok(()) = dispatch(&mut serving_2, Input::Drain);
+    let Ok(()) = dispatch(&mut serving_2, Input::Delivery(Delivery::Drain));
     let Ok(()) = flush(&mut serving_2);
 
-    Ok(Step::Again((serving_2, services)))
+    Ok(Step::Again((serving_2, driver)))
   });
 
   run_served(served)
+}
+
+fn handle_ready(
+  serving: &mut Serving<'_>,
+  (watched, flags): (Watched, Conditions),
+  now: Duration,
+  sources: &Sources<'_>,
+  host: &mut impl Host,
+) -> Result<(), Cause<Unserved>> {
+  match watched {
+    Watched::Stop => return Err(Cause::Interrupt),
+    Watched::Latch => return handle_wake(serving, sources, flags, host),
+    Watched::Door => {
+      let Ok(()) = let_in(serving, sources.listening, host.sockets());
+    }
+    Watched::Client(who) => {
+      let Ok(()) = read_client(serving, who, flags, now, host.monotonic());
+    }
+  }
+
+  Ok(())
+}
+
+fn handle_wake(
+  serving: &mut Serving<'_>,
+  sources: &Sources<'_>,
+  flags: Conditions,
+  host: &mut impl Host,
+) -> Result<(), Cause<Unserved>> {
+  let Ok(()) = latch::drain(sources.waiting).run(host.wakeups());
+  let Ok(()) = dispatch(serving, Input::Delivery(Delivery::Queued));
+  let Ok(()) = workspace_updates(serving);
+
+  match Readiness::from(flags & (Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID)) {
+    Readiness::Idle => Ok(()),
+    Readiness::Ready(_) => Err(Cause::Fail(Unserved::Waking(io::Error::from(
+      ErrorKind::BrokenPipe,
+    )))),
+  }
 }
 
 fn run_served(
@@ -671,6 +696,7 @@ fn run_served(
   })
 }
 
+#[derive(Clone, Copy)]
 struct Sources<'a> {
   listening: &'a UnixListener,
   waiting: &'a std::os::fd::OwnedFd,
@@ -786,34 +812,43 @@ fn let_in(
     match refused {
       Rejected::Interrupted => continue,
       Rejected::Gone | Rejected::NotYet => {
-        return dispatch(serving, Input::Rejected(refused, fault));
+        return dispatch(
+          serving,
+          Input::Admission(Admission::Rejected(refused, fault)),
+        );
       }
     }
   }
 
-  dispatch(serving, Input::AcceptedBatch)
+  dispatch(serving, Input::Admission(Admission::AcceptedBatch))
 }
 
 fn dispatch(serving: &mut Serving<'_>, request: Input) -> Result<(), Never> {
   let Ok(work) = serving.relay.update(request);
 
   for effect in work {
-    match effect {
-      Work::Close(who) => let_go(serving, who)?,
-      Work::Warn(fault) => {
-        console_core_logging::warn!(
-          "console-events: cannot accept connections, retrying: {fault}"
-        )
-      }
-      Work::Publish => {
-        let Ok(status) = publish_pending(serving);
-        let Ok(_) = serving.relay.update(Input::Published(status));
-      }
-      Work::Hold(group) => hold(serving, &group)?,
-      Work::Replay(who, change) => {
-        let Ok(spelled) = wire::encoded(&Message::Publish(change));
-        let Ok(()) = send(serving, who, format!("{spelled}\n").as_bytes());
-      }
+    let Ok(()) = perform(serving, effect);
+  }
+
+  Ok(())
+}
+
+fn perform(serving: &mut Serving<'_>, effect: Work) -> Result<(), Never> {
+  match effect {
+    Work::Close(who) => return let_go(serving, who),
+    Work::Warn(fault) => {
+      console_core_logging::warn!("console-events: cannot accept connections, retrying: {fault}")
+    }
+    Work::Publish => {
+      let Ok(status) = publish_pending(serving);
+      let Ok(_) = serving
+        .relay
+        .update(Input::Delivery(Delivery::Published(status)));
+    }
+    Work::Hold(group) => return hold(serving, &group),
+    Work::Replay(who, change) => {
+      let Ok(spelled) = wire::encoded(&Message::Publish(change));
+      let Ok(()) = send(serving, who, format!("{spelled}\n").as_bytes());
     }
   }
 
@@ -862,7 +897,7 @@ fn read_client(
   who: Who,
   flags: Conditions,
   now: Duration,
-  monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
+  monotonic: &impl MonotonicClock<Instant = console_waiting::clock::Instant>,
 ) -> Result<(), Never> {
   match Readiness::from(
     flags
@@ -879,7 +914,7 @@ fn read_frames(
   serving: &mut Serving<'_>,
   who: Who,
   now: Duration,
-  monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
+  monotonic: &impl MonotonicClock<Instant = console_waiting::clock::Instant>,
 ) -> Result<(), Never> {
   let mut buffer = [0_u8; 8 << 10];
 
@@ -926,7 +961,7 @@ fn read_parts(
   who: Who,
   bytes: &[u8],
   now: Duration,
-  monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
+  monotonic: &impl MonotonicClock<Instant = console_waiting::clock::Instant>,
 ) -> Result<(), Never> {
   for part in bytes.split_inclusive(|byte| *byte == b'\n') {
     let client = match serving.clients.get_mut(&who) {
@@ -935,8 +970,8 @@ fn read_parts(
     };
     let decoded = frame(&mut client.heard, part, serving.trace);
     let update = match client.heard.as_slice() {
-      [] => Input::Complete(who),
-      [_, ..] => Input::Partial(who, now),
+      [] => Input::Client(ClientEvent::Complete(who)),
+      [_, ..] => Input::Client(ClientEvent::Partial(who, now)),
     };
     let Ok(_) = serving.relay.update(update);
     let Ok(()) = process_frame(serving, who, decoded, monotonic);
@@ -949,7 +984,7 @@ fn process_frame(
   serving: &mut Serving<'_>,
   who: Who,
   decoded: Result<Option<Frame>, FrameError>,
-  monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
+  monotonic: &impl MonotonicClock<Instant = console_waiting::clock::Instant>,
 ) -> Result<(), Never> {
   match decoded {
     Ok(Some(Frame::Legacy(message))) => {
@@ -1056,6 +1091,7 @@ fn decode_request(line: &str, trace: Trace) -> Result<Frame, FrameError> {
 
 fn stale() -> Result<Published, Never> {
   Ok(Published {
+    shell: None,
     payload: ipc::STALE_PAYLOAD.to_owned(),
     fresh_at: None,
   })
@@ -1091,7 +1127,7 @@ fn requested(
   who: Who,
   serial: RequestSerial,
   request: Result<Request, ProtocolError>,
-  monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
+  monotonic: &impl MonotonicClock<Instant = console_waiting::clock::Instant>,
 ) -> Result<(), Never> {
   let reply = match request {
     Ok(request_2) => answer_request(serving, who, &serial, request_2, monotonic),
@@ -1162,7 +1198,7 @@ fn answer_request(
   who: Who,
   serial: &RequestSerial,
   request: Request,
-  monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
+  monotonic: &impl MonotonicClock<Instant = console_waiting::clock::Instant>,
 ) -> Result<String, ProtocolError> {
   match request {
     Request::Ping => Reply::Pong
@@ -1207,14 +1243,15 @@ fn answer_request_for_watch_workspace(
 
 fn workspace_updates(serving: &mut Serving<'_>) -> Result<(), Never> {
   for _publication in 0..4 {
-    let outcome = match &serving.workspace.source {
-      Some(source) => source.updates.try_recv(),
-      None => break,
-    };
+    let outcome = serving
+      .workspace
+      .source
+      .as_ref()
+      .map(|source| source.updates.try_recv());
     let published = match outcome {
-      Ok(update) => update,
-      Err(TryRecvError::Empty) => break,
-      Err(TryRecvError::Disconnected) => {
+      Some(Ok(update)) => update,
+      None | Some(Err(TryRecvError::Empty)) => break,
+      Some(Err(TryRecvError::Disconnected)) => {
         serving.workspace.source = None;
         let Ok(lost) = stale();
 
@@ -1242,10 +1279,42 @@ fn publish_workspace(serving: &mut Serving<'_>, update: Published) -> Result<(),
   };
   let Ok(()) = ipc::trace_line(&line, serving.trace, ipc::Direction::Publish);
   let Ok(bytes) = fixed_index(line.len());
-  serving.workspace.latest = published;
+  let previous = std::mem::replace(&mut serving.workspace.latest, published);
+  let Ok(()) = legacy_changes(serving, previous.shell.as_ref());
   serving.workspace.line = line;
 
   notify_watchers(serving, bytes)
+}
+
+fn legacy_changes(
+  serving: &mut Serving<'_>,
+  previous: Option<&console_compositor::native::Shell>,
+) -> Result<(), Never> {
+  let Ok(listening) = serving.relay.pool.listening(&EventGroup::Compositor);
+  let changes = match (listening, &serving.workspace.latest.shell) {
+    (true, Some(shell)) => shell.compatibility(previous),
+    (_, None) if previous.is_some() => {
+      return serving.relay.pool.forget(&EventGroup::Compositor);
+    }
+    (false, _) | (true, None) => return Ok(()),
+  };
+  match changes {
+    Ok(events) => {
+      for text in events {
+        let Ok(()) = publish(
+          serving,
+          &Change {
+            event_group: EventGroup::Compositor,
+            text,
+          },
+        );
+      }
+    }
+    Err(fault) => {
+      console_core_logging::warn!("console-events: projecting desktop changes: {fault}")
+    }
+  }
+  Ok(())
 }
 
 fn notify_watchers(serving: &mut Serving<'_>, bytes: u64) -> Result<(), Never> {
@@ -1277,7 +1346,7 @@ fn disconnect_slow_watchers(serving: &mut Serving<'_>, gone: Vec<Who>) -> Result
 }
 
 fn let_go(serving: &mut Serving<'_>, who: Who) -> Result<(), Never> {
-  let Ok(_) = serving.relay.update(Input::Gone(who));
+  let Ok(_) = serving.relay.update(Input::Client(ClientEvent::Gone(who)));
   let _ = serving.clients.remove(&who);
 
   Ok(())
@@ -1286,9 +1355,26 @@ fn let_go(serving: &mut Serving<'_>, who: Who) -> Result<(), Never> {
 fn received(serving: &mut Serving<'_>, who: Who, message: Message) -> Result<(), Never> {
   match message {
     Message::Subscribe(event_group) => {
-      let Ok(()) = dispatch(serving, Input::Subscribe(who, event_group));
+      let first_desktop_listener = matches!(event_group, EventGroup::Compositor)
+        && serving.workspace.latest.shell.is_some()
+        && matches!(serving.relay.pool.listening(&event_group), Ok(false));
+      if first_desktop_listener {
+        let Ok(()) = serving.relay.pool.forget(&event_group);
+      }
+      let Ok(()) = dispatch(
+        serving,
+        Input::Subscription(Subscription::Subscribe(who, event_group)),
+      );
+      if first_desktop_listener {
+        let Ok(()) = legacy_changes(serving, None);
+      }
     }
-    Message::Unsubscribe(group) => return dispatch(serving, Input::Unsubscribe(who, group)),
+    Message::Unsubscribe(group) => {
+      return dispatch(
+        serving,
+        Input::Subscription(Subscription::Unsubscribe(who, group)),
+      );
+    }
     Message::Publish(_) => {
       console_core_logging::warn!("console-events: {who} tried to tell the pool something")
     }
@@ -1307,17 +1393,22 @@ fn hold(serving: &mut Serving<'_>, event_group: &EventGroup) -> Result<(), Never
     }
   };
 
-  match (&held_now, serving.pending_resume) {
-    (Subscribed::Hardware(_, clock), None) => {
-      let resume = latch::LocalWakeups::run(crate::sources::resume::watch(
-        *clock,
-        serving.sources.clone(),
-      ));
+  let Ok(()) = ensure_resume(serving, &held_now);
 
-      let started = match resume {
-        Ok(worker) => worker.fork_in(serving.workers, Origin::Resume),
-        Err(fault) => Err(fault),
-      };
+  match start_group(serving, event_group, held_now) {
+    Ok(()) => {}
+    Err(fault) => {
+      console_core_logging::warn!("console-events: starting {event_group:?}: {fault}")
+    }
+  }
+
+  Ok(())
+}
+
+fn ensure_resume(serving: &mut Serving<'_>, held_now: &Subscribed) -> Result<(), Never> {
+  match (held_now, serving.pending_resume) {
+    (Subscribed::Hardware(_, clock), None) => {
+      let started = start_resume(serving, *clock);
 
       match started {
         Ok(()) => serving.pending_resume = Some(()),
@@ -1327,22 +1418,38 @@ fn hold(serving: &mut Serving<'_>, event_group: &EventGroup) -> Result<(), Never
       }
     }
     (Subscribed::Hardware(_, _), Some(()))
-    | (Subscribed::Yes | Subscribed::No | Subscribed::Worker(_), _) => {}
+    | (Subscribed::Yes | Subscribed::No | Subscribed::Desktop | Subscribed::Worker(_), _) => {}
   }
 
+  Ok(())
+}
+
+fn start_resume(
+  serving: &mut Serving<'_>,
+  clock: console_core_effect::LiveClock,
+) -> io::Result<()> {
+  let worker = latch::LocalWakeups::run(crate::sources::resume::watch(
+    clock,
+    serving.sources.clone(),
+  ))?;
+  worker.fork_in(serving.workers, Origin::Resume)
+}
+
+fn start_group(
+  serving: &mut Serving<'_>,
+  event_group: &EventGroup,
+  held_now: Subscribed,
+) -> io::Result<()> {
   match held_now {
-    Subscribed::Yes => {
-      let Ok(_) = serving.relay.update(Input::Started(event_group.clone()));
+    Subscribed::Desktop => {
+      serving
+        .workspace
+        .start(serving.workers)
+        .map_err(|fault| io::Error::other(format!("{fault:?}")))?;
     }
+    Subscribed::Yes => {}
     Subscribed::Worker(worker) | Subscribed::Hardware(worker, _) => {
-      match worker.fork_in(serving.workers, Origin::Group(event_group.clone())) {
-        Ok(()) => {
-          let Ok(_) = serving.relay.update(Input::Started(event_group.clone()));
-        }
-        Err(fault) => {
-          console_core_logging::warn!("console-events: starting {event_group:?}: {fault}")
-        }
-      }
+      worker.fork_in(serving.workers, Origin::Group(event_group.clone()))?;
     }
     Subscribed::No => {
       let Ok(token) = wire::token(event_group);
@@ -1351,9 +1458,15 @@ fn hold(serving: &mut Serving<'_>, event_group: &EventGroup) -> Result<(), Never
         "console-events: nothing here watches {token}, so anyone listening to it will \
                  hear nothing"
       );
+      return Ok(());
     }
   }
 
+  let Ok(_) = serving
+    .relay
+    .update(Input::Subscription(Subscription::Started(
+      event_group.clone(),
+    )));
   Ok(())
 }
 
@@ -1537,7 +1650,7 @@ mod tests {
     let running = console_core_effect::Runtime::default().start(send, ())?;
 
     parked.recv_timeout(Duration::from_secs(2))?;
-    running.interrupt();
+    let Ok(()) = running.interrupt();
     assert!(matches!(running.wait(), Exit::Failure(Cause::Interrupt)));
     let Ok(queued) = events.try_iter();
     let remaining = queued.map(|change| change.text).collect::<Vec<_>>();
@@ -1616,17 +1729,7 @@ mod tests {
     assert!(matches!(
       ended,
       Exit::Failure(Cause::Sequential(relay, source))
-        if matches!(relay.as_ref(), Cause::Interrupt)
-          && matches!(
-            source.as_ref(),
-            Cause::Fail(Unserved::Source(Origin::Group(EventGroup::Compositor), failure))
-              if matches!(
-                failure.as_ref(),
-                Cause::Sequential(worker_exit, cleanup)
-                  if matches!(worker_exit.as_ref(), Cause::Interrupt)
-                    && matches!(cleanup.as_ref(), Cause::Fail(fault) if fault.to_string() == "cleanup failed")
-              )
-          )
+        if matches!((relay.as_ref(), source.as_ref()), (Cause::Interrupt, Cause::Fail(Unserved::Source(Origin::Group(EventGroup::Compositor), failure))) if matches!(failure.as_ref(), Cause::Sequential(worker_exit, cleanup) if matches!((worker_exit.as_ref(),cleanup.as_ref()), (Cause::Interrupt, Cause::Fail(fault)) if fault.to_string() == "cleanup failed")))
     ));
 
     Ok(())

@@ -173,19 +173,20 @@ use console_core_atomic_writes::{LocalFiles, filesystem::FileSystem};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Insets, Point, Size};
 use console_core_iteration::reject::*;
+use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
 pub use console_core_pointer::{PointerCursor, PointerEvent};
 use console_core_time::Duration;
 use console_core_time::monotonic_time;
+use console_waiting::clock::Instant;
+use std::cmp::Ordering;
 use std::io;
-use std::ops::ControlFlow;
 use std::os::fd::BorrowedFd;
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
-use std::time::Instant;
 
 use super::retained::{
-  Area, BufferEvent, BufferRevision, Change, Geometry, Ownership, Patch, Retained,
+  Area, BufferEvent, BufferRevision, Change, Commit, Geometry, OpaqueHistory, Ownership, Patch,
+  Retained,
 };
 pub use crate::buffer::PreparedFrame;
 use crate::buffer::{PaintScratch, PaintStart, ShmBuffer};
@@ -239,10 +240,13 @@ pub use console_input_key_symbols::{KeyPress, KeyPressKind, Keysym};
 
 use super::fingers::{Fingers, Touch};
 use super::region::{self, Fit};
-use super::text_input::{Composition, Input, TextFocus, TextInputChange, TextInputState};
+use super::text_input::{Input, TextFocus, TextInputChange, TextInputState};
 use crate::scale::Scale;
 
 mod dmabuf;
+mod drawing;
+pub use drawing::{Drawing, DrawingSender, DrawingStatus, drawing_notifications};
+use drawing::{DrawingId, PendingDrawing, cancel_drawing, finish_drawing};
 mod pointer_capture;
 pub use dmabuf::{DmaBufSupport, DmaBufView};
 pub use pointer_capture::PointerCapture;
@@ -529,8 +533,8 @@ pub enum PresentationFeedback {
 }
 
 enum Dismissal {
-  Deferred,
-  Flushing(Result<Flushed, SurfaceError>),
+  Deferred(Option<Frames>),
+  Flushing(Option<Frames>, Result<Flushed, SurfaceError>),
 }
 
 enum Presence {
@@ -552,113 +556,11 @@ impl From<bool> for Same {
   }
 }
 
-impl From<bool> for Presence {
-  fn from(present: bool) -> Self {
-    match present {
-      true => Self::Present,
-      false => Self::Absent,
-    }
-  }
-}
-
-enum InputActivity {
-  Interaction,
-  NoInteraction,
-}
-
-impl From<bool> for InputActivity {
-  fn from(interaction: bool) -> Self {
-    match interaction {
-      true => Self::Interaction,
-      false => Self::NoInteraction,
-    }
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Drawing {
-  Presented,
-  Discarded,
-  Unavailable,
-  Cancelled,
-}
-
-pub enum DrawingStatus {
-  AwaitingFeedback,
-  Ready,
-}
-
-pub struct DrawingSender(SyncSender<Drawing>);
-
-pub fn drawing_notifications() -> Result<(DrawingSender, Receiver<Drawing>), Never> {
-  let (sender, receiver) = sync_channel(2);
-  Ok((DrawingSender(sender), receiver))
-}
-
-impl DrawingSender {
-  fn notify(&self, drawing: Drawing) -> Result<(), Never> {
-    match self.0.try_send(drawing) {
-      Ok(()) => Ok(()),
-      Err(TrySendError::Disconnected(_listener_has_left)) => Ok(()),
-      Err(TrySendError::Full(_notifications_are_already_waiting)) => Ok(()),
-    }
-  }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct DrawingId(u64);
-
-struct PendingDrawing {
-  id: DrawingId,
-  notice: DrawingSender,
-  reported_discard: bool,
-}
-
-impl PendingDrawing {
-  fn new(id: DrawingId, sender: DrawingSender) -> Result<Self, Never> {
-    Ok(Self {
-      id,
-      notice: sender,
-      reported_discard: false,
-    })
-  }
-}
-
-fn cancel_drawing(pending: &mut Option<PendingDrawing>) -> Result<(), Never> {
-  match pending.take() {
-    Some(drawing) => drawing.notice.notify(Drawing::Cancelled),
-    None => Ok(()),
-  }
-}
-
-fn finish_drawing(
-  pending: &mut Option<PendingDrawing>,
-  received: DrawingId,
-  finished: Drawing,
-) -> Result<(), Never> {
-  let current = match pending.as_mut() {
-    Some(drawing) => drawing,
-    None => return Ok(()),
-  };
-
-  match Equality::from(current.id == received) {
-    Equality::Equal => {}
-    Equality::Unequal => return Ok(()),
-  }
-
-  match (finished, current.reported_discard) {
-    (Drawing::Discarded, true) => Ok(()),
-    (Drawing::Discarded, false) => {
-      current.reported_discard = true;
-
-      current.notice.notify(finished)
-    }
-    (Drawing::Presented | Drawing::Cancelled | Drawing::Unavailable, _) => {
-      let Ok(()) = current.notice.notify(finished);
-
-      *pending = None;
-
-      Ok(())
+impl From<wl_seat::Capability> for Presence {
+  fn from(selected: wl_seat::Capability) -> Self {
+    match selected.bits() {
+      0 => Self::Absent,
+      _ => Self::Present,
     }
   }
 }
@@ -866,6 +768,7 @@ struct Frame {
   storage: ShmBuffer,
   size: Size<u32>,
   ownership: Ownership,
+  opaque_revision: BufferRevision,
   reuse: Reuse,
 }
 
@@ -874,6 +777,11 @@ enum Reuse {
   Writable,
   Retained,
   Opaque,
+}
+
+enum Inheritance {
+  Copied,
+  Unchanged,
 }
 
 enum RegionPixels<'a> {
@@ -900,7 +808,115 @@ impl RegionFrame {
   }
 }
 
+impl Change {
+  fn repair_rows(self, height: u32) -> Result<std::ops::Range<u32>, Never> {
+    Ok(match self {
+      Change::Partial(area) => area.top..area.bottom,
+      Change::Full | Change::Clean => 0..height,
+    })
+  }
+}
+
 impl Frame {
+  fn draw_contents<State>(
+    &mut self,
+    (retained, scratch, geometry): (
+      &mut Retained,
+      &mut PaintScratch,
+      &mut Option<(Size<u32>, Scale)>,
+    ),
+    (logical, scale, start): (Size<u32>, Scale, PaintStart),
+    state: &mut State,
+    paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> Result<BufferRevision, SurfaceError> {
+    let device = self.size;
+    let revision = match start {
+      PaintStart::Overwrite => {
+        let revision = self.repaint(retained, state, |pixels, state_2| {
+          paint(state_2, pixels, device, scale)
+        })?;
+        *geometry = Some((logical, scale));
+
+        revision
+      }
+      PaintStart::Blank | PaintStart::Previous => {
+        let _buffer = self
+          .storage
+          .paint_using_with(scratch, start, state, |paint_state, pixels| {
+            paint(paint_state, pixels, device, scale)
+          })
+          .map_err(SurfaceError::Memory)?;
+        BufferRevision::default()
+      }
+    };
+
+    Ok(revision)
+  }
+
+  fn inherit_scene(
+    &mut self,
+    scratch: &mut PaintScratch,
+    retained: &mut Retained,
+    device: Size<u32>,
+  ) -> Result<Inheritance, SurfaceError> {
+    let Ok(revision) = self.ownership.revision();
+
+    match Equality::from(revision == BufferRevision::default()) {
+      Equality::Unequal => return Ok(Inheritance::Unchanged),
+      Equality::Equal => {}
+    }
+
+    let mut pixels = self
+      .storage
+      .take_pixels(scratch)
+      .map_err(SurfaceError::Memory)?;
+    let Ok(()) = self.restore_alpha(&mut pixels);
+    let inherited = retained
+      .inherit(device, pixels)
+      .map_err(SurfaceError::Memory)?;
+    let Ok(()) = self.ownership.request(BufferEvent::Inherit(inherited));
+    Ok(Inheritance::Copied)
+  }
+
+  fn restore_alpha(&self, pixels: &mut [u8]) -> Result<(), Never> {
+    match self.reuse {
+      Reuse::Opaque => {
+        for [_, _, _, alpha] in pixels.as_chunks_mut::<4>().0 {
+          *alpha = 255;
+        }
+      }
+      Reuse::Writable | Reuse::Retained => {}
+    }
+
+    Ok(())
+  }
+
+  fn copy_opaque(
+    &mut self,
+    source: BorrowedFd<'_>,
+    offset: u64,
+    change: Change,
+  ) -> io::Result<std::fs::File> {
+    let Ok(memory) = self.storage.retained_memory();
+    let Ok(destination) = memory.descriptor();
+    let stride = u64::from(self.size.width).within_limits_multiply(4);
+    let Ok(repair) = change.repair_rows(self.size.height);
+    let start = stride.within_limits_multiply(u64::from(repair.start));
+    let end = stride.within_limits_multiply(u64::from(repair.end));
+    let length = end.within_limits_subtract(start);
+    let limit = offset.checked_add(end).ok_or(io::ErrorKind::InvalidInput)?;
+    let transfer = console_core_atomic_writes::filesystem::copy_range_at(
+      offset.within_limits_add(start)..limit,
+      start,
+    );
+    let written = crate::Effect::run(transfer, &mut (source, destination))?;
+
+    match Equality::from(written == length) {
+      Equality::Equal => destination.try_clone_to_owned().map(std::fs::File::from),
+      Equality::Unequal => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+    }
+  }
+
   fn new(
     shm: &wl_shm::WlShm,
     hand: &QueueHandle<Bound>,
@@ -925,6 +941,7 @@ impl Frame {
       storage,
       size,
       ownership: Ownership::default(),
+      opaque_revision: BufferRevision::default(),
       reuse,
     })
   }
@@ -1049,114 +1066,205 @@ fn damage_buffer(
   Ok(())
 }
 
-fn region_frame<State>(
-  (layer, scratch): (&mut RegionLayer, &mut PaintScratch),
-  shm: &wl_shm::WlShm,
-  hand: &QueueHandle<Bound>,
-  (part, device, scale): (Part, Size<u32>, Scale),
-  source: RegionPixels<'_>,
-  state: &mut State,
-  paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
-) -> Result<Option<RegionFrame>, SurfaceError> {
-  let (start, capture) = match source {
-    RegionPixels::Paint(PaintStart::Overwrite) => {
-      let mut frame = free(&mut layer.spare, shm, hand, device)?;
-      let revision = frame.repaint(&mut layer.retained, state, |pixels, state_2| {
-        paint(state_2, pixels, device, scale)
-      })?;
-      layer.retained_geometry = Some((part, scale));
+struct RegionTarget<'a> {
+  layer: &'a mut RegionLayer,
+  scratch: &'a mut PaintScratch,
+  shm: &'a wl_shm::WlShm,
+  hand: &'a QueueHandle<Bound>,
+  part: Part,
+  device: Size<u32>,
+  scale: Scale,
+}
 
-      let Ok(full) = RegionFrame::full(frame, revision);
-
-      return Ok(Some(full));
+impl RegionTarget<'_> {
+  fn render<State>(
+    self,
+    source: RegionPixels<'_>,
+    state: &mut State,
+    paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> Result<Option<RegionFrame>, SurfaceError> {
+    match source {
+      RegionPixels::Paint(PaintStart::Overwrite) => self.overwrite(state, paint),
+      RegionPixels::Paint(start) => self.draw(start, None, state, paint),
+      RegionPixels::Damage(area) => self.repair(area, state, paint),
+      RegionPixels::Packed(patch) => self.packed(patch),
+      RegionPixels::Prepare(held) => self.prepare(held, state, paint),
     }
-    RegionPixels::Paint(start) => (start, None),
-    RegionPixels::Damage(area) => {
-      let shown = match layer
-        .shown
-        .as_ref()
-        .reject(|_| layer.retained_geometry != Some((part, scale)))
-      {
-        Some(shown) => shown,
-        None => return Ok(None),
-      };
-      let Ok(shown_revision) = shown.ownership.revision();
-      let available = retained_frame(&mut layer.spare, shm, hand, device)?;
-      let mut frame = match available {
-        Some(frame) => frame,
-        None => return Ok(None),
-      };
-      layer
-        .retained
-        .paint_with(area, state, |pixels, state_3| {
-          paint(state_3, pixels, device, scale)
-        })
-        .map_err(SurfaceError::Memory)?;
-      let Ok(mut revision) = frame.ownership.revision();
-      let Ok(memory) = frame.storage.retained_memory();
-      let damage = layer
-        .retained
-        .prepare(memory, &mut revision, shown_revision)
-        .map_err(SurfaceError::Memory)?;
-      let Ok(()) = frame.storage.retained_written();
-
-      return Ok(Some(RegionFrame {
-        frame,
-        revision,
-        damage,
-      }));
-    }
-    RegionPixels::Packed(patch) => {
-      let packed = packed_frame(layer, shm, hand, device, patch)?;
-      let region = match packed {
-        Some(frame) => {
-          let Ok(full) = RegionFrame::full(frame, BufferRevision::default());
-
-          Some(full)
-        }
-        None => None,
-      };
-
-      return Ok(region);
-    }
-    RegionPixels::Prepare(held) => {
-      let Ok(imported) = import_prepared(shm, hand, device, held.as_ref());
-
-      match imported {
-        Some(ready) => {
-          let Ok(full) = RegionFrame::full(ready, BufferRevision::default());
-
-          return Ok(Some(full));
-        }
-        None => (PaintStart::Previous, Some(held)),
-      }
-    }
-  };
-  let mut frame = free(&mut layer.spare, shm, hand, device)?;
-  let _painted = frame
-    .storage
-    .paint_using_with(scratch, start, state, |paint_state, pixels| {
-      paint(paint_state, pixels, device, scale)
-    })
-    .map_err(SurfaceError::Memory)?;
-
-  match capture {
-    Some(held) => match frame.storage.keep_painted(device) {
-      Ok(kept) => {
-        frame.reuse = Reuse::Retained;
-        *held = Some(kept);
-      }
-      Err(fault) => {
-        *held = None;
-        console_core_logging::debug!("could not keep a prepared Wayland frame: {fault}");
-      }
-    },
-    None => {}
   }
 
-  let Ok(full) = RegionFrame::full(frame, BufferRevision::default());
+  fn overwrite<State>(
+    self,
+    state: &mut State,
+    paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> Result<Option<RegionFrame>, SurfaceError> {
+    let Self {
+      layer,
+      shm,
+      hand,
+      part,
+      scale,
+      device,
+      ..
+    } = self;
+    let mut frame = free(&mut layer.spare, shm, hand, device)?;
+    let revision = frame.repaint(&mut layer.retained, state, |pixels, state_2| {
+      paint(state_2, pixels, device, scale)
+    })?;
+    layer.retained_geometry = Some((part, scale));
 
-  Ok(Some(full))
+    let Ok(full) = RegionFrame::full(frame, revision);
+
+    Ok(Some(full))
+  }
+
+  fn repair<State>(
+    self,
+    area: Area,
+    state: &mut State,
+    paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> Result<Option<RegionFrame>, SurfaceError> {
+    let shown = match self
+      .layer
+      .shown
+      .as_ref()
+      .reject(|_| self.layer.retained_geometry != Some((self.part, self.scale)))
+    {
+      Some(shown) => shown,
+      None => return Ok(None),
+    };
+    let Ok(shown_revision) = shown.ownership.revision();
+    self.repair_shown((shown_revision, area), state, paint)
+  }
+
+  fn repair_shown<State>(
+    self,
+    (shown_revision, area): (BufferRevision, Area),
+    state: &mut State,
+    paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> Result<Option<RegionFrame>, SurfaceError> {
+    let Self {
+      layer,
+      shm,
+      hand,
+      scale,
+      device,
+      ..
+    } = self;
+    let available = retained_frame(&mut layer.spare, shm, hand, device)?;
+    let mut frame = match available {
+      Some(frame) => frame,
+      None => return Ok(None),
+    };
+    layer
+      .retained
+      .paint_with(area, state, |pixels, state_3| {
+        paint(state_3, pixels, device, scale)
+      })
+      .map_err(SurfaceError::Memory)?;
+    let Ok(mut revision) = frame.ownership.revision();
+    let Ok(memory) = frame.storage.retained_memory();
+    let damage = layer
+      .retained
+      .prepare(memory, &mut revision, shown_revision)
+      .map_err(SurfaceError::Memory)?;
+    let Ok(()) = frame.storage.retained_written();
+
+    Ok(Some(RegionFrame {
+      frame,
+      revision,
+      damage,
+    }))
+  }
+
+  fn packed(self, patch: &Patch) -> Result<Option<RegionFrame>, SurfaceError> {
+    let Self {
+      layer,
+      shm,
+      hand,
+      device,
+      ..
+    } = self;
+    let packed = packed_frame(layer, shm, hand, device, patch)?;
+    let region = match packed {
+      Some(frame) => {
+        let Ok(full) = RegionFrame::full(frame, BufferRevision::default());
+
+        Some(full)
+      }
+      None => None,
+    };
+
+    Ok(region)
+  }
+
+  fn prepare<State>(
+    self,
+    held: &mut Option<PreparedFrame>,
+    state: &mut State,
+    paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> Result<Option<RegionFrame>, SurfaceError> {
+    let Ok(imported) = import_prepared(self.shm, self.hand, self.device, held.as_ref());
+
+    match imported {
+      Some(ready) => {
+        let Ok(full) = RegionFrame::full(ready, BufferRevision::default());
+
+        Ok(Some(full))
+      }
+      None => self.draw(PaintStart::Previous, Some(held), state, paint),
+    }
+  }
+
+  fn draw<State>(
+    self,
+    start: PaintStart,
+    capture: Option<&mut Option<PreparedFrame>>,
+    state: &mut State,
+    paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> Result<Option<RegionFrame>, SurfaceError> {
+    let Self {
+      layer,
+      scratch,
+      shm,
+      hand,
+      device,
+      scale,
+      ..
+    } = self;
+    let mut frame = free(&mut layer.spare, shm, hand, device)?;
+    let _painted = frame
+      .storage
+      .paint_using_with(scratch, start, state, |paint_state, pixels| {
+        paint(paint_state, pixels, device, scale)
+      })
+      .map_err(SurfaceError::Memory)?;
+
+    let Ok(()) = Self::capture(&mut frame, device, capture);
+    let Ok(full) = RegionFrame::full(frame, BufferRevision::default());
+    Ok(Some(full))
+  }
+
+  fn capture(
+    frame: &mut Frame,
+    device: Size<u32>,
+    capture: Option<&mut Option<PreparedFrame>>,
+  ) -> Result<(), Never> {
+    match capture {
+      Some(held) => match frame.storage.keep_painted(device) {
+        Ok(kept) => {
+          frame.reuse = Reuse::Retained;
+          *held = Some(kept);
+        }
+        Err(fault) => {
+          *held = None;
+          console_core_logging::debug!("could not keep a prepared Wayland frame: {fault}");
+        }
+      },
+      None => {}
+    }
+
+    Ok(())
+  }
 }
 
 fn packed_frame(
@@ -1208,6 +1316,7 @@ fn import_prepared(
       storage,
       size: device,
       ownership: Ownership::default(),
+      opaque_revision: BufferRevision::default(),
       reuse: Reuse::Retained,
     }),
     Err(fault) => {
@@ -1250,7 +1359,7 @@ impl Bound {
     hand: &QueueHandle<Self>,
   ) -> Result<(), Never> {
     match (
-      Presence::from(capabilities.contains(wl_seat::Capability::Keyboard)),
+      Presence::from(capabilities & wl_seat::Capability::Keyboard),
       self.keys.device.as_ref(),
     ) {
       (Presence::Present, None) => self.keys.device = Some(seat.get_keyboard(hand, ())),
@@ -1271,21 +1380,29 @@ impl Bound {
 
   fn key_down(&mut self, code: u32, now: Instant) -> Result<(), Never> {
     let Ok(press) = self.record_key(code, KeyPressKind::Initial);
-    let (typing, cadence) = match (
-      &self.keys.typing,
-      self.focus,
-      &self.shortcut_capture,
-      self.keys.cadence,
-    ) {
-      (Some(typing), KeyboardFocus::Here, None, Some(cadence)) => (typing, cadence),
-      (None, _, _, _)
-      | (_, KeyboardFocus::Elsewhere, _, _)
-      | (_, _, Some(_), _)
-      | (_, _, _, None) => return Ok(()),
+    match (self.focus, self.shortcut_capture.as_ref()) {
+      (KeyboardFocus::Here, None) => {}
+      (KeyboardFocus::Here, Some(_)) | (KeyboardFocus::Elsewhere, Some(_) | None) => {
+        return Ok(());
+      }
+    }
+
+    let (typing, cadence) = match self.keys.typing.as_ref().zip(self.keys.cadence) {
+      Some(repeating) => repeating,
+      None => return Ok(()),
     };
     let Ok(keycode) = Keycode::from_evdev(code);
     let Ok(repeat) = typing.table.repeat(keycode);
 
+    self.repeat_key(repeat, press, (code, cadence, now))
+  }
+
+  fn repeat_key(
+    &mut self,
+    repeat: KeyRepeat,
+    press: Option<KeyPress>,
+    (code, cadence, now): (u32, Cadence, Instant),
+  ) -> Result<(), Never> {
     match repeat {
       KeyRepeat::Repeats => {
         let Ok(_pressed) = self.keys.repeat.pressed(code, code, cadence, now);
@@ -1332,12 +1449,21 @@ impl Bound {
         key,
         depressed_modifiers,
       }),
-      (Some(_), _) => {}
-      (None, _) => self.keyboard_events.push(PhysicalKeyPress {
-        code,
-        depressed_modifiers,
-        translated,
-      }),
+      (
+        Some(ShortcutCapture {
+          inhibition: Inhibition::Inactive,
+          ..
+        }),
+        KeyboardFocus::Here,
+      )
+      | (Some(_), KeyboardFocus::Elsewhere) => {}
+      (None, KeyboardFocus::Here | KeyboardFocus::Elsewhere) => {
+        self.keyboard_events.push(PhysicalKeyPress {
+          code,
+          depressed_modifiers,
+          translated,
+        })
+      }
     }
 
     Ok(Some(translated))
@@ -1391,6 +1517,7 @@ pub struct Bound {
   shown: Option<Frame>,
   spare: Vec<Frame>,
   scratch: PaintScratch,
+  opaque_history: OpaqueHistory,
   retained: Retained,
   retained_geometry: Option<(Size<u32>, Scale)>,
   logical: Option<Size<u32>>,
@@ -1572,6 +1699,7 @@ impl Bound {
       shown: None,
       spare: Vec::new(),
       scratch: PaintScratch::default(),
+      opaque_history: OpaqueHistory::default(),
       retained: Retained::default(),
       retained_geometry: None,
       logical: None,
@@ -1679,9 +1807,9 @@ impl Surface {
     wanted: &Wanted,
   ) -> impl crate::Effect<Option<(Size<u32>, Scale)>, SurfaceError, Self> {
     move |surface: &mut Self| {
-      match Presence::from(surface.bound.up.is_some()) {
-        Presence::Present => return Ok(None),
-        Presence::Absent => {}
+      match surface.bound.up {
+        Some(_) => return Ok(None),
+        None => {}
       }
 
       surface.show_layer(wanted)?;
@@ -1726,9 +1854,9 @@ impl Surface {
   }
 
   fn show_layer(&mut self, wanted: &Wanted) -> Result<(), SurfaceError> {
-    match Presence::from(self.bound.up.is_some()) {
-      Presence::Present => return Ok(()),
-      Presence::Absent => {}
+    match self.bound.up {
+      Some(_) => return Ok(()),
+      None => {}
     }
 
     let up = self.create_layer(wanted, wanted.keyboard)?;
@@ -1856,14 +1984,15 @@ impl Surface {
       .ok_or(SurfaceError::Global("a surface role"))?;
     self.dispatched_until(|bound| match (bound.logical, bound.closed) {
       (None, Closure::Open) => Ready::No,
-      (Some(_), _) | (None, Closure::WindowRequested | Closure::Ended) => Ready::Yes,
+      (Some(_), Closure::Open | Closure::WindowRequested | Closure::Ended)
+      | (None, Closure::WindowRequested | Closure::Ended) => Ready::Yes,
     })
   }
 
   fn show_sized_window(&mut self, window: &Window, size: Size<u32>) -> Result<(), SurfaceError> {
-    match Presence::from(self.bound.up.is_some()) {
-      Presence::Present => return Ok(()),
-      Presence::Absent => {}
+    match self.bound.up {
+      Some(_) => return Ok(()),
+      None => {}
     }
 
     let windows = match self.bound.windows.as_ref() {
@@ -1908,30 +2037,22 @@ impl Surface {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit055_no_unbounded_loop",
-    expect(
-      explicit055_no_unbounded_loop,
-      reason = "the compositor completes the role's handshake with a configure or close event, and dispatch returns a connection failure if the peer goes away"
-    )
-  )]
   fn dispatched_until(&mut self, settled: impl Fn(&Bound) -> Ready) -> Result<(), SurfaceError> {
-    let dispatched = std::iter::repeat(()).try_fold(self, |this, ()| {
+    let dispatched = iterate(self, |this| {
       match settled(&this.bound) {
-        Ready::Yes => return ControlFlow::Break(Ok(())),
+        Ready::Yes => return Ok(Step::Halt(Ok(()))),
         Ready::No => {}
       }
 
-      match this.queue.blocking_dispatch(&mut this.bound) {
-        Ok(_dispatched) => ControlFlow::Continue(this),
-        Err(fault) => ControlFlow::Break(Err(SurfaceError::Went(io::Error::other(fault)))),
-      }
+      Ok(match this.queue.blocking_dispatch(&mut this.bound) {
+        Ok(_dispatched) => Step::Again(this),
+        Err(fault) => Step::Halt(Err(SurfaceError::Went(io::Error::other(fault)))),
+      })
     });
 
-    match dispatched {
-      ControlFlow::Break(settled_2) => settled_2,
-      ControlFlow::Continue(_endless) => Ok(()),
-    }
+    let completed = dispatched.map_err(|fault| SurfaceError::Went(io::Error::other(fault)))?;
+
+    completed
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -1940,27 +2061,17 @@ impl Surface {
   }
 
   fn request_lock(&mut self, namespace: &str) -> Result<Lock, SurfaceError> {
-    match Presence::from(self.bound.up.is_some()) {
-      Presence::Present => return Ok(self.bound.lock),
-      Presence::Absent => {}
+    match self.bound.up {
+      Some(_) => return Ok(self.bound.lock),
+      None => {}
     }
 
-    let locker = match self.bound.locker.as_ref() {
-      Some(locker) => locker,
-      None => {
-        return Err(SurfaceError::Global(
-          "ext_session_lock_manager_v1, which is what makes a lock screen a lock",
-        ));
-      }
-    };
-    let output = match self.bound.output.as_ref() {
-      Some(output) => output,
-      None => {
-        return Err(SurfaceError::Global(
-          "wl_output, which is the screen a lock is shown on",
-        ));
-      }
-    };
+    let locker = self.bound.locker.as_ref().ok_or(SurfaceError::Global(
+      "ext_session_lock_manager_v1, which is what makes a lock screen a lock",
+    ))?;
+    let output = self.bound.output.as_ref().ok_or(SurfaceError::Global(
+      "wl_output, which is the screen a lock is shown on",
+    ))?;
     let hand = self.queue.handle();
     let session = locker.lock(&hand, ());
     let surface = self.bound.compositor.create_surface(&hand, ());
@@ -1992,7 +2103,8 @@ impl Surface {
   fn request_lock_dispatched_until(&mut self) -> Result<Lock, SurfaceError> {
     self.dispatched_until(|bound| match (bound.logical, bound.lock) {
       (None, Lock::Waiting) => Ready::No,
-      (Some(_), _) | (None, Lock::Acquired | Lock::Denied) => Ready::Yes,
+      (Some(_), Lock::Waiting | Lock::Acquired | Lock::Denied)
+      | (None, Lock::Acquired | Lock::Denied) => Ready::Yes,
     })?;
 
     Ok(self.bound.lock)
@@ -2036,18 +2148,16 @@ impl Surface {
       None => return Ok(()),
     };
 
-    match self.bound.asked {
-      Some(asked) => match Equality::from(asked == size) {
-        Equality::Equal => return Ok(()),
-        Equality::Unequal => {}
-      },
-      None => {}
-    }
-
     let layer = match &up.role {
       Role::Layer(layer) => layer,
       Role::Lock(_) | Role::Window(_, _) => return Ok(()),
     };
+
+    match self.bound.asked.map(|asked| asked.cmp(&size)) {
+      Some(Ordering::Equal) => return Ok(()),
+      Some(Ordering::Less | Ordering::Greater) | None => {}
+    }
+
     let Ok(held) = exclusive_zone(self.bound.anchor, size);
 
     layer.set_size(held.width, held.height);
@@ -2059,28 +2169,39 @@ impl Surface {
     Ok(())
   }
 
-  pub fn room(&mut self, room: Room) -> Result<(), Never> {
-    match Equality::from(self.bound.room == room) {
-      Equality::Equal => return Ok(()),
-      Equality::Unequal => {}
-    }
-
-    self.bound.room = room;
-
-    let up = match self.bound.up.as_ref() {
-      Some(up) => up,
-      None => return Ok(()),
-    };
-    let asked = match self.bound.logical {
+  fn room_size(&self) -> Result<Size<u32>, Never> {
+    Ok(match self.bound.logical {
       Some(logical) => logical,
       None => Size {
         width: 1,
         height: 1,
       },
-    };
-    let layer = match &up.role {
-      Role::Layer(layer) => layer,
-      Role::Lock(_) | Role::Window(_, _) => return Ok(()),
+    })
+  }
+
+  pub fn room(&mut self, room: Room) -> Result<(), Never> {
+    match (self.bound.room, room) {
+      (Room::Reserves, Room::Reserves)
+      | (Room::Over, Room::Over)
+      | (Room::Around, Room::Around) => return Ok(()),
+      (Room::Reserves, Room::Over | Room::Around)
+      | (Room::Over, Room::Reserves | Room::Around)
+      | (Room::Around, Room::Reserves | Room::Over) => {}
+    }
+
+    self.bound.room = room;
+    let Ok(asked) = self.room_size();
+    let (surface, layer) = match &self.bound.up {
+      Some(Up {
+        surface,
+        role: Role::Layer(layer),
+        ..
+      }) => (surface, layer),
+      Some(Up {
+        role: Role::Lock(_) | Role::Window(_, _),
+        ..
+      })
+      | None => return Ok(()),
     };
     let Ok(zone) = reserved_size(room, self.bound.anchor, asked);
     let anything = Size {
@@ -2090,7 +2211,7 @@ impl Surface {
 
     layer.set_exclusive_zone(zone);
     layer.set_size(anything.width, anything.height);
-    up.surface.commit();
+    surface.commit();
     self.bound.asked = Some(anything);
     self.bound.logical = None;
     let _closed_if_the_flush_failed = self.flush();
@@ -2151,9 +2272,9 @@ impl Surface {
     let Ok(previous) = self.reset_layer_focus();
     let requested = self.replace_destroyed_layer(replacement);
 
-    let dismissal = match Presence::from(self.bound.logical.is_some()) {
-      Presence::Present => Dismissal::Deferred,
-      Presence::Absent => Dismissal::Flushing(self.flush()),
+    let dismissal = match self.bound.logical {
+      Some(_) => Dismissal::Deferred(previous),
+      None => Dismissal::Flushing(previous, self.flush()),
     };
 
     drop(region_frames);
@@ -2162,7 +2283,7 @@ impl Surface {
     self.bound.scratch = PaintScratch::default();
     self.bound.retained = Retained::default();
     self.bound.retained_geometry = None;
-    self.complete_dismissal(previous, dismissal)?;
+    self.complete_dismissal(dismissal)?;
 
     requested
   }
@@ -2191,18 +2312,14 @@ impl Surface {
     }
   }
 
-  fn complete_dismissal(
-    &mut self,
-    previous: Option<Frames>,
-    dismissal: Dismissal,
-  ) -> Result<(), SurfaceError> {
-    match dismissal {
-      Dismissal::Flushing(result) => {
+  fn complete_dismissal(&mut self, operation: Dismissal) -> Result<(), SurfaceError> {
+    match operation {
+      Dismissal::Flushing(previous, result) => {
         let _released_buffers = self.flush();
         let sent = result?;
         let Ok(()) = finish_dismissal(previous, sent);
       }
-      Dismissal::Deferred => self.bound.deferred_dismissal = previous,
+      Dismissal::Deferred(previous) => self.bound.deferred_dismissal = previous,
     }
 
     Ok(())
@@ -2309,9 +2426,9 @@ impl Surface {
   pub fn capture_seat_events(&mut self) -> Result<RelativePointerSupport, Never> {
     let _events = self.bound.seat_events.get_or_insert_with(Vec::new);
 
-    match Presence::from(self.bound.pointer.relative.is_some()) {
-      Presence::Present => return Ok(RelativePointerSupport::Available),
-      Presence::Absent => {}
+    match self.bound.pointer.relative {
+      Some(_) => return Ok(RelativePointerSupport::Available),
+      None => {}
     }
 
     let hand = self.queue.handle();
@@ -2377,7 +2494,10 @@ impl Surface {
 
   pub fn text_input_changes(&mut self) -> Result<Vec<TextInputChange>, Never> {
     let changes = match self.bound.text_input.as_mut() {
-      Some(input) => std::mem::take(&mut input.received),
+      Some(input) => {
+        let Ok(received) = input.take();
+        received
+      }
       None => Vec::new(),
     };
 
@@ -2413,9 +2533,9 @@ impl Surface {
   #[must_use = "this effect does nothing until it is run"]
   pub fn capture_shortcuts() -> impl crate::Effect<(), SurfaceError, Self> {
     move |presentation: &mut Self| {
-      match Presence::from(presentation.bound.shortcut_capture.is_some()) {
-        Presence::Present => return Ok(()),
-        Presence::Absent => {}
+      match presentation.bound.shortcut_capture {
+        Some(_) => return Ok(()),
+        None => {}
       }
 
       let up = presentation.bound.up.as_ref().ok_or(SurfaceError::Global(
@@ -2514,21 +2634,22 @@ impl Surface {
   }
 
   pub fn set_pointer_cursor(&mut self, cursor: PointerCursor) -> Result<(), Never> {
-    let (device, focus) = match (&self.bound.pointer.shape, &mut self.bound.pointer.focus) {
-      (Some(device), Some(focus)) => (device, focus),
-      (None, _) | (_, None) => return Ok(()),
+    let pointer = &mut self.bound.pointer;
+    let (device, focus) = match pointer.shape.as_ref().zip(pointer.focus.as_mut()) {
+      Some(active) => active,
+      None => return Ok(()),
     };
 
-    match Equality::from(focus.cursor == cursor) {
-      Equality::Equal => return Ok(()),
-      Equality::Unequal => {}
+    match (focus.cursor, cursor) {
+      (PointerCursor::Default, PointerCursor::Default)
+      | (PointerCursor::Hand, PointerCursor::Hand)
+      | (PointerCursor::Text, PointerCursor::Text) => return Ok(()),
+      (PointerCursor::Default, PointerCursor::Hand | PointerCursor::Text)
+      | (PointerCursor::Hand, PointerCursor::Default | PointerCursor::Text)
+      | (PointerCursor::Text, PointerCursor::Default | PointerCursor::Hand) => {}
     }
 
-    let shape = match cursor {
-      PointerCursor::Default => wp_cursor_shape_device_v1::Shape::Default,
-      PointerCursor::Hand => wp_cursor_shape_device_v1::Shape::Pointer,
-      PointerCursor::Text => wp_cursor_shape_device_v1::Shape::Text,
-    };
+    let Ok(shape) = Self::cursor_shape(cursor);
     device.set_shape(focus.serial, shape);
     focus.cursor = cursor;
     let _closed_if_the_flush_failed = self.flush();
@@ -2536,24 +2657,28 @@ impl Surface {
     Ok(())
   }
 
+  fn cursor_shape(cursor: PointerCursor) -> Result<wp_cursor_shape_device_v1::Shape, Never> {
+    Ok(match cursor {
+      PointerCursor::Default => wp_cursor_shape_device_v1::Shape::Default,
+      PointerCursor::Hand => wp_cursor_shape_device_v1::Shape::Pointer,
+      PointerCursor::Text => wp_cursor_shape_device_v1::Shape::Text,
+    })
+  }
+
   pub fn pointer_events(&mut self) -> Result<Vec<PointerEvent>, Never> {
     let events = std::mem::take(&mut self.bound.pointer_events);
 
-    let activity = InputActivity::from(events.iter().any(|event| {
-      matches!(
-        event,
+    for event in &events {
+      match event {
         PointerEvent::Down { .. }
-          | PointerEvent::Up
-          | PointerEvent::Scrolled { .. }
-          | PointerEvent::Pinched { .. }
-      )
-    }));
-
-    match activity {
-      InputActivity::Interaction => {
-        let Ok(()) = self.handled_input();
+        | PointerEvent::Up
+        | PointerEvent::Scrolled { .. }
+        | PointerEvent::Pinched { .. } => {
+          let Ok(()) = self.handled_input();
+          break;
+        }
+        PointerEvent::Moved { .. } | PointerEvent::Cancelled | PointerEvent::Left => {}
       }
-      InputActivity::NoInteraction => {}
     }
 
     Ok(events)
@@ -3026,23 +3151,57 @@ impl Surface {
       );
       layer
     });
-    let painted = region_frame(
-      (layer, &mut self.bound.scratch),
-      &self.bound.shm,
-      &hand,
-      (part, device, scale),
-      source,
-      state,
-      paint,
-    )?;
-    let RegionFrame {
-      mut frame,
-      revision,
-      damage,
-    } = match painted {
+    let target = RegionTarget {
+      layer,
+      scratch: &mut self.bound.scratch,
+      shm: &self.bound.shm,
+      hand: &hand,
+      part,
+      device,
+      scale,
+    };
+    let painted = target.render(source, state, paint)?;
+    self.present_region(painted, (part, device), (parent, &hand), painting)
+  }
+
+  fn present_region(
+    &mut self,
+    painted: Option<RegionFrame>,
+    (part, device): (Part, Size<u32>),
+    (parent, hand): (wl_surface::WlSurface, &QueueHandle<Bound>),
+    painting: Option<console_response_times::frames::Painting>,
+  ) -> Result<Option<RegionUpdate>, SurfaceError> {
+    let layer = match self.bound.region.as_mut() {
+      Some(layer) => layer,
+      None => return Ok(None),
+    };
+    let update = match painted {
       Some(update) => update,
       None => return Ok(None),
     };
+    let Ok((child, position, held)) = Self::attach_region(layer, update, part, device);
+    let Ok(()) = record_frame(Timing {
+      bound: &mut self.bound,
+      painting,
+      held,
+      hand,
+      region: Some(&child),
+    });
+    child.commit();
+
+    Ok(Some(RegionUpdate { parent, position }))
+  }
+
+  fn attach_region(
+    layer: &mut RegionLayer,
+    RegionFrame {
+      mut frame,
+      revision,
+      damage,
+    }: RegionFrame,
+    part: Part,
+    device: Size<u32>,
+  ) -> Result<(wl_surface::WlSurface, RegionPosition, Buffer), Never> {
     let Ok(buffer) = frame.storage.buffer();
     let Ok(across) = fitted::<u32, i32>(part.size.width);
     let Ok(down) = fitted::<u32, i32>(part.size.height);
@@ -3063,17 +3222,7 @@ impl Surface {
     layer
       .spare
       .extend(previous.reject(|former| former.reuse != Reuse::Writable));
-    let child = layer.surface.clone();
-    let Ok(()) = record_frame(Timing {
-      bound: &mut self.bound,
-      painting,
-      held,
-      hand: &hand,
-      region: Some(&child),
-    });
-    child.commit();
-
-    Ok(Some(RegionUpdate { parent, position }))
+    Ok((layer.surface.clone(), position, held))
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -3131,30 +3280,20 @@ impl Surface {
   }
 
   pub fn presentation_feedback(&self) -> Result<PresentationFeedback, Never> {
-    Ok(match Presence::from(self.bound.presentation.is_some()) {
-      Presence::Present => PresentationFeedback::Available,
-      Presence::Absent => PresentationFeedback::Unavailable,
+    Ok(match self.bound.presentation {
+      Some(_) => PresentationFeedback::Available,
+      None => PresentationFeedback::Unavailable,
     })
   }
 
   pub fn drawing_status(&self) -> Result<DrawingStatus, Never> {
-    Ok(match self.bound.drawing.as_ref() {
-      Some(PendingDrawing {
-        reported_discard: false,
-        ..
-      }) => DrawingStatus::AwaitingFeedback,
-      None
-      | Some(PendingDrawing {
-        reported_discard: true,
-        ..
-      }) => DrawingStatus::Ready,
-    })
+    PendingDrawing::status(self.bound.drawing.as_ref())
   }
 
   fn track_drawing(&mut self, finished: DrawingSender) -> Result<(), SurfaceError> {
-    match (self.bound.logical, self.bound.up.as_ref()) {
-      (Some(_), Some(_)) => {}
-      (None, _) | (_, None) => {
+    match self.bound.logical.zip(self.bound.up.as_ref()) {
+      Some(_) => {}
+      None => {
         return Err(SurfaceError::Global(
           "a configured surface for drawing completion",
         ));
@@ -3221,15 +3360,12 @@ impl Surface {
       .as_ref()
       .ok_or(SurfaceError::Global("a surface for the backdrop"))?;
 
-    let attached = self
-      .bound
-      .shown
-      .as_ref()
-      .is_some_and(|shown| shown.size == dot);
-
-    match Presence::from(attached) {
-      Presence::Present => {}
-      Presence::Absent => {
+    match self.bound.shown.as_ref().map(|shown| shown.size) {
+      Some(Size {
+        width: 1,
+        height: 1,
+      }) => {}
+      Some(_) | None => {
         let frame = Frame::new(&self.bound.shm, &hand, dot)?;
         let Ok(buffer) = frame.storage.buffer();
         up.surface.attach(Some(buffer), 0, 0);
@@ -3259,14 +3395,9 @@ impl Surface {
     state: &mut State,
     paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
   ) -> Result<(), SurfaceError> {
-    let logical = match self.bound.logical {
-      Some(logical) => logical,
-      None => return Ok(()),
-    };
-
-    let up = match self.bound.up.as_ref() {
-      Some(up) => up,
-      None => return Ok(()),
+    let (logical, up) = match (self.bound.logical, &self.bound.up) {
+      (Some(logical), Some(up)) => (logical, up),
+      (None, _) | (_, None) => return Ok(()),
     };
 
     let hand = self.queue.handle();
@@ -3275,28 +3406,16 @@ impl Surface {
 
     let mut frame = free(&mut self.bound.spare, &self.bound.shm, &hand, device)?;
     let Ok(painting) = start_painting(self.bound.timing.as_ref());
-    let revision = match start {
-      PaintStart::Overwrite => {
-        let revision = frame.repaint(&mut self.bound.retained, state, |pixels, state_2| {
-          paint(state_2, pixels, device, scale)
-        })?;
-        self.bound.retained_geometry = Some((logical, scale));
-
-        revision
-      }
-      PaintStart::Blank | PaintStart::Previous => {
-        let _buffer = frame
-          .storage
-          .paint_using_with(
-            &mut self.bound.scratch,
-            start,
-            state,
-            |paint_state, pixels| paint(paint_state, pixels, device, scale),
-          )
-          .map_err(SurfaceError::Memory)?;
-        BufferRevision::default()
-      }
-    };
+    let revision = frame.draw_contents(
+      (
+        &mut self.bound.retained,
+        &mut self.bound.scratch,
+        &mut self.bound.retained_geometry,
+      ),
+      (logical, scale, start),
+      state,
+      paint,
+    )?;
 
     let Ok(()) = submit_retained(up, &frame, logical, Change::Full);
     let Ok(held) = frame.ownership.held();
@@ -3384,22 +3503,23 @@ impl Surface {
       Equality::Unequal => return Ok(Visible::NotYet),
     }
 
-    let geometry = Some((logical, self.bound.scale));
+    self.present_retained(Geometry { logical, device }, pacing, child, painting)
+  }
 
+  fn present_retained(
+    &mut self,
+    Geometry { logical, device }: Geometry,
+    pacing: FramePacing,
+    child: Option<RegionUpdate>,
+    painting: Option<console_response_times::frames::Painting>,
+  ) -> Result<Visible, SurfaceError> {
+    let geometry = Some((logical, self.bound.scale));
     let Ok(shown) = self.draw_shown(geometry);
     let Ok(pending_damage) = self.bound.retained.damage_since(shown);
 
     match pending_damage {
       Change::Clean => {
-        match pacing {
-          FramePacing::RequestCallback => self.perform(Self::pace_animation())?,
-          FramePacing::Independent => {}
-        }
-
-        return match child {
-          Some(region) => self.commit_region(Some(region)),
-          None => Ok(Visible::Yes),
-        };
+        return self.present_clean(pacing, child);
       }
       Change::Partial(_) | Change::Full => {}
     }
@@ -3407,6 +3527,22 @@ impl Surface {
     let shown_now = self.upload(device, Upload::Retained(shown), pacing, painting)?;
 
     self.draw_shown_now(child, shown_now)
+  }
+
+  fn present_clean(
+    &mut self,
+    pacing: FramePacing,
+    child: Option<RegionUpdate>,
+  ) -> Result<Visible, SurfaceError> {
+    match pacing {
+      FramePacing::RequestCallback => self.perform(Self::pace_animation())?,
+      FramePacing::Independent => {}
+    }
+
+    match child {
+      Some(region) => self.commit_region(Some(region)),
+      None => Ok(Visible::Yes),
+    }
   }
 
   fn draw_shown(
@@ -3491,8 +3627,7 @@ impl Surface {
         .retain(|old| old.reuse == Reuse::Writable);
       surface.commit_upload(
         frame,
-        BufferRevision::default(),
-        Change::Full,
+        (BufferRevision::default(), Change::Full),
         FramePacing::Independent,
         painting,
       )
@@ -3535,12 +3670,31 @@ impl Surface {
       Equality::Unequal => return Ok(Visible::NotYet),
     }
 
+    self.upload_frame(device, source, pacing, painting)
+  }
+
+  fn upload_frame(
+    &mut self,
+    device: Size<u32>,
+    source: Upload<'_>,
+    pacing: FramePacing,
+    painting: Option<console_response_times::frames::Painting>,
+  ) -> Result<Visible, SurfaceError> {
     let hand = self.queue.handle();
     let available = retained_frame(&mut self.bound.spare, &self.bound.shm, &hand, device)?;
     let mut frame = match available {
       Some(released) => released,
       None => return Ok(Visible::NotYet),
     };
+    let (revision, damage) = self.write_frame(&mut frame, source)?;
+    self.commit_upload(frame, (revision, damage), pacing, painting)
+  }
+
+  fn write_frame(
+    &mut self,
+    frame: &mut Frame,
+    source: Upload<'_>,
+  ) -> Result<(BufferRevision, Change), SurfaceError> {
     let Ok(memory) = frame.storage.retained_memory();
     let (revision, damage) = match source {
       Upload::Retained(shown) => {
@@ -3562,7 +3716,7 @@ impl Surface {
         (BufferRevision::default(), Change::Full)
       }
     };
-    self.commit_upload(frame, revision, damage, pacing, painting)
+    Ok((revision, damage))
   }
 
   #[doc = "Copy packed XRGB into a released host buffer in one kernel transfer."]
@@ -3574,6 +3728,36 @@ impl Surface {
     offset: u64,
   ) -> impl crate::Effect<OpaqueUpload, SurfaceError, Self> {
     move |surface: &mut Self| surface.upload_opaque(size, source, offset)
+  }
+
+  #[doc = "Present a fixed-resolution XRGB source at the current logical window"]
+  #[doc = "size. The compositor scales it through the surface viewport. Use"]
+  #[doc = "`draw_opaque_paced` when the producer must match device pixels exactly."]
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn draw_opaque_scaled_paced(
+    size: Size<u32>,
+    source: BorrowedFd<'_>,
+    offset: u64,
+  ) -> impl crate::Effect<OpaqueUpload, SurfaceError, Self> {
+    move |surface: &mut Self| match (surface.bound.logical, &surface.bound.up) {
+      (Some(_), Some(_)) => surface.submit_opaque(size, source, offset, 0..size.height),
+      (None, _) | (_, None) => Ok(OpaqueUpload::Waiting),
+    }
+  }
+
+  #[doc = "Present a complete XRGB snapshot. Rows are the half-open interval"]
+  #[doc = "changed since the preceding submission. Supply all rows after a source"]
+  #[doc = "or geometry change. Keep the same snapshot and interval while waiting."]
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn draw_opaque_rows_scaled_paced(
+    size: Size<u32>,
+    source: BorrowedFd<'_>,
+    rows: std::ops::Range<u32>,
+  ) -> impl crate::Effect<OpaqueUpload, SurfaceError, Self> {
+    move |surface: &mut Self| match (surface.bound.logical, &surface.bound.up) {
+      (Some(_), Some(_)) => surface.submit_opaque(size, source, 0, rows),
+      (None, _) | (_, None) => Ok(OpaqueUpload::Waiting),
+    }
   }
 
   fn upload_opaque(
@@ -3593,6 +3777,16 @@ impl Surface {
       Equality::Unequal => return Ok(OpaqueUpload::Unsupported),
     }
 
+    self.submit_opaque(size, source, offset, 0..size.height)
+  }
+
+  fn submit_opaque(
+    &mut self,
+    size: Size<u32>,
+    source: BorrowedFd<'_>,
+    offset: u64,
+    rows: std::ops::Range<u32>,
+  ) -> Result<OpaqueUpload, SurfaceError> {
     let Ok(painting) = start_painting(self.bound.timing.as_ref());
     let hand = self.queue.handle();
     let available = frame_for(
@@ -3602,39 +3796,51 @@ impl Surface {
       size,
       Reuse::Opaque,
     )?;
-    let mut frame = match available {
+    let frame = match available {
       Some(frame) => frame,
       None => return Ok(OpaqueUpload::Waiting),
     };
-    let Ok(memory) = frame.storage.retained_memory();
-    let Ok(destination) = memory.descriptor();
-    let length = u64::from(size.width)
-      .within_limits_multiply(u64::from(size.height))
-      .within_limits_multiply(4);
-    let transfer = console_core_atomic_writes::filesystem::copy_range(
-      offset..offset.within_limits_add(length),
-    );
-    let copied = crate::Effect::run(transfer, &mut (source, destination));
-    let snapshot = match copied {
-      Ok(written) => match Equality::from(written == length) {
-        Equality::Equal => destination.try_clone_to_owned().map(std::fs::File::from),
-        Equality::Unequal => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+    let Ok(shown) = self.opaque_revision(size);
+    let plan = self
+      .bound
+      .opaque_history
+      .plan(size, rows, frame.opaque_revision, shown)
+      .map_err(SurfaceError::Memory)?;
+    self.commit_opaque(frame, plan, (source, offset), painting)
+  }
+
+  fn opaque_revision(&self, size: Size<u32>) -> Result<BufferRevision, Never> {
+    Ok(match &self.bound.shown {
+      Some(previous) => match Equality::from(previous.size == size) {
+        Equality::Equal => previous.opaque_revision,
+        Equality::Unequal => BufferRevision::default(),
       },
-      Err(fault) => Err(fault),
-    };
+      None => BufferRevision::default(),
+    })
+  }
+
+  fn commit_opaque(
+    &mut self,
+    mut frame: Frame,
+    plan: Commit,
+    (source, offset): (BorrowedFd<'_>, u64),
+    painting: Option<console_response_times::frames::Painting>,
+  ) -> Result<OpaqueUpload, SurfaceError> {
+    let snapshot = frame.copy_opaque(source, offset, plan.repair);
     let saved = match snapshot {
       Ok(file) => file,
-      Err(_fallback_to_paint) => {
+      Err(_possibly_partial_copy) => {
+        frame.opaque_revision = BufferRevision::default();
         self.bound.spare.push(frame);
         return Ok(OpaqueUpload::Unsupported);
       }
     };
+    frame.opaque_revision = plan.revision;
     let Ok(()) = self.bound.retained.discard();
     self.bound.retained_geometry = None;
     let submitted = self.commit_upload(
       frame,
-      BufferRevision::default(),
-      Change::Full,
+      (BufferRevision::default(), plan.damage),
       FramePacing::RequestCallback,
       painting,
     )?;
@@ -3648,8 +3854,7 @@ impl Surface {
   fn commit_upload(
     &mut self,
     mut frame: Frame,
-    revision: BufferRevision,
-    damage: Change,
+    (revision, damage): (BufferRevision, Change),
     pacing: FramePacing,
     painting: Option<console_response_times::frames::Painting>,
   ) -> Result<Visible, SurfaceError> {
@@ -3731,11 +3936,9 @@ impl Surface {
     move |presentation: &mut Self| {
       let geometry = presentation.retained_source()?;
 
-      match Presence::from(geometry.is_some()) {
-        Presence::Present => {
-          presentation.perform(Self::draw_retained(|retained, _| retained.patch(patch)))
-        }
-        Presence::Absent => Ok(Visible::NotYet),
+      match geometry {
+        Some(_) => presentation.perform(Self::draw_retained(|retained, _| retained.patch(patch))),
+        None => Ok(Visible::NotYet),
       }
     }
   }
@@ -3748,38 +3951,38 @@ impl Surface {
     let scale = self.bound.scale;
     let Ok(device) = scale.device(logical);
 
+    Self::adopt_shown(
+      shown,
+      (
+        &mut self.bound.scratch,
+        &mut self.bound.retained,
+        &mut self.bound.retained_geometry,
+      ),
+      Geometry { logical, device },
+      scale,
+    )
+  }
+
+  fn adopt_shown(
+    shown: &mut Frame,
+    (scratch, retained, geometry): (
+      &mut PaintScratch,
+      &mut Retained,
+      &mut Option<(Size<u32>, Scale)>,
+    ),
+    Geometry { logical, device }: Geometry,
+    scale: Scale,
+  ) -> Result<Option<Geometry>, SurfaceError> {
     match Equality::from(shown.size == device) {
       Equality::Equal => {}
       Equality::Unequal => return Ok(None),
     }
 
-    let Ok(revision) = shown.ownership.revision();
+    let inherited = shown.inherit_scene(scratch, retained, device)?;
 
-    match Equality::from(revision == BufferRevision::default()) {
-      Equality::Equal => {
-        let mut pixels = shown
-          .storage
-          .take_pixels(&mut self.bound.scratch)
-          .map_err(SurfaceError::Memory)?;
-
-        match shown.reuse {
-          Reuse::Opaque => {
-            for [_, _, _, alpha] in pixels.as_chunks_mut::<4>().0 {
-              *alpha = 255;
-            }
-          }
-          Reuse::Writable | Reuse::Retained => {}
-        }
-
-        let inherited = self
-          .bound
-          .retained
-          .inherit(device, pixels)
-          .map_err(SurfaceError::Memory)?;
-        let Ok(()) = shown.ownership.request(BufferEvent::Inherit(inherited));
-        self.bound.retained_geometry = Some((logical, scale));
-      }
-      Equality::Unequal => {}
+    match inherited {
+      Inheritance::Copied => *geometry = Some((logical, scale)),
+      Inheritance::Unchanged => {}
     }
 
     Ok(Some(Geometry { logical, device }))
@@ -3850,6 +4053,19 @@ impl Surface {
       (caller, keyboard) => caller.or(keyboard),
     };
 
+    let source = self.poll_events(also, deadline)?;
+    let Ok(after_wait) = SystemMonotonicClock::run(monotonic_time());
+    let Ok(due) = self.bound.keys.repeat.due(after_wait);
+    let Ok(()) = self.wait_for_events_due(due);
+
+    Ok(source)
+  }
+
+  fn poll_events(
+    &mut self,
+    also: &[BorrowedFd<'_>],
+    deadline: Option<Duration>,
+  ) -> Result<waiting::Activity, SurfaceError> {
     let source = match crate::Effect::run(
       waiting::wait_with_activity(also, deadline),
       &mut waiting::EventDispatch {
@@ -3869,11 +4085,6 @@ impl Surface {
         return Err(SurfaceError::Went(io::Error::other(fault)));
       }
     };
-    let Ok(after_wait) = SystemMonotonicClock::run(monotonic_time());
-    let Ok(due) = self.bound.keys.repeat.due(after_wait);
-
-    let Ok(()) = self.wait_for_events_due(due);
-
     Ok(source)
   }
 
@@ -3932,6 +4143,29 @@ struct Timing<'a> {
   region: Option<&'a wl_surface::WlSurface>,
 }
 
+fn drawing_feedback(
+  bound: &mut Bound,
+  hand: &QueueHandle<Bound>,
+  region: Option<&wl_surface::WlSurface>,
+) -> Result<(), Never> {
+  let Ok(current) = match (region, bound.drawing.as_ref()) {
+    (None, Some(drawing)) => drawing.id(),
+    (Some(_), Some(_) | None) | (None, None) => return Ok(()),
+  };
+  let id = match current {
+    Some(id) => id,
+    None => return Ok(()),
+  };
+
+  match bound.presentation.as_ref().zip(bound.up.as_ref()) {
+    Some((presentation, up)) => {
+      let _feedback = presentation.feedback(&up.surface, hand, id);
+      Ok(())
+    }
+    None => finish_drawing(&mut bound.drawing, id, Drawing::Unavailable),
+  }
+}
+
 fn record_frame(timing: Timing<'_>) -> Result<(), Never> {
   let Timing {
     bound,
@@ -3941,22 +4175,7 @@ fn record_frame(timing: Timing<'_>) -> Result<(), Never> {
     region,
   } = timing;
 
-  match (
-    bound.drawing.as_ref().reject(|_| region.is_some()),
-    bound.presentation.as_ref(),
-    bound.up.as_ref(),
-  ) {
-    (Some(notice), Some(presentation), Some(up)) => {
-      let _feedback = presentation.feedback(&up.surface, hand, notice.id);
-    }
-    (Some(notice), None, _) | (Some(notice), _, None) => {
-      let Ok(()) = notice.notice.notify(Drawing::Unavailable);
-
-      bound.drawing = None;
-    }
-    (None, _, _) => {}
-  }
-
+  let Ok(()) = drawing_feedback(bound, hand, region);
   let (tally, painting_3) = match (bound.timing.as_mut(), painting) {
     (Some(tally), Some(painting_2)) => (tally, painting_2),
     (None, _) | (_, None) => return Ok(()),
@@ -4016,29 +4235,26 @@ fn among(under: Under) -> Result<zwlr_layer_shell_v1::Layer, Never> {
   })
 }
 
-fn edges(anchor: Anchor) -> Result<zwlr_layer_surface_v1::Anchor, Never> {
+fn side_edges(
+  anchor: Anchor,
+  vertical: zwlr_layer_surface_v1::Anchor,
+) -> Result<zwlr_layer_surface_v1::Anchor, Never> {
   Ok(match anchor {
-    Anchor::Top => {
-      zwlr_layer_surface_v1::Anchor::Top
-        | zwlr_layer_surface_v1::Anchor::Left
-        | zwlr_layer_surface_v1::Anchor::Right
-    }
+    Anchor::Left => vertical | zwlr_layer_surface_v1::Anchor::Left,
+    Anchor::Right => vertical | zwlr_layer_surface_v1::Anchor::Right,
+    Anchor::Top | Anchor::TopRight | Anchor::Bottom | Anchor::Whole => vertical,
+  })
+}
+
+fn edges(anchor: Anchor) -> Result<zwlr_layer_surface_v1::Anchor, Never> {
+  let horizontal = zwlr_layer_surface_v1::Anchor::Left | zwlr_layer_surface_v1::Anchor::Right;
+  let vertical = zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Bottom;
+
+  Ok(match anchor {
+    Anchor::Top => zwlr_layer_surface_v1::Anchor::Top | horizontal,
     Anchor::TopRight => zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Right,
-    Anchor::Bottom => {
-      zwlr_layer_surface_v1::Anchor::Bottom
-        | zwlr_layer_surface_v1::Anchor::Left
-        | zwlr_layer_surface_v1::Anchor::Right
-    }
-    Anchor::Left => {
-      zwlr_layer_surface_v1::Anchor::Left
-        | zwlr_layer_surface_v1::Anchor::Top
-        | zwlr_layer_surface_v1::Anchor::Bottom
-    }
-    Anchor::Right => {
-      zwlr_layer_surface_v1::Anchor::Right
-        | zwlr_layer_surface_v1::Anchor::Top
-        | zwlr_layer_surface_v1::Anchor::Bottom
-    }
+    Anchor::Bottom => zwlr_layer_surface_v1::Anchor::Bottom | horizontal,
+    Anchor::Left | Anchor::Right => return side_edges(anchor, vertical),
     Anchor::Whole => {
       zwlr_layer_surface_v1::Anchor::Top
         | zwlr_layer_surface_v1::Anchor::Bottom
@@ -4114,7 +4330,7 @@ mod tests {
     }
 
     assert_eq!(painted, 2);
-    assert!(cache.is_some());
+    let _frame = cache.as_ref().ok_or("the prepared frame was not cached")?;
 
     check_finished(&mut surface, part, &mut cache, &mut finished)
   }
@@ -4401,71 +4617,6 @@ mod tests {
   use super::*;
 
   #[test]
-  fn a_discarded_frame_does_not_finish_the_drawing() {
-    let Ok((sender, received)) = drawing_notifications();
-    let notice = DrawingId(1);
-    let Ok(drawing) = PendingDrawing::new(notice, sender);
-    let mut pending = Some(drawing);
-
-    let Ok(()) = finish_drawing(&mut pending, notice, Drawing::Discarded);
-
-    assert_eq!(received.try_recv(), Ok(Drawing::Discarded));
-    assert!(pending.is_some());
-
-    let Ok(()) = finish_drawing(&mut pending, notice, Drawing::Discarded);
-
-    assert_eq!(
-      received.try_recv(),
-      Err(std::sync::mpsc::TryRecvError::Empty)
-    );
-
-    let Ok(()) = finish_drawing(&mut pending, notice, Drawing::Presented);
-
-    assert_eq!(received.try_recv(), Ok(Drawing::Presented));
-    assert!(pending.is_none());
-
-    let Ok(()) = finish_drawing(&mut pending, notice, Drawing::Presented);
-
-    assert_eq!(
-      received.try_recv(),
-      Err(std::sync::mpsc::TryRecvError::Disconnected)
-    );
-  }
-
-  #[test]
-  fn a_late_frame_cannot_complete_the_request_that_replaced_it() {
-    let Ok((old_sender, old_received)) = drawing_notifications();
-    let old = DrawingId(1);
-    let Ok(drawing) = PendingDrawing::new(old, old_sender);
-    let mut pending = Some(drawing);
-
-    let Ok(()) = cancel_drawing(&mut pending);
-
-    assert_eq!(old_received.try_recv(), Ok(Drawing::Cancelled));
-
-    let Ok((sender, received)) = drawing_notifications();
-    let current = DrawingId(2);
-    let Ok(replacement) = PendingDrawing::new(current, sender);
-
-    pending = Some(replacement);
-
-    let Ok(()) = finish_drawing(&mut pending, old, Drawing::Presented);
-
-    assert_eq!(
-      received.try_recv(),
-      Err(std::sync::mpsc::TryRecvError::Empty)
-    );
-    assert_eq!(
-      old_received.try_recv(),
-      Err(std::sync::mpsc::TryRecvError::Disconnected)
-    );
-
-    let Ok(()) = finish_drawing(&mut pending, current, Drawing::Presented);
-
-    assert_eq!(received.try_recv(), Ok(Drawing::Presented));
-  }
-
-  #[test]
   fn a_keymap_over_the_limit_is_refused_before_reading() -> Result<(), Box<dyn std::error::Error>>
   {
     let empty = LocalFiles::run(console_core_atomic_writes::filesystem::open_read_only(
@@ -4646,26 +4797,11 @@ impl HandleEvent<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Bound {
     _hand: &QueueHandle<Self>,
   ) -> EventResult {
     let Ok(active) = Self::event_active(bound, layer);
-    let (dimensions, room, anchor) = match active {
-      Same::Yes => (&mut bound.logical, bound.room, bound.anchor),
-      Same::No => {
-        let standby = match &mut bound.standby {
-          Some(standby) => standby,
-          None => return Ok(()),
-        };
-        let Ok(matching) = Self::event_matching(layer, standby);
-
-        match matching {
-          Same::No => return Ok(()),
-          Same::Yes => (
-            &mut standby.logical,
-            standby.wanted.room,
-            standby.wanted.anchor,
-          ),
-        }
-      }
+    let Ok(destination) = bound.layer_target(layer, &active);
+    let (dimensions, room, anchor) = match destination {
+      Some(target) => target,
+      None => return Ok(()),
     };
-
     let Ok(heard) = crate::heard::layer_surface(event);
 
     match heard {
@@ -4684,12 +4820,7 @@ impl HandleEvent<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Bound {
         layer.set_exclusive_zone(zone);
         *dimensions = Some(logical);
       }
-      crate::heard::LayerSurface::Closed => match active {
-        Same::No => {
-          let Ok(()) = bound.discard_standby();
-        }
-        Same::Yes => bound.closed = Closure::Ended,
-      },
+      crate::heard::LayerSurface::Closed => return bound.close_layer(active),
       crate::heard::LayerSurface::Other => {}
     }
 
@@ -4698,6 +4829,38 @@ impl HandleEvent<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Bound {
 }
 
 impl Bound {
+  fn close_layer(&mut self, active: Same) -> Result<(), Never> {
+    match active {
+      Same::No => self.discard_standby(),
+      Same::Yes => {
+        self.closed = Closure::Ended;
+        Ok(())
+      }
+    }
+  }
+
+  fn layer_target(
+    &mut self,
+    layer: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+    active: &Same,
+  ) -> Result<Option<(&mut Option<Size<u32>>, Room, Anchor)>, Never> {
+    let standby = match (active, &mut self.standby) {
+      (Same::Yes, _) => return Ok(Some((&mut self.logical, self.room, self.anchor))),
+      (Same::No, Some(standby)) => standby,
+      (Same::No, None) => return Ok(None),
+    };
+    let Ok(matching) = Self::event_matching(layer, standby);
+
+    Ok(match matching {
+      Same::No => None,
+      Same::Yes => Some((
+        &mut standby.logical,
+        standby.wanted.room,
+        standby.wanted.anchor,
+      )),
+    })
+  }
+
   fn event_active(
     bound: &mut Self,
     layer: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
@@ -4841,6 +5004,12 @@ impl HandleEvent<xdg_toplevel::XdgToplevel, ()> for Bound {
       Same::No => return Ok(()),
     }
 
+    Self::toplevel_event(bound, event)
+  }
+}
+
+impl Bound {
+  fn toplevel_event(bound: &mut Self, event: xdg_toplevel::Event) -> EventResult {
     let Ok(heard) = crate::heard::toplevel(event);
 
     match heard {
@@ -5024,7 +5193,7 @@ impl Bound {
     hand: &QueueHandle<Self>,
   ) -> Result<(), Never> {
     match (
-      Presence::from(has.contains(wl_seat::Capability::Touch)),
+      Presence::from(has & wl_seat::Capability::Touch),
       &self.touch,
     ) {
       (Presence::Present, None) => self.touch = Some(seat.get_touch(hand, ())),
@@ -5057,7 +5226,7 @@ impl Bound {
     hand: &QueueHandle<Self>,
   ) -> Result<(), Never> {
     match (
-      Presence::from(has.contains(wl_seat::Capability::Pointer)),
+      Presence::from(has & wl_seat::Capability::Pointer),
       &self.pointer.proxy,
     ) {
       (Presence::Present, None) => {
@@ -5077,43 +5246,57 @@ impl Bound {
 
         self.pointer.proxy = Some(pointer);
       }
-      (Presence::Absent, Some(pointer)) => {
-        let released = match self.pointer.capture.as_mut() {
-          Some(capture) => {
-            let Ok(released) = capture.release();
-
-            released
-          }
-          None => pointer_capture::Release::Inactive,
-        };
-
-        match self
-          .pointer
-          .relative
-          .as_mut()
-          .and_then(|relative| relative.device.take())
-        {
-          Some(device) => device.destroy(),
-          None => {}
-        }
-
-        match self.pointer.shape.take() {
-          Some(device) => device.destroy(),
-          None => {}
-        }
-
-        match ::core::cmp::PartialOrd::partial_cmp(&(pointer.version()), &(3)) {
-          Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-            pointer.release()
-          }
-          Some(::core::cmp::Ordering::Less) | None => {}
-        }
-
-        self.pointer.proxy = None;
-        let Ok(()) = self.capture_released(released);
-        let Ok(()) = self.pointer_left();
-      }
+      (Presence::Absent, Some(_)) => return self.drop_pointer(),
       (Presence::Present, Some(_)) | (Presence::Absent, None) => {}
+    }
+
+    Ok(())
+  }
+
+  fn drop_pointer(&mut self) -> Result<(), Never> {
+    let released = match self.pointer.capture.as_mut() {
+      Some(capture) => {
+        let Ok(released) = capture.release();
+        released
+      }
+      None => pointer_capture::Release::Inactive,
+    };
+    let Ok(()) = self.destroy_pointer_devices();
+
+    match self.pointer.proxy.take() {
+      Some(pointer) => {
+        let Ok(()) = Self::release_pointer(pointer);
+      }
+      None => {}
+    }
+
+    let Ok(()) = self.capture_released(released);
+    self.pointer_left()
+  }
+
+  fn release_pointer(pointer: wl_pointer::WlPointer) -> Result<(), Never> {
+    match pointer.version() {
+      3.. => pointer.release(),
+      _ => {}
+    }
+
+    Ok(())
+  }
+
+  fn destroy_pointer_devices(&mut self) -> Result<(), Never> {
+    match self
+      .pointer
+      .relative
+      .as_mut()
+      .and_then(|relative| relative.device.take())
+    {
+      Some(device) => device.destroy(),
+      None => {}
+    }
+
+    match self.pointer.shape.take() {
+      Some(device) => device.destroy(),
+      None => {}
     }
 
     Ok(())
@@ -5166,9 +5349,9 @@ impl Bound {
   }
 
   fn pointer_left(&mut self) -> Result<(), Never> {
-    match Presence::from(self.pointer.focus.take().is_some()) {
-      Presence::Present => self.pointer_events.push(PointerEvent::Left),
-      Presence::Absent => {}
+    match self.pointer.focus.take() {
+      Some(_) => self.pointer_events.push(PointerEvent::Left),
+      None => {}
     }
 
     Ok(())
@@ -5209,20 +5392,30 @@ impl HandleEvent<wl_keyboard::WlKeyboard, ()> for Bound {
     }
 
     match bound.seat_events.as_mut() {
-      Some(events) => {
-        let Ok(surface) = crate::heard::keyboard_surface(&event);
-        let Ok(route) = seat_route(bound.up.as_ref(), surface);
+      Some(events) => Self::forward_keyboard(events, bound.up.as_ref(), event),
+      None => Self::local_keyboard(bound, event),
+    }
+  }
+}
 
-        match route {
-          SeatRoute::Deliver => events.push(SeatEvent::Keyboard(event)),
-          SeatRoute::Ignore => {}
-        }
+impl Bound {
+  fn forward_keyboard(
+    events: &mut Vec<SeatEvent>,
+    up: Option<&Up>,
+    event: wl_keyboard::Event,
+  ) -> EventResult {
+    let Ok(surface) = crate::heard::keyboard_surface(&event);
+    let Ok(route) = seat_route(up, surface);
 
-        return Ok(());
-      }
-      None => {}
+    match route {
+      SeatRoute::Deliver => events.push(SeatEvent::Keyboard(event)),
+      SeatRoute::Ignore => {}
     }
 
+    Ok(())
+  }
+
+  fn local_keyboard(bound: &mut Self, event: wl_keyboard::Event) -> EventResult {
     let Ok(heard) = crate::heard::keyboard(event);
 
     match heard {
@@ -5243,6 +5436,19 @@ impl HandleEvent<wl_keyboard::WlKeyboard, ()> for Bound {
         bound.keys.cadence = cadence;
         let Ok(()) = bound.keys.repeat.stop();
       }
+      other @ (crate::heard::Keyboard::Keymap { .. }
+      | crate::heard::Keyboard::Enter { .. }
+      | crate::heard::Keyboard::Leave { .. }
+      | crate::heard::Keyboard::Modifiers { .. }
+      | crate::heard::Keyboard::Key { .. }
+      | crate::heard::Keyboard::Other) => return Self::keyboard_input(bound, other),
+    }
+
+    Ok(())
+  }
+
+  fn keyboard_input(bound: &mut Self, heard: crate::heard::Keyboard) -> EventResult {
+    match heard {
       crate::heard::Keyboard::Enter { surface, .. } => {
         let Ok(route) = seat_route(bound.up.as_ref(), Some(&surface));
 
@@ -5255,6 +5461,18 @@ impl HandleEvent<wl_keyboard::WlKeyboard, ()> for Bound {
         bound.focus = KeyboardFocus::Elsewhere;
         let Ok(()) = bound.keys.repeat.stop();
       }
+      other @ (crate::heard::Keyboard::Keymap { .. }
+      | crate::heard::Keyboard::RepeatInfo { .. }
+      | crate::heard::Keyboard::Modifiers { .. }
+      | crate::heard::Keyboard::Key { .. }
+      | crate::heard::Keyboard::Other) => return Self::keyboard_press(bound, other),
+    }
+
+    Ok(())
+  }
+
+  fn keyboard_press(bound: &mut Self, heard: crate::heard::Keyboard) -> EventResult {
+    match heard {
       crate::heard::Keyboard::Modifiers {
         mods_depressed,
         mods_latched,
@@ -5271,6 +5489,19 @@ impl HandleEvent<wl_keyboard::WlKeyboard, ()> for Bound {
         }
         None => {}
       },
+      other @ (crate::heard::Keyboard::Keymap { .. }
+      | crate::heard::Keyboard::RepeatInfo { .. }
+      | crate::heard::Keyboard::Enter { .. }
+      | crate::heard::Keyboard::Leave { .. }
+      | crate::heard::Keyboard::Key { .. }
+      | crate::heard::Keyboard::Other) => return Self::key_edge(bound, other),
+    }
+
+    Ok(())
+  }
+
+  fn key_edge(bound: &mut Self, heard: crate::heard::Keyboard) -> EventResult {
+    match heard {
       crate::heard::Keyboard::Key {
         key,
         state: wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed),
@@ -5286,7 +5517,11 @@ impl HandleEvent<wl_keyboard::WlKeyboard, ()> for Bound {
       } => {
         let Ok(()) = bound.keys.repeat.released(key);
       }
-      crate::heard::Keyboard::Keymap { .. }
+      crate::heard::Keyboard::Enter { .. }
+      | crate::heard::Keyboard::Leave { .. }
+      | crate::heard::Keyboard::RepeatInfo { .. }
+      | crate::heard::Keyboard::Modifiers { .. }
+      | crate::heard::Keyboard::Keymap { .. }
       | crate::heard::Keyboard::Key { .. }
       | crate::heard::Keyboard::Other => {}
     }
@@ -5460,28 +5695,39 @@ impl HandleEvent<wl_pointer::WlPointer, ()> for Bound {
     }
 
     match bound.seat_events.as_mut() {
-      Some(events) => {
-        let Ok(surface) = crate::heard::pointer_surface(&event);
-        let Ok(route) = seat_route(bound.up.as_ref(), surface);
+      Some(events) => Self::forward_pointer(events, bound.up.as_ref(), event, pointer),
+      None => Self::local_pointer(bound, event),
+    }
+  }
+}
 
-        match route {
-          SeatRoute::Deliver => {}
-          SeatRoute::Ignore => return Ok(()),
-        }
+impl Bound {
+  fn forward_pointer(
+    events: &mut Vec<SeatEvent>,
+    up: Option<&Up>,
+    event: wl_pointer::Event,
+    pointer: &wl_pointer::WlPointer,
+  ) -> EventResult {
+    let Ok(surface) = crate::heard::pointer_surface(&event);
+    let Ok(route) = seat_route(up, surface);
 
-        let Ok(serial) = crate::heard::pointer_enter_serial(&event);
+    match route {
+      SeatRoute::Deliver => {}
+      SeatRoute::Ignore => return Ok(()),
+    }
 
-        match serial {
-          Some(serial_2) => pointer.set_cursor(serial_2, None, 0, 0),
-          None => {}
-        }
+    let Ok(serial) = crate::heard::pointer_enter_serial(&event);
 
-        events.push(SeatEvent::Pointer(event));
-        return Ok(());
-      }
+    match serial {
+      Some(serial_2) => pointer.set_cursor(serial_2, None, 0, 0),
       None => {}
     }
 
+    events.push(SeatEvent::Pointer(event));
+    Ok(())
+  }
+
+  fn local_pointer(bound: &mut Self, event: wl_pointer::Event) -> EventResult {
     let Ok(heard) = crate::heard::pointer(event);
 
     match heard {
@@ -5500,6 +5746,18 @@ impl HandleEvent<wl_pointer::WlPointer, ()> for Bound {
 
         let Ok(()) = bound.pointer_entered(serial, (surface_x, surface_y));
       }
+      other @ (crate::heard::Pointer::Motion { .. }
+      | crate::heard::Pointer::Leave { .. }
+      | crate::heard::Pointer::Axis { .. }
+      | crate::heard::Pointer::Button { .. }
+      | crate::heard::Pointer::Other) => return Self::pointer_movement(bound, other),
+    }
+
+    Ok(())
+  }
+
+  fn pointer_movement(bound: &mut Self, heard: crate::heard::Pointer) -> EventResult {
+    match heard {
       crate::heard::Pointer::Motion {
         surface_x,
         surface_y,
@@ -5513,6 +5771,18 @@ impl HandleEvent<wl_pointer::WlPointer, ()> for Bound {
 
         bound.pointer_events.extend(moved);
       }
+      other @ (crate::heard::Pointer::Enter { .. }
+      | crate::heard::Pointer::Leave { .. }
+      | crate::heard::Pointer::Axis { .. }
+      | crate::heard::Pointer::Button { .. }
+      | crate::heard::Pointer::Other) => return Self::pointer_departure(bound, other),
+    }
+
+    Ok(())
+  }
+
+  fn pointer_departure(bound: &mut Self, heard: crate::heard::Pointer) -> EventResult {
+    match heard {
       crate::heard::Pointer::Leave { surface } => {
         let Ok(route) = seat_route(bound.up.as_ref(), Some(&surface));
 
@@ -5523,6 +5793,18 @@ impl HandleEvent<wl_pointer::WlPointer, ()> for Bound {
           SeatRoute::Ignore => {}
         }
       }
+      other @ (crate::heard::Pointer::Enter { .. }
+      | crate::heard::Pointer::Motion { .. }
+      | crate::heard::Pointer::Axis { .. }
+      | crate::heard::Pointer::Button { .. }
+      | crate::heard::Pointer::Other) => return Self::pointer_controls(bound, other),
+    }
+
+    Ok(())
+  }
+
+  fn pointer_controls(bound: &mut Self, heard: crate::heard::Pointer) -> EventResult {
+    match heard {
       crate::heard::Pointer::Axis { axis, value, .. } => match axis {
         wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll) => {
           bound
@@ -5541,7 +5823,10 @@ impl HandleEvent<wl_pointer::WlPointer, ()> for Bound {
       } => {
         let Ok(()) = bound.pointer_button(state, PointerButton { serial, button });
       }
-      crate::heard::Pointer::Other => {}
+      crate::heard::Pointer::Enter { .. }
+      | crate::heard::Pointer::Motion { .. }
+      | crate::heard::Pointer::Leave { .. }
+      | crate::heard::Pointer::Other => {}
     }
 
     Ok(())
@@ -5597,23 +5882,41 @@ impl HandleEvent<wl_touch::WlTouch, ()> for Bound {
       None => {}
     }
 
+    Self::local_touch(bound, event)
+  }
+}
+
+impl Bound {
+  fn local_touch(bound: &mut Self, event: wl_touch::Event) -> EventResult {
     let Ok(heard) = crate::heard::touch(event);
     let gesture = match heard {
       crate::heard::Touch::Down {
         surface, id, x, y, ..
       } => {
-        let Ok(route) = seat_route(bound.up.as_ref(), Some(&surface));
-
-        match route {
-          SeatRoute::Deliver => Touch::Down { id, at: (x, y) },
-          SeatRoute::Ignore => return Ok(()),
-        }
+        return Self::touch_down(bound, &surface, Touch::Down { id, at: (x, y) });
       }
       crate::heard::Touch::Motion { id, x, y, .. } => Touch::Moved { id, at: (x, y) },
       crate::heard::Touch::Up { id, .. } => Touch::Up { id },
       crate::heard::Touch::Cancel => Touch::Cancelled,
       crate::heard::Touch::Frame | crate::heard::Touch::Other => return Ok(()),
     };
+    Self::gesture(bound, gesture)
+  }
+
+  fn touch_down(
+    bound: &mut Self,
+    surface: &wl_surface::WlSurface,
+    gesture: Touch,
+  ) -> EventResult {
+    let Ok(route) = seat_route(bound.up.as_ref(), Some(surface));
+
+    match route {
+      SeatRoute::Deliver => Self::gesture(bound, gesture),
+      SeatRoute::Ignore => Ok(()),
+    }
+  }
+
+  fn gesture(bound: &mut Self, gesture: Touch) -> EventResult {
     let Ok(heard_2) = bound.fingers.handle_touch(gesture);
 
     bound.pointer_events.extend(heard_2);
@@ -5671,6 +5974,15 @@ impl HandleEvent<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for Bound {
 
 delegate_dispatch!(Bound: [zwp_text_input_v3::ZwpTextInputV3: ()] => QueueEvents);
 
+impl From<SeatRoute> for TextFocus {
+  fn from(route: SeatRoute) -> Self {
+    match route {
+      SeatRoute::Deliver => Self::Entered,
+      SeatRoute::Ignore => Self::Left,
+    }
+  }
+}
+
 impl HandleEvent<zwp_text_input_v3::ZwpTextInputV3, ()> for Bound {
   fn event(
     bound: &mut Self,
@@ -5689,44 +6001,15 @@ impl HandleEvent<zwp_text_input_v3::ZwpTextInputV3, ()> for Bound {
     match heard {
       crate::heard::TextInput::Enter { surface } => {
         let Ok(route) = seat_route(bound.up.as_ref(), Some(&surface));
-        let focused = match route {
-          SeatRoute::Deliver => TextFocus::Entered,
-          SeatRoute::Ignore => TextFocus::Left,
-        };
-        let Ok(()) = input.focus(focused);
+        input.focus(TextFocus::from(route))
       }
-      crate::heard::TextInput::Leave => {
-        let Ok(()) = input.focus(TextFocus::Left);
-      }
-      crate::heard::TextInput::PreeditString {
-        text,
-        cursor_begin,
-        cursor_end,
-      } => {
-        input.pending.preedit =
-          text
-            .reject(|preedit| preedit.is_empty())
-            .map(|preedit| Composition {
-              text: preedit,
-              cursor_begin,
-              cursor_end,
-            });
-      }
-      crate::heard::TextInput::CommitString { text } => input.pending.commit = text,
-      crate::heard::TextInput::DeleteSurroundingText {
-        before_length,
-        after_length,
-      } => {
-        input.pending.delete_before = before_length;
-        input.pending.delete_after = after_length;
-      }
-      crate::heard::TextInput::Done { serial } => {
-        let Ok(()) = input.done(serial);
-      }
-      crate::heard::TextInput::Other => {}
+      crate::heard::TextInput::Leave => input.focus(TextFocus::Left),
+      edit @ (crate::heard::TextInput::PreeditString { .. }
+      | crate::heard::TextInput::CommitString { .. }
+      | crate::heard::TextInput::DeleteSurroundingText { .. }
+      | crate::heard::TextInput::Done { .. }
+      | crate::heard::TextInput::Other) => input.edited(edit),
     }
-
-    Ok(())
   }
 }
 

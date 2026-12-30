@@ -5,20 +5,17 @@ use std::fs::File;
 use std::io;
 use std::ops::ControlFlow;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::path::{Path, PathBuf};
 
 use console_bus::connection::{Bus, ConnectionError, Connector, Effect};
 use console_bus::messages::{Kind, Message, Truth, Value};
-use console_compositor::native::{self, WorkspaceUpdate};
-use console_core_effect::{Cause, Clock, Exit, Fiber};
+use console_core_effect::reconnect::reconnect;
+use console_core_effect::{Cause, Clock, Defect, Exit, Fiber, Step, iterate_effect_with};
 use console_core_never::Never;
-use console_core_reconnect::retry_with;
 use console_events_client::again::{self, Worthwhile};
 use console_events_client::subscription::{Delivery, Subscriptions};
 use console_logind_client::{SleepSignal, sleep_match, sleep_signal};
-use console_operating_system::latch::{self, Ready, Wakeups};
+use console_operating_system::latch::{self, Ready};
 use console_operating_system::resource_usage::{LocalResources, Sample, capture_power};
-use console_operating_system::unix_stream::LocalSocket;
 use console_program_contract::EventGroup;
 
 use super::{Woke, host::Services};
@@ -31,8 +28,7 @@ pub(super) struct Source {
 
 enum Subscription {
   Desktop { _handle: Subscriptions },
-  Logind { _worker: Fiber<File, (), Never> },
-  Compositor { _worker: Fiber<File, (), Never> },
+  Watching { _worker: Fiber<File, (), Never> },
 }
 
 impl AsFd for Source {
@@ -41,35 +37,74 @@ impl AsFd for Source {
   }
 }
 
-pub(super) fn subscribed(
+#[must_use = "run the effect to subscribe and acquire its wake pipe"]
+pub(super) fn subscribed<Host: Services>(
   from: Woke,
   group: &EventGroup,
   worth: Worthwhile,
+) -> impl Effect<Source, io::Error, Host> {
+  move |services: &mut Host| {
+    let pipe = latch::pipe().run(services.wakeups())?;
+    let writer = pipe.saying;
+    let Ok(subscription) = again::refresh_on(group, worth, move || match pulse(&writer) {
+      Ok(()) => Delivery::Sent,
+      Err(fault) => match console_core_computer_concepts::Equality::from(
+        fault.kind() == io::ErrorKind::BrokenPipe,
+      ) {
+        console_core_computer_concepts::Equality::Equal => Delivery::Closed,
+        console_core_computer_concepts::Equality::Unequal => {
+          console_core_logging::warn!("console-bar: could not signal a changed reading: {fault}");
+          Delivery::Closed
+        }
+      },
+    })
+    .run(services.events());
+
+    Ok(Source {
+      from,
+      reading: pipe.waiting,
+      _subscription: Subscription::Desktop {
+        _handle: subscription,
+      },
+    })
+  }
+}
+
+/// Keep one pending observation per subscriber. The pipe only carries
+/// readiness, so a full pipe still delivers the most recent value.
+pub(super) fn observing<T: Send + 'static>(
+  from: Woke,
+  group: EventGroup,
+  decode: impl Fn(console_events_client::subscription::Received) -> Result<Option<T>, Never>
+  + Send
+  + Sync
+  + 'static,
   services: &mut impl Services,
-) -> io::Result<Source> {
+) -> io::Result<(Source, console_concurrency::LatestReceiver<T>)> {
+  use console_events_client::subscription::{Endpoint, connect_with};
   let pipe = latch::pipe().run(services.wakeups())?;
-  let writer = pipe.saying;
-  let Ok(subscription) = again::refresh_on(group, worth, move || match pulse(&writer) {
-    Ok(()) => Delivery::Sent,
-    Err(fault) => match console_core_computer_concepts::Equality::from(
-      fault.kind() == io::ErrorKind::BrokenPipe,
-    ) {
-      console_core_computer_concepts::Equality::Equal => Delivery::Closed,
-      console_core_computer_concepts::Equality::Unequal => {
-        console_core_logging::warn!("console-bar: could not signal a changed reading: {fault}");
-        Delivery::Closed
-      }
-    },
+  let Ok((send, receive)) = console_concurrency::LatestSender::pair();
+  let Ok(subscription) = connect_with(Endpoint::Default, &[group], move |event| {
+    let Ok(Some(value)) = decode(event) else {
+      return Delivery::Sent;
+    };
+    let Ok(()) = send.replace(value);
+    match pulse(&pipe.saying) {
+      Ok(()) => Delivery::Sent,
+      Err(_) => Delivery::Closed,
+    }
   })
   .run(services.events());
-
-  Ok(Source {
-    from,
-    reading: pipe.waiting,
-    _subscription: Subscription::Desktop {
-      _handle: subscription,
+  Ok((
+    Source {
+      from,
+      reading: pipe.waiting,
+      _subscription: Subscription::Desktop {
+        _handle: subscription,
+      },
     },
-  })
+    receive,
+  ))
 }
 
 const POWER_PATH: &str = "/org/freedesktop/UPower";
@@ -80,121 +115,60 @@ const POWER_MATCH: &str = concat!(
   "interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='org.freedesktop.UPower'"
 );
 
-pub(super) fn resume_source(services: &mut impl Services) -> io::Result<Source> {
-  let wake = latch::pipe().run(services.wakeups())?;
-  let stop = latch::pipe().run(services.wakeups())?;
-  let Ok((connection, signals, clock)) = services.resume_services();
-  let worker = Fiber::start(stop.saying, move || {
-    let Ok(_finished) = retry_with(
-      &mut (stop.waiting, wake.saying, connection, signals),
-      |(stopped, waking, bus, _)| match watch_resume(stopped, waking, bus) {
-        Ok(()) | Err(ConnectionError::Stopped) => ControlFlow::Break(()),
-        Err(fault) => {
-          console_core_logging::debug!("console-bar: logind resume subscription: {fault}");
-          ControlFlow::Continue(())
-        }
-      },
-      || clock.elapsed(),
-      |(stopped, _, _, wakeups), delay| match latch::wait(stopped.as_fd(), None, Some(delay))
-        .run(wakeups)
-      {
-        Ok(Ready::Elapsed | Ready::Readable) => ControlFlow::Continue(()),
-        Ok(Ready::Stopped) => ControlFlow::Break(()),
-        Err(fault) => {
-          console_core_logging::warn!("console-bar: waiting to reconnect to logind: {fault}");
-          ControlFlow::Break(())
-        }
-      },
-    );
+#[must_use = "run the effect to acquire the resume watch and its stop handle"]
+pub(super) fn resume<Host: Services>() -> impl Effect<Source, io::Error, Host> {
+  move |services: &mut Host| {
+    let wake = latch::pipe().run(services.wakeups())?;
+    let stop = latch::pipe().run(services.wakeups())?;
+    let Ok((connection, signals, clock)) = services.resume_services();
+    let from = Woke::Resume;
+    let worker = Fiber::start(stop.saying, move || {
+      let watch = reconnect(
+        |(stopped, waking, bus, _): &mut (OwnedFd, File, _, _)| {
+          let Ok(next) = after_resume(watch_resume(stopped, waking, bus));
+          next
+        },
+        || clock.elapsed(),
+        |(stopped, _, _, wait), delay| {
+          let result = latch::wait(stopped.as_fd(), None, Some(delay)).run(wait);
+          let Ok(next) = after_wait(from, result);
+          next
+        },
+      );
 
-    Exit::Failure(Cause::Interrupt)
-  })
-  .run(services.threads())?;
-
-  Ok(Source {
-    from: Woke::Resume,
-    reading: wake.waiting,
-    _subscription: Subscription::Logind { _worker: worker },
-  })
-}
-
-pub(super) fn native_surfaces(
-  control: PathBuf,
-  services: &mut impl Services,
-) -> io::Result<Source> {
-  let wake = latch::pipe().run(services.wakeups())?;
-  let stop = latch::pipe().run(services.wakeups())?;
-  let Ok((_bus, signals, clock)) = services.resume_services();
-  let worker = Fiber::start(stop.saying, move || {
-    let Ok(_finished) = retry_with(
-      &mut (stop.waiting, wake.saying, LocalSocket, signals),
-      |(stopped, waking, sockets, wait)| match watch_compositor(
-        &control, stopped, waking, sockets, wait,
-      ) {
-        Ok(Ready::Stopped) => ControlFlow::Break(()),
-        Ok(Ready::Readable | Ready::Elapsed) => ControlFlow::Continue(()),
-        Err(fault) => {
-          console_core_logging::debug!("console-bar: compositor subscription: {fault}");
-          ControlFlow::Continue(())
-        }
-      },
-      || clock.elapsed(),
-      |(stopped, _, _, wait), delay| match latch::wait(stopped.as_fd(), None, Some(delay))
-        .run(wait)
-      {
-        Ok(Ready::Elapsed | Ready::Readable) => ControlFlow::Continue(()),
-        Ok(Ready::Stopped) => ControlFlow::Break(()),
-        Err(fault) => {
-          console_core_logging::warn!("console-bar: waiting for compositor: {fault}");
-          ControlFlow::Break(())
-        }
-      },
-    );
-
-    Exit::Failure(Cause::Interrupt)
-  })
-  .run(services.threads())?;
-
-  Ok(Source {
-    from: Woke::Surfaces,
-    reading: wake.waiting,
-    _subscription: Subscription::Compositor { _worker: worker },
-  })
-}
-
-fn watch_compositor(
-  control: &Path,
-  stopped: &OwnedFd,
-  wake: &File,
-  sockets: &mut LocalSocket,
-  wait: &mut impl Wakeups,
-) -> io::Result<Ready> {
-  let stream = console_compositor::native::Effect::run(native::subscribe(control), sockets)?;
-
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "the caller interrupts the blocking latch wait by closing the stop descriptor"
-    )
-  )]
-  loop {
-    let ready = latch::wait(stopped.as_fd(), Some(stream.as_fd()), None).run(wait)?;
-
-    match ready {
-      Ready::Stopped => return Ok(Ready::Stopped),
-      Ready::Elapsed => return Ok(Ready::Elapsed),
-      Ready::Readable => {}
-    }
-
-    let update = console_compositor::native::run_shared(native::read_update(), &stream)?;
-
-    match update {
-      WorkspaceUpdate::Modified => pulse(wake).map_err(io::Error::from)?,
-      WorkspaceUpdate::Pending => {}
-      WorkspaceUpdate::Disconnected => return Ok(Ready::Readable),
-    }
+      match watch.run(&mut (stop.waiting, wake.saying, connection, signals)) {
+        Ok(()) => Exit::Failure(Cause::Interrupt),
+        Err(error) => Exit::Failure(Cause::Die(Defect::Iteration(error))),
+      }
+    })
+    .run(services.threads())?;
+    Ok(Source {
+      from,
+      reading: wake.waiting,
+      _subscription: Subscription::Watching { _worker: worker },
+    })
   }
+}
+
+fn after_resume(result: Result<(), ConnectionError>) -> Result<ControlFlow<()>, Never> {
+  Ok(match result {
+    Ok(()) | Err(ConnectionError::Stopped) => ControlFlow::Break(()),
+    Err(fault) => {
+      console_core_logging::debug!("console-bar: logind resume subscription: {fault}");
+      ControlFlow::Continue(())
+    }
+  })
+}
+
+fn after_wait(from: Woke, result: io::Result<Ready>) -> Result<ControlFlow<()>, Never> {
+  Ok(match result {
+    Ok(Ready::Elapsed | Ready::Readable) => ControlFlow::Continue(()),
+    Ok(Ready::Stopped) => ControlFlow::Break(()),
+    Err(fault) => {
+      console_core_logging::warn!("console-bar: waiting to reconnect to {from:?}: {fault}");
+      ControlFlow::Break(())
+    }
+  })
 }
 
 #[doc = "Refresh current readings after subscribing in case they changed while the system bus was unavailable."]
@@ -206,35 +180,40 @@ fn watch_resume(
   let mut bus = Bus::system_until(stopped).run(connection)?;
   let Ok(rule) = sleep_match();
   watch_resume_subscribe(wake, &mut bus, &rule)?;
+  power_events(&mut bus, wake)
+}
 
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "the logind socket read wakes when the owner closes the stop descriptor"
-    )
-  )]
-  loop {
-    let message = Bus::receive().run(&mut bus)?;
-    let Ok(sleep) = sleep_signal(&message);
-    let sample = match sleep {
-      Some(signal) => {
-        let sample = sleep_sample(signal, wake)?;
+fn power_events(bus: &mut Bus, wake: &File) -> Result<(), ConnectionError> {
+  iterate_effect_with(
+    (),
+    |()| {
+      move |connection: &mut Bus| {
+        let message = Bus::receive().run(connection)?;
+        let sample = power_sample(&message, wake)?;
 
-        Some(sample)
+        match sample {
+          Some(edge) => {
+            let Ok(()) = record_power(edge);
+          }
+          None => {}
+        }
+
+        Ok(Step::Again(()))
       }
-      None => {
-        let Ok(edge) = power_edge(&message);
+    },
+    |_| ConnectionError::Ended,
+  )
+  .run(bus)
+}
 
-        edge
-      }
-    };
+fn power_sample(message: &Message, wake: &File) -> io::Result<Option<Sample>> {
+  let Ok(sleep) = sleep_signal(message);
 
-    match sample {
-      Some(edge) => {
-        let Ok(()) = record_power(edge);
-      }
-      None => {}
+  match sleep {
+    Some(signal) => sleep_sample(signal, wake).map(Some),
+    None => {
+      let Ok(edge) = power_edge(message);
+      Ok(edge)
     }
   }
 }
@@ -281,36 +260,49 @@ fn power_edge(message: &Message) -> Result<Option<Sample>, Never> {
   }
 
   Ok(properties.iter().find_map(|property| {
-    let group = match property {
-      Value::Group(pair) => pair,
-      Value::Byte(_)
-      | Value::Truth(_)
-      | Value::Signed16(_)
-      | Value::Unsigned16(_)
-      | Value::Signed32(_)
-      | Value::Unsigned32(_)
-      | Value::Signed64(_)
-      | Value::Unsigned64(_)
-      | Value::Fraction(_)
-      | Value::Word(_)
-      | Value::Path(_)
-      | Value::Shape(_)
-      | Value::List(_)
-      | Value::Variant { .. } => return None,
-    };
-    let (name, payload) = match group.as_slice() {
-      [Value::Word(name), payload] => (name, payload),
-      _ => return None,
-    };
-    let on_battery = (name == "OnBattery").then_some(payload)?;
-    let Ok(truth) = on_battery.truth();
-
-    match truth {
-      Some(Truth::Yes) => Some(Sample::Unplugged),
-      Some(Truth::No) => Some(Sample::PluggedIn),
-      None => None,
-    }
+    let Ok(sample) = battery_sample(property);
+    sample
   }))
+}
+
+fn battery_sample(property: &Value) -> Result<Option<Sample>, Never> {
+  let group = match property {
+    Value::Group(pair) => pair,
+    Value::Byte(_)
+    | Value::Truth(_)
+    | Value::Signed16(_)
+    | Value::Unsigned16(_)
+    | Value::Signed32(_)
+    | Value::Unsigned32(_)
+    | Value::Signed64(_)
+    | Value::Unsigned64(_)
+    | Value::Fraction(_)
+    | Value::Word(_)
+    | Value::Path(_)
+    | Value::Shape(_)
+    | Value::List(_)
+    | Value::Variant { .. } => return Ok(None),
+  };
+  let (name, payload) = match group.as_slice() {
+    [Value::Word(name), payload] => (name, payload),
+    _ => return Ok(None),
+  };
+  battery_state(name, payload)
+}
+
+fn battery_state(name: &str, payload: &Value) -> Result<Option<Sample>, Never> {
+  match name {
+    "OnBattery" => {}
+    _ => return Ok(None),
+  }
+
+  let Ok(truth) = payload.truth();
+
+  Ok(match truth {
+    Some(Truth::Yes) => Some(Sample::Unplugged),
+    Some(Truth::No) => Some(Sample::PluggedIn),
+    None => None,
+  })
 }
 
 fn record_power(sample: Sample) -> Result<(), Never> {
@@ -385,31 +377,55 @@ enum Reading {
   Ended,
 }
 
+impl Reading {
+  fn ended(self) -> Result<Self, Never> {
+    Ok(match self {
+      Self::Different => Self::Different,
+      Self::Idle | Self::Ended => Self::Ended,
+    })
+  }
+}
+
 fn reading(one: &Source) -> Result<Reading, Never> {
   let mut incoming = [0; 4096];
   let mut pending = Reading::Idle;
 
   for _ in 0..16 {
-    match classify_io(console_operating_system_descriptors::read_available(
-      &one.reading,
-      &mut incoming,
-    )) {
-      Ok(0) => match pending {
-        Reading::Different => return Ok(Reading::Different),
-        Reading::Idle | Reading::Ended => return Ok(Reading::Ended),
-      },
-      Ok(_bytes) => pending = Reading::Different,
-      Err((IoCondition::WouldBlock, _wouldblock)) => return Ok(pending),
-      Err((IoCondition::Interrupted, _interrupted)) => continue,
-      Err((_condition, fault)) => {
-        eprintln!("console-bar: {:?} wake source failed: {fault}", one.from);
+    let Ok(next) = pending.read(one, &mut incoming);
 
-        return Ok(Reading::Ended);
-      }
+    match next {
+      ControlFlow::Break(done) => return Ok(done),
+      ControlFlow::Continue(after) => pending = after,
     }
   }
 
   Ok(pending)
+}
+
+impl Reading {
+  fn read(self, source: &Source, incoming: &mut [u8]) -> Result<ControlFlow<Self, Self>, Never> {
+    Ok(
+      match classify_io(console_operating_system_descriptors::read_available(
+        &source.reading,
+        incoming,
+      )) {
+        Ok(0) => {
+          let Ok(done) = self.ended();
+          ControlFlow::Break(done)
+        }
+        Ok(_bytes) => ControlFlow::Continue(Self::Different),
+        Err((IoCondition::WouldBlock, _wouldblock)) => ControlFlow::Break(self),
+        Err((IoCondition::Interrupted, _interrupted)) => ControlFlow::Continue(self),
+        Err((_condition, fault)) => {
+          console_core_logging::warn!(
+            "console-bar: {:?} wake source failed: {fault}",
+            source.from
+          );
+          ControlFlow::Break(Self::Ended)
+        }
+      },
+    )
+  }
 }
 
 pub(super) fn take_woken(sources: &mut Vec<Source>) -> Result<BTreeSet<Woke>, Never> {

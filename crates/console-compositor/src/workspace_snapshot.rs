@@ -1,11 +1,14 @@
 //! The compositor observations shared by the bar and overview.
 
+mod provider;
+pub use provider::Provider;
+
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
 use console_core_time::ElapsedTime;
+use console_waiting::clock::Instant;
 use std::path::Path;
-use std::time::Instant;
 
 use console_core_number_conversion::fixed_index;
 use console_core_time::{MonotonicClock, monotonic_time};
@@ -13,17 +16,19 @@ use console_waiting::clock::SystemMonotonicClock;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-  ActiveWorkspace, Clients, Effect, Monitor, Monitors, Query, Question, Window, Workspace,
-  Workspaces, answer, batch, socket,
+  ActiveWindow, ActiveWorkspace, Clients, Effect, Monitor, Monitors, Query, Question, Window,
+  Workspace, Workspaces, answer, batch, socket,
 };
 
 pub use crate::batch::Error;
 
-const QUESTIONS: [Query; 4] = [
+const QUESTIONS: [Query; 6] = [
   ActiveWorkspace::ASKED,
   Workspaces::ASKED,
   Clients::ASKED,
   Monitors::ASKED,
+  ActiveWindow::ASKED,
+  crate::Layers::ASKED,
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -37,6 +42,11 @@ const QUESTIONS: [Query; 4] = [
   reason = "the versioned event client limits the complete snapshot frame before deserializing these lists"
 )]
 pub struct Snapshot {
+  /// Stable address in the window list, absent when no window owns focus.
+  #[serde(default)]
+  pub focused: Option<String>,
+  #[serde(default)]
+  pub layers: Vec<crate::Layer>,
   pub front: Option<Workspace>,
   pub workspaces: Vec<Workspace>,
   pub clients: Vec<Window>,
@@ -55,6 +65,19 @@ pub struct Timing {
 pub enum QueryPlan {
   Batch,
   Separate,
+}
+
+/// Bounded recovery when the desktop relay is unavailable. Only Hyprland
+/// supports separate requests when a batch is unsupported.
+#[must_use = "run on the session's compositor"]
+pub fn recover<C: socket::Connection>() -> impl Effect<Snapshot, Error, C> {
+  |connection: &mut C| match capture_with(QueryPlan::Batch).run(connection) {
+    Ok(snapshot) => Ok(snapshot),
+    Err(fault) => match connection.native_control() {
+      Ok(Some(_)) => Err(fault),
+      Ok(None) => capture_with(QueryPlan::Separate).run(connection),
+    },
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -102,7 +125,9 @@ pub fn capture_at_with_clock<CompositorConnection: socket::Connection>(
     let Ok(native) = connection.native_control();
 
     match native {
-      Some(endpoint) => native_capture(clock, &endpoint),
+      Some(endpoint) => {
+        native_capture(clock, &endpoint).map(|(snapshot, timing, _)| (snapshot, timing))
+      }
       None => hyprland_capture(at, plan, clock, connection),
     }
   }
@@ -111,7 +136,7 @@ pub fn capture_at_with_clock<CompositorConnection: socket::Connection>(
 fn native_capture(
   clock: &impl MonotonicClock<Instant = Instant>,
   endpoint: &Path,
-) -> Result<(Snapshot, Timing), Error> {
+) -> Result<(Snapshot, Timing, crate::native::Shell), Error> {
   let error = |why| Error::Question(crate::HyprctlError::Console(Query::Clients, why));
   let mut clock_2 = clock;
   let Ok(start) = console_core_time::Effect::run(monotonic_time(), &mut clock_2);
@@ -128,6 +153,7 @@ fn native_capture(
       socket: end.time_since_or_zero(start),
       ..Timing::default()
     },
+    shell,
   ))
 }
 
@@ -167,7 +193,11 @@ fn separate_snapshot<CompositorConnection: socket::Connection>(
   let clients = separate(at, Clients, clock, timing, connection)?;
   let monitors = separate(at, Monitors, clock, timing, connection)?;
 
+  let focused =
+    separate(at, ActiveWindow, clock, timing, connection)?.map(|window| window.address);
   Ok(Snapshot {
+    layers: separate(at, crate::Layers, clock, timing, connection)?,
+    focused,
     front,
     workspaces,
     clients,
@@ -235,7 +265,10 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Snapshot, Error> {
     let clients = batch::next(replies, Clients)?;
     let monitors = batch::next(replies, Monitors)?;
 
+    let focused = batch::next(replies, ActiveWindow)?.map(|window| window.address);
     Ok(Snapshot {
+      layers: batch::next(replies, crate::Layers)?,
+      focused,
       front,
       workspaces,
       clients,
@@ -256,9 +289,16 @@ mod tests {
 
     []
 
-    [{"name":"eDP-1"}]"#;
+    [{"name":"eDP-1"}] {} {"eDP-1":{"levels":{"3":[{"namespace":"calendar-panel"}]}}}"#;
 
     let snapshot = decode_batch(bytes)?;
+    assert_eq!(
+      snapshot
+        .layers
+        .first()
+        .map(|layer| layer.namespace.as_str()),
+      Some("calendar-panel")
+    );
     assert_eq!(snapshot.front.as_ref().map(|front| front.id), Some(3));
     assert_eq!(snapshot.workspaces.len(), 1);
     assert!(snapshot.clients.is_empty());
@@ -275,7 +315,7 @@ mod tests {
       Err(Error::MissingReply(crate::Query::Monitors))
     ));
     assert!(matches!(
-      decode_batch(br#"{"id":0,"name":""} [] [] [] []"#),
+      decode_batch(br#"{"id":0,"name":""} [] [] [] {} {} []"#),
       Err(Error::ExtraReply)
     ));
 
@@ -285,8 +325,9 @@ mod tests {
   #[test]
   fn a_non_utf8_window_title_survives_the_batch() -> Result<(), Error> {
     let bytes =
-      b"{\"id\":2,\"name\":\"two\"} [] [{\"address\":\"0x23\",\"title\":\"caf\xe9\"}] []";
+      b"{\"id\":2,\"name\":\"two\"} [] [{\"address\":\"0x23\",\"title\":\"caf\xe9\"}] [] {\"address\":\"0x23\"} {}";
     let snapshot = decode_batch(bytes)?;
+    assert_eq!(snapshot.focused.as_deref(), Some("0x23"));
     assert_eq!(
       snapshot.clients.first().map(|client| client.title.as_str()),
       Some("café")

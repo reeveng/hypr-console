@@ -16,15 +16,17 @@
 use console_application_calculator_configuration::Format;
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
-use console_core_state_machine::Machine;
+use console_core_state_machine::SingleEffectMachine;
+use console_core_synchronization::nonpoison::unpoison;
 use console_panel_user_interface::card::{Card, Door};
-use console_panel_user_interface::icons::Icon;
 use console_panel_user_interface::page::{
-  Active, Alignment, ButtonPress, ButtonStyle, Headline, Page, Picture, Row, Rows, Showing,
+  Active, Alignment, ButtonStyle, Headline, KeyOutcome, Keysym, Page, Picture, Row, Rows, Showing,
 };
+use console_panel_user_interface::ui::keypad;
+use console_panel_user_interface::window::PanelCheckpoint;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::sum::{Calculator, Key, Operator, Sum};
+use crate::sum::{Calculator, Key, Operator, Refresh, Sum};
 
 pub const WHO: &str = "calculator";
 
@@ -40,7 +42,12 @@ const TITLE: &str = "Calculator";
     reason = "the retained keypad actions and row reader share one accumulator scoped to the open panel"
   )
 )]
-struct Keypad(Arc<Mutex<Sum>>);
+struct Keypad(Arc<PanelState>);
+
+struct PanelState {
+  sum: Mutex<Sum>,
+  writer: Option<PanelCheckpoint<crate::sum::recovery::Calculation>>,
+}
 
 impl Keypad {
   #[cfg_attr(
@@ -50,10 +57,16 @@ impl Keypad {
       reason = "each retained key handler and the row reader carry the same per-panel accumulator"
     )
   )]
-  fn new() -> Result<Self, Never> {
-    let Ok(initial) = Calculator::initial_transition(&(), None);
+  fn new(
+    previous: Option<Sum>,
+    writer: Option<PanelCheckpoint<crate::sum::recovery::Calculation>>,
+  ) -> Result<Self, Never> {
+    let Ok(initial) = Calculator::initialize(&(), previous);
 
-    Ok(Self(Arc::new(Mutex::new(initial.state))))
+    Ok(Self(Arc::new(PanelState {
+      sum: Mutex::new(initial.state),
+      writer,
+    })))
   }
 
   #[cfg_attr(
@@ -64,59 +77,68 @@ impl Keypad {
     )
   )]
   fn held(&self) -> Result<MutexGuard<'_, Sum>, Never> {
-    Ok(match self.0.lock() {
-      Ok(held) => held,
-      Err(poisoned) => poisoned.into_inner(),
-    })
+    Ok(unpoison(self.0.sum.lock()))
   }
 
-  fn press(&self, key: Key) -> Result<(), Never> {
+  fn press(&self, key: Key) -> Result<Option<Refresh>, Never> {
     let Ok(mut held) = self.held();
-    let Ok(transition) = Calculator::transition(std::mem::take(&mut *held), key);
-    *held = transition.state;
+    let Ok(refresh) = Calculator::apply_to(&mut held, key);
 
-    Ok(())
+    match (refresh, &self.0.writer) {
+      (Some(Refresh), Some(writer)) => {
+        let Ok(value) = held.snapshot();
+        let Ok(()) = writer.changed(value);
+      }
+      (None, _) | (_, None) => {}
+    }
+
+    Ok(refresh)
+  }
+
+  fn type_key(&self, symbol: Keysym) -> Result<KeyOutcome, Never> {
+    let Ok(binding) = keypad::command(&KEYPAD, symbol);
+
+    match binding {
+      Some(key) => {
+        let Ok(_refresh) = self.press(key);
+
+        Ok(KeyOutcome::Handled)
+      }
+      None => Ok(KeyOutcome::Ignored),
+    }
   }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Label {
-  Written(&'static str),
-  Symbol(Icon),
-}
-
-use Label::{Symbol, Written};
-
-const KEYPAD: [&[(Label, Key)]; 5] = [
+const KEYPAD: [&[(keypad::Button, Key)]; 5] = [
   &[
-    (Written("AC"), Key::Clear),
-    (Written("\u{b1}"), Key::Sign),
-    (Written("%"), Key::Percent),
-    (Written("\u{f7}"), Key::Operator(Operator::Divide)),
+    (keypad::CLEAR, Key::Clear),
+    (keypad::SIGN, Key::Sign),
+    (keypad::PERCENT, Key::Percent),
+    (keypad::DIVIDE, Key::Operator(Operator::Divide)),
   ],
   &[
-    (Written("7"), Key::Digit(7)),
-    (Written("8"), Key::Digit(8)),
-    (Written("9"), Key::Digit(9)),
-    (Written("\u{d7}"), Key::Operator(Operator::Multiply)),
+    (keypad::SEVEN, Key::Digit(7)),
+    (keypad::EIGHT, Key::Digit(8)),
+    (keypad::NINE, Key::Digit(9)),
+    (keypad::MULTIPLY, Key::Operator(Operator::Multiply)),
   ],
   &[
-    (Written("4"), Key::Digit(4)),
-    (Written("5"), Key::Digit(5)),
-    (Written("6"), Key::Digit(6)),
-    (Written("\u{2212}"), Key::Operator(Operator::Subtract)),
+    (keypad::FOUR, Key::Digit(4)),
+    (keypad::FIVE, Key::Digit(5)),
+    (keypad::SIX, Key::Digit(6)),
+    (keypad::SUBTRACT, Key::Operator(Operator::Subtract)),
   ],
   &[
-    (Written("1"), Key::Digit(1)),
-    (Written("2"), Key::Digit(2)),
-    (Written("3"), Key::Digit(3)),
-    (Written("+"), Key::Operator(Operator::Add)),
+    (keypad::ONE, Key::Digit(1)),
+    (keypad::TWO, Key::Digit(2)),
+    (keypad::THREE, Key::Digit(3)),
+    (keypad::ADD, Key::Operator(Operator::Add)),
   ],
   &[
-    (Written("0"), Key::Digit(0)),
-    (Written("."), Key::Point),
-    (Symbol(Icon::Backspace), Key::Backspace),
-    (Written("="), Key::Equals),
+    (keypad::ZERO, Key::Digit(0)),
+    (keypad::POINT, Key::Point),
+    (keypad::BACKSPACE, Key::Backspace),
+    (keypad::EQUALS, Key::Equals),
   ],
 ];
 
@@ -136,7 +158,29 @@ pub fn card(_argv: &[String]) -> Result<Card, Never> {
 }
 
 pub fn card_with_format(format: Format) -> Result<Card, Never> {
-  let Ok(held) = Keypad::new();
+  build(format, None, None)
+}
+
+pub(crate) fn recoverable(format: Format) -> Result<Card, Never> {
+  match PanelCheckpoint::open(Sum::restored) {
+    Ok((writer, lifetime, previous)) => {
+      let Ok(card) = build(format, previous, Some(writer));
+      card.shutting(Box::new(move || lifetime.finish()))
+    }
+    Err(fault) => {
+      console_core_logging::warn!("Calculator recovery unavailable: {fault}");
+      card_with_format(format)
+    }
+  }
+}
+
+#[doc = "Use an empty calculator for the shared opening frame. Only live rows display recovered values."]
+fn build(
+  format: Format,
+  previous: Option<Sum>,
+  writer: Option<PanelCheckpoint<crate::sum::recovery::Calculation>>,
+) -> Result<Card, Never> {
+  let Ok(held) = Keypad::new(previous, writer);
 
   Card::new(move || {
     let Ok(initial) = rows_for(&held, Sum::default(), format);
@@ -146,18 +190,22 @@ pub fn card_with_format(format: Format) -> Result<Card, Never> {
 
       rows
     });
-    let Ok(page) = Page::new(TITLE, rows);
-    let Ok(identity) = format.name();
-    let Ok(fixed) = page.fixed_opening(identity);
-    let Ok(ready) = fixed.meanwhile(move || initial.clone());
+    let typing = held.clone();
+    let Ok(page) =
+      Page::new(TITLE, rows).and_then(|page| page.on_key(move |symbol| typing.type_key(symbol)));
+    let Ok(ready) = page.meanwhile(move || initial.clone());
 
     vec![ready]
   })
 }
 
 fn press(held: &Keypad, key: Key, showing: &dyn Showing) -> Result<(), Never> {
-  let Ok(()) = held.press(key);
-  showing.refresh();
+  let Ok(refresh) = held.press(key);
+
+  match refresh {
+    Some(Refresh) => showing.refresh(),
+    None => {}
+  }
 
   Ok(())
 }
@@ -190,7 +238,7 @@ fn rows_for(held: &Keypad, sum: Sum, format: Format) -> Result<Vec<Row>, Never> 
   for keys in KEYPAD {
     let mut presses = Vec::new();
 
-    for (label, key) in keys {
+    for (cap, key) in keys {
       let pressing = held.clone();
       let key_2 = *key;
       let Ok(now) = rows_for_on_key(lit, key_2);
@@ -198,10 +246,7 @@ fn rows_for(held: &Keypad, sum: Sum, format: Format) -> Result<Vec<Row>, Never> 
       let does = move |showing: &dyn Showing| {
         let Ok(()) = press(&pressing, key_2, showing);
       };
-      let Ok(button) = match label {
-        Written(says) => ButtonPress::labelled(says, now, does),
-        Symbol(icon) => ButtonPress::new(*icon, now, does),
-      };
+      let Ok(button) = cap.press(now, does);
       let Ok(button_2) = button.styled(style);
 
       presses.push(button_2);
@@ -294,6 +339,72 @@ mod tests {
         .and_then(|row| row.headline.as_ref())
         .map(|headline| headline.big.clone()),
     )
+  }
+
+  #[test]
+  fn number_row_and_numeric_keypad_type_into_the_display() -> Result<(), Failure> {
+    let (page, done) = keypad()?;
+    let type_key = page.on_key.as_ref().ok_or("missing keyboard input")?;
+
+    for symbol in [
+      Keysym::_1,
+      Keysym::_2,
+      Keysym::_3,
+      Keysym::_4,
+      Keysym::_5,
+      Keysym::_6,
+      Keysym::_7,
+      Keysym::_8,
+      Keysym::_9,
+      Keysym::_0,
+    ] {
+      assert_eq!(type_key(symbol), Ok(KeyOutcome::Handled));
+    }
+
+    assert_eq!(big(&page), Ok(Some(String::from("1234567890"))));
+    assert_eq!(type_key(Keysym::Left), Ok(KeyOutcome::Ignored));
+    assert_eq!(type_key(Keysym::Delete), Ok(KeyOutcome::Handled));
+
+    for symbol in [
+      Keysym::KP_1,
+      Keysym::KP_2,
+      Keysym::KP_Decimal,
+      Keysym::KP_5,
+      Keysym::KP_Multiply,
+      Keysym::KP_2,
+      Keysym::KP_Enter,
+    ] {
+      assert_eq!(type_key(symbol), Ok(KeyOutcome::Handled));
+    }
+
+    assert_eq!(big(&page), Ok(Some(String::from("25"))));
+    let Ok(()) = done();
+
+    Ok(())
+  }
+
+  #[test]
+  fn typing_and_tapping_share_one_sum() -> Result<(), Failure> {
+    let (page, done) = keypad()?;
+    let type_key = page.on_key.as_ref().ok_or("missing keyboard input")?;
+
+    for symbol in [
+      Keysym::_1,
+      Keysym::_9,
+      Keysym::BackSpace,
+      Keysym::comma,
+      Keysym::_5,
+      Keysym::plus,
+    ] {
+      assert_eq!(type_key(symbol), Ok(KeyOutcome::Handled));
+    }
+
+    assert_eq!(pressed_on_the_card(&page, (4, 1)), Ok(Pressed::Yes));
+    assert_eq!(type_key(Keysym::equal), Ok(KeyOutcome::Handled));
+    assert_eq!(big(&page), Ok(Some(String::from("3.5"))));
+    let Ok(()) = done();
+
+    Ok(())
   }
 
   #[test]

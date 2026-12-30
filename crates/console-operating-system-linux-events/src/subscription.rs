@@ -51,28 +51,30 @@ use console_core_effect::portable::Effect;
 use console_core_time::Duration;
 use console_operating_system_linux_interprocess_communication::unix_stream::LocalSocket;
 use std::collections::BTreeSet;
-use std::io::{BufReader, Write};
+use std::io::Write;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
-use console_core_bounded_reads::{Line, LineEnding, LinePart};
+use console_core_effect::reconnect::{Round, reconnect};
+use console_core_effect::{Cause, Defect};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_core_reconnect::{Round, Wait, retry};
 use console_program_contract::{Change, EventGroup};
 use console_program_lifetime::threads::{Exit, Fiber, LocalThreads};
 use console_waiting::clock::{Clock, LiveClock};
+use std::ops::ControlFlow;
 
 use super::place;
 use console_events_wire::Message;
-use console_operating_system_linux_interprocess_communication::unix_stream::receive_line;
 
 #[doc = "Uses no services."]
 mod lifecycle;
 use lifecycle::{Connection, Request, State, Work};
+mod reader;
+use reader::read_events;
 
 pub struct Subscriber {
   subscriptions: Subscriptions,
@@ -104,10 +106,7 @@ struct Wanted {
   destination: Option<Destination>,
 }
 
-enum Destination {
-  Mailbox(SyncSender<Received>),
-  Callback(Box<dyn Fn(Received) -> Delivery + Send + Sync>),
-}
+type Destination = Box<dyn Fn(Received) -> Result<Delivery, Received> + Send + Sync>;
 
 impl Wanted {
   fn change(&mut self, request: Request<UnixStream>) -> Result<Option<Work<UnixStream>>, Never> {
@@ -227,19 +226,22 @@ impl Subscriptions {
         }
       };
       let Ok(clock) = LiveClock::started();
-      let Ok(()) = retry(
-        || {
-          let Ok(round) = round(&at_2, &owner, &output, &stopped);
-          round
+      let subscription = reconnect(
+        |receiver: &mut Destination| match round(&at_2, &owner, receiver, &stopped) {
+          Ok(Round::Another) => ControlFlow::Continue(()),
+          Ok(Round::Finished) => ControlFlow::Break(()),
         },
         || clock.elapsed(),
-        |gap| match stopped.recv_timeout(gap) {
-          Err(RecvTimeoutError::Timeout) => Wait::Elapsed,
-          Ok(()) | Err(RecvTimeoutError::Disconnected) => Wait::Interrupted,
+        |_, gap| match stopped.recv_timeout(gap) {
+          Err(RecvTimeoutError::Timeout) => ControlFlow::Continue(()),
+          Ok(()) | Err(RecvTimeoutError::Disconnected) => ControlFlow::Break(()),
         },
       );
 
-      Exit::Success(())
+      match subscription.provide_service(output).run(&mut ()) {
+        Ok(()) => Exit::Success(()),
+        Err(error) => Exit::Failure(Cause::Die(Defect::Iteration(error))),
+      }
     })) {
       Ok(worker) => match to_worker.try_send(destination) {
         Ok(()) => {
@@ -299,6 +301,17 @@ pub trait CallbackService {
   ) -> Result<Subscriptions, Never>;
 }
 
+#[doc = "Offer one event without blocking. Return the original event on a full queue."]
+#[doc = "The subscription worker owns the retry and checks for cancellation between attempts."]
+pub trait SinkService {
+  fn connect_to(
+    &mut self,
+    endpoint: Endpoint<'_>,
+    event_groups: &[EventGroup],
+    offer: impl Fn(Received) -> Result<Delivery, Received> + Send + Sync + 'static,
+  ) -> Result<Subscriptions, Never>;
+}
+
 pub struct LocalSubscriptions;
 
 impl LocalSubscriptions {
@@ -316,8 +329,13 @@ impl Service for LocalSubscriptions {
     event_groups: &[EventGroup],
   ) -> Result<Subscriber, Never> {
     let (sender, receiver) = sync_channel(256);
-    let Ok(at) = socket(endpoint);
-    let Ok(subscriptions) = started(at, event_groups, Destination::Mailbox(sender));
+    let Ok(subscriptions) = self.connect_to(endpoint, event_groups, move |event| {
+      match sender.try_send(event) {
+        Ok(()) => Ok(Delivery::Sent),
+        Err(TrySendError::Disconnected(_)) => Ok(Delivery::Closed),
+        Err(TrySendError::Full(queued)) => Err(queued),
+      }
+    });
 
     Ok(Subscriber {
       subscriptions,
@@ -333,8 +351,19 @@ impl CallbackService for LocalSubscriptions {
     event_groups: &[EventGroup],
     receive: impl Fn(Received) -> Delivery + Send + Sync + 'static,
   ) -> Result<Subscriptions, Never> {
+    self.connect_to(endpoint, event_groups, move |event| Ok(receive(event)))
+  }
+}
+
+impl SinkService for LocalSubscriptions {
+  fn connect_to(
+    &mut self,
+    endpoint: Endpoint<'_>,
+    event_groups: &[EventGroup],
+    offer: impl Fn(Received) -> Result<Delivery, Received> + Send + Sync + 'static,
+  ) -> Result<Subscriptions, Never> {
     let Ok(at) = socket(endpoint);
-    started(at, event_groups, Destination::Callback(Box::new(receive)))
+    started(at, event_groups, Box::new(offer))
   }
 }
 
@@ -356,6 +385,16 @@ fn socket(endpoint: Endpoint<'_>) -> Result<Option<PathBuf>, Never> {
       }
     },
   })
+}
+
+#[doc = "Use an existing bounded inbox. The worker retries one refused item until accepted or stopped."]
+#[must_use = "this effect does nothing until it is run"]
+pub fn connect_to<'a, Provider: SinkService>(
+  endpoint: Endpoint<'a>,
+  event_groups: &'a [EventGroup],
+  offer: impl Fn(Received) -> Result<Delivery, Received> + Send + Sync + 'static,
+) -> impl Effect<Subscriptions, Never, Provider> + 'a {
+  move |service: &mut Provider| service.connect_to(endpoint, event_groups, offer)
 }
 
 #[doc = "Deliver directly on the subscription worker. The receiver must return without blocking."]
@@ -493,23 +532,26 @@ fn deliver(
   stopped: &Receiver<()>,
   event: Received,
 ) -> Result<Delivery, Never> {
+  retry_delivery(event, || interest(desired), destination, stopped)
+}
+
+fn retry_delivery(
+  event: Received,
+  check: impl Fn() -> Result<Interest, Never>,
+  destination: &dyn Fn(Received) -> Result<Delivery, Received>,
+  stopped: &Receiver<()>,
+) -> Result<Delivery, Never> {
   let delivered = iterate(event, |pending| {
-    let Ok(interest) = interest(desired);
+    let Ok(interest) = check();
 
     match interest {
       Interest::Gone => return Ok(Step::Halt(Delivery::Closed)),
       Interest::Active => {}
     }
 
-    let sender = match destination {
-      Destination::Mailbox(sender) => sender,
-      Destination::Callback(receive) => return Ok(Step::Halt(receive(pending))),
-    };
-
-    Ok(match sender.try_send(pending) {
-      Ok(()) => Step::Halt(Delivery::Sent),
-      Err(TrySendError::Disconnected(_)) => Step::Halt(Delivery::Closed),
-      Err(TrySendError::Full(queued)) => match stopped.recv_timeout(DELIVERY_RETRY) {
+    Ok(match destination(pending) {
+      Ok(done) => Step::Halt(done),
+      Err(queued) => match stopped.recv_timeout(DELIVERY_RETRY) {
         Err(RecvTimeoutError::Timeout) => Step::Again(queued),
         Ok(()) | Err(RecvTimeoutError::Disconnected) => Step::Halt(Delivery::Closed),
       },
@@ -530,70 +572,6 @@ fn deliver_with_delivered(
       Delivery::Closed
     }
   })
-}
-
-fn read_events(
-  reading: UnixStream,
-  desired: &Reconnect,
-  destination: &Destination,
-  stopped: &Receiver<()>,
-) -> Result<Round, Never> {
-  let Ok(connected) = deliver(desired, destination, stopped, Received::Connected);
-
-  match connected {
-    Delivery::Sent => {}
-    Delivery::Closed => return retired(desired),
-  }
-
-  let mut input = BufReader::new(reading);
-  let Ok(mut frame) = Line::new(console_events_wire::REPLY_BYTES, LineEnding::Required);
-
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "this worker owns a persistent subscription and closes it on source errors or when delivery is retired"
-    )
-  )]
-  'reading: loop {
-    match receive_line(&mut frame, None, REPLY_DEADLINE).run(&mut input) {
-      Ok(LinePart::Complete) => {}
-      Ok(LinePart::End | LinePart::Partial) => break 'reading,
-      Err(fault) => {
-        console_core_logging::debug!("console-events: reading from the pool: {fault}");
-
-        break 'reading;
-      }
-    }
-
-    let Ok(bytes) = frame.bytes();
-    let line = match std::str::from_utf8(bytes) {
-      Ok(line) => match line.strip_suffix('\r') {
-        Some(stripped) => stripped,
-        None => line,
-      },
-      Err(fault) => {
-        console_core_logging::debug!("console-events: decoding a reply from the pool: {fault}");
-
-        break 'reading;
-      }
-    };
-    let Ok(message) = console_events_wire::decoded(line);
-
-    match message {
-      Some(Message::Publish(change)) => {
-        let Ok(delivered) = deliver(desired, destination, stopped, Received::Event(change));
-
-        match delivered {
-          Delivery::Sent => {}
-          Delivery::Closed => return retired(desired),
-        }
-      }
-      Some(Message::Subscribe(_) | Message::Unsubscribe(_)) | None => {}
-    }
-  }
-
-  disconnected(desired)
 }
 
 fn disconnected(desired: &Reconnect) -> Result<Round, Never> {
@@ -692,4 +670,50 @@ fn lock(wanted: &Mutex<Wanted>) -> Result<MutexGuard<'_, Wanted>, Never> {
     Ok(held) => held,
     Err(poisoned) => poisoned.into_inner(),
   })
+}
+
+#[cfg(test)]
+mod delivery_tests {
+  use super::*;
+  use core::cell::Cell;
+
+  #[test]
+  fn a_full_inbox_retains_the_original_event_until_accepted() {
+    let first = Cell::new(Some(()));
+    let event = Received::Event(Change {
+      event_group: EventGroup::Wifi,
+      text: String::from("first"),
+    });
+    let offer = |incoming| {
+      assert_eq!(incoming, event);
+
+      match first.take() {
+        Some(()) => Err(incoming),
+        None => Ok(Delivery::Sent),
+      }
+    };
+    let (_stop, stopped) = sync_channel(1);
+    let Ok(outcome) = retry_delivery(event.clone(), || Ok(Interest::Active), &offer, &stopped);
+    assert!(matches!(outcome, Delivery::Sent));
+    assert_eq!(first.get(), None);
+  }
+
+  #[test]
+  fn a_cancelled_retry_never_offers_the_item_again() {
+    let (stop, stopped) = sync_channel(1);
+    let only = Cell::new(Some(()));
+    let offer = |incoming| {
+      assert_eq!(only.take(), Some(()));
+      assert_eq!(stop.try_send(()), Ok(()));
+      Err(incoming)
+    };
+    let Ok(outcome) = retry_delivery(
+      Received::Connected,
+      || Ok(Interest::Active),
+      &offer,
+      &stopped,
+    );
+    assert!(matches!(outcome, Delivery::Closed));
+    assert_eq!(only.get(), None);
+  }
 }

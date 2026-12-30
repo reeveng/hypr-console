@@ -18,7 +18,6 @@
 //! owns them, so a unit and a person at a prompt still name `console-update`.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_iteration::reject::*;
 mod alone;
 mod boots;
 mod build;
@@ -35,6 +34,7 @@ mod install;
 mod installing;
 mod laying;
 mod machine;
+mod manager;
 mod migrating;
 mod migration_files;
 mod nix_setup;
@@ -82,83 +82,44 @@ use console_package_manager::system::{self, PacmanOutput};
 use console_terminal_progress::Progress;
 use laying::{Deploy, Put};
 use machine::Ran;
+use manager::{Activity, Change, Enablement, LocalUnits, UnitManager};
 use manifest::{Manifest, Section};
 use unapplied::Unapplied;
 use up_to_date::UpToDate;
 
-enum InvocationMode {
-  Doctor,
-  Standard,
-}
-
-impl From<bool> for InvocationMode {
-  fn from(doctor: bool) -> Self {
-    match doctor {
-      true => Self::Doctor,
-      false => Self::Standard,
-    }
-  }
-}
-
-enum PackageSource {
-  Provided,
-  PackageManager,
-}
-
-impl From<bool> for PackageSource {
-  fn from(provided: bool) -> Self {
-    match provided {
-      true => Self::Provided,
-      false => Self::PackageManager,
-    }
-  }
-}
-
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UserUnits {
   Modified,
   Unchanged,
 }
 
-impl From<bool> for UserUnits {
-  fn from(changed: bool) -> Self {
-    match changed {
-      true => Self::Modified,
-      false => Self::Unchanged,
-    }
+impl UserUnits {
+  fn after(changes: &[String]) -> Result<Self, Never> {
+    Ok(
+      match changes.iter().find_map(|path| path.split_once("/systemd/")) {
+        Some(_) => Self::Modified,
+        None => Self::Unchanged,
+      },
+    )
   }
+}
+
+fn reload_units(manager: &mut impl UnitManager, changes: &[String]) -> Result<(), Never> {
+  let Ok(units) = UserUnits::after(changes);
+
+  match units {
+    UserUnits::Modified => {
+      let Ok(_) = manager.change(Change::Reload);
+    }
+    UserUnits::Unchanged => {}
+  }
+
+  Ok(())
 }
 
 enum ApplyCompletion {
   Pending,
   Reported,
-}
-
-enum UnitKind {
-  Other,
-  Service,
-}
-
-impl From<bool> for UnitKind {
-  fn from(other: bool) -> Self {
-    match other {
-      true => Self::Other,
-      false => Self::Service,
-    }
-  }
-}
-
-enum BacklightRule {
-  Written,
-  Untouched,
-}
-
-impl From<bool> for BacklightRule {
-  fn from(written: bool) -> Self {
-    match written {
-      true => Self::Written,
-      false => Self::Untouched,
-    }
-  }
 }
 
 const RELEASE_ROOT: &str = console_repository::RELEASE_ROOT;
@@ -401,12 +362,15 @@ fn main() -> ExitCode {
   let first = arguments.next();
   let Ok(doctor_name) = Action::Doctor.word();
 
-  match InvocationMode::from(first.as_deref().is_some_and(|word| word == doctor_name)) {
-    InvocationMode::Doctor => {
+  match first
+    .as_deref()
+    .cmp(&Some(std::ffi::OsStr::new(doctor_name)))
+  {
+    std::cmp::Ordering::Equal => {
       let Ok(status) = doctor(&arguments.collect::<Vec<_>>());
       return status;
     }
-    InvocationMode::Standard => {}
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
   }
 
   let read = first
@@ -733,16 +697,18 @@ fn check(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
 
     asked_for
   }));
+  let Ok(inventory) = packages::Inventory::read(&have, packages::AskedFor(&asked_for));
   let Ok(named) = manifest.of(Section::Packages);
-  let Ok(unlisted) = packages::missing_packages(named, &have);
+  let Ok(unlisted) = inventory.missing(named);
   let provided = match system::LocalPacman::run(system::unmet_dependencies(&unlisted)) {
     Ok(unmet) => {
-      let unmet_names: std::collections::HashSet<&str> =
-        unmet.iter().map(String::as_str).collect();
-      unlisted
-        .into_iter()
-        .reject(|name| unmet_names.contains(name))
-        .collect()
+      let mut provided: std::collections::HashSet<&str> = unlisted.into_iter().collect();
+
+      for name in unmet {
+        let _unmet = provided.take(name.as_str());
+      }
+
+      provided
     }
     Err(fault) => {
       console_core_logging::warn!("console check: checking installed package providers: {fault}");
@@ -757,10 +723,10 @@ fn check(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
   let drift = [
     LocalConfirmation::run(confirmation::to("packages", || {
       let Ok(drift) = under("packages", named, |package| {
-        let held = match PackageSource::from(provided.contains(package.as_str())) {
-          PackageSource::Provided => packages::PackageState::Ok,
-          PackageSource::PackageManager => {
-            let Ok(state) = packages::package_state(&have, &asked_for, package);
+        let held = match provided.get(package.as_str()) {
+          Some(_) => packages::PackageState::Ok,
+          None => {
+            let Ok(state) = inventory.state(package);
             state
           }
         };
@@ -865,7 +831,15 @@ fn left_drift(root: &Path, manifest: &Manifest, whoever: &str) -> Result<u32, Ne
   let showing: Vec<&(pruning::Left, pruning::Standing)> = pending
     .left
     .iter()
-    .reject(|(_, stands)| *stands == pruning::Standing::Gone)
+    .flat_map(|row| match row.1 {
+      pruning::Standing::Gone => None,
+      pruning::Standing::Left
+      | pruning::Standing::Edited
+      | pruning::Standing::WrittenOnce
+      | pruning::Standing::Packaged
+      | pruning::Standing::Invalid
+      | pruning::Standing::OwnerUnknown => Some(row),
+    })
     .collect();
 
   match (showing.as_slice(), pending.unread.as_slice()) {
@@ -935,7 +909,7 @@ fn pruned(root: &Path, manifest: &Manifest, whoever: &str) -> Result<(), Unappli
             about,
           },
         );
-        let Ok(_) = machine::user_systemctl(&["disable", "--now", unit]);
+        let Ok(_) = LocalUnits.change(Change::DisableNow(unit));
       }
       (pruning::Left::Masked(unit), pruning::Standing::Left) => {
         let Ok(()) = line(
@@ -945,7 +919,7 @@ fn pruned(root: &Path, manifest: &Manifest, whoever: &str) -> Result<(), Unappli
             about,
           },
         );
-        let Ok(_) = machine::user_systemctl(&["unmask", unit]);
+        let Ok(_) = LocalUnits.change(Change::Unmask(unit));
       }
       (pruning::Left::Program(_) | pruning::Left::File { .. }, _)
       | (
@@ -1006,13 +980,7 @@ fn pruned(root: &Path, manifest: &Manifest, whoever: &str) -> Result<(), Unappli
     taken.push(on);
   }
 
-  match UserUnits::from(taken.iter().any(|on| on.contains("/systemd/"))) {
-    UserUnits::Modified => {
-      let Ok(_) = machine::user_systemctl(&["daemon-reload"]);
-    }
-    UserUnits::Unchanged => {}
-  }
-
+  let Ok(()) = reload_units(&mut LocalUnits, &taken);
   Ok(())
 }
 
@@ -1116,18 +1084,23 @@ fn under<T>(
 ) -> Result<u32, Never> {
   println!("{YELLOW}{name}{OFF}");
 
-  let Ok(drift) = fitted::<_, u32>(
-    entries
-      .into_iter()
-      .map(state)
-      .reject(|(ok, said, about)| {
-        let Ok(color) = status_color(*ok);
-        let Ok(()) = line(color, StatusLine { state: said, about });
+  let mut drift = 0_u32;
 
-        *ok != UpToDate::No
-      })
-      .count(),
-  );
+  for (ok, said, about) in entries.into_iter().map(state) {
+    let Ok(color) = status_color(ok);
+    let Ok(()) = line(
+      color,
+      StatusLine {
+        state: &said,
+        about: &about,
+      },
+    );
+
+    match ok {
+      UpToDate::No => drift = drift.within_limits_add(1),
+      UpToDate::Yes => {}
+    }
+  }
 
   println!();
 
@@ -1190,30 +1163,11 @@ fn where_it_went() -> Result<Vec<room::Place>, Never> {
 }
 
 fn the_levels() -> Result<console_battery::Levels, Never> {
-  use console_battery::Levels;
-
   let Ok(whoever) = machine::whoever();
   let Ok(home) = machine::home_path(User(whoever));
   let Ok(at) = console_defaults::under(&home);
 
-  let Ok(held) =
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::read(&at));
-
-  match held {
-    console_core_atomic_writes::Stored::Text(said) => {
-      console_battery_alert_settings::parse_levels(&said)
-    }
-    console_core_atomic_writes::Stored::Absent => Ok(Levels::default()),
-    console_core_atomic_writes::Stored::Failed(fault) => {
-      println!(
-        "{YELLOW}{} will not be read ({fault}), so the battery levels this apply is \
-                 judged against are the ones no one chose{OFF}",
-        at.display()
-      );
-
-      Ok(Levels::default())
-    }
-  }
+  console_defaults::LocalDefaults::run(console_battery_alert_settings::levels_at(&at))
 }
 
 fn leftover_paths(claimed: &[String], user: &str) -> Result<Vec<String>, Never> {
@@ -1225,16 +1179,17 @@ fn leftover_paths(claimed: &[String], user: &str) -> Result<Vec<String>, Never> 
     let Ok(staged) = laying::staged(at);
     let Ok(kept_2) = laying::backup_path(at);
 
-    let over = [staged, kept_2].into_iter().flatten().any(|beside| {
+    'copies: for beside in [staged, kept_2].into_iter().flatten() {
       match console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::link_metadata(beside),
       ) {
-        Ok(_leftover) => true,
-        Err(_no_accessible_leftover) => false,
+        Ok(_leftover) => {
+          leftovers.push(live.clone());
+          break 'copies;
+        }
+        Err(_no_accessible_leftover) => continue 'copies,
       }
-    });
-
-    leftovers.extend(over.then(|| live.clone()));
+    }
   }
 
   Ok(leftovers)
@@ -1345,9 +1300,9 @@ fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Un
       }
     }
 
-    match UnitKind::from(!unit.ends_with(".service")) {
-      UnitKind::Other => continue,
-      UnitKind::Service => {}
+    match unit.strip_suffix(".service") {
+      None => continue,
+      Some(_) => {}
     }
 
     let Ok(restarts) = machine::mine(&["show", "-p", "NRestarts", "--value", unit]);
@@ -1664,15 +1619,13 @@ fn apply(asked: Apply<'_>) -> Result<(), Unapplied> {
   Ok(())
 }
 
-fn install_generation(
-  Apply {
+fn install_generation(asked: Apply<'_>, going: &mut going::Going) -> Result<(), Unapplied> {
+  let Apply {
     root,
     manifest,
     programs,
     ..
-  }: Apply<'_>,
-  going: &mut going::Going,
-) -> Result<(), Unapplied> {
+  } = asked;
   packages_held(going, manifest, programs)?;
 
   let Ok(()) = going.through(going::SWEEPING, || {
@@ -1684,7 +1637,7 @@ fn install_generation(
     onto: machine::Here,
   };
   let source = root.join("files");
-  let written = staged_files(root, &source, manifest, programs, going, &mut laying)?;
+  let written = staged_files(asked, &source, going, &mut laying)?;
   let Ok(swapped) = going.through_handed(going::SWAPPING, &mut laying, |laying_4| {
     laying_4.deploy.swap(&mut laying_4.onto)
   });
@@ -1698,7 +1651,7 @@ fn install_generation(
     source: &source,
     written: &written,
   };
-  started_services(going, &mut laying, services, &started)?;
+  started_services(&mut LocalUnits, going, &mut laying, services, &started)?;
 
   let Ok(()) = going.through_handed(going::RELEASE, &mut laying, |laying_5| {
     let Ok(()) = laying_5.deploy.settle(&mut laying_5.onto);
@@ -1755,7 +1708,7 @@ fn start_generation(
   let Ok(commit) = commit(root);
   let kept = generations::read(Path::new(generations::KEPT))?;
   let Ok(before) = snapshot::root(&was);
-  let Ok(running) = generations::next(&kept, generations::Commit(&commit), before);
+  let running = generations::next(&kept, generations::Commit(&commit), before)?;
 
   generations::remember(Path::new(generations::KEPT), &running)?;
 
@@ -1772,22 +1725,14 @@ fn start_generation(
 }
 
 fn staged_files(
-  root: &Path,
+  asked: Apply<'_>,
   source: &Path,
-  manifest: &Manifest,
-  programs: build::Programs,
   going: &mut going::Going,
   laying: &mut Laying,
 ) -> Result<Vec<String>, Unapplied> {
+  let manifest = asked.manifest;
   let Ok(built) = going.during_handed(going::BUILDING, laying, |laying_2, moving| {
-    stage_programs(
-      root,
-      manifest,
-      programs,
-      &mut laying_2.deploy,
-      &mut laying_2.onto,
-      moving,
-    )
+    stage_programs(asked, laying_2, moving)
   });
 
   let staged = match built {
@@ -1902,7 +1847,11 @@ fn one_shot(identifier: Option<&str>) -> Result<(), Unapplied> {
   }
 }
 
-fn timed(going: going::Going, applying: std::time::Instant, whoever: &str) -> Result<(), Never> {
+fn timed(
+  going: going::Going,
+  applying: console_waiting::clock::Instant,
+  whoever: &str,
+) -> Result<(), Never> {
   let Ok(stages) = going.finish();
   let Ok(took) = LocalConfirmation::run(confirmation::ended("apply", applying));
 
@@ -2004,7 +1953,8 @@ fn packages_held(
 
     asked_for
   });
-  let Ok(unlisted) = packages::missing_packages(&wanted, &have);
+  let Ok(inventory) = packages::Inventory::read(&have, packages::AskedFor(&asked_for));
+  let Ok(unlisted) = inventory.missing(&wanted);
   let missing = system::LocalPacman::run(system::unmet_dependencies(&unlisted))
     .map_err(Unapplied::PackageCheck)?;
   let Ok(installed) = going.during(going::PACKAGES, |moving| {
@@ -2064,7 +2014,7 @@ fn packages_held(
 
   installed?;
 
-  let Ok(borrowed) = packages::borrowed(&wanted, &have, &asked_for);
+  let Ok(borrowed) = inventory.borrowed(&wanted);
   let Ok(kept) = packages_held_kept(going, borrowed);
 
   kept
@@ -2120,15 +2070,14 @@ fn told_the_rest_continued(
   let Ok(()) = going.through(going::SCREEN, || {
     let Ok(files) = manifest.of(Section::Files);
 
-    match BacklightRule::from(
-      files
-        .iter()
-        .any(|path| path.as_str() == screen::BACKLIGHT_RULE),
-    ) {
-      BacklightRule::Written => {
+    match files.iter().find_map(|path| match path.as_str() {
+      screen::BACKLIGHT_RULE => Some(path),
+      _other => None,
+    }) {
+      Some(_) => {
         let Ok(()) = screen::refresh_backlight();
       }
-      BacklightRule::Untouched => {}
+      None => {}
     }
 
     let Ok(home) = home();
@@ -2152,6 +2101,7 @@ struct Started<'a> {
 }
 
 fn started_services(
+  manager: &mut (impl UnitManager + Sync),
   going: &mut going::Going,
   laying: &mut Laying,
   services: &[String],
@@ -2165,26 +2115,26 @@ fn started_services(
   let outcome = Startup::run_effects(
     first,
     MAX_EFFECTS_WITH_RESTORE,
-    &mut (going, laying),
-    |(going_2, laying_2), effect| match effect {
+    &mut (going, laying, manager),
+    |(going_2, laying_2, host), effect| match effect {
       Effect::Reload => {
-        let Ok(_) = machine::user_systemctl(&["daemon-reload"]);
+        let Ok(_) = host.change(Change::Reload);
 
         Report::ReloadAttempted
       }
       Effect::Start => {
         let Ok(()) = buttons::wear_again();
-        let Ok(attempted) = services_running(going_2, services, started);
+        let Ok(attempted) = services_running(*host, going_2, services, started);
 
         Report::Started(attempted)
       }
       Effect::Check(attempted) => {
-        let Ok(failed) = fallen(cores, &attempted);
+        let Ok(failed) = fallen(*host, cores, &attempted);
 
         Report::Checked(Checked { attempted, failed })
       }
       Effect::Restore(Checked { attempted, failed }) => {
-        let Ok(()) = undone(laying_2, started.written, &attempted, &failed);
+        let Ok(()) = undone(*host, laying_2, started.written, &attempted, &failed);
 
         Report::Restored(failed)
       }
@@ -2200,6 +2150,7 @@ fn started_services(
 }
 
 fn services_running<'a>(
+  manager: &mut impl UnitManager,
   going: &mut going::Going,
   services: &'a [String],
   started: &Started<'_>,
@@ -2209,38 +2160,39 @@ fn services_running<'a>(
   let mut asked_to_run: Vec<&String> = Vec::new();
   let Ok(()) = going.during_handed(
     going::SERVICES,
-    &mut asked_to_run,
-    |asked_to_run_2, moving| {
+    &mut (&mut asked_to_run, manager),
+    |(asked_to_run_2, host), moving| {
       let Ok(many) = fitted::<_, u32>(services.len());
 
       for (done, unit) in services.iter().enumerate() {
         let Ok(done_2) = fitted::<_, u32>(done);
         let Ok(()) = moving.at(Progress { done: done_2, many }, unit);
-        let Ok((enabled, active)) = machine::unit_state(unit);
+        let Ok(enabled) = host.enablement(unit);
+        let Ok(active) = host.activity(unit);
 
-        match enabled.as_str() {
-          "enabled" => {}
-          _ => {
+        match enabled {
+          Enablement::Enabled => {}
+          Enablement::Masked | Enablement::Other => {
             let Ok(()) = moving.say(&format!("{YELLOW}enabling{OFF} {unit}"));
-            let Ok(_) = machine::user_systemctl(&["enable", unit]);
+            let Ok(_) = host.change(Change::Enable(unit));
           }
         }
 
         let Ok(restart) = restarted_by(source, unit, &paths_written);
 
-        match active.as_str() {
-          "active" => match restart {
+        match active {
+          Activity::Active => match restart {
             Restart::Wanted => {
               let Ok(()) = moving.say(&format!("{YELLOW}restarting{OFF} {unit}"));
-              let Ok(_) = machine::user_systemctl(&["restart", unit]);
+              let Ok(_) = host.change(Change::Restart(unit));
 
               asked_to_run_2.push(unit);
             }
             Restart::No => {}
           },
-          _ => {
+          Activity::Other | Activity::Failed => {
             let Ok(()) = moving.say(&format!("{YELLOW}starting{OFF} {unit}"));
-            let Ok(_) = machine::user_systemctl(&["start", unit]);
+            let Ok(_) = host.change(Change::Start(unit));
 
             asked_to_run_2.push(unit);
           }
@@ -2253,6 +2205,7 @@ fn services_running<'a>(
 }
 
 fn undone(
+  manager: &mut impl UnitManager,
   laying: &mut Laying,
   written: &[String],
   asked_to_run: &[&String],
@@ -2269,21 +2222,20 @@ fn undone(
     }
   }
 
-  restart_after_undo(written, asked_to_run)
+  restart_after_undo(manager, written, asked_to_run)
 }
 
-fn restart_after_undo(written: &[String], asked_to_run: &[&String]) -> Result<(), Never> {
-  match UserUnits::from(written.iter().any(|path| path.contains("/systemd/"))) {
-    UserUnits::Modified => {
-      let Ok(_) = machine::user_systemctl(&["daemon-reload"]);
-    }
-    UserUnits::Unchanged => {}
-  }
+fn restart_after_undo(
+  manager: &mut impl UnitManager,
+  written: &[String],
+  asked_to_run: &[&String],
+) -> Result<(), Never> {
+  let Ok(()) = reload_units(manager, written);
 
   for unit in asked_to_run {
     println!("{YELLOW}restarting{OFF} {unit}");
 
-    let Ok(_) = machine::user_systemctl(&["restart", unit]);
+    let Ok(_) = manager.change(Change::Restart(unit));
   }
 
   Ok(())
@@ -2293,14 +2245,14 @@ fn mask_units(manifest: &Manifest) -> Result<(), Never> {
   let Ok(masked) = manifest.of(Section::Masked);
 
   for unit in masked {
-    let Ok((enabled, _)) = machine::unit_state(unit);
+    let Ok(enabled) = LocalUnits.enablement(unit);
 
-    match enabled.as_str() {
-      "masked" => {}
-      _ => {
+    match enabled {
+      Enablement::Masked => {}
+      Enablement::Enabled | Enablement::Other => {
         println!("{YELLOW}masking{OFF} {unit}");
 
-        let Ok(_) = machine::user_systemctl(&["mask", unit]);
+        let Ok(_) = LocalUnits.change(Change::Mask(unit));
       }
     }
   }
@@ -2468,21 +2420,12 @@ enum Restart {
   No,
 }
 
-impl From<bool> for Restart {
-  fn from(wanted: bool) -> Self {
-    match wanted {
-      true => Self::Wanted,
-      false => Self::No,
-    }
-  }
-}
-
 fn restarted_by(source: &Path, unit: &str, written: &BTreeSet<&str>) -> Result<Restart, Never> {
   let its_own = format!("/etc/systemd/user/{unit}");
 
-  match Restart::from(written.contains(its_own.as_str())) {
-    Restart::Wanted => return Ok(Restart::Wanted),
-    Restart::No => {}
+  match written.get(its_own.as_str()) {
+    Some(_) => return Ok(Restart::Wanted),
+    None => {}
   }
 
   let from = match install::source_of(source, &its_own) {
@@ -2501,18 +2444,29 @@ fn restart_for_program(written: &BTreeSet<&str>, from: &Path) -> Result<Restart,
     Err(_unreadable) => return Ok(Restart::Wanted),
   };
   let Ok(named) = units::named_by(&held);
-  let its_program = named
-    .iter()
-    .any(|program| written.contains(program.as_str()));
-
-  Ok(Restart::from(its_program))
+  Ok(
+    match named
+      .iter()
+      .find_map(|program| written.get(program.as_str()))
+    {
+      Some(_) => Restart::Wanted,
+      None => Restart::No,
+    },
+  )
 }
 
-fn fallen(cores: Cores, units: &[&String]) -> Result<Vec<String>, Never> {
+fn fallen(
+  manager: &(impl UnitManager + Sync),
+  cores: Cores,
+  units: &[&String],
+) -> Result<Vec<String>, Never> {
   let check = |unit: &&String| {
-    let Ok(active) = machine::user_systemctl(&["is-active", unit]);
+    let Ok(active) = manager.activity(unit);
 
-    Ok::<_, Never>((active.out == "failed").then(|| unit.to_string()))
+    Ok::<_, Never>(match active {
+      Activity::Failed => Some(unit.to_string()),
+      Activity::Active | Activity::Other => None,
+    })
   };
   let checked = match for_each(cores, units, check) {
     Ok(checked) => checked,
@@ -2544,65 +2498,59 @@ fn swept(manifest: &Manifest) -> Result<(), Never> {
 }
 
 fn stage_programs(
-  root: &Path,
-  manifest: &Manifest,
-  programs: build::Programs,
-  deploy: &mut Deploy,
-  here: &mut machine::Here,
+  Apply {
+    root,
+    manifest,
+    programs,
+    ..
+  }: Apply<'_>,
+  laying: &mut Laying,
   moving: &mut going::Moving,
 ) -> Result<Vec<String>, Unapplied> {
-  use console_core_state_machine::{Machine, Transition};
+  use console_core_state_machine::SingleEffectMachine;
   use program_staging::{Effect, Input, ProgramStaging, Report, State};
 
+  const PREPARE_AND_STAGE: u32 = 2;
   let Ok(names) = manifest.builds();
   let programs_to_stage = names.collect::<Vec<_>>();
-  let Ok(first) = ProgramStaging::initial_transition(
+  let Ok(first) = ProgramStaging::initialize(
     &Input {
       programs,
       names: &programs_to_stage,
     },
     None,
   );
-  let ended = console_core_iteration::iterate(
-    (first, deploy, here, moving),
-    |(turn, deploy_2, here_2, moving_2)| {
-      let Transition {
-        state: current,
-        effects,
-      } = turn;
-      let pending: Result<[Effect<'_>; 1], _> = effects.try_into();
-      let (state, effect) = match (current, pending) {
-        (State::Finished(result), _) => return Ok(Step::Halt(result)),
-        (waiting @ (State::Preparing | State::Staging), Ok([effect])) => (waiting, effect),
-        (State::Preparing | State::Staging, Err(_effects)) => {
-          return Ok(Step::Halt(Err(Unapplied::ProgramStagingStopped)));
-        }
-      };
-      let reply = match effect {
-        Effect::Build(requested) => Report::Prepared(
-          compile(root, requested.iter().copied(), moving_2).map(|()| {
-            let Ok(artifacts) = changed_artifacts(root, requested);
-
-            artifacts
-          }),
-        ),
-        Effect::UsePrebuilt(requested) => {
-          let Ok(()) = moving_2.say("Using the programs supplied with this release.");
+  let ended = ProgramStaging::run_effects(
+    first,
+    PREPARE_AND_STAGE,
+    &mut (laying, moving),
+    |(target, moving_2), effect| match effect {
+      Effect::Build(requested) => Report::Prepared(
+        compile(root, requested.iter().copied(), moving_2).map(|()| {
           let Ok(artifacts) = changed_artifacts(root, requested);
 
-          Report::Prepared(Ok(artifacts))
-        }
-        Effect::Stage(artifacts) => {
-          Report::Staged(stage_artifacts(artifacts, deploy_2, here_2, moving_2))
-        }
-      };
-      let Ok(next) = ProgramStaging::transition(state, reply);
+          artifacts
+        }),
+      ),
+      Effect::UsePrebuilt(requested) => {
+        let Ok(()) = moving_2.say("Using the programs supplied with this release.");
+        let Ok(artifacts) = changed_artifacts(root, requested);
 
-      Ok(Step::Again((next, deploy_2, here_2, moving_2)))
+        Report::Prepared(Ok(artifacts))
+      }
+      Effect::Stage(artifacts) => Report::Staged(stage_artifacts(
+        artifacts,
+        &mut target.deploy,
+        &mut target.onto,
+        moving_2,
+      )),
     },
   );
 
-  ended.map_err(|_endless| Unapplied::ProgramStagingStopped)?
+  match ended {
+    Ok(State::Finished(result)) => result,
+    Ok(State::Preparing | State::Staging) | Err(_) => Err(Unapplied::ProgramStagingStopped),
+  }
 }
 
 fn changed_artifacts(
@@ -2613,11 +2561,14 @@ fn changed_artifacts(
     names
       .iter()
       .copied()
-      .reject(|name| {
-        let Ok(state) = console_core_atomic_writes::LocalFiles::run(build::state(root, *name));
+      .flat_map(|name| {
+        let Ok(state) = console_core_atomic_writes::LocalFiles::run(build::state(root, name));
         let Ok(settled) = state.up_to_date();
 
-        settled != UpToDate::No
+        match settled {
+          UpToDate::No => Some(name),
+          UpToDate::Yes => None,
+        }
       })
       .map(|name| {
         let Ok(live) = build::live(name);
@@ -2685,15 +2636,6 @@ enum CargoColor {
   Automatic,
 }
 
-impl From<bool> for CargoColor {
-  fn from(terminal: bool) -> Self {
-    match terminal {
-      true => Self::Always,
-      false => Self::Automatic,
-    }
-  }
-}
-
 trait CargoServices: Workers<StartError = io::Error> {
   fn color(&mut self) -> Result<CargoColor, Never>;
 
@@ -2719,7 +2661,12 @@ impl CargoServices for LocalCargo {
   fn color(&mut self) -> Result<CargoColor, Never> {
     use std::io::IsTerminal;
 
-    Ok(CargoColor::from(io::stderr().is_terminal()))
+    Ok(
+      match io::stderr().is_terminal().then_some(CargoColor::Always) {
+        Some(color) => color,
+        None => CargoColor::Automatic,
+      },
+    )
   }
 
   fn launch(&mut self, command: &mut std::process::Command) -> io::Result<BoundToParent> {
@@ -2942,11 +2889,18 @@ fn save_wanted(
   let wanted: Vec<String> = match asked {
     [] => files
       .iter()
-      .reject(|path| {
+      .flat_map(|path| {
         let Ok(written) = manifest.write_policy(path);
         let Ok(state) = install::state(source, path, User(whoever), written);
 
-        state != install::State::Differs
+        match state {
+          install::State::Differs => Some(path),
+          install::State::Ok
+          | install::State::WrittenOnce
+          | install::State::NotFound
+          | install::State::ParseError
+          | install::State::Unsourced => None,
+        }
       })
       .cloned()
       .collect(),

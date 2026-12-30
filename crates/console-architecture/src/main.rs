@@ -14,14 +14,19 @@ use std::process::ExitCode;
 
 use cargo_metadata::{Metadata, Package, TargetKind};
 use console_architecture::ConsoleMetadata;
+#[cfg(any(feature = "security", feature = "map"))]
+use console_architecture::FACTS;
 use console_architecture::facts::{self, LIBRARY};
 #[cfg(feature = "map")]
-use console_architecture::{Architecture, FACTS, MAP, PAGE, operating_system};
+use console_architecture::{Architecture, MAP, PAGE, operating_system};
 use console_core_arguments::{
   Command, Flag, Operands, Presence, Reason, Takes, ValidationError, run_main,
 };
 use console_core_external_programs::Program;
 use console_core_never::Never;
+
+#[cfg(any(feature = "security", feature = "map"))]
+mod security;
 
 #[derive(Debug)]
 enum MapError {
@@ -30,6 +35,8 @@ enum MapError {
   Metadata(serde_json::Error),
   Input(InputError),
   Output(OutputError),
+  #[cfg(any(feature = "security", feature = "map"))]
+  Contract(security::Failure),
 }
 
 #[derive(Debug)]
@@ -57,7 +64,7 @@ enum OutputError {
   Elements(serde_json::Error),
   #[cfg(feature = "map")]
   OperatingSystem(operating_system::MissingCrate),
-  #[cfg(feature = "map")]
+  #[cfg(any(feature = "security", feature = "map"))]
   Writing(console_core_atomic_writes::Unwritten),
 }
 
@@ -69,6 +76,8 @@ impl std::fmt::Display for MapError {
       MapError::Metadata(fault) => write!(to, "could not read cargo metadata: {fault}"),
       MapError::Input(error) => error.fmt(to),
       MapError::Output(error) => error.fmt(to),
+      #[cfg(any(feature = "security", feature = "map"))]
+      MapError::Contract(error) => error.fmt(to),
     }
   }
 }
@@ -115,7 +124,7 @@ impl std::fmt::Display for OutputError {
       ),
       #[cfg(feature = "map")]
       Self::OperatingSystem(fault) => write!(to, "{fault}"),
-      #[cfg(feature = "map")]
+      #[cfg(any(feature = "security", feature = "map"))]
       Self::Writing(fault) => write!(to, "{fault}"),
     }
   }
@@ -434,6 +443,7 @@ fn draw_map(root: &Path, collected: Vec<facts::Fact>) -> Result<(), MapError> {
   draw_operating_system(root)?;
 
   let Ok(facts_2) = facts::pruned(collected);
+  security::write(root, &facts_2)?;
   let Ok(written) = facts::serialize(&facts_2);
 
   LocalFiles::run(console_core_atomic_writes::whole(
@@ -498,30 +508,56 @@ const OPERATING_SYSTEM: Flag = Flag {
   about: "regenerate the operating-system diagrams from the workspace",
 };
 
+const SECURITY: Flag = Flag {
+  spelling: "--security-review",
+  takes: Takes::None,
+  about: "review target boundaries from saved facts or a fresh FACTS directory",
+};
+
 const COMMAND: Command = Command {
   name: "console-architecture",
   about: "draw the desktop and operating-system architecture maps",
-  flags: &[CHECK_PORTABLE, OPERATING_SYSTEM],
+  flags: &[CHECK_PORTABLE, OPERATING_SYSTEM, SECURITY],
   operands: Operands::Optional("FACTS"),
 };
 
 enum Request {
   Desktop { facts: PathBuf, check: Presence },
   OperatingSystem,
+  Security(Option<PathBuf>),
 }
 
 fn request(said: &[String]) -> Result<Request, ValidationError> {
   let line = console_core_arguments::read(&COMMAND, said)?;
   let Ok(check) = line.presence(CHECK_PORTABLE);
   let Ok(operating_system) = line.presence(OPERATING_SYSTEM);
+  let Ok(security) = line.presence(SECURITY);
 
-  match (operating_system, check) {
-    (Presence::Present, Presence::Absent) => operating_request(&line),
-    (Presence::Present, Presence::Present) => {
+  match (security, operating_system, check) {
+    (Presence::Present, _, _) => security_request(&line, operating_system, check),
+    (Presence::Absent, Presence::Present, Presence::Absent) => operating_request(&line),
+    (Presence::Absent, Presence::Present, Presence::Present) => {
       let Ok(refusal) = line.refusal(Reason::ExtraArgument(CHECK_PORTABLE.spelling.to_string()));
       Err(refusal)
     }
-    (Presence::Absent, desktop_check) => desktop_request(&line, desktop_check),
+    (Presence::Absent, Presence::Absent, desktop_check) => desktop_request(&line, desktop_check),
+  }
+}
+
+fn security_request(
+  line: &console_core_arguments::CommandLine<console_core_arguments::NoSubcommand>,
+  operating_system: Presence,
+  check: Presence,
+) -> Result<Request, ValidationError> {
+  match (operating_system, check) {
+    (Presence::Absent, Presence::Absent) => {
+      let Ok(operands) = line.operands();
+      Ok(Request::Security(operands.first().map(PathBuf::from)))
+    }
+    (Presence::Present, _) | (Presence::Absent, Presence::Present) => {
+      let Ok(refusal) = line.refusal(Reason::ExtraArgument(SECURITY.spelling.to_string()));
+      Err(refusal)
+    }
   }
 }
 
@@ -551,6 +587,10 @@ fn run(request: Request) -> Result<(), MapError> {
 
   match request {
     Request::OperatingSystem => draw_operating_system(&root),
+    #[cfg(any(feature = "security", feature = "map"))]
+    Request::Security(directory) => security::review(&root, directory.as_deref()),
+    #[cfg(not(any(feature = "security", feature = "map")))]
+    Request::Security(_directory) => Err(MapError::Output(OutputError::MapUnavailable)),
     Request::Desktop { facts, check } => run_desktop(&root, &facts, check),
   }
 }

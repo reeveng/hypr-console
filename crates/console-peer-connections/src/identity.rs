@@ -1,6 +1,8 @@
 //! An ID is the SHA-256 fingerprint of the complete public key (DER SPKI).
 //! The expected ID comes from the operator, never from the connection.
 
+use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
+use console_operating_system_unix::LocalFileDescriptors;
 use console_core_atomic_writes::{LocalFiles, create_private, filesystem, run_shared};
 use console_core_bounded_reads::{bytes, run};
 use ring::digest::{SHA256, digest};
@@ -108,7 +110,7 @@ impl Identity {
   }
 
   pub fn load(at: &Path) -> Result<Self, Failure> {
-    let file = LocalFiles::run(filesystem::open_nonblocking_reader(at))?;
+    let file = LocalFileDescriptors::run(open_nonblocking_read(at, LinkResolution::Follow))?;
     let metadata = run_shared(filesystem::file_metadata(), &file)?;
     metadata
       .is_file()

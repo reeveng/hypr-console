@@ -4,7 +4,7 @@ error: `if` leaves an outcome implicit: the path not taken has no name here
 LL |         if let Self::Ready = self { 1 } else { 0 }
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
    = note: `#[deny(explicit019_no_if)]` on by default
 
 error: `if` leaves an outcome implicit: the path not taken has no name here
@@ -13,7 +13,7 @@ error: `if` leaves an outcome implicit: the path not taken has no name here
 LL |     if let selected::Stage::Ready = value { 1 } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/cfg_reexports.rs:42:5
@@ -21,7 +21,7 @@ error: `if` leaves an outcome implicit: the path not taken has no name here
 LL |     if let Imported::Ready = value { 1 } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: aborting due to 3 previous errors
 

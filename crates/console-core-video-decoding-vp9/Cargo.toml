@@ -19,6 +19,7 @@ default = ["threads"]
 threads = ["dep:console-concurrency"]
 
 [dependencies]
+console-core-parallel-execution.workspace = true
 console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
@@ -30,6 +31,7 @@ console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-pixel-buffers.workspace = true
 console-core-single-instruction-multiple-data = { workspace = true, features = ["std"] }
+console-core-synchronization.workspace = true
 console-core-video-interpolation.workspace = true
 console-core-video-inverse-transforms.workspace = true
 console-core-video-planes.workspace = true

@@ -2,6 +2,7 @@ use crate::StrictNum;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Bounds;
+use console_core_never::Never;
 use core::cmp::Ordering;
 use core::convert::TryFrom;
 
@@ -32,34 +33,28 @@ impl IntRect {
     width: u32,
     height: u32,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    match x.checked_add(match i32::try_from(width) {
-      ::core::result::Result::Ok(value_) => value_,
-      ::core::result::Result::Err(_outside_integer_range) => return Ok(None),
-    }) {
-      Some(value) => value,
-      None => return Ok(None),
-    };
+    let Ok(horizontal) = Self::span(x, width);
+    let Ok(vertical) = Self::span(y, height);
 
-    match y.checked_add(match i32::try_from(height) {
-      ::core::result::Result::Ok(value_) => value_,
-      ::core::result::Result::Err(_outside_integer_range) => return Ok(None),
-    }) {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-
-    Ok(Some(IntRect {
+    Ok(horizontal.zip(vertical).map(|(across, down)| Self {
       x,
       y,
-      width: match LengthU32::new(width) {
-        Some(value) => value,
-        None => return Ok(None),
-      },
-      height: match LengthU32::new(height) {
-        Some(value) => value,
-        None => return Ok(None),
-      },
+      width: across,
+      height: down,
     }))
+  }
+
+  fn span(origin: i32, length: u32) -> Result<Option<LengthU32>, Never> {
+    let delta = match i32::try_from(length) {
+      Ok(delta) => delta,
+      Err(_outside_integer_range) => return Ok(None),
+    };
+
+    Ok(
+      origin
+        .checked_add(delta)
+        .and_then(|_| LengthU32::new(length)),
+    )
   }
 
   #[cfg_attr(
@@ -75,23 +70,25 @@ impl IntRect {
     right: i32,
     bottom: i32,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    let width = match u32::try_from(match right.checked_sub(left) {
-      Some(value) => value,
-      None => return Ok(None),
-    }) {
-      ::core::result::Result::Ok(value_) => value_,
-      ::core::result::Result::Err(_outside_integer_range) => return Ok(None),
-    };
-    let height = match u32::try_from(match bottom.checked_sub(top) {
-      Some(value) => value,
-      None => return Ok(None),
-    }) {
-      ::core::result::Result::Ok(value_) => value_,
-      ::core::result::Result::Err(_outside_integer_range) => return Ok(None),
-    };
-    let Ok(int_rect) = IntRect::from_xywh(left, top, width, height);
+    let Ok(horizontal) = Self::extent(left..right);
+    let Ok(vertical) = Self::extent(top..bottom);
 
-    Ok(int_rect)
+    match horizontal.zip(vertical) {
+      Some((width, height)) => Self::from_xywh(left, top, width, height),
+      None => Ok(None),
+    }
+  }
+
+  fn extent(edges: core::ops::Range<i32>) -> Result<Option<u32>, Never> {
+    let length = match edges.end.checked_sub(edges.start) {
+      Some(length) => length,
+      None => return Ok(None),
+    };
+
+    Ok(match u32::try_from(length) {
+      Ok(value) => Some(value),
+      Err(_negative_length) => None,
+    })
   }
 
   pub fn x(&self) -> core::result::Result<i32, console_core_never::Never> {
@@ -143,32 +140,19 @@ impl IntRect {
     &self,
     other: &Self,
   ) -> core::result::Result<crate::ContainsAnswer, console_core_never::Never> {
-    Ok(match crate::ContainsAnswer::from(self.x <= other.x) {
-      crate::ContainsAnswer::Yes => match crate::ContainsAnswer::from(self.y <= other.y) {
-        crate::ContainsAnswer::Yes => match crate::ContainsAnswer::from(
-          ({
-            let Ok(explicit_value) = self.right();
-            explicit_value
-          }) >= ({
-            let Ok(explicit_value) = other.right();
-            explicit_value
-          }),
-        ) {
-          crate::ContainsAnswer::Yes => crate::ContainsAnswer::from(
-            ({
-              let Ok(explicit_value) = self.bottom();
-              explicit_value
-            }) >= ({
-              let Ok(explicit_value) = other.bottom();
-              explicit_value
-            }),
-          ),
-          crate::ContainsAnswer::No => crate::ContainsAnswer::No,
-        },
-        crate::ContainsAnswer::No => crate::ContainsAnswer::No,
-      },
-      crate::ContainsAnswer::No => crate::ContainsAnswer::No,
-    })
+    let Ok(right) = self.right();
+    let Ok(other_right) = other.right();
+    let Ok(bottom) = self.bottom();
+    let Ok(other_bottom) = other.bottom();
+    Ok(crate::ContainsAnswer::from(matches!(
+      (
+        self.x <= other.x,
+        self.y <= other.y,
+        right >= other_right,
+        bottom >= other_bottom
+      ),
+      (true, true, true, true)
+    )))
   }
 
   pub fn intersect(
@@ -185,24 +169,7 @@ impl IntRect {
     let Ok(other_bottom) = other.bottom();
     let bottom = own_bottom.min(other_bottom);
 
-    let w = match u32::try_from(match right.checked_sub(left) {
-      Some(value) => value,
-      None => return Ok(None),
-    }) {
-      ::core::result::Result::Ok(value_) => value_,
-      ::core::result::Result::Err(_outside_integer_range) => return Ok(None),
-    };
-    let h = match u32::try_from(match bottom.checked_sub(top) {
-      Some(value) => value,
-      None => return Ok(None),
-    }) {
-      ::core::result::Result::Ok(value_) => value_,
-      ::core::result::Result::Err(_outside_integer_range) => return Ok(None),
-    };
-
-    let Ok(int_rect) = IntRect::from_xywh(left, top, w, h);
-
-    Ok(int_rect)
+    Self::from_ltrb(left, top, right, bottom)
   }
 
   #[cfg_attr(
@@ -491,41 +458,35 @@ impl FloatRectangle {
     right: f32,
     bottom: f32,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    Ok(FiniteF32::new(left).and_then(|left_2| {
-      let top_2 = FiniteF32::new(top)?;
-      let right_2 = FiniteF32::new(right)?;
-      let bottom_2 = FiniteF32::new(bottom)?;
+    let horizontal = FiniteF32::new(left).zip(FiniteF32::new(right));
+    let vertical = FiniteF32::new(top).zip(FiniteF32::new(bottom));
 
-      let bounds = Bounds {
-        x0: left_2,
-        y0: top_2,
-        x1: right_2,
-        y1: bottom_2,
-      };
-      let horizontal = left_2.get().partial_cmp(&right_2.get());
-      let vertical = top_2.get().partial_cmp(&bottom_2.get());
+    match horizontal.zip(vertical) {
+      Some(((x0, x1), (y0, y1))) => Self::from_bounds(Bounds { x0, y0, x1, y1 }),
+      None => Ok(None),
+    }
+  }
 
-      match (horizontal, vertical) {
-        (Some(Ordering::Less | Ordering::Equal), Some(Ordering::Less | Ordering::Equal)) => {}
-        (Some(Ordering::Greater) | None, _) | (_, Some(Ordering::Greater) | None) => {
-          return None;
-        }
+  fn from_bounds(bounds: Bounds<FiniteF32>) -> Result<Option<Self>, Never> {
+    let horizontal = bounds.x0.get().partial_cmp(&bounds.x1.get());
+    let vertical = bounds.y0.get().partial_cmp(&bounds.y1.get());
+
+    match (horizontal, vertical) {
+      (Some(Ordering::Less | Ordering::Equal), Some(Ordering::Less | Ordering::Equal)) => {}
+      (Some(Ordering::Greater) | None, _) | (_, Some(Ordering::Greater) | None) => {
+        return Ok(None);
       }
+    }
 
-      let Ok(width) = checked_f32_sub(CheckedF32SubArguments {
-        end: bounds.x1,
-        start: bounds.x0,
-      });
-      let Ok(height) = checked_f32_sub(CheckedF32SubArguments {
-        end: bounds.y1,
-        start: bounds.y0,
-      });
-
-      match (width, height) {
-        (Some(_), Some(_)) => Some(Self { bounds }),
-        (None, _) | (_, None) => None,
-      }
-    }))
+    let Ok(width) = checked_f32_sub(CheckedF32SubArguments {
+      end: bounds.x1,
+      start: bounds.x0,
+    });
+    let Ok(height) = checked_f32_sub(CheckedF32SubArguments {
+      end: bounds.y1,
+      start: bounds.y0,
+    });
+    Ok(width.zip(height).map(|_| Self { bounds }))
   }
 
   #[cfg_attr(
@@ -742,57 +703,40 @@ impl FloatRectangle {
   pub fn from_points(
     points: &[Point],
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
+    match points {
+      [] => Ok(None),
+      [Point { x, y }] => Self::from_xywh(*x, *y, 0.0, 0.0),
+      [first, second] => Self::from_pair(*first, *second),
+      [first, remaining @ ..] => Self::from_many(*first, remaining),
+    }
+  }
+
+  fn from_pair(first: Point, second: Point) -> Result<Option<Self>, Never> {
+    let (left, right) = match first.x.partial_cmp(&second.x) {
+      Some(Ordering::Less) => (first.x, second.x),
+      Some(Ordering::Equal | Ordering::Greater) | None => (second.x, first.x),
+    };
+    let (top, bottom) = match first.y.partial_cmp(&second.y) {
+      Some(Ordering::Less) => (first.y, second.y),
+      Some(Ordering::Equal | Ordering::Greater) | None => (second.y, first.y),
+    };
+    Self::from_ltrb(left, top, right, bottom)
+  }
+
+  fn from_many(first: Point, remaining: &[Point]) -> Result<Option<Self>, Never> {
     use console_core_single_instruction_multiple_data::Float32x4;
 
-    let (initial, paired): (Float32x4, _) = match points {
-      [] => return Ok(None),
-      [Point { x, y }] => return Self::from_xywh(*x, *y, 0.0, 0.0),
-      [first, second] => {
-        let (left, right) = match ::core::cmp::PartialOrd::partial_cmp(
-          &::core::convert::identity(first.x),
-          &::core::convert::identity(second.x),
-        ) {
-          ::core::option::Option::Some(::core::cmp::Ordering::Less) => (first.x, second.x),
-          ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-          | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
-          | ::core::option::Option::None => (second.x, first.x),
-        };
-        let (top, bottom) = match ::core::cmp::PartialOrd::partial_cmp(
-          &::core::convert::identity(first.y),
-          &::core::convert::identity(second.y),
-        ) {
-          ::core::option::Option::Some(::core::cmp::Ordering::Less) => (first.y, second.y),
-          ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-          | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
-          | ::core::option::Option::None => (second.y, first.y),
-        };
-
-        return Self::from_ltrb(left, top, right, bottom);
-      }
-      [first, second, rest @ ..] => match points.chunks_exact(2).remainder() {
-        [] => (
-          Float32x4::from([first.x, first.y, second.x, second.y]),
-          rest,
-        ),
-        _ => {
-          let remaining = match points.split_first() {
-            Some((_, remaining)) => remaining,
-            None => return Ok(None),
-          };
-
-          (
-            Float32x4::from([first.x, first.y, first.x, first.y]),
-            remaining,
-          )
-        }
-      },
+    let (second, paired) = match (remaining.len().is_multiple_of(2), remaining) {
+      (false, [second, rest @ ..]) => (*second, rest),
+      (true, _) | (false, []) => (first, remaining),
     };
+    let initial: Float32x4 = Float32x4::from([first.x, first.y, second.x, second.y]);
     let mut min = initial;
     let mut max = initial;
     let mut accum = Float32x4::default();
 
-    for [first, second] in paired.as_chunks::<2>().0 {
-      let xy = Float32x4::from([first.x, first.y, second.x, second.y]);
+    for [a, b] in paired.as_chunks::<2>().0 {
+      let xy = Float32x4::from([a.x, a.y, b.x, b.y]);
       accum *= xy;
       let Ok(minimum) = min.min(xy);
       let Ok(maximum) = max.max(xy);

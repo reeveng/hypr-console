@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="720" viewBox="-15 -13.5 430 387">
+  <title>Player One · A wink over the controller</title>
+  <style>
+    .outline { stroke: #1a1523; stroke-width: 7; stroke-linejoin: round; stroke-linecap: round; fill: #fff0c1 }
+    .ink { fill: #1a1523; stroke: none }
+    .line { fill: none; stroke: #1a1523; stroke-width: 4.5; stroke-linecap: round }
+    .light { fill: #fff0c1; stroke: none }
+    .red { fill: #f04e32 }
+    .gold { fill: #ffa22f }
+  </style>
+  <g class="outline">
+    <!-- Ears -->
+    <path d="M159 157Q91 141 43 90L82 93L13 34C74 32 125 64 172 110Z"/>
+    <path class="red" stroke="none" d="M167 146L77 102L107 107L43 49Q114 74 167 146Z"/>
+    <path d="M178 123Q135 75 144 6L177 38L181 16Q231 55 221 123Z"/>
+    <path class="red" stroke="none" d="M186 112L155 33L183 60L189 42Q209 67 210 111Z"/>
+    <!-- Cheeks and face -->
+    <path class="red" d="M143 211L13 189L51 218L14 246L135 246L224 266L264 218Z"/>
+    <path d="M105 171Q111 114 179 98L167 77Q188 77 207 89L209 69Q225 70 245 91Q299 104 302 149L324 139L311 165L332 158Q321 232 227 243Q126 256 84 189L104 191L83 158Z"/>
+    <path class="ink" d="M142 158Q167 117 202 150Q174 146 150 166Z"/>
+    <ellipse class="ink" cx="263" cy="138" rx="15" ry="27" transform="rotate(-10 263 138)"/>
+    <circle class="light" cx="269" cy="129" r="6"/>
+    <path class="ink" d="M218 162Q228 155 244 158Q250 164 233 175Q221 172 218 162Z"/>
+    <path class="ink" d="M174 182Q226 202 277 168Q238 251 174 182Z"/>
+    <path class="red" stroke="none" d="M209 203Q226 193 244 201Q229 216 209 203Z"/>
+    <path class="light" d="M212 187L228 186L227 198L216 199Z"/>
+    <path class="line" d="M168 186Q169 180 179 180M272 168Q280 165 282 172"/>
+    <ellipse class="red" stroke="none" cx="143" cy="177" rx="15" ry="9" transform="rotate(-9 143 177)"/>
+    <ellipse class="red" stroke="none" cx="296" cy="161" rx="10" ry="7" transform="rotate(-14 296 161)"/>
+    <!-- Controller -->
+    <g transform="translate(12 34) scale(.94 .92) rotate(-7 200 267)">
+      <path d="M87 265Q87 211 137 211L282 211Q329 211 329 268Q337 357 291 341L253 314L158 314L121 342Q76 354 87 265Z"/>
+      <path class="ink" d="M99 264C99 211 171 218 181 229H236C261 211 318 215 318 263C318 313 273 304 245 300H162C135 313 98 303 99 264Z"/>
+      <path class="light" d="M132 235H151V251H167V270H151V286H132V270H116V251H132Z"/>
+      <circle class="red" stroke="none" cx="259" cy="270" r="14"/>
+      <circle class="gold" stroke="none" cx="291" cy="249" r="14"/>
+      <path class="light" d="M182 279L190 269H206L198 279ZM207 279L215 269H231L223 279Z"/>
+      <path d="M96 241Q111 217 87 217C60 218 44 260 57 285Q79 319 102 303Q117 294 104 281Q119 268 104 255Q106 245 96 241Z"/>
+      <path class="line" d="M77 241Q85 237 96 241M81 255Q92 251 104 255M84 282Q92 278 104 281"/>
+      <path d="M322 237Q310 211 333 215C362 221 374 265 357 283Q338 308 318 298Q304 291 313 278Q299 267 312 254Q306 243 322 237Z"/>
+      <path class="line" d="M322 237Q330 235 337 241M312 254Q324 249 336 257M313 278Q322 274 331 280"/>
+    </g>
+    <path class="gold" d="M321 18L331 53L365 65L332 74L319 108L308 75L276 63L310 52Z"/>
+    <path class="light" d="M367 79L373 99L394 106L373 112L366 130L360 112L341 105L360 98Z"/>
+  </g>
+</svg>

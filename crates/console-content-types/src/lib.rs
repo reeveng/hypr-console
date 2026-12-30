@@ -33,8 +33,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
-
 extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
@@ -46,10 +44,10 @@ use alloc::{
   string::{String, ToString},
   vec::Vec,
 };
-use core::cmp::Ordering;
 #[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
 
+use console_core_arithmetic::{OutsideRange, checked_in};
 #[cfg(feature = "std")]
 use console_core_atomic_writes::{Effect, Reader, read_text};
 use console_core_iteration::{Endless, Step, iterate};
@@ -98,18 +96,29 @@ impl MimeType {
   pub const DIRECTORY: Self = Self(Cow::Borrowed("inode/directory"));
 
   pub fn parse(written: &str) -> Result<Option<Self>, Never> {
-    let parts = written.split_once('/').reject(|(family, subtype)| {
-      !matches!((family.len(), subtype.len()), (1.., 1..))
-        || !family.bytes().chain(subtype.bytes()).all(|byte| {
-          matches!(
-            byte,
-            b'!' | b'#'..=b'\'' | b'*' | b'+' | b'-' | b'.' | b'0'..=b'9' |
-            b'A'..=b'Z' | b'^'..=b'z' | b'|' | b'~'
-          )
-        })
-    });
+    let (family, subtype) = match written.split_once('/') {
+      None | Some(("", _) | (_, "")) => return Ok(None),
+      Some(parts) => parts,
+    };
 
-    Ok(parts.map(|_| Self(Cow::Owned(written.to_string()))))
+    for byte in family.bytes().chain(subtype.bytes()) {
+      match byte {
+        b'!'
+        | b'#'..=b'\''
+        | b'*'
+        | b'+'
+        | b'-'
+        | b'.'
+        | b'0'..=b'9'
+        | b'A'..=b'Z'
+        | b'^'..=b'z'
+        | b'|'
+        | b'~' => {}
+        _ => return Ok(None),
+      }
+    }
+
+    Ok(Some(Self(Cow::Owned(written.to_string()))))
   }
 
   pub fn parts(&self) -> Result<(&str, &str), Never> {
@@ -187,14 +196,13 @@ impl Table {
   #[must_use = "this effect does nothing until it is run"]
   pub fn read<Dependency: Reader>(at: &Path) -> impl Effect<Table, TableError, Dependency> {
     move |files: &mut Dependency| {
-      let said = match read_text(at).run(files) {
+      let read = read_text(at)
+        .run(files)
+        .map_err(|fault| (fault.kind(), fault));
+      let said = match read {
         Ok(said) => said,
-        Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-          Ordering::Equal => return Ok(Table::default()),
-          Ordering::Less | Ordering::Greater => {
-            return Err(TableError::Read(at.to_path_buf(), fault));
-          }
-        },
+        Err((std::io::ErrorKind::NotFound, _missing)) => return Ok(Table::default()),
+        Err((_kind, fault)) => return Err(TableError::Read(at.to_path_buf(), fault)),
       };
       let Ok(table) = Table::parse(&said);
 
@@ -221,20 +229,30 @@ impl Table {
       folded: &folded,
     };
 
-    let named = self
-      .named
-      .get(name)
-      .reject(|found| found.letters != Letters::AsWritten)
-      .or_else(|| {
-        self
-          .named
-          .get(&folded)
-          .reject(|found| found.letters != Letters::Folded)
-      });
+    match self.named.get(name) {
+      Some(Pattern {
+        letters: Letters::AsWritten,
+        kind,
+        ..
+      }) => return Ok(Some(kind)),
+      Some(Pattern {
+        letters: Letters::Folded,
+        ..
+      })
+      | None => {}
+    }
 
-    match named {
-      Some(found) => return Ok(Some(&found.kind)),
-      None => {}
+    match self.named.get(&folded) {
+      Some(Pattern {
+        letters: Letters::Folded,
+        kind,
+        ..
+      }) => return Ok(Some(kind)),
+      Some(Pattern {
+        letters: Letters::AsWritten,
+        ..
+      })
+      | None => {}
     }
 
     let Ok(ending) = self.by_ending(spelled);
@@ -248,57 +266,41 @@ impl Table {
   }
 
   fn by_ending(&self, name: Name<'_>) -> Result<Option<&MimeType>, Never> {
-    let mut best: Option<(&str, &Pattern)> = None;
+    let best = self
+      .ending
+      .iter()
+      .rev()
+      .flat_map(|(ending, found)| {
+        let Ok(said) = name.as_matched(found.letters);
+        let stem = said.strip_suffix(ending.as_str())?;
 
-    for (ending, found) in &self.ending {
-      let Ok(said) = name.as_matched(found.letters);
-
-      let by_ending_matched = match Matched::from(said.len() > ending.len()) {
-        Matched::Yes => Matched::from(said.ends_with(ending.as_str())),
-        Matched::No => Matched::No,
-      };
-
-      match by_ending_matched {
-        Matched::Yes => {}
-        Matched::No => continue,
-      }
-
-      best = match best {
-        Some(had) => match (ending.len(), found.weight).cmp(&(had.0.len(), had.1.weight)) {
-          Ordering::Greater => Some((ending, found)),
-          Ordering::Equal | Ordering::Less => Some(had),
-        },
-        None => Some((ending, found)),
-      };
-    }
+        match stem {
+          "" => None,
+          _ => Some((ending, found)),
+        }
+      })
+      .max_by_key(|(ending, found)| (ending.len(), found.weight));
 
     Ok(best.map(|(_, found)| &found.kind))
   }
 
   fn by_pattern(&self, name: Name<'_>) -> Result<Option<&MimeType>, Never> {
-    let mut best: Option<(u32, &MimeType)> = None;
+    let best = self
+      .other
+      .iter()
+      .rev()
+      .flat_map(|(glob, found)| {
+        let Ok(said) = name.as_matched(found.letters);
+        let Ok(matched) = glob.matches(said);
 
-    for (glob, found) in &self.other {
-      let Ok(said) = name.as_matched(found.letters);
-      let Ok(matched) = glob.matches(said);
-
-      match matched {
-        Matched::Yes => {
-          let mine = (found.weight, &found.kind);
-
-          best = match best {
-            Some(had) => match mine.0.cmp(&had.0) {
-              Ordering::Greater => Some(mine),
-              Ordering::Equal | Ordering::Less => Some(had),
-            },
-            None => Some(mine),
-          };
+        match matched {
+          Matched::Yes => Some(found),
+          Matched::No => None,
         }
-        Matched::No => {}
-      }
-    }
+      })
+      .max_by_key(|found| found.weight);
 
-    Ok(best.map(|(_, kind)| kind))
+    Ok(best.map(|found| &found.kind))
   }
 }
 
@@ -335,68 +337,64 @@ impl Table {
     let mut table = Table::default();
 
     for line in said.lines() {
-      let line_2 = line.trim_end();
-
-      match line_2.as_bytes() {
-        [] | [b'#', ..] => continue,
-        [_, ..] => {}
-      }
-
-      let mut parts = line_2.split(':');
-
-      let weight = match parts.next().map(str::parse::<u32>) {
-        Some(Ok(weight)) => weight,
-        Some(Err(_a_weight_that_is_not_a_number)) => continue,
-        None => continue,
-      };
-
-      let kind = parts.next();
-      let glob = parts.next();
-      let Ok(letters) = Self::parse_line(&mut parts);
-
-      let (kind_3, glob_3) = match (kind, glob) {
-        (Some(kind_2), Some(glob_2)) => (kind_2, glob_2),
-        (None, _) | (_, None) => continue,
-      };
-
-      let mime = match MimeType::parse(kind_3) {
-        Ok(Some(mime)) => mime,
-        Ok(None) => continue,
-      };
-      let found = Pattern {
-        weight,
-        kind: mime,
-        letters,
-      };
-      let wild = glob_3.contains(['*', '?', '[']);
-      let ending = glob_3
-        .strip_prefix(AN_ENDING)
-        .reject(|rest| rest.contains(['*', '?', '[']));
-
-      match (wild, ending) {
-        (false, _) => {
-          let Ok(()) = insert_heaviest(&mut table.named, glob_3.to_string(), found);
-        }
-        (true, Some(suffix)) => {
-          let Ok(()) = insert_heaviest(&mut table.ending, format!(".{suffix}"), found);
-        }
-        (true, None) => {
-          let Ok(read) = Glob::read(glob_3);
-
-          table.other.push((read, found));
-        }
-      }
+      let Ok(()) = table.add_line(line.trim_end());
     }
 
     Ok(table)
   }
 
-  fn parse_line(parts: &mut core::str::Split<'_, char>) -> Result<Letters, Never> {
-    Ok(match parts.next() {
+  fn add_line(&mut self, line: &str) -> Result<(), Never> {
+    let (raw_weight, rest) = match line.split_once(':') {
+      Some(fields) => fields,
+      None => return Ok(()),
+    };
+    let (kind, pattern) = match rest.split_once(':') {
+      Some(fields) => fields,
+      None => return Ok(()),
+    };
+    let weight = match raw_weight.parse::<u32>() {
+      Ok(value) => value,
+      Err(_not_a_weight) => return Ok(()),
+    };
+    let mut fields = pattern.split(':');
+    let glob = match fields.next() {
+      Some(glob) => glob,
+      None => return Ok(()),
+    };
+    let letters = match fields.next() {
       Some("cs") => Letters::AsWritten,
-      Some(_another_flag) => Letters::Folded,
-      None => Letters::Folded,
-    })
+      Some(_) | None => Letters::Folded,
+    };
+    let Ok(parsed) = MimeType::parse(kind);
+    let mime = match parsed {
+      Some(mime) => mime,
+      None => return Ok(()),
+    };
+    let found = Pattern {
+      weight,
+      kind: mime,
+      letters,
+    };
+    self.add_pattern(glob, found)
+  }
+
+  fn add_pattern(&mut self, glob: &str, found: Pattern) -> Result<(), Never> {
+    let wildcards = ['*', '?', '['];
+
+    match glob.strip_prefix(AN_ENDING) {
+      Some(suffix) => match suffix.find(wildcards) {
+        None => return insert_heaviest(&mut self.ending, format!(".{suffix}"), found),
+        Some(_position) => {}
+      },
+      None => match glob.find(wildcards) {
+        None => return insert_heaviest(&mut self.named, glob.to_string(), found),
+        Some(_position) => {}
+      },
+    }
+
+    let Ok(read) = Glob::read(glob);
+    self.other.push((read, found));
+    Ok(())
   }
 }
 
@@ -406,11 +404,11 @@ fn insert_heaviest(
   found: Pattern,
 ) -> Result<(), Never> {
   match into.entry(key) {
-    Entry::Occupied(mut slot) => match found.weight.cmp(&slot.get().weight) {
-      Ordering::Greater => {
+    Entry::Occupied(mut slot) => match found.weight.checked_sub(slot.get().weight) {
+      Some(1..) => {
         slot.insert(found);
       }
-      Ordering::Equal | Ordering::Less => {}
+      Some(0) | None => {}
     },
     Entry::Vacant(slot) => {
       slot.insert(found);
@@ -426,12 +424,12 @@ enum Matched {
   No,
 }
 
-impl From<bool> for Matched {
-  fn from(matched: bool) -> Self {
-    match matched {
-      true => Self::Yes,
-      false => Self::No,
-    }
+impl Matched {
+  fn character(letter: char, range: core::ops::RangeInclusive<char>) -> Result<Self, Never> {
+    Ok(match checked_in(letter, range) {
+      Ok(_) => Self::Yes,
+      Err(OutsideRange(_)) => Self::No,
+    })
   }
 }
 
@@ -451,36 +449,38 @@ struct Glob {
 
 impl Glob {
   fn read(written: &str) -> Result<Glob, Never> {
-    let read = iterate(
-      (written.chars(), Vec::new()),
-      |(mut letters, mut tokens)| {
-        let token = match letters.next() {
-          Some('*') => Token::Any,
-          Some('?') => Token::One,
-          Some('[') => match letters.as_str().split_once(']') {
-            Some((held, rest)) => {
-              let class = Token::Class(held.chars().collect());
-              letters = rest.chars();
-
-              class
-            }
-            None => Token::Unclosed,
-          },
-          Some(letter) => Token::Letter(letter),
-          None => return Ok(Step::Halt(tokens)),
-        };
-
-        tokens.push(token);
-
-        Ok(Step::Again((letters, tokens)))
-      },
-    );
+    let read = iterate((written.chars(), Vec::new()), Self::tokenize);
 
     Ok(Glob {
       tokens: match read {
         Ok(tokens) => tokens,
         Err(Endless) => Vec::new(),
       },
+    })
+  }
+
+  fn tokenize(
+    (mut letters, mut tokens): (core::str::Chars<'_>, Vec<Token>),
+  ) -> Result<Step<(core::str::Chars<'_>, Vec<Token>), Vec<Token>>, Never> {
+    let token = match letters.next() {
+      Some('*') => Token::Any,
+      Some('?') => Token::One,
+      Some('[') => {
+        let Ok((class, rest)) = Self::class(letters);
+        letters = rest;
+        class
+      }
+      Some(letter) => Token::Letter(letter),
+      None => return Ok(Step::Halt(tokens)),
+    };
+    tokens.push(token);
+    Ok(Step::Again((letters, tokens)))
+  }
+
+  fn class(letters: core::str::Chars<'_>) -> Result<(Token, core::str::Chars<'_>), Never> {
+    Ok(match letters.as_str().split_once(']') {
+      Some((held, rest)) => (Token::Class(held.chars().collect()), rest.chars()),
+      None => (Token::Unclosed, letters),
     })
   }
 
@@ -515,52 +515,67 @@ impl<'a> Place<'a> {
     let (letter, letters_after) = match at.1.split_first() {
       Some(split) => split,
       None => {
-        return Ok(Step::Halt(Matched::from(
-          at.0.iter().all(|token| *token == Token::Any),
-        )));
+        for token in at.0 {
+          match token {
+            Token::Any => {}
+            Token::Letter(_) | Token::One | Token::Class(_) | Token::Unclosed => {
+              return Ok(Step::Halt(Matched::No));
+            }
+          }
+        }
+
+        return Ok(Step::Halt(Matched::Yes));
       }
     };
 
-    let (token, tokens_after) = match at.0.split_first() {
-      Some((token, tokens_after)) => (Some(token), tokens_after),
-      None => (None, at.0),
-    };
+    match at.0 {
+      [token, after @ ..] => self.consume(token, *letter, (after, letters_after)),
+      [] => Self::advance(Matched::No, at, last_any),
+    }
+  }
 
+  fn wildcard(at: Along<'a>) -> Result<Step<Self, Matched>, Never> {
+    Ok(Step::Again(Self {
+      at,
+      last_any: Some(at),
+    }))
+  }
+
+  fn consume(
+    self,
+    token: &Token,
+    letter: char,
+    next: Along<'a>,
+  ) -> Result<Step<Self, Matched>, Never> {
     let fits = match token {
-      Some(Token::Any) => {
-        let at_2 = (tokens_after, at.1);
-
-        return Ok(Step::Again(Place {
-          at: at_2,
-          last_any: Some(at_2),
-        }));
+      Token::Any => return Self::wildcard((next.0, self.at.1)),
+      Token::One => Matched::Yes,
+      Token::Letter(one) => {
+        let Ok(found) = Matched::character(letter, *one..=*one);
+        found
       }
-      Some(Token::One) => Matched::Yes,
-      Some(Token::Letter(one)) => Matched::from(one == letter),
-      Some(Token::Class(held)) => {
-        let Ok(inside) = one_of(held, *letter);
-
-        inside
+      Token::Class(held) => {
+        let Ok(found) = one_of(held, letter);
+        found
       }
-      Some(Token::Unclosed) | None => Matched::No,
+      Token::Unclosed => Matched::No,
     };
+    Self::advance(fits, next, self.last_any)
+  }
 
-    Ok(match (fits, last_any) {
-      (Matched::Yes, _) => Step::Again(Place {
-        at: (tokens_after, letters_after),
-        last_any,
-      }),
+  fn advance(
+    fits: Matched,
+    at: Along<'a>,
+    last_any: Option<Along<'a>>,
+  ) -> Result<Step<Self, Matched>, Never> {
+    match (fits, last_any) {
+      (Matched::Yes, Some(_) | None) => Ok(Step::Again(Place { at, last_any })),
       (Matched::No, Some((after, from))) => {
         let Ok(from_next) = Self::step_from_next(from);
-        let at_3 = (after, from_next);
-
-        Step::Again(Place {
-          at: at_3,
-          last_any: Some(at_3),
-        })
+        Self::wildcard((after, from_next))
       }
-      (Matched::No, None) => Step::Halt(Matched::No),
-    })
+      (Matched::No, None) => Ok(Step::Halt(Matched::No)),
+    }
   }
 
   fn step_from_next(from: &[char]) -> Result<&[char], Never> {
@@ -572,22 +587,26 @@ impl<'a> Place<'a> {
 }
 
 fn one_of(held: &[char], letter: char) -> Result<Matched, Never> {
-  let mut rest = held;
+  let answer = iterate(held, |rest| class_step(rest, letter));
 
-  for _ in held {
-    let (matches, after) = match rest {
-      [] => break,
-      [first, '-', last, after @ ..] => ((*first..=*last).contains(&letter), after),
-      [one, after @ ..] => (*one == letter, after),
-    };
+  Ok(match answer {
+    Ok(found) => found,
+    Err(Endless) => Matched::No,
+  })
+}
 
-    match Matched::from(matches) {
-      Matched::Yes => return Ok(Matched::Yes),
-      Matched::No => rest = after,
-    }
-  }
+fn class_step(rest: &[char], letter: char) -> Result<Step<&[char], Matched>, Never> {
+  let (range, after) = match rest {
+    [] => return Ok(Step::Halt(Matched::No)),
+    [first, '-', last, after @ ..] => (*first..=*last, after),
+    [one, after @ ..] => (*one..=*one, after),
+  };
+  let Ok(matches) = Matched::character(letter, range);
 
-  Ok(Matched::No)
+  Ok(match matches {
+    Matched::Yes => Step::Halt(Matched::Yes),
+    Matched::No => Step::Again(after),
+  })
 }
 
 #[cfg(test)]
@@ -689,6 +708,13 @@ mod tests {
   }
 
   #[test]
+  fn equal_weights_keep_the_first_matching_pattern() {
+    let Ok(table) = Table::parse("50:text/plain:a?c\n50:text/html:[ab]bc\n50:image/png:*.png");
+    assert_eq!(table.of("abc"), Ok(Some("text/plain")));
+    assert_eq!(table.of(".png"), Ok(None));
+  }
+
+  #[test]
   fn a_glob_goes_back_to_its_last_star_rather_than_giving_up() {
     let matched = |written: &str, said: &str| {
       let Ok(glob) = Glob::read(written);
@@ -736,10 +762,11 @@ mod tests {
     let empty = Table::read(at).run(&mut ReadError(ErrorKind::NotFound))?;
 
     assert_eq!(empty, Table::default());
-    assert!(matches!(
-      Table::read(at).run(&mut ReadError(ErrorKind::PermissionDenied)),
-      Err(TableError::Read(path, fault)) if path == at && fault.kind() == ErrorKind::PermissionDenied
-    ));
+    let denied = Table::read(at).run(&mut ReadError(ErrorKind::PermissionDenied));
+    assert_eq!(
+      denied.map_err(|TableError::Read(path, fault)| (path, fault.kind())),
+      Err((at.to_path_buf(), ErrorKind::PermissionDenied))
+    );
 
     Ok(())
   }
@@ -752,11 +779,13 @@ mod tests {
 
     assert_eq!(here.of("beach.jpg"), Ok(Some("image/jpeg")));
     assert_eq!(here.of("song.flac"), Ok(Some("audio/flac")));
-    let film = here.of("film.mkv");
-
-    assert!(
-      matches!(film, Ok(Some(said)) if said.starts_with("video/") && said.ends_with("matroska")),
-      "a film is a film whichever of the two names this machine's table keeps: {film:?}"
+    let Ok(film) = here.of("film.mkv");
+    let subtype = film.and_then(|said| said.strip_prefix("video/"));
+    let matched = subtype.and_then(|name| name.strip_suffix("matroska"));
+    assert_eq!(
+      matched.map(|_| ()),
+      Some(()),
+      "unexpected film type {film:?}"
     );
 
     Ok(())

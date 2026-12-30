@@ -1,13 +1,10 @@
-error: this match only tests whether an option is present
-  --> $DIR/option_presence.rs:8:5
+error: `bool::then_some` hides a branch behind a boolean
+  --> $DIR/option_presence.rs:8:17
    |
-LL | /     match ready.then_some(()) {
-LL | |         Some(()) => 1,
-LL | |         None => 0,
-LL | |     }
-   | |_____^
+LL |     match ready.then_some(()) {
+   |                 ^^^^^^^^^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
    = note: `#[deny(explicit019_no_if)]` on by default
 
 error: this match only tests whether an option is present
@@ -19,7 +16,7 @@ LL | |         Present(_) => 1,
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: this match only tests whether an option is present
   --> $DIR/option_presence.rs:22:5
@@ -30,7 +27,7 @@ LL | |         _ => 0,
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: this match only tests whether an option is present
   --> $DIR/option_presence.rs:31:5
@@ -41,7 +38,7 @@ LL | |         None => (),
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: this match only tests whether an option is present
   --> $DIR/option_presence.rs:53:5
@@ -52,7 +49,7 @@ LL | |         &None {} => 0,
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: aborting due to 5 previous errors
 

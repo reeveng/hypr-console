@@ -4,7 +4,7 @@
 //! the same word to the pure placement mixer at each step.
 
 use super::*;
-use console_core_state_machine::{EffectDependencies, Queue, Service};
+use console_core_state_machine::{EffectCollector, EffectDependencies, Service};
 
 struct Accumulator;
 
@@ -17,7 +17,15 @@ impl EffectDependencies for Sample {
   }
 }
 
-impl Machine for Accumulator {
+#[doc = "Owner = the placement proof selects a recorder for each step"]
+#[doc = "Lifetime = 1 synchronous step per selected recorder"]
+#[doc = "Cost = 2 samples at most, always in state then request order"]
+#[doc = "Failure = the selected recorder can fail before the step starts"]
+#[doc = "Recovery = replay from the same seed and prior state"]
+#[doc = "Late events = each step completes inline and has no pending replies"]
+#[doc = "Authorize Initialize by the placement executor -> Sample"]
+#[doc = "Authorize Request by the placement executor -> Sample"]
+impl MultiEffectMachine for Accumulator {
   type Input = u8;
   type State = u8;
   type Request = u8;
@@ -26,14 +34,18 @@ impl Machine for Accumulator {
   fn initialize(
     input: &u8,
     _previous: Option<u8>,
-    effects: &mut Queue<Sample>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<u8, Never> {
     let Ok(()) = effects.offer(Sample(*input));
 
     Ok(*input)
   }
 
-  fn handle(state: u8, request: u8, effects: &mut Queue<Sample>) -> Result<u8, Never> {
+  fn handle(
+    state: u8,
+    request: u8,
+    effects: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<u8, Never> {
     let Ok(()) = effects.offer_all([Sample(state), Sample(request)]);
 
     Ok(state.wrapping_add(request))

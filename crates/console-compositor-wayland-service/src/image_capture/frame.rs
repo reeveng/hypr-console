@@ -72,6 +72,17 @@ impl EffectDependencies for Effect {
 
 type Turn = SingleTransition<State, Effect>;
 
+#[doc = "Owner = image capture frame resource"]
+#[doc = "Lifetime = 1 frame through retirement"]
+#[doc = "Cost = 1 buffer copy per presentation"]
+#[doc = "Failure = Report invalid requests and failed copies"]
+#[doc = "Recovery = Wait for a new revision or allocate a fresh frame"]
+#[doc = "Late events = Only an active copy can deliver pixels"]
+#[doc = "Authorize Initialize by capture manager -> none"]
+#[doc = "Authorize Client by frame client -> Rejected, Failed"]
+#[doc = "Authorize Copied by copy driver -> Ready, Failed"]
+#[doc = "Authorize Present by output owner -> Copy"]
+#[doc = "Authorize Retire by session owner -> Failed"]
 impl SingleEffectMachine for Capture {
   type Input = ();
   type State = State;

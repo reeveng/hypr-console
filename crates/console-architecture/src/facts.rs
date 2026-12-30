@@ -501,7 +501,20 @@ fn portable_library(library: &str, portable: &BTreeSet<String>) -> Result<HostLi
   )
 }
 
-fn dependency_paths<'a>(
+#[doc = "Normal dependencies, including optional and platform-specific declarations."]
+pub fn normal_dependencies(
+  package: &cargo_metadata::Package,
+) -> Result<impl Iterator<Item = &cargo_metadata::Dependency>, Never> {
+  Ok(
+    package
+      .dependencies
+      .iter()
+      .reject(|dependency| dependency.kind != cargo_metadata::DependencyKind::Normal),
+  )
+}
+
+#[doc = "Shortest paths to libraries, excluding the starting target and including the destination."]
+pub fn dependency_paths<'a>(
   links: &BTreeMap<(&'a str, &'a str), BTreeSet<&'a str>>,
   target: (&'a str, &'a str),
 ) -> Result<BTreeMap<&'a str, Vec<&'a str>>, Never> {

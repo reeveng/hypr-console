@@ -6,7 +6,8 @@ use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, OwnedFd};
 
-use console_core_state_machine::Never;
+use console_core_iteration::{Step, iterate};
+use console_core_state_machine::{Never, distinct::Distinct};
 use console_operating_system::Effect;
 use console_operating_system::file_changes::notifications::{
   FileChange, notifications, read_changes, release, watch_file,
@@ -32,10 +33,7 @@ impl LogChanges {
     let acknowledgement = LocalWakeups::run(latch::pipe())?;
     let received = acknowledgement.waiting;
     let worker = LocalThreads::run(Fiber::start(stop.saying, move || {
-      match watch(&reading, &stop.waiting, &tell, &received) {
-        Ok(()) => Exit::Success(()),
-        Err(fault) => Exit::Failure(Cause::Fail(fault)),
-      }
+      watch_exit(watch(&reading, &stop.waiting, &tell, &received))
     }))?;
 
     Ok(Self {
@@ -95,57 +93,86 @@ impl LogChanges {
   }
 }
 
-enum Announcement {
-  Ready,
-  AwaitingObservation,
+#[must_use]
+fn watch_exit(result: io::Result<()>) -> Exit<(), io::Error> {
+  match result {
+    Ok(()) => Exit::Success(()),
+    Err(fault) => Exit::Failure(Cause::Fail(fault)),
+  }
+}
+
+fn announcement(
+  pending: &mut Distinct<Observation>,
+  acknowledgement: Activity,
+) -> Result<Option<Observation>, Never> {
+  match acknowledgement {
+    Activity::Idle => {}
+    Activity::Signaled => {
+      let Ok(()) = pending.invalidate();
+    }
+  }
+
+  let Ok(changed) = pending.changed(Observation::LogsChanged);
+  Ok(changed.copied())
+}
+
+fn next_change(
+  reading: &OwnedFd,
+  stop: &OwnedFd,
+  buffer: &mut [MaybeUninit<u8>],
+) -> io::Result<Option<FileChange>> {
+  let ready = LocalWakeups::run(latch::wait(stop.as_fd(), Some(reading.as_fd()), None))?;
+
+  match ready {
+    Ready::Stopped => Ok(None),
+    Ready::Elapsed => Ok(Some(FileChange::Unchanged)),
+    Ready::Readable => read_changes(reading, buffer).map(Some),
+  }
 }
 
 fn watch(
   reading: &OwnedFd,
   stop: &OwnedFd,
   tell: &Tell<Observation>,
-  mut received: &OwnedFd,
+  received: &OwnedFd,
 ) -> io::Result<()> {
   let mut buffer = [MaybeUninit::uninit(); 4096];
-  let mut announcement = Announcement::Ready;
+  let outcome = iterate(
+    (Distinct::Unknown, buffer.as_mut_slice()),
+    |(pending, room)| {
+      Ok(match next_change(reading, stop, room) {
+        Err(fault) => Step::Halt(Err(fault)),
+        Ok(None) => Step::Halt(Ok(())),
+        Ok(Some(FileChange::Unchanged)) => Step::Again((pending, room)),
+        Ok(Some(FileChange::Modified)) => {
+          let Ok(step) = deliver((pending, room), received, tell);
+          step
+        }
+      })
+    },
+  )
+  .map_err(io::Error::other)?;
 
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "the log watcher waits for a kernel notification or its owner to close the stop pipe"
-    )
-  )]
-  loop {
-    let ready = LocalWakeups::run(latch::wait(stop.as_fd(), Some(reading.as_fd()), None))?;
+  outcome
+}
 
-    match ready {
-      Ready::Stopped => return Ok(()),
-      Ready::Elapsed => continue,
-      Ready::Readable => {}
-    }
+type Watch<'a> = (Distinct<Observation>, &'a mut [MaybeUninit<u8>]);
 
-    let changed = read_changes(reading, &mut buffer)?;
+fn deliver<'a>(
+  (mut pending, room): Watch<'a>,
+  mut received: &OwnedFd,
+  tell: &Tell<Observation>,
+) -> Result<Step<Watch<'a>, io::Result<()>>, Never> {
+  let Ok(activity) = latch::drain_pending().run(&mut received);
+  let Ok(notice) = announcement(&mut pending, activity);
 
-    match changed {
-      FileChange::Unchanged => continue,
-      FileChange::Modified => {}
-    }
-
-    let Ok(activity) = latch::drain_pending().run(&mut received);
-
-    match (&announcement, activity) {
-      (Announcement::AwaitingObservation, Activity::Idle) => continue,
-      (Announcement::Ready, _) | (Announcement::AwaitingObservation, Activity::Signaled) => {}
-    }
-
-    let Ok(delivered) = tell.tell(Observation::LogsChanged);
-
-    match delivered {
-      Delivery::Yes => announcement = Announcement::AwaitingObservation,
-      Delivery::Gone => return Ok(()),
-    }
-  }
+  Ok(match notice {
+    None => Step::Again((pending, room)),
+    Some(event) => match tell.tell(event) {
+      Ok(Delivery::Yes) => Step::Again((pending, room)),
+      Ok(Delivery::Gone) => Step::Halt(Ok(())),
+    },
+  })
 }
 
 #[cfg(test)]
@@ -154,6 +181,20 @@ mod tests {
   use console_core_atomic_writes::LocalFiles;
   use console_core_atomic_writes::filesystem::{AppendFile, open_append};
   use std::io::Write;
+
+  #[test]
+  fn changes_coalesce_until_the_observer_starts_another_read() {
+    let mut pending = Distinct::Unknown;
+    let notice = Some(Observation::LogsChanged);
+    assert_eq!(announcement(&mut pending, Activity::Idle), Ok(notice));
+    assert_eq!(announcement(&mut pending, Activity::Idle), Ok(None));
+    assert_eq!(announcement(&mut pending, Activity::Signaled), Ok(notice));
+    assert_eq!(announcement(&mut pending, Activity::Idle), Ok(None));
+    assert_eq!(
+      announcement(&mut Distinct::Unknown, Activity::Signaled),
+      Ok(notice)
+    );
+  }
 
   #[test]
   fn a_writer_wakes_the_observer_while_the_log_is_still_open()

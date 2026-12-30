@@ -35,7 +35,7 @@ use console_core_never::Never;
 use console_operating_system::Effect;
 use console_program_contract::EventGroup;
 
-use crate::bus::{self, APPLICATION, NOTIFICATIONS};
+use crate::bus::{self, InboxUpdate};
 use crate::subscription::{self, CallbackService, Delivery, Endpoint, Received, Subscriptions};
 
 pub const SCAN_COMPLETE: &str = "scan-complete";
@@ -157,16 +157,10 @@ fn sound_about(line: &str, objects: &[&str]) -> Result<Worth, Never> {
 }
 
 pub fn notifications(line: &str) -> Result<Worth, Never> {
-  let Ok(said) = bus::message(line);
-
-  let said_3 = match said {
-    Some(said_2) => said_2,
-    None => return Ok(Worth::Ignoring),
-  };
-
-  Ok(match (said_3.interface, said_3.member) {
-    (APPLICATION | NOTIFICATIONS, _something_happened) => Worth::Querying,
-    (_someone_elses_conversation, _member) => Worth::Ignoring,
+  let Ok(update) = bus::inbox_update(line);
+  Ok(match update {
+    InboxUpdate::Refresh | InboxUpdate::Summary(_) => Worth::Querying,
+    InboxUpdate::Ignore => Worth::Ignoring,
   })
 }
 

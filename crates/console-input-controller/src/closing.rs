@@ -15,7 +15,8 @@
 //! from before it closed, because by the time the compositor says it closed
 //! it may no longer answer for it.
 
-use console_core_iteration::reject::*;
+use console_core_computer_concepts::Equality;
+use core::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use console_compositor::Window;
@@ -36,23 +37,30 @@ pub fn goes_to(
   open: &[Window],
   closed: &str,
 ) -> Result<Option<i64>, Never> {
-  let Ok(front_3) = same_front(was_on, front);
-  let front_3_3 = match front_3 {
-    Some(front_3_2) => front_3_2,
+  let Ok(current) = same_front(was_on, front);
+  let visible = match current {
+    Some(workspace) => workspace,
     None => return Ok(None),
   };
+  let mut previous = None;
+  let mut next = None;
 
-  let others: Vec<i64> = open
-    .iter()
-    .reject(|window| window.address == closed)
-    .reject(|window| window.workspace <= 0)
-    .map(|window| window.workspace)
-    .collect();
+  for window in open {
+    let candidate = match (Equality::from(window.address == closed), window.workspace) {
+      (Equality::Unequal, workspace @ 1..) => workspace,
+      (Equality::Equal, _) | (_, ..=0) => continue,
+    };
 
-  let before = others.iter().copied().reject(|id| *id >= front_3_3).max();
-  let after = others.iter().copied().reject(|id| *id <= front_3_3).min();
+    match candidate.cmp(&visible) {
+      Ordering::Equal => return Ok(None),
+      Ordering::Less => {
+        previous = Some(previous.map_or(candidate, |old: i64| old.max(candidate)))
+      }
+      Ordering::Greater => next = Some(next.map_or(candidate, |old: i64| old.min(candidate))),
+    }
+  }
 
-  Ok(before.or(after).reject(|_| others.contains(&front_3_3)))
+  Ok(previous.or(next))
 }
 
 fn same_front(was_on: Option<i64>, front: Option<i64>) -> Result<Option<i64>, Never> {
@@ -110,13 +118,22 @@ mod tests {
 
   #[test]
   fn a_window_already_gone_from_the_list_is_answered_the_same() {
-    let Ok(five) = five();
-    let open: Vec<Window> = five
-      .into_iter()
-      .reject(|window| window.address == "0x4")
-      .collect();
+    let open = [1, 2, 3, 5].map(|id| {
+      let Ok(window) = on(&format!("0x{id}"), id);
+      window
+    });
 
     assert_eq!(goes_to(Some(4), Some(4), &open, "0x4"), Ok(Some(3)));
+  }
+
+  #[test]
+  fn another_visible_window_vetoes_a_move_even_after_both_neighbors_are_found() {
+    let open = [6, 2, 5, 1, 3, 4].map(|id| {
+      let Ok(window) = on(&format!("other-{id}"), id);
+      window
+    });
+    assert_eq!(goes_to(Some(4), Some(4), &open, "closed"), Ok(None));
+    assert_eq!(goes_to(Some(4), Some(4), &open, "other-4"), Ok(Some(3)));
   }
 
   #[test]

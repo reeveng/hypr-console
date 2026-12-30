@@ -183,6 +183,8 @@ hl.config({
     misc = {
         force_default_wallpaper = 0,
         disable_hyprland_logo   = true,
+        -- After Files moves, opening a picture should use the current workspace.
+        initial_workspace_tracking = 0,
         -- What the screen is where no window and no wallpaper covers it.
         -- Hyprland's own default is a neutral gray, close enough to a
         -- background that the wallpaper daemon stopped working and no one
@@ -220,6 +222,7 @@ hl.config({
     },
     input = {
         kb_layout    = session_input.kb_layout or "us",
+        kb_variant   = session_input.kb_variant or "",
         kb_options   = session_input.kb_options or "",
         follow_mouse = 1,
         sensitivity  = session_input.sensitivity or 0,

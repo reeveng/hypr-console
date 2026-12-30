@@ -272,10 +272,8 @@ fn has_marker_kind(svg: &str, kind: &str) -> bool {
 }
 
 fn data_points(payload: &str) -> Vec<serde_json::Value> {
-    use base64::Engine as _;
 
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(payload.as_bytes())
+    let bytes = console_core_bytes::base64::decode_canonical(payload.as_bytes())
         .expect("data-points base64");
     serde_json::from_slice(&bytes).expect("data-points json")
 }

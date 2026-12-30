@@ -192,46 +192,28 @@ mod tests {
 
 fn adjust_dash_offset(dash: Distance, interval: NonZeroPositiveF32) -> Result<Distance, Never> {
   let period = interval.get();
-  let mut offset = dash.0;
 
-  match ::core::cmp::PartialOrd::partial_cmp(
-    &::core::convert::identity(offset),
-    &::core::convert::identity(0.0),
-  ) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
-      offset = -offset;
-
-      match ::core::cmp::PartialOrd::partial_cmp(
-        &::core::convert::identity(offset),
-        &::core::convert::identity(period),
-      ) {
-        ::core::option::Option::Some(::core::cmp::Ordering::Greater) => offset %= period,
-        ::core::option::Option::Some(::core::cmp::Ordering::Less)
-        | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-        | ::core::option::Option::None => {}
-      }
-
-      offset = period - offset;
-
-      match offset.partial_cmp(&period) {
-        Some(core::cmp::Ordering::Equal) => offset = 0.0,
-        Some(core::cmp::Ordering::Less | core::cmp::Ordering::Greater) | None => {}
-      }
-    }
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-    | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
-    | ::core::option::Option::None => match ::core::cmp::PartialOrd::partial_cmp(
-      &::core::convert::identity(offset),
-      &::core::convert::identity(period),
-    ) {
-      ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-      | ::core::option::Option::Some(::core::cmp::Ordering::Greater) => offset %= period,
-      ::core::option::Option::Some(::core::cmp::Ordering::Less)
-      | ::core::option::Option::None => {}
-    },
+  match dash.0.partial_cmp(&0.0) {
+    Some(Ordering::Less) => reverse_dash_offset(dash, interval),
+    Some(Ordering::Equal | Ordering::Greater) | None => Ok(match dash.0.partial_cmp(&period) {
+      Some(Ordering::Equal | Ordering::Greater) => Distance(dash.0 % period),
+      Some(Ordering::Less) | None => dash,
+    }),
   }
+}
 
-  Ok(Distance(offset))
+fn reverse_dash_offset(dash: Distance, interval: NonZeroPositiveF32) -> Result<Distance, Never> {
+  let period = interval.get();
+  let magnitude = -dash.0;
+  let remainder = match magnitude.partial_cmp(&period) {
+    Some(Ordering::Greater) => magnitude % period,
+    Some(Ordering::Equal | Ordering::Less) | None => magnitude,
+  };
+  let offset = period - remainder;
+  Ok(match offset.partial_cmp(&period) {
+    Some(Ordering::Equal) => Distance(0.0),
+    Some(Ordering::Less | Ordering::Greater) | None => Distance(offset),
+  })
 }
 
 fn find_first_interval(dash_array: &[f32], start: Distance) -> Result<Option<Interval>, Never> {
@@ -323,60 +305,69 @@ fn dash_contour(
   fuel: u32,
 ) -> Result<Option<u32>, Never> {
   let Ok((mut first_dash, mut segment_start)) = dash_contour_segment_start(contour);
-  let mut distance = 0.0;
+  let mut distance = Distance(0.0);
   let mut interval = dash.first;
   let mut spent = 0u32;
 
   for _ in 0..fuel {
-    match ::core::cmp::PartialOrd::partial_cmp(
-      &::core::convert::identity(distance),
-      &::core::convert::identity(contour.length.0),
-    ) {
-      ::core::option::Option::Some(::core::cmp::Ordering::Less) => {}
-      ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-      | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
-      | ::core::option::Option::None => break,
+    match distance.0.partial_cmp(&contour.length.0) {
+      Some(Ordering::Less) => {}
+      Some(Ordering::Equal | Ordering::Greater) | None => break,
     }
 
-    segment_start = SegmentStart::MoveTo;
-    let end = distance + interval.length.0;
-
-    match (interval.index & 1, first_dash) {
-      (0, FirstDash::Draw) => {
-        segment_start = SegmentStart::ContinueContour;
-        let Ok(()) = contour.push_segment(
-          DistanceSpan {
-            start: Distance(distance),
-            end: Distance(end),
-          },
-          SegmentStart::MoveTo,
-          path,
-        );
-      }
-      (_, FirstDash::Deferred) | (1.., FirstDash::Draw) => {}
-    }
-
+    let end = Distance(distance.0 + interval.length.0);
+    let span = DistanceSpan {
+      start: distance,
+      end,
+    };
+    let Ok(start) = interval.draw(first_dash, contour, span, path);
+    segment_start = start;
     distance = end;
     first_dash = FirstDash::Draw;
     spent = spent.within_limits_add(1);
     let Ok(next) = dash.advance(interval);
     interval = match next {
-      Some(interval_2) => interval_2,
+      Some(following) => following,
       None => return Ok(None),
     };
   }
 
-  match ::core::cmp::PartialOrd::partial_cmp(
-    &::core::convert::identity(distance),
-    &::core::convert::identity(contour.length.0),
-  ) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Less) => return Ok(None),
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-    | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
-    | ::core::option::Option::None => {}
-  }
+  contour.finish_dash(distance, dash, path, (segment_start, spent))
+}
 
-  dash_contour_with_spent(contour, dash, path, segment_start, spent)
+impl ContourMeasure {
+  fn finish_dash(
+    &self,
+    distance: Distance,
+    dash: &StrokeDash,
+    path: &mut PathBuilder,
+    (start, spent): (SegmentStart, u32),
+  ) -> Result<Option<u32>, Never> {
+    match distance.0.partial_cmp(&self.length.0) {
+      Some(Ordering::Less) => Ok(None),
+      Some(Ordering::Equal | Ordering::Greater) | None => {
+        dash_contour_with_spent(self, dash, path, start, spent)
+      }
+    }
+  }
+}
+
+impl Interval {
+  fn draw(
+    self,
+    first: FirstDash,
+    contour: &ContourMeasure,
+    span: DistanceSpan,
+    path: &mut PathBuilder,
+  ) -> Result<SegmentStart, Never> {
+    match (self.index & 1, first) {
+      (0, FirstDash::Draw) => {
+        let Ok(()) = contour.push_segment(span, SegmentStart::MoveTo, path);
+        Ok(SegmentStart::ContinueContour)
+      }
+      (_, FirstDash::Deferred) | (1.., FirstDash::Draw) => Ok(SegmentStart::MoveTo),
+    }
+  }
 }
 
 fn dash_contour_segment_start(
@@ -449,27 +440,8 @@ impl Iterator for ContourMeasureIter<'_> {
     for _ in 0..remaining {
       let segment = self.iter.next()?;
 
-      match segment {
-        PathSegment::MoveTo(start) => {
-          contour.points.push(start);
-          previous = start;
-        }
-        PathSegment::LineTo(end) => {
-          let Ok(()) = contour.measure(Curve::Line([previous, end]), self.tolerance);
-          previous = end;
-        }
-        PathSegment::QuadTo(control, end) => {
-          let Ok(()) = contour.measure(Curve::Quad([previous, control, end]), self.tolerance);
-          previous = end;
-        }
-        PathSegment::CubicTo(first, second, end) => {
-          let Ok(()) =
-            contour.measure(Curve::Cubic([previous, first, second, end]), self.tolerance);
-          previous = end;
-        }
-        PathSegment::Close => contour.closure = MeasuredClosure::Closed,
-      }
-
+      let Ok(end) = contour.trace(segment, previous, self.tolerance);
+      previous = end;
       let Ok(next_verb) = self.iter.next_verb();
 
       match next_verb {
@@ -478,20 +450,56 @@ impl Iterator for ContourMeasureIter<'_> {
       }
     }
 
-    match contour.closure {
+    let Ok(measured) = contour.finish(self.tolerance);
+    measured
+  }
+}
+
+impl ContourMeasure {
+  fn trace(
+    &mut self,
+    segment: PathSegment,
+    previous: Point,
+    tolerance: Distance,
+  ) -> Result<Point, Never> {
+    let (curve, end) = match segment {
+      PathSegment::MoveTo(start) => {
+        self.points.push(start);
+        return Ok(start);
+      }
+      PathSegment::LineTo(end) => (Curve::Line([previous, end]), end),
+      PathSegment::QuadTo(control, end) => (Curve::Quad([previous, control, end]), end),
+      PathSegment::CubicTo(first, second, end) => {
+        (Curve::Cubic([previous, first, second, end]), end)
+      }
+      PathSegment::Close => {
+        self.closure = MeasuredClosure::Closed;
+        return Ok(previous);
+      }
+    };
+    let Ok(()) = self.measure(curve, tolerance);
+    Ok(end)
+  }
+
+  fn finish(mut self, tolerance: Distance) -> Result<Option<Self>, Never> {
+    match self.closure {
       MeasuredClosure::Closed => {
-        let first = contour.points.first().copied()?;
-        let last = contour.points.last().copied()?;
-        let Ok(()) = contour.measure(Curve::Line([last, first]), self.tolerance);
+        let (first, last) = match self.points.first().zip(self.points.last()) {
+          Some((&first, &last)) => (first, last),
+          None => return Ok(None),
+        };
+        let Ok(()) = self.measure(Curve::Line([last, first]), tolerance);
       }
       MeasuredClosure::Open => {}
     }
 
-    (matches!(
-      (contour.length.0.is_finite(), contour.points.is_empty()),
-      (true, false)
-    ))
-    .then_some(contour)
+    Ok(
+      matches!(
+        (self.length.0.is_finite(), self.points.is_empty()),
+        (true, false)
+      )
+      .then_some(self),
+    )
   }
 }
 
@@ -859,6 +867,29 @@ impl ContourMeasure {
     Ok(())
   }
 
+  fn sample_start(
+    &self,
+    ordinal: u64,
+    sample: &Segment,
+  ) -> Result<(CurveRatio, Distance), Never> {
+    let preceding = ordinal.checked_sub(1).and_then(|previous| {
+      let Ok(position) = index(previous);
+      self.segments.get(position)
+    });
+    let prior = match preceding {
+      Some(segment) => segment,
+      None => return Ok((CurveRatio(0.0), Distance(0.0))),
+    };
+    let ratio = match prior.point_index.cmp(&sample.point_index) {
+      Ordering::Equal => {
+        let Ok(previous) = prior.scalar_t();
+        previous
+      }
+      Ordering::Less | Ordering::Greater => CurveRatio(0.0),
+    };
+    Ok((ratio, prior.distance))
+  }
+
   fn location(&self, distance: Distance) -> Result<Option<Location>, Never> {
     match (
       distance.0.partial_cmp(&0.0),
@@ -868,48 +899,17 @@ impl ContourMeasure {
       (Some(Ordering::Less) | None, _) | (_, Some(Ordering::Greater) | None) => return Ok(None),
     }
 
-    let ::core::result::Result::Ok(position) = ::console_core_number_conversion::fixed_index(
+    let Ok(ordinal) = fixed_index(
       self
         .segments
         .partition_point(|sample| sample.distance.0 < distance.0),
     );
-    let sample = match self.segments.get({
-      let Ok(native_position) = ::console_core_number_conversion::index(position);
-      native_position
-    }) {
+    let Ok(position) = index(ordinal);
+    let sample = match self.segments.get(position) {
       Some(sample) => sample,
       None => return Ok(None),
     };
-    let mut start_t = 0.0;
-    let mut start_d = 0.0;
-    let Ok(ordinal) = fixed_index({
-      let Ok(native_position) = ::console_core_number_conversion::index(position);
-      native_position
-    });
-
-    match ordinal {
-      0 => {}
-      _ => {
-        let Ok(previous_index) = index(ordinal.within_limits_subtract(1));
-        let preceding = match self.segments.get(previous_index) {
-          Some(preceding) => preceding,
-          None => return Ok(None),
-        };
-        start_d = preceding.distance.0;
-
-        match ::core::cmp::Ord::cmp(
-          &::core::convert::identity(preceding.point_index),
-          &::core::convert::identity(sample.point_index),
-        ) {
-          ::core::cmp::Ordering::Equal => {
-            let Ok(previous_t) = preceding.scalar_t();
-            start_t = previous_t.0;
-          }
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
-        }
-      }
-    }
-
+    let Ok((CurveRatio(start_t), Distance(start_d))) = self.sample_start(ordinal, sample);
     let Ok(end_t) = sample.scalar_t();
     let fraction =
       start_t + (end_t.0 - start_t) * (distance.0 - start_d) / (sample.distance.0 - start_d);

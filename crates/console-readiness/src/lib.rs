@@ -64,15 +64,54 @@ pub fn ready<Dependency: ServiceManager>() -> impl Effect<(), io::Error, Depende
 
 fn notify(manager: &mut impl ServiceManager) -> io::Result<()> {
   let Ok(target) = manager.notification_target();
+  let destination = notification_address(target.as_deref())?;
+
+  match destination {
+    Some(address) => manager.send_ready(&address),
+    None => Ok(()),
+  }
+}
+
+fn notification_address(target: Option<&std::ffi::OsStr>) -> io::Result<Option<SocketAddr>> {
   let socket = match target {
     Some(socket) => socket,
-    None => return Ok(()),
+    None => return Ok(None),
   };
-  let named = match socket.as_encoded_bytes().split_first() {
-    Some((b'@', name)) => SocketAddr::from_abstract_name(name),
-    Some(_) => SocketAddr::from_pathname(&socket),
-    None => return Ok(()),
-  };
-  let address = named?;
-  manager.send_ready(&address)
+
+  match socket.as_encoded_bytes().split_first() {
+    Some((b'@', name)) => SocketAddr::from_abstract_name(name).map(Some),
+    Some(_) => SocketAddr::from_pathname(socket).map(Some),
+    None => Ok(None),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::ffi::OsStr;
+
+  #[test]
+  fn an_unset_or_empty_target_disables_notification() -> io::Result<()> {
+    for target in [None, Some(OsStr::new(""))] {
+      let destination = notification_address(target)?;
+      assert!(destination.is_none());
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn abstract_names_strip_only_the_leading_marker() -> io::Result<()> {
+    let destination = notification_address(Some(OsStr::new("@@unit")))?;
+    assert_eq!(
+      destination.as_ref().and_then(SocketAddr::as_abstract_name),
+      Some(b"@unit".as_slice())
+    );
+    let pathname = notification_address(Some(OsStr::new("/run/unit")))?;
+    assert_eq!(
+      pathname.as_ref().and_then(SocketAddr::as_pathname),
+      Some(std::path::Path::new("/run/unit"))
+    );
+    Ok(())
+  }
 }

@@ -1,6 +1,7 @@
 //! Keep the marked KDE palette together when sorting and merging INI sections.
 
 use super::*;
+use console_core_places::{APPLICATIONS, Base};
 use serde_json::{Value, json};
 
 type Plan = BTreeMap<String, Entry>;
@@ -253,7 +254,8 @@ fn shortcuts(old: &str, mut settings: String) -> Result<String> {
 
 fn terminal(user: &Account, result: &mut Plan) -> Result<()> {
   let name = ".config/alacritty/alacritty.toml";
-  let old = optional(user.home.join(".config/alacritty/alacritty.toml"))?;
+  let Ok(config) = Base::Configuration.under(&user.home);
+  let old = optional(config.join("alacritty/alacritty.toml"))?;
   let settings = terminal_settings(user, &old)?;
   let _old = result.insert(String::from(name), Entry::from(settings));
   let _terminals = result.insert(
@@ -528,7 +530,8 @@ fn refresh(user: &Account, todo: &Plan) -> Result<()> {
   match Presence::from(apps) {
     Presence::Present => {
       let Ok(mut database) = program(Program::UpdateDesktopDatabase);
-      let _status = checked(database.arg(user.home.join(".local/share/applications")));
+      let Ok(data) = Base::Share.under(&user.home);
+      let _status = checked(database.arg(data.join(APPLICATIONS)));
     }
     Presence::Absent => {}
   }
@@ -554,7 +557,7 @@ fn commit(user: &Account, proposed: Plan, label: &str) -> Result<()> {
 }
 
 fn commit_batch(user: &Account, todo: Plan, label: &str) -> Result<()> {
-  let state = user.home.join(STATE);
+  let Ok(state) = user.setup_state();
   LocalFiles::run(filesystem::create_private_folders(&state))?;
   let folder = private(&state, label)?;
   let previous = backup(user, &folder, &todo)?;
@@ -639,7 +642,8 @@ fn undo_batch(path: PathBuf) -> Result<Option<(std::time::SystemTime, PathBuf)>>
 }
 
 fn latest(user: &Account) -> Result<PathBuf> {
-  let entries = paths(&user.home.join(STATE))?;
+  let Ok(state) = user.setup_state();
+  let entries = paths(&state)?;
   let mut batches = Vec::new();
 
   for path in entries {
@@ -696,7 +700,8 @@ mod tests {
       install(&user, &after, &before, &tree),
       Err(_invalid_entry)
     ));
-    let restored = current(&user.home.join(".config/changed"))?;
+    let Ok(config) = Base::Configuration.under(&user.home);
+    let restored = current(&config.join("changed"))?;
     assert_eq!(restored, Entry::Absent);
     Ok(())
   }
@@ -708,8 +713,9 @@ mod tests {
   fn repeat_is_empty_and_undo_preserves_preferences_and_links() -> Result<()> {
     let tree = crate::tests::scratch()?;
     let Ok(user) = crate::tests::user(&tree);
-    let qt = user.home.join(".config/kdeglobals");
-    let link = user.home.join(".config/gtk-3.0/gtk.css");
+    let Ok(config) = Base::Configuration.under(&user.home);
+    let qt = config.join("kdeglobals");
+    let link = config.join("gtk-3.0/gtk.css");
     write(&qt, ORIGINAL, 0o600)?;
     put(&link, &Entry::Link(PathBuf::from("user.css")), 0o600)?;
     apply(&user, &GROUPS)?;
@@ -747,7 +753,8 @@ mod tests {
     assert_eq!(original, Entry::Data(ORIGINAL.to_vec()));
     let target = current(link)?;
     assert_eq!(target, Entry::Link(PathBuf::from("user.css")));
-    let Ok(css) = file(&user.home.join(".config/gtk-4.0/gtk.css"));
+    let Ok(config) = Base::Configuration.under(&user.home);
+    let Ok(css) = file(&config.join("gtk-4.0/gtk.css"));
     assert_eq!(css, Presence::Absent);
     assert!(matches!(
       user_path(&user.home, "../outside"),

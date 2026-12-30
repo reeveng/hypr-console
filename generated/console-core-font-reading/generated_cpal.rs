@@ -226,7 +226,7 @@ impl<'a> Cpal<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Cpal::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Cpal::MIN_SIZE;
 
 impl Default for Cpal<'_> {
     fn default() -> Self {
@@ -596,12 +596,12 @@ pub struct ColorRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<ColorRecord>() == 4);
-  assert!(core::mem::align_of::<ColorRecord>() == 1);
-  assert!(core::mem::offset_of!(ColorRecord, blue) == 0);
-  assert!(core::mem::offset_of!(ColorRecord, green) == 1);
-  assert!(core::mem::offset_of!(ColorRecord, red) == 2);
-  assert!(core::mem::offset_of!(ColorRecord, alpha) == 3);
+  let _: [(); 4] = [(); core::mem::size_of::<ColorRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<ColorRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(ColorRecord, blue)];
+  let _: [(); 1] = [(); core::mem::offset_of!(ColorRecord, green)];
+  let _: [(); 2] = [(); core::mem::offset_of!(ColorRecord, red)];
+  let _: [(); 3] = [(); core::mem::offset_of!(ColorRecord, alpha)];
 };
 
 impl ColorRecord {

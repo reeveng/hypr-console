@@ -10,6 +10,7 @@ name = "console_core_media_access_control_addresses"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-bytes.workspace = true
 console-core-never.workspace = true
 console-core-words.workspace = true
 

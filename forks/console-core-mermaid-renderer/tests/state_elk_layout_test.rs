@@ -341,7 +341,6 @@ fn state_elk_subpixel_label_width_changes_route_topology() {
 #[cfg(feature = "layout-elk")]
 #[test]
 fn state_elk_terminal_guard_preserves_browser_reserved_label_lane() {
-    use base64::Engine as _;
     use merman_render::environment::{
         MeasurementProfileId, TextMeasurementPolicy, TextMeasurementProfile,
         TextMeasurementProfileIdentity,
@@ -463,8 +462,7 @@ fn state_elk_terminal_guard_preserves_browser_reserved_label_lane() {
         .attribute("data-points")
         .unwrap();
     let points: Vec<Value> = serde_json::from_slice(
-        &base64::engine::general_purpose::STANDARD
-            .decode(points)
+        &console_core_bytes::base64::decode_canonical(points.as_bytes())
             .unwrap(),
     )
     .unwrap();
@@ -682,7 +680,6 @@ fn state_elk_remaining_routes_with_controlled_browser_measurements() {
     );
     let environment = RenderEnvironment::deterministic()
         .with_text_measurement_policy(TextMeasurementPolicy::uniform(profile));
-    use base64::Engine as _;
     for (fixture, source, baseline) in [
         (
             "upstream_stateDiagram_state_definition_with_quotes_spec",
@@ -790,8 +787,9 @@ fn state_elk_remaining_routes_with_controlled_browser_measurements() {
                 expected.attribute("d").unwrap()
             );
             let points = |node: roxmltree::Node<'_, '_>| {
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(node.attribute("data-points").unwrap())
+                let bytes = console_core_bytes::base64::decode_canonical(
+                    node.attribute("data-points").unwrap().as_bytes(),
+                )
                     .unwrap();
                 serde_json::from_slice::<Vec<Value>>(&bytes).unwrap()
             };

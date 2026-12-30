@@ -408,7 +408,7 @@ fn a_picture_taller_than_a_round_of_rows_is_colored_a_round_at_a_time()
     let found = difference(&picture, expected)?;
 
     assert!(
-      found.mean.0 <= 0.1 && found.most <= 2,
+      matches!((found.mean.0 <= 0.1, found.most), (true, ..=2)),
       "on average {:.2} away from libjpeg, at most {}",
       found.mean.0,
       found.most

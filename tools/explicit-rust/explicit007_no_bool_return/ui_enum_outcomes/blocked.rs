@@ -23,7 +23,7 @@ fn first_class(byte: u8) -> bool {
 }
 
 fn higher_order(bytes: &[u8]) -> usize {
-    bytes.iter().copied().reject(|&byte| !first_class(byte)).count()
+    bytes.iter().copied().map(first_class).count()
         + usize::from(take_function(first_class))
 }
 
@@ -141,7 +141,3 @@ mod drop_enum {
 }
 
 fn main() {}
-
-#[path = "../../../../crates/console-core-iteration/src/reject.rs"]
-pub mod reject;
-use reject::Reject;

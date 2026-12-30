@@ -1,0 +1,76 @@
+error: `std::time::Instant::now` reaches the host monotonic clock outside its owning boundary
+  --> $DIR/effects.rs:14:9
+   |
+LL |     let now = Moment::now();
+   |         ^^^^^^^^^^^^^^^^^^^ help: use the workspace effect provider: `::core::result::Result::Ok(now) = ::console_core_time::Effect::run(::console_core_time::monotonic_time(), &mut &*source)`
+   |
+   = note: `#[deny(explicit108_owned_host_operations)]` on by default
+
+error: `std::time::Instant::now` reaches the host monotonic clock outside its owning boundary
+  --> $DIR/effects.rs:19:9
+   |
+LL |     let start = Moment::now();
+   |         ^^^^^^^^^^^^^^^^^^^^^ help: use the workspace effect provider: `::core::result::Result::Ok(start) = ::console_waiting::clock::SystemMonotonicClock::observe()`
+
+error: `std::time::Instant::elapsed` reaches the host monotonic clock outside its owning boundary
+  --> $DIR/effects.rs:20:9
+   |
+LL |     let elapsed = start.elapsed();
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^ help: use the workspace effect provider: `::core::result::Result::Ok(elapsed) = ::console_waiting::clock::SystemMonotonicClock::elapsed_since(start)`
+
+error: `std::fs::metadata` reaches the host filesystem outside its owning boundary
+  --> $DIR/effects.rs:21:61
+   |
+LL |     let _: (_, std::io::Result<host::Metadata>) = (elapsed, host::metadata("file"));
+   |                                                             ^^^^^^^^^^^^^^^^^^^^^^ help: use the workspace effect provider: `::console_core_atomic_writes::LocalFiles::run(::console_core_atomic_writes::filesystem::metadata("file"))`
+
+error: `std::fs::metadata` reaches the host filesystem outside its owning boundary
+  --> $DIR/effects.rs:25:5
+   |
+LL |     host::metadata("file")
+   |     ^^^^^^^^^^^^^^^^^^^^^^ help: use the workspace effect provider: `::console_core_atomic_writes::Effect::run(::console_core_atomic_writes::filesystem::metadata("file"), &mut *files)`
+
+error: `std::time::Instant::elapsed` reaches the host monotonic clock outside its owning boundary
+  --> $DIR/effects.rs:29:5
+   |
+LL |     start.elapsed()
+   |     ^^^^^^^^^^^^^^^ help: use the workspace effect provider: `{ let ::core::result::Result::Ok(observed) = ::console_core_time::Effect::run(::console_core_time::monotonic_time(), &mut &*source).map(|now| ::console_core_time::ElapsedTime::time_since_or_zero(now, start)); observed }`
+
+error: `std::path::Path::metadata` reaches the host filesystem outside its owning boundary
+  --> $DIR/effects.rs:33:19
+   |
+LL |     let details = path.metadata();
+   |                   ^^^^^^^^^^^^^^^ help: use the workspace effect provider: `::console_core_atomic_writes::Effect::run(::console_core_atomic_writes::filesystem::metadata(&path), &mut *files)`
+
+error: `std::fs::File::metadata` reaches the host filesystem outside its owning boundary
+  --> $DIR/effects.rs:39:5
+   |
+LL |     file.metadata()
+   |     ^^^^^^^^^^^^^^^ help: use the workspace effect provider: `::console_core_atomic_writes::run_shared(::console_core_atomic_writes::filesystem::file_metadata(), file)`
+
+error: `std::fs::File::sync_all` reaches the host filesystem outside its owning boundary
+  --> $DIR/effects.rs:43:5
+   |
+LL |     file.sync_all()?;
+   |     ^^^^^^^^^^^^^^^ help: use the workspace effect provider: `::console_core_atomic_writes::run_shared(::console_core_atomic_writes::filesystem::sync_file(), &file)`
+
+error: `std::fs::File::set_len` reaches the host filesystem outside its owning boundary
+  --> $DIR/effects.rs:48:5
+   |
+LL |     file.set_len(0)?;
+   |     ^^^^^^^^^^^^^^^ help: use the workspace effect provider: `::console_core_atomic_writes::run_shared(::console_core_atomic_writes::filesystem::set_file_length(0), file)`
+
+error: `std::fs::File::set_modified` reaches the host filesystem outside its owning boundary
+  --> $DIR/effects.rs:49:5
+   |
+LL |     file.set_modified(when)?;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^ help: use the workspace effect provider: `::console_core_atomic_writes::run_shared(::console_core_atomic_writes::filesystem::set_file_modified(when), file)`
+
+error: `std::fs::File::set_permissions` reaches the host filesystem outside its owning boundary
+  --> $DIR/effects.rs:50:5
+   |
+LL |     file.set_permissions(policy)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: use the workspace effect provider: `::console_core_atomic_writes::run_shared(::console_core_atomic_writes::filesystem::set_file_permissions(policy), file)`
+
+error: aborting due to 12 previous errors
+

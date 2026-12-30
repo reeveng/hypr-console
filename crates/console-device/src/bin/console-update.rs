@@ -59,11 +59,9 @@ use release_switch::{
   Direction, Finalize, LiveRevision, ReleaseSwitch, Report, State, SwitchEffect,
 };
 
-const REPOSITORY: &str = "https://github.com/reeveng/hypr-console";
-const RELEASE_API: &str = "https://api.github.com/repos/reeveng/hypr-console/releases";
-const TAG_PREFIX: &str = "console-v";
+use console_repository::distribution::{LINUX, RELEASE_API, REPOSITORY, TAG_PREFIX};
 const LEGACY_TAG_PREFIX: &str = "legion-go-v";
-const CONSOLE_BUNDLE: &str = "console-x86_64.tar.gz";
+const CONSOLE_BUNDLE: &str = LINUX.archive;
 const STAGED_BUNDLE: &str = "bundle.tar.gz";
 const MAX_BUNDLE_MEMBERS: u32 = 4096;
 const MAX_BUNDLE_NAME_BYTES: u32 = 128;
@@ -319,19 +317,24 @@ fn run(caller: Option<&OsStr>, arguments: &[OsString]) -> Result<(), UpdateError
     }
     Request::Prompt => LocalUpdates::run(update_menu::open()),
     Request::AvailableUpdate => print_available(live),
-    Request::Root(root) => run_as_root(caller, root, live),
+    Request::Root(root) => {
+      let grant = require_root(root)?;
+
+      run_as_root(caller, grant, live)
+    }
   }
 }
 
+struct UpdateGrant(RootRequest);
+
 fn run_as_root(
   caller: Option<&OsStr>,
-  request: RootRequest,
+  grant: UpdateGrant,
   live: &Path,
 ) -> Result<(), UpdateError> {
-  require_root()?;
   let releases = Path::new(RELEASES);
 
-  match request {
+  match grant.0 {
     RootRequest::DesktopApproval(input) => from_desktop(caller, input),
     RootRequest::VerifyApproval(format) => verify_submission(live, releases, format),
     RootRequest::Status(status) => report_status(releases, status),
@@ -474,12 +477,12 @@ fn resume_switch(
   settle(live, releases, change)
 }
 
-fn require_root() -> Result<(), UpdateError> {
+fn require_root(request: RootRequest) -> Result<UpdateGrant, UpdateError> {
   use console_operating_system::files::{Privilege, effective_privilege};
   let Ok(privilege) = effective_privilege();
 
   match privilege {
-    Privilege::Root => Ok(()),
+    Privilege::Root => Ok(UpdateGrant(request)),
     Privilege::Ordinary => Err(UpdateError::from("run console-update as root")),
   }
 }
@@ -538,7 +541,10 @@ fn prepare_release_directory(releases: &Path) -> Result<(), UpdateError> {
 
 fn prepare_release_directory_continued(releases: &Path) -> Result<(), UpdateError> {
   let metadata = LocalFiles::run(filesystem::link_metadata(releases))?;
-  let private = metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o077 == 0;
+  let private = matches!(
+    (metadata.is_dir(), metadata.uid(), metadata.mode() & 0o077),
+    (true, 0, 0)
+  );
 
   match Validation::from(private) {
     Validation::Accepted => Ok(()),
@@ -815,8 +821,16 @@ fn check_release_layout_continued(
   installed: Option<&(String, String)>,
 ) -> Result<(), UpdateError> {
   let offered = version(&release.tag).map_err(|_| "invalid offered release tag")?;
-  let compatible = offered >= FIRST_SHARED_RELEASE
-    || (live == Path::new(console_repository::DEVICE_ROOT) && installed.is_some());
+  let compatible = match offered.cmp(&FIRST_SHARED_RELEASE) {
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => true,
+    std::cmp::Ordering::Less => matches!(
+      (
+        live == Path::new(console_repository::DEVICE_ROOT),
+        installed
+      ),
+      (true, Some(_))
+    ),
+  };
 
   match Validation::from(compatible) {
     Validation::Accepted => Ok(()),
@@ -1132,10 +1146,10 @@ fn parse_release(
     .ok_or("the release has no SHA-256 digest")?;
   let bytes = asset.size.ok_or("the release has no asset size")?;
 
-  let valid = !requested.is_some_and(|tag| tag != published.tag_name)
-    && matches!(hex::<64>(digest), Ok(Hex::Valid))
-    && bytes != 0
-    && bytes < 2_147_483_648;
+  let valid = match (requested.is_none_or(|tag| tag == published.tag_name), bytes) {
+    (true, 1..2_147_483_648) => matches!(hex::<64>(digest), Ok(Hex::Valid)),
+    _ => false,
+  };
 
   match Validation::from(valid) {
     Validation::Rejected => {
@@ -1243,8 +1257,11 @@ fn install_release(
 fn discard_failed_stage(releases: &Path, stage: &Path, slot: &str) -> Result<(), UpdateError> {
   let pending = optional(&releases.join(PENDING))?;
   let previous = optional(&releases.join(PREVIOUS))?;
-  let in_use = pending.as_deref().and_then(|record| record.lines().next()) == Some(slot)
-    || previous.as_deref().map(str::trim) == Some(slot);
+  let in_use = [
+    pending.as_deref().and_then(|record| record.lines().next()),
+    previous.as_deref().map(str::trim),
+  ]
+  .contains(&Some(slot));
 
   match Presence::from(in_use) {
     Presence::Present => Ok(()),
@@ -1398,8 +1415,8 @@ fn verify_bundle_unpacked(
   digest: &String,
 ) -> Result<PathBuf, UpdateError> {
   let file = LocalFiles::run(filesystem::metadata(archive))?;
-  let same = file.len() == release.bytes
-    && digest.split_whitespace().next() == Some(release.digest.as_str());
+  let same = (file.len(), digest.split_whitespace().next())
+    == (release.bytes, Some(release.digest.as_str()));
 
   match Equality::from(same) {
     Equality::Equal => {}
@@ -1461,9 +1478,12 @@ fn unpack_bundle_members(listing: &str) -> Result<BTreeMap<BundleMember<'_>, u64
 
   let Ok(console) = InternalProgram::Console.name();
   let Ok(updater) = InternalProgram::Update.name();
-  let required = members.contains_key(&BundleMember("revision"))
-    && members.contains_key(&BundleMember(format!("bin/{console}").as_str()))
-    && members.contains_key(&BundleMember(format!("bin/{updater}").as_str()));
+  let required = match Validation::from(members.contains_key(&BundleMember("revision"))) {
+    Validation::Rejected => false,
+    Validation::Accepted => [console, updater]
+      .into_iter()
+      .all(|program| members.contains_key(&BundleMember(&format!("bin/{program}")))),
+  };
 
   match Validation::from(required) {
     Validation::Accepted => {}
@@ -1906,7 +1926,10 @@ fn prepare_configuration_directory(path: &Path) -> Result<(), UpdateError> {
 
 fn prepare_configuration_directory_continued(path: &Path) -> Result<(), UpdateError> {
   let metadata = LocalFiles::run(filesystem::link_metadata(path))?;
-  let writable_by_root = metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o022 == 0;
+  let writable_by_root = matches!(
+    (metadata.is_dir(), metadata.uid(), metadata.mode() & 0o022),
+    (true, 0, 0)
+  );
 
   match Validation::from(writable_by_root) {
     Validation::Accepted => Ok(()),
@@ -2431,6 +2454,7 @@ mod tests {
       "assets": [
         {"name": CONSOLE_BUNDLE, "state": "uploaded", "digest": format!("sha256:{DIGEST}"), "size": 42, "download_count": 12},
         {"name": CONSOLE_BUNDLE, "state": "new"},
+        {"name": console_repository::distribution::CONSOLE_OS.archive, "state": "uploaded", "digest": format!("sha256:{DIGEST}"), "size": 87},
         {"name": "release-notes.txt", "state": "uploaded"}
       ]
     }))
@@ -2724,7 +2748,7 @@ mod tests {
 
     let saved = marker(checkout)?;
     assert!(
-      matches!(saved, Some((saved_tag, saved_commit)) if saved_tag == tag && saved_commit == commit)
+      matches!(saved, Some((saved_tag, saved_commit)) if (saved_tag.as_str(), saved_commit.as_str()) == (tag, commit))
     );
     let same = newer(checkout, "console-v0.1.7")?;
     Ok(same)

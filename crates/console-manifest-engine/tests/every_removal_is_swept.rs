@@ -35,19 +35,12 @@ use console_manifest_migrations::{Recorded, Section, holds, recording_state, uns
 
 const FILES: [FileName; 2] = [FileName::Manifest, FileName::Machines];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, console_core_words::Words)]
 enum FileName {
+  #[words(name = "desktop.conf")]
   Manifest,
+  #[words(name = "machines.conf")]
   Machines,
-}
-
-impl FileName {
-  fn name(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      FileName::Manifest => "desktop.conf",
-      FileName::Machines => "machines.conf",
-    })
-  }
 }
 
 impl AsRef<Path> for FileName {

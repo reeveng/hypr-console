@@ -1,0 +1,18 @@
+[package]
+name = "console-program-lifetime-resource"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["host"]
+host = []
+
+[dependencies]
+console-core-never.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-program-lifetime-exit = { path = "../console-program-lifetime-exit" }
+
+[lints]
+workspace = true

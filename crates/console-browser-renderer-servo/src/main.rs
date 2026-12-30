@@ -8,7 +8,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_browser_renderer::keys::PageKey;
 use console_browser_renderer::tracking::{self, Access};

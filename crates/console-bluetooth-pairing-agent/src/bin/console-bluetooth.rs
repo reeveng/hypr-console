@@ -84,7 +84,7 @@ use console_core_iteration::{Endless, Step, iterate};
 use console_core_media_access_control_addresses::Address;
 use console_core_never::Never;
 use console_core_randomness::{Randomness, SystemRandomness};
-use console_core_state_machine::{Machine, Transition};
+use console_core_state_machine::{MultiEffectMachine, Transition};
 use console_notifications_client::saying::journal;
 use console_waiting::{Ready, Schedule, until_handed};
 
@@ -104,65 +104,44 @@ struct Running {
   lost: Option<ConnectionError>,
 }
 
-fn first(
-  lost: Option<ConnectionError>,
-  why: ConnectionError,
-) -> Result<Option<ConnectionError>, Never> {
-  Ok(match lost {
-    Some(earlier) => Some(earlier),
-    None => Some(why),
+fn call_timeout(method: Method) -> Result<Duration, Never> {
+  Ok(match method {
+    Method::Pair => PAIR_REPLY,
+    Method::GetManagedObjects
+    | Method::RegisterAgent
+    | Method::RequestDefaultAgent
+    | Method::SetTrusted
+    | Method::Connect
+    | Method::UnregisterAgent => SERVICE_REPLY,
   })
 }
 
-fn carry(running: Running, effect: Effect) -> Result<Running, Never> {
-  let Running {
-    mut bus,
-    state,
-    lost: earlier,
-  } = running;
-
-  let lost = match effect {
+fn send(bus: &mut Dispatcher<Method>, effect: Effect) -> Result<(), ConnectionError> {
+  match effect {
     Effect::Call { method, message } => {
-      let timeout = match method {
-        Method::Pair => PAIR_REPLY,
-        Method::GetManagedObjects
-        | Method::RegisterAgent
-        | Method::RequestDefaultAgent
-        | Method::SetTrusted
-        | Method::Connect
-        | Method::UnregisterAgent => SERVICE_REPLY,
-      };
-
-      match console_bus::connection::Effect::run(
-        Dispatcher::call(method, &message, timeout),
-        &mut bus,
-      ) {
-        Ok(_serial) => earlier,
-        Err(why) => {
-          let Ok(kept) = first(earlier, why);
-
-          kept
-        }
-      }
+      let Ok(timeout) = call_timeout(method);
+      console_bus::connection::Effect::run(Dispatcher::call(method, &message, timeout), bus)
+        .map(drop)
     }
     Effect::Reply(message) => {
-      match console_bus::connection::Effect::run(Dispatcher::say(&message), &mut &bus) {
-        Ok(_nothing_answers_a_reply) => earlier,
-        Err(why) => {
-          let Ok(kept) = first(earlier, why);
-
-          kept
-        }
-      }
+      console_bus::connection::Effect::run(Dispatcher::say(&message), &mut &*bus).map(drop)
     }
     Effect::ShowCode(line) => {
       println!("{line}");
-
-      earlier
+      Ok(())
     }
-  };
+  }
+}
 
-  Ok(Running { bus, state, lost })
+fn carry(mut running: Running, effect: Effect) -> Result<Running, Never> {
+  match send(&mut running.bus, effect) {
+    Ok(()) => {}
+    Err(fault) => {
+      let _ = running.lost.get_or_insert(fault);
+    }
+  }
+
+  Ok(running)
 }
 
 fn carried(running: Running, effects: Vec<Effect>) -> Result<Running, Never> {
@@ -424,14 +403,14 @@ fn main() -> ExitCode {
   };
 
   let Ok(went) = main_went(action, bus);
+  let Ok(code) = exit_status(went);
+  code
+}
 
+fn exit_status(went: Outcome) -> Result<ExitCode, Never> {
   match went {
-    Ok(()) => ExitCode::SUCCESS,
-    Err(error) => {
-      let Ok(code) = said_wrong(&error);
-
-      code
-    }
+    Ok(()) => Ok(ExitCode::SUCCESS),
+    Err(error) => said_wrong(&error),
   }
 }
 

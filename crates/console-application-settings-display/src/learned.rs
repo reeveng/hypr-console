@@ -296,17 +296,20 @@ pub fn load<Files: Reader>(home: &Path) -> impl Effect<Standing, Never, Files> {
   }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, console_core_words::Words)]
 pub enum Following {
+  #[words(as_str = "yes")]
   Yes,
+  #[words(as_str = "no")]
   No,
 }
 
 impl Following {
   pub fn read(held: &str) -> Result<Self, Never> {
-    Ok(match held.trim() {
-      "no" => Following::No,
-      _nothing_said_or_anything_else => Following::Yes,
+    let Ok(value) = Self::from_as_str(held.trim());
+    Ok(match value {
+      Some(following) => following,
+      None => Self::Yes,
     })
   }
 
@@ -314,13 +317,6 @@ impl Following {
     Ok(match self {
       Following::Yes => Following::No,
       Following::No => Following::Yes,
-    })
-  }
-
-  pub fn as_str(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Following::Yes => "yes",
-      Following::No => "no",
     })
   }
 }

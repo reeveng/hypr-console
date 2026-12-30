@@ -214,7 +214,7 @@ impl<'a> Lookup0<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Lookup0::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Lookup0::MIN_SIZE;
 
 impl Default for Lookup0<'_> {
     fn default() -> Self {
@@ -610,11 +610,11 @@ pub struct LookupSegment4 {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<LookupSegment4>() == 6);
-  assert!(core::mem::align_of::<LookupSegment4>() == 1);
-  assert!(core::mem::offset_of!(LookupSegment4, last_glyph) == 0);
-  assert!(core::mem::offset_of!(LookupSegment4, first_glyph) == 2);
-  assert!(core::mem::offset_of!(LookupSegment4, value_offset) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<LookupSegment4>()];
+  let _: [(); 1] = [(); core::mem::align_of::<LookupSegment4>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(LookupSegment4, last_glyph)];
+  let _: [(); 2] = [(); core::mem::offset_of!(LookupSegment4, first_glyph)];
+  let _: [(); 4] = [(); core::mem::offset_of!(LookupSegment4, value_offset)];
 };
 
 impl LookupSegment4 {
@@ -1206,7 +1206,7 @@ impl<'a> StateHeader<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(StateHeader::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - StateHeader::MIN_SIZE;
 
 impl Default for StateHeader<'_> {
     fn default() -> Self {
@@ -1325,7 +1325,7 @@ impl<'a> ClassSubtable<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(ClassSubtable::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ClassSubtable::MIN_SIZE;
 
 impl Default for ClassSubtable<'_> {
     fn default() -> Self {
@@ -1409,7 +1409,7 @@ impl<'a> RawBytes<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(RawBytes::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - RawBytes::MIN_SIZE;
 
 impl Default for RawBytes<'_> {
     fn default() -> Self {
@@ -1559,7 +1559,7 @@ impl<'a> StxHeader<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(StxHeader::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - StxHeader::MIN_SIZE;
 
 impl Default for StxHeader<'_> {
     fn default() -> Self {
@@ -1644,7 +1644,7 @@ impl<'a> RawWords<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(RawWords::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - RawWords::MIN_SIZE;
 
 impl Default for RawWords<'_> {
     fn default() -> Self {

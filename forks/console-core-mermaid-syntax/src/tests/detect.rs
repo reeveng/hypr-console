@@ -55,7 +55,7 @@ fn test_detector_deep_merges_depth_boundary_value(
 }
 
 #[test]
-fn canonical_catalog_detects_mindmap() {
+fn canonical_catalogue_detects_mindmap() {
     let engine = MermaidEngine::new();
     let res = block_on(engine.parse_metadata("mindmap\n  root")).unwrap();
     assert_eq!(res.diagram_type, "mindmap");
@@ -87,7 +87,7 @@ fn usecase_header_requires_whitespace_or_end() {
 }
 
 #[test]
-fn canonical_catalog_detects_flowchart_elk_and_sets_layout() {
+fn canonical_catalogue_detects_flowchart_elk_and_sets_layout() {
     let engine = MermaidEngine::new();
     let res = block_on(engine.parse_metadata("flowchart-elk TD\nA-->B")).unwrap();
     assert_eq!(res.diagram_type, "flowchart-elk");

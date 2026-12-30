@@ -1,10 +1,59 @@
 use crate::xkb::code_slice::CodeSlice;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use std::borrow::Cow;
 use std::fmt::Debug;
 use std::fmt::Formatter;
 use std::ops::Deref;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Run {
+  Identifier,
+  KeyName,
+  RuleName,
+  Decimal,
+  Hexadecimal,
+  Whitespace,
+  IncludeFile,
+  IncludeMap,
+}
+
+impl Run {
+  pub(crate) fn length(self, bytes: &[u8]) -> Result<u32, Never> {
+    let run = bytes.iter().map_while(|byte| match (self, *byte) {
+      (Self::Identifier, b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9')
+      | (Self::KeyName, b'!'..=b'=' | b'?'..=b'~')
+      | (Self::RuleName, b'!'..=b'[' | b']'..=b'~')
+      | (Self::Decimal, b'0'..=b'9')
+      | (Self::Hexadecimal, b'a'..=b'f' | b'A'..=b'F' | b'0'..=b'9')
+      | (Self::Whitespace, b' ' | b'\t' | b'\n' | b'\r' | 0x0c) => Some(()),
+      (Self::IncludeFile, b'(' | b'|' | b'+' | b'^' | b':') | (Self::IncludeMap, b')') => None,
+      (Self::IncludeFile | Self::IncludeMap, _) => Some(()),
+      (
+        Self::Identifier
+        | Self::KeyName
+        | Self::RuleName
+        | Self::Decimal
+        | Self::Hexadecimal
+        | Self::Whitespace,
+        _,
+      ) => None,
+    });
+    fitted(run.count())
+  }
+}
+
+pub(crate) fn byte_offset(bytes: &[u8], wanted: u8) -> Result<Option<u32>, Never> {
+  Ok(
+    (0_u32..)
+      .zip(bytes)
+      .find_map(|(at, byte)| match Equality::from(*byte == wanted) {
+        Equality::Equal => Some(at),
+        Equality::Unequal => None,
+      }),
+  )
+}
 
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) struct Code {

@@ -18,14 +18,16 @@ use super::*;
 
 pub(super) fn page(held: &Panel) -> Result<Page, Never> {
   let drawing = held.clone();
+  let playback = player::Subscription::default();
+  let reading = playback.clone();
   let Ok(loading) = Rows::computed(move || {
-    let Ok(rows) = rows(&drawing);
+    let Ok(rows) = rows(&drawing, &reading);
 
     rows
   });
   let Ok(page) = Page::new("Up Next", loading);
 
-  page.with_subscription(EventGroup::Player, player::worth_asking_after)
+  observe_player(page, playback, Worth::Ignoring)
 }
 
 fn upcoming() -> Result<Option<Vec<Track>>, Never> {
@@ -44,7 +46,7 @@ pub(super) fn stopped(held: &Panel, sound: Option<Sound>) -> Result<Vec<Row>, Ne
   Ok(vec![row])
 }
 
-fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
+fn rows(held: &Panel, playback: &player::Subscription) -> Result<Vec<Row>, Never> {
   let tracks = upcoming()?;
 
   match tracks.as_deref() {
@@ -60,13 +62,16 @@ fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
 
       Ok(rows)
     }
-    Some([]) | None => rows_with_tracks(held, &tracks),
+    Some([]) | None => rows_with_tracks(held, &tracks, playback),
   }
 }
 
-fn rows_with_tracks(held: &Panel, tracks: &Option<Vec<Track>>) -> Result<Vec<Row>, Never> {
-  let playing = player::LocalPlayer::run(player::playing())?;
-  let sound = playing.map(|track| track.sound);
+fn rows_with_tracks(
+  held: &Panel,
+  tracks: &Option<Vec<Track>>,
+  playback: &player::Subscription,
+) -> Result<Vec<Row>, Never> {
+  let sound = player::LocalPlayer::run(playback.sound())?;
   let row = fallback(sound, tracks.as_deref(), || offer_music(held))?;
 
   Ok(vec![row])
@@ -235,12 +240,12 @@ pub(super) fn edit(edit: &Edit, showing: &dyn Showing) -> Result<(), Never> {
       match playing {
         player::About::Yes => {}
         player::About::No => {
-          return catalog::play_sequence(
+          return catalogue::play_sequence(
             AlbumQueue {
               tracks: vec![path.clone()],
               first: 0,
             },
-            catalog::Sequence::Tracks,
+            catalogue::Sequence::Tracks,
             showing,
           );
         }
@@ -334,7 +339,7 @@ mod tests {
     assert!(matches!(
       download.does,
       Some(Handler::Run(words)) if matches!(words.as_slice(), [program, tab]
-        if Path::new(program).ends_with(downloads) && tab == "Audio")
+        if matches!((Path::new(program).ends_with(downloads), tab.as_str()), (true, "Audio")))
     ));
 
     Ok(())

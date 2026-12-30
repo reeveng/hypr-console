@@ -1,0 +1,19 @@
+warning: cutting a string by Unicode scalar count can split a visible character
+  --> $DIR/short_text.rs:3:21
+   |
+LL |     let _: String = text.chars().take(1).collect();
+   |                     ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for user-visible text use `console_core_text_boundaries::UnicodeSegmentation` and `graphemes(ClusterKind::Extended)` before taking or skipping clusters
+   = note: `#[warn(explicit130_grapheme_truncation)]` on by default
+
+warning: cutting a string by Unicode scalar count can split a visible character
+  --> $DIR/short_text.rs:4:41
+   |
+LL |     let _ = Iterator::collect::<String>(Iterator::skip(str::chars(text), 1));
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for user-visible text use `console_core_text_boundaries::UnicodeSegmentation` and `graphemes(ClusterKind::Extended)` before taking or skipping clusters
+
+warning: 2 warnings emitted
+

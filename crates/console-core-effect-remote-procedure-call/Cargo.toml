@@ -1,0 +1,16 @@
+[package]
+name = "console-core-effect-remote-procedure-call"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-effect-socket = { path = "../console-core-effect-socket" }
+console-core-effect-scope = { path = "../console-core-effect-scope" }
+console-core-time.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-effect-request = { path = "../console-core-effect-request" }
+
+[lints]
+workspace = true

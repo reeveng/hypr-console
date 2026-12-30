@@ -116,13 +116,11 @@ impl<'a> Trak<'a> {
 
     pub fn reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.vert_offset_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u16>(previous.end)
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Trak::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Trak::MIN_SIZE;
 
 impl Default for Trak<'_> {
     fn default() -> Self {
@@ -255,7 +253,7 @@ impl<'a> TrackData<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(TrackData::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - TrackData::MIN_SIZE;
 
 impl Default for TrackData<'_> {
     fn default() -> Self {
@@ -308,11 +306,11 @@ pub struct TrackTableEntry {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<TrackTableEntry>() == 8);
-  assert!(core::mem::align_of::<TrackTableEntry>() == 1);
-  assert!(core::mem::offset_of!(TrackTableEntry, track) == 0);
-  assert!(core::mem::offset_of!(TrackTableEntry, name_index) == 4);
-  assert!(core::mem::offset_of!(TrackTableEntry, offset) == 6);
+  let _: [(); 8] = [(); core::mem::size_of::<TrackTableEntry>()];
+  let _: [(); 1] = [(); core::mem::align_of::<TrackTableEntry>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(TrackTableEntry, track)];
+  let _: [(); 4] = [(); core::mem::offset_of!(TrackTableEntry, name_index)];
+  let _: [(); 6] = [(); core::mem::offset_of!(TrackTableEntry, offset)];
 };
 
 impl TrackTableEntry {

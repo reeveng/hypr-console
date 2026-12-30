@@ -20,7 +20,8 @@ use crate::xkb::kccgst::ast::Path;
 use crate::xkb::kccgst::ast::PathComponentRef;
 use crate::xkb::kccgst::ast::Var;
 use crate::xkb::keymap::KeyOverlay;
-use crate::xkb::keymap::actions::Affect;
+use crate::xkb::keymap::RadioSelection;
+use crate::xkb::keymap::actions::{Affect, ClearLocks, SecondLatch};
 use crate::xkb::level::Level;
 use crate::xkb::meaning::Keywords;
 use crate::xkb::meaning::Meaning;
@@ -52,6 +53,8 @@ use crate::xkb::resolved::ResolvedRedirectKey;
 use crate::xkb::resolved::ResolvedSetControls;
 use crate::xkb::resolved::ResolvedTypes;
 use crate::xkb::resolved::ResolvedVoidAction;
+use crate::xkb::resolved::without_trailing;
+use crate::xkb::resolved::{Locking, Reachability, RepeatSetting};
 use crate::xkb::span::Span;
 use crate::xkb::span::SpanExt;
 use crate::xkb::span::SpanResult1;
@@ -59,9 +62,8 @@ use crate::xkb::span::SpanResult2;
 use crate::xkb::span::Spanned;
 use crate::xkb::string_cooker::StringCooker;
 use EvalError::*;
-use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
-use console_core_iteration::reject::*;
+use console_core_iteration::Emptiness;
 use console_core_never::Never;
 use console_core_number_conversion::FromBytes;
 use console_core_words::Words;
@@ -430,6 +432,51 @@ const GROUP_COMPONENTS: Keywords<GroupComponent> = Keywords {
 enum BooleanValue {
   On,
   Off,
+}
+
+impl From<BooleanValue> for ClearLocks {
+  fn from(value: BooleanValue) -> Self {
+    match value {
+      BooleanValue::On => Self::Cleared,
+      BooleanValue::Off => Self::Retained,
+    }
+  }
+}
+
+impl From<BooleanValue> for SecondLatch {
+  fn from(value: BooleanValue) -> Self {
+    match value {
+      BooleanValue::On => Self::Locks,
+      BooleanValue::Off => Self::Latches,
+    }
+  }
+}
+
+impl From<BooleanValue> for Locking {
+  fn from(value: BooleanValue) -> Self {
+    match value {
+      BooleanValue::On => Self::Enabled,
+      BooleanValue::Off => Self::Disabled,
+    }
+  }
+}
+
+impl From<BooleanValue> for RepeatSetting {
+  fn from(value: BooleanValue) -> Self {
+    match value {
+      BooleanValue::On => Self::Enabled,
+      BooleanValue::Off => Self::Disabled,
+    }
+  }
+}
+
+impl From<BooleanValue> for RadioSelection {
+  fn from(value: BooleanValue) -> Self {
+    match value {
+      BooleanValue::On => Self::Optional,
+      BooleanValue::Off => Self::Required,
+    }
+  }
 }
 
 const BOOLEANS: Keywords<BooleanValue> = Keywords {
@@ -1125,11 +1172,18 @@ fn parse_u32_1_to_32_str_prefix(
     .find_map(|prefix| {
       spelled
         .split_at_checked(prefix.len())
-        .reject(|(head, _digits)| !head.eq_ignore_ascii_case(prefix.as_bytes()))
-        .map(|(_head, digits)| digits)
+        .and_then(|(head, digits)| {
+          match Equality::from(head.eq_ignore_ascii_case(prefix.as_bytes())) {
+            Equality::Equal => Some(digits),
+            Equality::Unequal => None,
+          }
+        })
     })
     .and_then(u32::from_bytes_dec);
-  Ok(number.reject(|group| !(1..=u32::BITS).contains(group)))
+  Ok(match number {
+    Some(group @ 1..=u32::BITS) => Some(group),
+    Some(_) | None => None,
+  })
 }
 
 fn eval_u32_str_prefix(
@@ -1913,9 +1967,11 @@ fn eval_action_mods(
 ) -> Result<Spanned<ResolvedActionMods>, Spanned<EvalError>> {
   let Ok(meaning) = meaning_of(context.interner, context.meaning_cache, expr.val);
 
-  match meaning.reject(|found| !matches!(found, Meaning::Usemodmapmods | Meaning::Modmapmods)) {
-    Some(_modmap) => Ok(ResolvedActionMods::ModMap.spanned2(expr.span)),
-    None => eval_mods(context.interner, context.meaning_cache, context.vmods, expr)
+  match meaning {
+    Some(Meaning::Usemodmapmods | Meaning::Modmapmods) => {
+      Ok(ResolvedActionMods::ModMap.spanned2(expr.span))
+    }
+    Some(_) | None => eval_mods(context.interner, context.meaning_cache, context.vmods, expr)
       .span_map(ResolvedActionMods::Explicit),
   }
 }
@@ -1976,7 +2032,7 @@ impl ActionParameters for ResolvedModsSet {
     match parameter.val {
       Some(ActionParameter::ClearLocks) => {
         let clear_locks = boolean_value(context, value)?;
-        let Ok(setting) = clear_locks.map(|value_2| value_2 == BooleanValue::On);
+        let Ok(setting) = clear_locks.map(ClearLocks::from);
         self.clear_locks = Some(setting);
         Ok(())
       }
@@ -2022,7 +2078,7 @@ impl ActionParameters for ResolvedModsLatch {
       Some(ActionParameter::ClearLocks) => self.handle_clear_locks(context, value),
       Some(ActionParameter::LatchToLock) => {
         let latch_to_lock = boolean_value(context, value)?;
-        let Ok(setting) = latch_to_lock.map(|value_3| value_3 == BooleanValue::On);
+        let Ok(setting) = latch_to_lock.map(SecondLatch::from);
         self.latch_to_lock = Some(setting);
         Ok(())
       }
@@ -2046,7 +2102,7 @@ impl ResolvedModsLatch {
     value: Spanned<ActionParameterValue<'_>>,
   ) -> Result<(), Spanned<EvalError>> {
     let clear_locks = boolean_value(context, value)?;
-    let Ok(setting) = clear_locks.map(|value_2| value_2 == BooleanValue::On);
+    let Ok(setting) = clear_locks.map(ClearLocks::from);
     self.clear_locks = Some(setting);
     Ok(())
   }
@@ -2122,7 +2178,7 @@ impl ActionParameters for ResolvedGroupSet {
       }
       Some(ActionParameter::ClearLocks) => {
         let clear_locks = boolean_value(context, value)?;
-        let Ok(setting) = clear_locks.map(|value_2| value_2 == BooleanValue::On);
+        let Ok(setting) = clear_locks.map(ClearLocks::from);
         self.clear_locks = Some(setting);
         Ok(())
       }
@@ -2165,7 +2221,7 @@ impl ActionParameters for ResolvedGroupLatch {
       Some(ActionParameter::ClearLocks) => self.handle_field_on_clear_locks(context, value),
       Some(ActionParameter::LatchToLock) => {
         let latch_to_lock = boolean_value(context, value)?;
-        let Ok(setting) = latch_to_lock.map(|value_3| value_3 == BooleanValue::On);
+        let Ok(setting) = latch_to_lock.map(SecondLatch::from);
         self.latch_to_lock = Some(setting);
         Ok(())
       }
@@ -2199,7 +2255,7 @@ impl ResolvedGroupLatch {
     value: Spanned<ActionParameterValue<'_>>,
   ) -> Result<(), Spanned<EvalError>> {
     let clear_locks = boolean_value(context, value)?;
-    let Ok(setting) = clear_locks.map(|value_2| value_2 == BooleanValue::On);
+    let Ok(setting) = clear_locks.map(ClearLocks::from);
     self.clear_locks = Some(setting);
     Ok(())
   }
@@ -2801,12 +2857,12 @@ impl Element for Symbols<'_> {
       self.meaning_cache,
       expr,
     )?;
-    elements.extend(
-      found
-        .into_iter()
-        .reject(|sym| *sym == syms::NoSymbol)
-        .map(|sym| sym.spanned2(expr.span)),
-    );
+    elements.extend(found.into_iter().flat_map(|sym| {
+      match Equality::from(sym == syms::NoSymbol) {
+        Equality::Equal => None,
+        Equality::Unequal => Some(sym.spanned2(expr.span)),
+      }
+    }));
     Ok(())
   }
 }
@@ -2874,10 +2930,10 @@ fn eval_symbols_list<E: Element>(
     levels.push(elements);
   }
 
-  match levels.iter().rposition(|level| !level.is_empty()) {
-    Some(last) => levels.truncate(last.within_limits_add(1)),
-    None => levels.clear(),
-  }
+  let Ok(()) = without_trailing(&mut levels, |level| {
+    let Ok(contents) = Emptiness::of_slice(level);
+    contents
+  });
 
   Ok((group, levels))
 }
@@ -2898,9 +2954,9 @@ fn eval_symbols_list_group(
 pub(crate) enum InterpField {
   Actions(Vec<Spanned<ResolvedAction>>),
   VirtualModifier(ModifierIndex),
-  Repeat(bool),
-  Locking(bool),
-  LevelOneOnly(bool),
+  Repeat(RepeatSetting),
+  Locking(Locking),
+  Reachability(Reachability),
 }
 
 #[derive(Copy, Clone)]
@@ -2923,12 +2979,12 @@ const INTERPRET_FIELDS: Keywords<InterpretName> = Keywords {
     (Meaning::Locking, InterpretName::Locking),
   ],
 };
-const LEVEL_ONE_ONLY: Keywords<bool> = Keywords {
+const REACHABILITY: Keywords<Reachability> = Keywords {
   words: &[
-    (Meaning::Levelone, true),
-    (Meaning::Level1, true),
-    (Meaning::Anylevel, false),
-    (Meaning::Any, false),
+    (Meaning::Levelone, Reachability::LevelOne),
+    (Meaning::Level1, Reachability::LevelOne),
+    (Meaning::Anylevel, Reachability::EveryLevel),
+    (Meaning::Any, Reachability::EveryLevel),
   ],
 };
 
@@ -2948,7 +3004,7 @@ fn interpret_virtual_modifier(
   }
 }
 
-fn interpret_level_one_only(
+fn interpret_reachability(
   interner: &Interner,
   meaning_cache: &mut MeaningCache,
   operand: Spanned<&Expr>,
@@ -2956,12 +3012,12 @@ fn interpret_level_one_only(
 ) -> Result<InterpField, Spanned<EvalError>> {
   let Ok(meaning) = meaning_of(interner, meaning_cache, operand.val);
   let Ok(spoken) = match meaning {
-    Some(word) => LEVEL_ONE_ONLY.get(word),
+    Some(word) => REACHABILITY.get(word),
     None => Ok(None),
   };
 
   match spoken {
-    Some(level_one_only) => Ok(InterpField::LevelOneOnly(level_one_only)),
+    Some(reach) => Ok(InterpField::Reachability(reach)),
     None => Err(InvalidInterpretUseModMapModValue.spanned2(span)),
   }
 }
@@ -3011,15 +3067,15 @@ pub(crate) fn eval_interp_field(
     }
     Some(InterpretName::UseModMap) => {
       let value = operand.ok_or(MissingInterpretUseModMapModValue.spanned2(span))?;
-      interpret_level_one_only(interner, meaning_cache, value, span)?
+      interpret_reachability(interner, meaning_cache, value, span)?
     }
     Some(InterpretName::Repeat) => {
       let repeats = flag(interner, meaning_cache, operand, var.not)?;
-      InterpField::Repeat(repeats == BooleanValue::On)
+      InterpField::Repeat(RepeatSetting::from(repeats))
     }
     Some(InterpretName::Locking) => {
       let locks = flag(interner, meaning_cache, operand, var.not)?;
-      InterpField::Locking(locks == BooleanValue::On)
+      InterpField::Locking(Locking::from(locks))
     }
     None => return Err(UnknownInterpretField.spanned2(var.path.span)),
   };
@@ -3248,25 +3304,19 @@ fn eval_mod_map_field_for_key(key: &crate::xkb::resolved::ResolvedKey) -> Result
   })
 }
 
-pub(crate) enum KeyRepeat {
-  LayoutDefault,
-  Enabled,
-  Disabled,
-}
-
 pub(crate) enum SymbolsField {
   GroupKeyType(GroupIdx, KeyTypeRef),
   DefaultKeyType(KeyTypeRef),
   Symbols((Option<GroupIdx>, GroupList<Keysym>)),
   Actions((Option<GroupIdx>, GroupList<ResolvedAction>)),
   Virtualmodifiers(ModifierMask),
-  Repeating(KeyRepeat),
-  Locks(bool),
+  Repeating(RepeatSetting),
+  Locks(Locking),
   Groupswrap,
   Groupsclamp,
   Groupsredirect(GroupIdx),
   Overlay((KeyOverlay, Interned, Keycode)),
-  AllowNone(bool, u32),
+  AllowNone(RadioSelection, u32),
   RadioGroup(Option<RadioGroup>),
 }
 
@@ -3444,7 +3494,7 @@ fn key_repeats(
   meaning_cache: &mut MeaningCache,
   expr: Option<Spanned<&Expr>>,
   not: Option<Span>,
-) -> Result<KeyRepeat, Spanned<EvalError>> {
+) -> Result<RepeatSetting, Spanned<EvalError>> {
   match expr {
     Some(value) => {
       let name = eval_interned(value, UnsupportedExpressionForKeyRepeats)?;
@@ -3454,7 +3504,7 @@ fn key_repeats(
     None => Ok(
       not
         .as_ref()
-        .map_or(KeyRepeat::Enabled, |_| KeyRepeat::Disabled),
+        .map_or(RepeatSetting::Enabled, |_| RepeatSetting::Disabled),
     ),
   }
 }
@@ -3462,13 +3512,12 @@ fn key_repeats(
 fn key_repeats_with_meaning(
   name: Spanned<Interned>,
   meaning: Meaning,
-) -> Result<KeyRepeat, Spanned<EvalError>> {
+) -> Result<RepeatSetting, Spanned<EvalError>> {
   let Ok(spoken) = BOOLEANS.get(meaning);
 
   match (spoken, meaning) {
-    (Some(BooleanValue::On), _) => Ok(KeyRepeat::Enabled),
-    (Some(BooleanValue::Off), _) => Ok(KeyRepeat::Disabled),
-    (None, Meaning::Default) => Ok(KeyRepeat::LayoutDefault),
+    (Some(setting), _) => Ok(RepeatSetting::from(setting)),
+    (None, Meaning::Default) => Ok(RepeatSetting::LayoutDefault),
     (None, _) => Err(UnknownKeyRepeatingValue.spanned2(name.span)),
   }
 }
@@ -3547,7 +3596,7 @@ pub(crate) fn eval_symbols_field(
     Some(KeyFieldName::Locks) => {
       unindexed(&field, span)?;
       let locks = flag(interner, meaning_cache, expr, not)?;
-      SymbolsField::Locks(locks == BooleanValue::On)
+      SymbolsField::Locks(Locking::from(locks))
     }
     Some(KeyFieldName::GroupsWrap) => {
       unindexed(&field, span)?;
@@ -3579,7 +3628,7 @@ pub(crate) fn eval_symbols_field(
     Some(KeyFieldName::AllowNone) => {
       let groups = eval_symbols_field_for_allow_none(interner, &field)?;
       let allowed = flag(interner, meaning_cache, expr, not)?;
-      SymbolsField::AllowNone(allowed == BooleanValue::On, groups)
+      SymbolsField::AllowNone(RadioSelection::from(allowed), groups)
     }
     Some(KeyFieldName::RadioGroup) => {
       let value = expr.ok_or(MissingKeyRadiogroupValue.spanned2(span))?;

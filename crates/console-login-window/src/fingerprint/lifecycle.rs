@@ -11,10 +11,9 @@ pub(super) enum State {
 }
 
 pub(super) enum Request {
-  Enroll,
   Scan,
   Cancel,
-  Result(u64, Verification),
+  Result { id: u64, verification: Verification },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -36,6 +35,16 @@ impl EffectDependencies for Work {
   }
 }
 
+#[doc = "Owner = the login verifier"]
+#[doc = "Lifetime = 1 verifier for a single account"]
+#[doc = "Cost = 1 enrollment or verification worker at a time"]
+#[doc = "Failure = a failed worker denies verification or leaves the reader unavailable"]
+#[doc = "Recovery = cancel verification to release the worker before another scan"]
+#[doc = "Late events = only the pending worker ID can complete a check"]
+#[doc = "Authorize Initialize by the login verifier -> Start"]
+#[doc = "Authorize Scan by the greeter -> Start, Report"]
+#[doc = "Authorize Cancel by the greeter -> Release"]
+#[doc = "Authorize Result by the worker for the pending check -> Release"]
 impl SingleEffectMachine for Fingerprint {
   type Input = ();
   type State = State;
@@ -47,8 +56,8 @@ impl SingleEffectMachine for Fingerprint {
     _previous: Option<Self::State>,
   ) -> Result<SingleTransition<Self::State, Self::Effect>, Never> {
     Ok(SingleTransition {
-      state: State::Unavailable,
-      effect: None,
+      state: State::Pending(Check::Enrollment, 0),
+      effect: Some(Work::Start(Check::Enrollment, 0)),
     })
   }
 
@@ -56,55 +65,90 @@ impl SingleEffectMachine for Fingerprint {
     state: Self::State,
     request: Self::Request,
   ) -> Result<SingleTransition<Self::State, Self::Effect>, Never> {
-    let (next_state, effect) = match (state, request) {
-      (State::Unavailable, Request::Enroll) => (
-        State::Pending(Check::Enrollment, 0),
-        Some(Work::Start(Check::Enrollment, 0)),
-      ),
-      (State::Unavailable, Request::Scan) => (state, Some(Work::Report(Event::Denied))),
-      (State::Ready(last), Request::Scan) => {
-        let id = last.wrapping_add(1);
-        (
-          State::Pending(Check::Verification, id),
-          Some(Work::Start(Check::Verification, id)),
-        )
-      }
-      (State::Pending(Check::Verification, id), Request::Cancel) => {
-        (State::Ready(id), Some(Work::Release(None)))
-      }
-      (State::Pending(kind, id), Request::Result(reply, result)) => {
-        match id.cmp(&reply) {
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-            return Ok(SingleTransition {
-              state,
-              effect: None,
-            });
-          }
-          std::cmp::Ordering::Equal => {}
-        }
+    match request {
+      Request::Scan => state.scan(),
+      Request::Cancel => state.cancel(),
+      Request::Result { id, verification } => state.receive(id, verification),
+    }
+  }
+}
 
-        match (kind, result) {
-          (_, Verification::Pending) => (state, None),
-          (Check::Enrollment, Verification::Accepted) => (
-            State::Ready(id),
-            Some(Work::Release(Some(Event::Available))),
-          ),
-          (Check::Enrollment, Verification::Denied) => {
-            (State::Unavailable, Some(Work::Release(None)))
-          }
-          (Check::Verification, Verification::Accepted) => {
-            (State::Ready(id), Some(Work::Release(Some(Event::Accepted))))
-          }
-          (Check::Verification, Verification::Denied) => {
-            (State::Ready(id), Some(Work::Release(Some(Event::Denied))))
-          }
-        }
+type Turn = SingleTransition<State, Work>;
+
+impl State {
+  fn scan(self) -> Result<Turn, Never> {
+    match self {
+      State::Unavailable => Ok(Turn {
+        state: self,
+        effect: Some(Work::Report(Event::Denied)),
+      }),
+      State::Pending(..) => Ok(Turn {
+        state: self,
+        effect: None,
+      }),
+      State::Ready(last) => match last.checked_add(1) {
+        Some(id) => Ok(Turn {
+          state: State::Pending(Check::Verification, id),
+          effect: Some(Work::Start(Check::Verification, id)),
+        }),
+        None => Ok(Turn {
+          state: State::Unavailable,
+          effect: Some(Work::Report(Event::Denied)),
+        }),
+      },
+    }
+  }
+
+  fn cancel(self) -> Result<Turn, Never> {
+    match self {
+      State::Pending(Check::Verification, id) => Ok(Turn {
+        state: State::Ready(id),
+        effect: Some(Work::Release(None)),
+      }),
+      State::Pending(Check::Enrollment, _) | State::Ready(_) | State::Unavailable => Ok(Turn {
+        state: self,
+        effect: None,
+      }),
+    }
+  }
+
+  fn receive(self, reply: u64, result: Verification) -> Result<Turn, Never> {
+    let (kind, id) = match self {
+      State::Pending(kind, id) => (kind, id),
+      State::Unavailable | State::Ready(_) => {
+        return Ok(Turn {
+          state: self,
+          effect: None,
+        });
       }
-      _ => (state, None),
     };
-    Ok(SingleTransition {
-      state: next_state,
-      effect,
+
+    match id.cmp(&reply) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ok(Turn {
+        state: self,
+        effect: None,
+      }),
+      std::cmp::Ordering::Equal => Self::complete(kind, id, result),
+    }
+  }
+
+  fn complete(kind: Check, id: u64, result: Verification) -> Result<Turn, Never> {
+    let (state, event) = match (kind, result) {
+      (_, Verification::Pending) => {
+        return Ok(Turn {
+          state: State::Pending(kind, id),
+          effect: None,
+        });
+      }
+      (Check::Enrollment, Verification::Accepted) => (State::Ready(id), Some(Event::Available)),
+      (Check::Enrollment, Verification::Denied) => (State::Unavailable, None),
+      (Check::Verification, Verification::Accepted) => (State::Ready(id), Some(Event::Accepted)),
+      (Check::Verification, Verification::Denied) => (State::Ready(id), Some(Event::Denied)),
+    };
+
+    Ok(Turn {
+      state,
+      effect: Some(Work::Release(event)),
     })
   }
 }
@@ -114,14 +158,50 @@ mod tests {
   use super::*;
 
   #[test]
+  fn initialization_starts_only_the_enrollment_check() {
+    let Ok(initial) = Fingerprint::initialize(&(), None);
+    assert_eq!(initial.effect, Some(Work::Start(Check::Enrollment, 0)));
+    let Ok(ignored) = Fingerprint::handle(initial.state, Request::Scan);
+    assert_eq!(ignored.effect, None);
+    let Ok(enrolled) = Fingerprint::handle(
+      ignored.state,
+      Request::Result {
+        id: 0,
+        verification: Verification::Accepted,
+      },
+    );
+    assert_eq!(enrolled.effect, Some(Work::Release(Some(Event::Available))));
+    assert_eq!(enrolled.state, State::Ready(0));
+  }
+
+  #[test]
+  fn exhausted_scan_ids_cannot_reuse_the_enrollment_id() {
+    let Ok(scan) = Fingerprint::handle(State::Ready(u64::MAX), Request::Scan);
+    assert_eq!(scan.state, State::Unavailable);
+    assert_eq!(scan.effect, Some(Work::Report(Event::Denied)));
+  }
+
+  #[test]
   fn cancelled_success_does_not_authorize_a_new_scan() {
     let Ok(first) = Fingerprint::handle(State::Ready(0), Request::Scan);
     let Ok(cancelled) = Fingerprint::handle(first.state, Request::Cancel);
     let Ok(second) = Fingerprint::handle(cancelled.state, Request::Scan);
-    let Ok(late) = Fingerprint::handle(second.state, Request::Result(1, Verification::Accepted));
+    let Ok(late) = Fingerprint::handle(
+      second.state,
+      Request::Result {
+        id: 1,
+        verification: Verification::Accepted,
+      },
+    );
     assert_eq!(late.state, second.state);
     assert_eq!(late.effect, None);
-    let Ok(current) = Fingerprint::handle(late.state, Request::Result(2, Verification::Accepted));
+    let Ok(current) = Fingerprint::handle(
+      late.state,
+      Request::Result {
+        id: 2,
+        verification: Verification::Accepted,
+      },
+    );
     assert_eq!(current.effect, Some(Work::Release(Some(Event::Accepted))));
   }
 }

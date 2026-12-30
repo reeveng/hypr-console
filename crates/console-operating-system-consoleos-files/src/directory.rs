@@ -1,25 +1,51 @@
-//! A small atomic directory. Names are relative UTF-8 paths in two fixed
-//! folders. The whole directory fits in one version of a two-sector file.
+//! Compact import format and bounded boot listing. The versioned filesystem
+//! applies edits. Only listing and legacy import need packed directory slots.
 
 use super::{Equality, Error, File, sha256};
-use console_core_number_conversion::index;
-use console_core_state_machine::Never;
+use console_core_effect::channel_schema::{Choices, Schema, Variant};
+use console_core_number_conversion::{fixed_index, index};
+use console_core_state_machine::{Never, portable::Effect};
 
 const EMPTY: [u8; 108] = [0; 108];
-const ARCHIVE: &str = "home/download.a";
+pub const EXTRACTED: &str = "home/café.txt";
+pub const ARCHIVE: &str = "home/download.a";
 const DIGEST: [u8; 32] = [
   12, 159, 131, 84, 218, 37, 218, 27, 61, 19, 86, 48, 167, 148, 141, 3, 14, 197, 175, 209, 56,
   30, 29, 235, 78, 170, 147, 101, 50, 52, 23, 177,
 ];
 
+pub const MAX_FILES: u8 = 4;
+pub const MAX_CONTENT: u64 = 80;
+
 pub struct Directory([Slot; 4]);
 
-pub trait Folders {
-  fn directory(&mut self) -> Result<Directory, Error>;
-
-  fn commit(&mut self, next: Directory) -> Result<(), Error>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Folder {
+  Home,
+  Work,
 }
 
+pub trait Folders {
+  type Failure;
+
+  fn directory(&mut self) -> Result<Directory, Self::Failure>;
+
+  #[doc = "Apply the change to the authorized snapshot in one turn. Success"]
+  #[doc = "means the provider accepted the write. Completion confirms durability."]
+  fn stage(&mut self, change: Update<'_>) -> Result<(), Self::Failure>;
+}
+
+#[must_use = "run the effect against the active seat's directory service"]
+pub fn read<P: Folders>() -> impl Effect<Directory, P::Failure, P> {
+  |provider: &mut P| provider.directory()
+}
+
+#[must_use = "run the effect to submit the change for publication"]
+pub fn stage<P: Folders>(change: Update<'_>) -> impl Effect<(), P::Failure, P> {
+  move |provider: &mut P| provider.stage(change)
+}
+
+#[derive(Clone, Copy)]
 pub enum Update<'a> {
   Download(&'a [u8; 80]),
   Extract,
@@ -33,33 +59,62 @@ pub struct Entry<'a> {
   pub data: &'a [u8],
 }
 
-fn valid(name: &str) -> Result<(), Error> {
-  let (folder, leaf) = name.split_once('/').ok_or(Error::InvalidData)?;
+impl Folder {
+  const PREFIXES: Choices<Self> = Choices(&[
+    Variant {
+      encoded: "home/",
+      value: Self::Home,
+    },
+    Variant {
+      encoded: "work/",
+      value: Self::Work,
+    },
+  ]);
 
-  match (folder, leaf) {
-    ("home" | "work", "" | "." | "..") => Err(Error::InvalidData),
-    ("home" | "work", _) => valid_leaf(leaf),
-    _ => Err(Error::InvalidData),
+  pub fn parse(path: &str) -> Result<(Self, &str), Error> {
+    let Ok(length) = fixed_index(path.len());
+
+    match length {
+      0..=26 => {}
+      _ => return Err(Error::Full),
+    }
+
+    let (parent, name) = path.split_at_checked(5).ok_or(Error::InvalidData)?;
+    let folder = Self::PREFIXES
+      .decode_effect(parent)
+      .run(&mut ())
+      .map_err(|_| Error::InvalidData)?;
+    check_leaf(name)?;
+    Ok((folder, name))
   }
 }
 
-fn valid_leaf(leaf: &str) -> Result<(), Error> {
-  leaf
-    .chars()
-    .all(|ch| match ch {
-      '/' => false,
-      other => !other.is_control(),
-    })
-    .then_some(())
-    .ok_or(Error::InvalidData)
+#[doc = "Both folder prefixes occupy five of the 26 path bytes."]
+pub fn check_leaf(leaf: &str) -> Result<(), Error> {
+  match leaf {
+    "" | "." | ".." => return Err(Error::InvalidData),
+    _ => {}
+  }
+
+  let Ok(length) = fixed_index(leaf.len());
+
+  match length {
+    0..=21 => {}
+    _ => return Err(Error::Full),
+  }
+
+  for character in leaf.chars() {
+    match character {
+      '/' => return Err(Error::InvalidData),
+      other if other.is_control() => return Err(Error::InvalidData),
+      _ => {}
+    }
+  }
+
+  Ok(())
 }
 
 type Slot = [u8; 108];
-
-struct Transfer<'a> {
-  from: &'a str,
-  to: &'a str,
-}
 
 fn occupied(slot: &Slot) -> Result<Option<&Slot>, Never> {
   Ok(match Equality::from(*slot == EMPTY) {
@@ -90,7 +145,7 @@ fn field(out: &mut [u8], input: &[u8]) -> Result<u8, Error> {
 }
 
 fn pack(name: &str, data: &[u8]) -> Result<Slot, Error> {
-  valid(name)?;
+  let _path = Folder::parse(name)?;
   let mut result = EMPTY;
   let ([length, size], fields) = result.split_first_chunk_mut().ok_or(Error::Full)?;
   let (path, body) = fields.split_first_chunk_mut::<26>().ok_or(Error::Full)?;
@@ -102,9 +157,30 @@ fn pack(name: &str, data: &[u8]) -> Result<Slot, Error> {
 }
 
 impl Directory {
+  pub fn empty() -> Result<Self, Never> {
+    Ok(Self([EMPTY; 4]))
+  }
+
+  #[doc = "Project one live child into the bounded boot directory. Refuse truncation."]
+  pub fn add_child(&mut self, folder: Folder, name: &str, bytes: &[u8]) -> Result<(), Error> {
+    let mut buffer = [0; 26];
+    let prefix = Folder::PREFIXES
+      .spelling(&folder)
+      .map_err(|_| Error::InvalidData)?;
+    let parent = field(&mut buffer, prefix.as_bytes())?;
+    let Ok(start) = index(u16::from(parent));
+    let leaf = buffer.get_mut(start..).ok_or(Error::Full)?;
+    let written = field(leaf, name.as_bytes())?;
+    let length = written.checked_add(parent).ok_or(Error::Full)?;
+    let Ok(end) = index(u16::from(length));
+    let encoded = buffer.get(..end).ok_or(Error::Full)?;
+    let path = core::str::from_utf8(encoded).map_err(|_| Error::InvalidData)?;
+    self.insert(path, bytes)
+  }
+
   pub fn open(file: &mut impl File) -> Result<Self, Error> {
     let saved = file.read::<432>()?;
-    let mut result = Self([EMPTY; 4]);
+    let Ok(mut result) = Self::empty();
     let bytes = match saved {
       Some(bytes) => bytes,
       None => return Ok(result),
@@ -181,7 +257,14 @@ impl Directory {
     self
       .0
       .iter_mut()
-      .find(|slot| **slot == EMPTY)
+      .find_map(|slot| {
+        let Ok(saved) = occupied(slot);
+
+        match saved {
+          Some(_) => None,
+          None => Some(slot),
+        }
+      })
       .ok_or(Error::Full)
   }
 
@@ -191,59 +274,14 @@ impl Directory {
     *slot = record;
     Ok(())
   }
-
-  fn remove(&mut self, name: &str) -> Result<(), Error> {
-    let position = self.locate(name)?;
-    let Ok(at) = index(position);
-    let slot = self.0.get_mut(at).ok_or(Error::InvalidData)?;
-    *slot = EMPTY;
-    Ok(())
-  }
-
-  #[doc = "Build a complete successor before publishing any change."]
-  pub fn apply(&self, change: Update<'_>) -> Result<Self, Error> {
-    let mut next = Self(self.0);
-    next.update(self, change)?;
-    Ok(next)
-  }
-
-  fn update(&mut self, source: &Self, change: Update<'_>) -> Result<(), Error> {
-    match change {
-      Update::Download(bytes) => self.download(bytes),
-      Update::Extract => self.extract(source),
-      Update::Move(from, to) => self.move_from(source, Transfer { from, to }),
-      Update::Copy(from, to) => self.copy_from(source, Transfer { from, to }),
-      Update::Delete(path) => self.remove(path),
-    }
-  }
-
-  fn move_from(&mut self, source: &Self, transfer: Transfer<'_>) -> Result<(), Error> {
-    self.remove(transfer.from)?;
-    self.copy_from(source, transfer)
-  }
-
-  fn copy_from(&mut self, source: &Self, transfer: Transfer<'_>) -> Result<(), Error> {
-    let data = source.read(transfer.from)?;
-    self.insert(transfer.to, data)
-  }
-
-  fn download(&mut self, bytes: &[u8; 80]) -> Result<(), Error> {
-    let _member = member(bytes)?;
-    self.insert(ARCHIVE, bytes)
-  }
-
-  fn extract(&mut self, source: &Self) -> Result<(), Error> {
-    let archive = source.read(ARCHIVE)?;
-    let content = member(archive)?;
-    self.insert("home/café.txt", content)
-  }
 }
 
 #[doc = "The pinned digest covers the single-member ar fixture, including name and length."]
-fn member(bytes: &[u8]) -> Result<&[u8], Error> {
-  let Ok(digest) = sha256::of(bytes);
+pub fn member(bytes: &[u8]) -> Result<&[u8], Error> {
+  let archive: &[u8; 80] = bytes.try_into().map_err(|_| Error::InvalidData)?;
+  let Ok(digest) = sha256::of(archive);
   (digest == DIGEST).then_some(()).ok_or(Error::InvalidData)?;
-  bytes.get(68..80).ok_or(Error::InvalidData)
+  archive.get(68..80).ok_or(Error::InvalidData)
 }
 
 #[cfg(test)]
@@ -258,6 +296,27 @@ mod tests {
       .as_bytes()
       .try_into()
       .map_err(|_length| Error::InvalidData)
+  }
+
+  #[test]
+  fn child_paths_round_trip_only_within_their_named_folder() -> Result<(), Error> {
+    let Ok(mut directory) = Directory::empty();
+
+    for (folder, path) in [(Folder::Home, "home/café"), (Folder::Work, "work/café")] {
+      directory.add_child(folder, "café", path.as_bytes())?;
+      assert_eq!(Folder::parse(path), Ok((folder, "café")));
+      assert_eq!(directory.read(path), Ok(path.as_bytes()));
+    }
+
+    for path in ["unknown/a", "home/", "home/..", "work/a/b", "work/a\u{85}"] {
+      assert_eq!(Folder::parse(path), Err(Error::InvalidData));
+    }
+
+    assert_eq!(
+      Folder::parse("home/12345678901234567890é"),
+      Err(Error::Full)
+    );
+    Ok(())
   }
 
   #[test]
@@ -278,7 +337,6 @@ mod tests {
 
   #[test]
   fn rejects_each_damaged_archive_without_publishing_a_member() -> Result<(), Error> {
-    let empty = Directory([EMPTY; 4]);
     let bytes = archive()?;
 
     for position in 0_u16..80 {
@@ -286,84 +344,9 @@ mod tests {
       let Ok(at) = index(position);
       let byte = changed.get_mut(at).ok_or(Error::Full)?;
       *byte ^= 1;
-      assert!(matches!(
-        empty.apply(Update::Download(&changed)),
-        Err(Error::InvalidData)
-      ));
+      assert!(matches!(member(&changed), Err(Error::InvalidData)));
     }
 
-    Ok(())
-  }
-
-  #[test]
-  fn extraction_requires_an_explicit_update() -> Result<(), Error> {
-    let empty = Directory([EMPTY; 4]);
-    let bytes = archive()?;
-    let downloaded = empty.apply(Update::Download(bytes))?;
-    assert_eq!(downloaded.read("home/café.txt"), Err(Error::Unavailable));
-    let extracted = downloaded.apply(Update::Extract)?;
-    let data = extracted.read("home/café.txt")?;
-    assert_eq!(data, b"Hello world!");
-    Ok(())
-  }
-
-  #[test]
-  fn traversal_preserves_the_source() -> Result<(), Error> {
-    let mut files = Directory([EMPTY; 4]);
-    let source = "home/été";
-    files.insert(source, b"\0a")?;
-
-    for name in [
-      "work/..",
-      "home/a/b",
-      "/root",
-      "home/.",
-      "work/",
-      "home/a\0b",
-      "home/a\nb",
-    ] {
-      assert!(matches!(
-        files.apply(Update::Move(source, name)),
-        Err(Error::InvalidData)
-      ));
-    }
-
-    let original = files.read(source)?;
-    assert_eq!(original, b"\0a");
-    Ok(())
-  }
-
-  #[test]
-  fn a_full_directory_can_move_but_cannot_overwrite_another_file() -> Result<(), Error> {
-    let mut files = Directory([EMPTY; 4]);
-    let source = "home/été";
-    files.insert(source, b"\0a")?;
-
-    for name in ["work/a", "work/b", "work/c"] {
-      let copied = files.apply(Update::Copy(source, name))?;
-      files = copied;
-    }
-
-    assert!(matches!(
-      files.apply(Update::Copy(source, "work/d")),
-      Err(Error::Full)
-    ));
-    assert!(matches!(
-      files.apply(Update::Move(source, "work/b")),
-      Err(Error::InvalidData)
-    ));
-    let original = files.read(source)?;
-    assert_eq!(original, b"\0a");
-    let moved = files.apply(Update::Move(source, "work/d"))?;
-    assert_eq!(moved.read(source), Err(Error::Unavailable));
-    check_deletion(moved)
-  }
-
-  fn check_deletion(moved: Directory) -> Result<(), Error> {
-    let data = moved.read("work/d")?;
-    assert_eq!(data, b"\0a");
-    let deleted = moved.apply(Update::Delete("work/d"))?;
-    assert_eq!(deleted.read("work/d"), Err(Error::Unavailable));
     Ok(())
   }
 }

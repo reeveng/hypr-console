@@ -4,12 +4,14 @@ use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, Reader, Stored, Unwritten, Writer};
 use console_core_never::Never;
 use console_core_places::Locations;
+use console_core_schema::{Choices, WithDefault};
 use console_core_words::Words;
 use std::path::{Path, PathBuf};
 
 pub const NAMED: &str = "warm";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Words)]
+#[schema(written)]
 pub enum NightShift {
   #[words(written = "clock\n")]
   Scheduled,
@@ -19,6 +21,11 @@ pub enum NightShift {
   Off,
 }
 
+pub const NIGHT_LIGHT: WithDefault<Choices<NightShift>> = WithDefault {
+  schema: NightShift::SCHEMA,
+  fallback: NightShift::Scheduled,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Switched {
   On,
@@ -27,10 +34,9 @@ pub enum Switched {
 
 impl NightShift {
   pub fn read(held: &str) -> Result<Self, Never> {
-    Ok(match held.trim() {
-      "ordinary" => NightShift::Off,
-      "always" => NightShift::On,
-      _ => NightShift::Scheduled,
+    Ok(match NIGHT_LIGHT.schema.decode_trimmed(held) {
+      Ok(shift) => shift,
+      Err(_unknown) => NIGHT_LIGHT.fallback,
     })
   }
 
@@ -73,7 +79,7 @@ pub fn load<Files: Reader>(home: &Path) -> impl Effect<Standing, Never, Files> {
 
         Standing::Loaded(warmth)
       }
-      Stored::Absent => Standing::Loaded(NightShift::Scheduled),
+      Stored::Absent => Standing::Loaded(NIGHT_LIGHT.fallback),
       Stored::Failed(fault) => Standing::Invalid(fault),
     })
   }
@@ -170,10 +176,15 @@ mod tests {
 
   #[test]
   fn what_was_written_is_what_is_read_back() {
-    for way in [NightShift::Scheduled, NightShift::On, NightShift::Off] {
+    for &way in NightShift::VARIANTS {
+      assert_eq!(
+        console_core_schema::laws::round_trip(&NIGHT_LIGHT, &way),
+        Ok(())
+      );
       let Ok(written) = way.written();
 
       assert_eq!(NightShift::read(written), Ok(way));
+      assert_eq!(NightShift::read(written.trim()), Ok(way));
     }
   }
 

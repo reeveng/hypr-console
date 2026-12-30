@@ -31,8 +31,8 @@
 //! at all. It is counted beside the frames so that whether it happens can be
 //! read rather than argued about.
 
+use console_core_arithmetic::{OutsideRange, checked_in};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_computer_concepts::Equality;
 use console_core_time::{Duration, DurationArithmetic};
 
 use console_core_never::Never;
@@ -51,6 +51,15 @@ pub const FIRST_PRESENTATION: &str = "first presentation";
 pub enum BudgetOutcome {
   WithinBudget,
   OverBudget,
+}
+
+impl BudgetOutcome {
+  fn input(elapsed: Duration) -> Result<Self, Never> {
+    Ok(match checked_in(elapsed, ..=INPUT_FEEDBACK_BUDGET) {
+      Ok(_) => Self::WithinBudget,
+      Err(OutsideRange(_)) => Self::OverBudget,
+    })
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,10 +111,7 @@ impl EndToEndFeedback {
   pub fn outcome(&self) -> Result<BudgetOutcome, Never> {
     let Ok(total) = self.total();
 
-    Ok(match total.cmp(&INPUT_FEEDBACK_BUDGET) {
-      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => BudgetOutcome::WithinBudget,
-      std::cmp::Ordering::Greater => BudgetOutcome::OverBudget,
-    })
+    BudgetOutcome::input(total)
   }
 }
 
@@ -190,17 +196,26 @@ struct Feedback {
   slowest: Duration,
 }
 
+fn record_missed_deadline(count: &mut u64) -> Result<(), Never> {
+  match count.checked_add(1) {
+    Some(next) => *count = next,
+    None => console_core_logging::warn!("frame deadline miss count exhausted"),
+  }
+
+  Ok(())
+}
+
 impl Feedback {
   fn committed(&mut self, elapsed: Duration) -> Result<(), Never> {
     self.commits = self.commits.within_limits_add(1);
     self.slowest = self.slowest.max(elapsed);
 
-    match elapsed.cmp(&INPUT_FEEDBACK_BUDGET) {
-      std::cmp::Ordering::Greater => self.over_budget = self.over_budget.within_limits_add(1),
-      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
-    }
+    let Ok(outcome) = BudgetOutcome::input(elapsed);
 
-    Ok(())
+    match outcome {
+      BudgetOutcome::OverBudget => record_missed_deadline(&mut self.over_budget),
+      BudgetOutcome::WithinBudget => Ok(()),
+    }
   }
 }
 
@@ -297,8 +312,10 @@ impl Frames {
   }
 
   pub fn end_input_turn(&mut self) -> Result<(), Never> {
-    let unanswered = u64::from(self.input.take().is_some());
-    self.without_frame = self.without_frame.within_limits_add(unanswered);
+    match self.input.take() {
+      Some(_) => self.without_frame = self.without_frame.within_limits_add(1),
+      None => {}
+    }
 
     Ok(())
   }
@@ -327,7 +344,7 @@ impl Frames {
       (InputState::Pending(_), Some(at)) => {
         let Ok(_input) = self.feedback_at(at);
       }
-      (InputState::Pending(_), None) | (InputState::None, _) => {}
+      (InputState::Pending(_), None) | (InputState::None, Some(_) | None) => {}
     }
 
     Ok(())
@@ -372,8 +389,8 @@ impl Frames {
       Buffer::Released => {}
     }
 
-    Ok(match (painting.0, now) {
-      (Some(began), Some(at)) => {
+    Ok(match painting.0.zip(now) {
+      Some((began, at)) => {
         let painted = at.within_limits_subtract(began);
 
         self.slowest_paint = self.slowest_paint.max(painted);
@@ -381,14 +398,17 @@ impl Frames {
 
         Some(Committed { painted, at, input })
       }
-      (None, _) | (_, None) => None,
+      None => None,
     })
   }
 
   pub fn discarded(&mut self, committed: Committed) -> Result<(), Never> {
     self.discarded = self.discarded.within_limits_add(1);
-    let responses = u64::from(committed.input.is_some());
-    self.discarded_responses = self.discarded_responses.within_limits_add(responses);
+
+    match committed.input {
+      Some(_) => self.discarded_responses = self.discarded_responses.within_limits_add(1),
+      None => {}
+    }
 
     Ok(())
   }
@@ -410,9 +430,9 @@ impl Frames {
   ) -> Result<(), Never> {
     self.presented = self.presented.within_limits_add(1);
 
-    match Equality::from(presented.clock == MONOTONIC) {
-      Equality::Equal => {}
-      Equality::Unequal => return Ok(()),
+    match presented.clock {
+      MONOTONIC => {}
+      _ => return Ok(()),
     }
 
     let timed = Timed {
@@ -422,6 +442,32 @@ impl Frames {
     };
     let took = timed.painted.within_limits_add(timed.composited);
 
+    let Ok(()) = self.note_first(committed, presented, timed, services);
+    self.slowest = self.slowest.max(took);
+
+    match committed.input {
+      Some(input) => {
+        let interaction = Interaction {
+          input,
+          committed: committed.at,
+          presented: presented.at,
+          timed,
+        };
+        let Ok(()) = self.responded(interaction, services);
+      }
+      None => {}
+    }
+
+    self.note_lateness(timed, services)
+  }
+
+  fn note_first(
+    &self,
+    committed: Committed,
+    presented: Presented,
+    timed: Timed,
+    services: &mut (impl TimingSources + Journal),
+  ) -> Result<(), Never> {
     match (self.presented, self.since) {
       (1, Some(since)) => {
         let Ok(()) = first_presentation(
@@ -435,61 +481,49 @@ impl Frames {
       (1, None) | (0 | 2.., _) => {}
     }
 
-    self.slowest = self.slowest.max(took);
+    Ok(())
+  }
 
-    match committed.input {
-      Some(input) => {
-        let response = presented.at.within_limits_subtract(input);
-        let handling = committed
-          .at
-          .within_limits_subtract(input)
-          .within_limits_subtract(timed.painted);
-        self.responses = self.responses.within_limits_add(1);
-        self.response_time = self.response_time.within_limits_add(response);
-        self.handling_time = self.handling_time.within_limits_add(handling);
-        self.painting_time = self.painting_time.within_limits_add(timed.painted);
-        self.compositing_time = self.compositing_time.within_limits_add(timed.composited);
-        self.slowest_response = self.slowest_response.max(response);
-        let comparison = response.cmp(&RESPONSE_BUDGET);
+  fn responded(
+    &mut self,
+    interaction: Interaction,
+    services: &mut (impl TimingSources + Journal),
+  ) -> Result<(), Never> {
+    let Interaction {
+      input,
+      committed,
+      presented,
+      timed,
+    } = interaction;
+    let response = presented.within_limits_subtract(input);
+    let handling = committed
+      .within_limits_subtract(input)
+      .within_limits_subtract(timed.painted);
+    self.responses = self.responses.within_limits_add(1);
+    self.response_time = self.response_time.within_limits_add(response);
+    self.handling_time = self.handling_time.within_limits_add(handling);
+    self.painting_time = self.painting_time.within_limits_add(timed.painted);
+    self.compositing_time = self.compositing_time.within_limits_add(timed.composited);
+    self.slowest_response = self.slowest_response.max(response);
 
-        match comparison {
-          std::cmp::Ordering::Greater => {
-            self.over_budget = self.over_budget.within_limits_add(1);
-          }
-          std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
-        }
-
-        match (comparison, self.who.as_str()) {
-          (std::cmp::Ordering::Greater, _) | (_, "files") => {
-            let Ok(context) = crate::observation::at_time(Some(presented.at)).run(services);
-            let Ok(input_at) = fitted::<_, u64>(input.as_nanos());
-            let Ok(committed_at) = fitted::<_, u64>(committed.at.as_nanos());
-            let Ok(refresh) = microseconds(timed.refresh);
-            let mut notes = context.notes;
-            notes.extend([
-              ("input_monotonic_ns".to_owned(), Value::Count(input_at)),
-              ("commit_monotonic_ns".to_owned(), Value::Count(committed_at)),
-              ("refresh_microseconds".to_owned(), Value::Count(refresh)),
-            ]);
-            let Ok(()) = written_down(Record {
-              who: self.who.clone(),
-              what: "interaction".to_owned(),
-              waited: response,
-              marks: vec![
-                ("handling".to_owned(), handling),
-                ("painting".to_owned(), timed.painted),
-                ("compositing".to_owned(), timed.composited),
-              ],
-              notes,
-            })
-            .run(services);
-          }
-          (std::cmp::Ordering::Less | std::cmp::Ordering::Equal, _) => {}
-        }
+    match checked_in(response, ..=RESPONSE_BUDGET) {
+      Err(OutsideRange(_)) => {
+        let Ok(()) = record_missed_deadline(&mut self.over_budget);
       }
-      ::core::option::Option::None => {}
+      Ok(_) => match self.who.as_str() {
+        "files" => {}
+        _ => return Ok(()),
+      },
     }
 
+    interaction.record(&self.who, response, handling, services)
+  }
+
+  fn note_lateness(
+    &mut self,
+    timed: Timed,
+    services: &mut (impl TimingSources + Journal),
+  ) -> Result<(), Never> {
     let Ok(missed) = missed(timed);
 
     match missed {
@@ -511,9 +545,9 @@ impl Frames {
     let Ok(()) = self.end_input_turn();
     let Ok(now) = services.monotonic();
 
-    let up = match (self.since, now) {
-      (Some(since), Some(now_2)) => now_2.within_limits_subtract(since),
-      (None, _) | (_, None) => Duration::ZERO,
+    let up = match self.since.zip(now) {
+      Some((since, observed)) => observed.within_limits_subtract(since),
+      None => Duration::ZERO,
     };
     let Ok(slowest_paint) = microseconds(self.slowest_paint);
     let Ok(slowest) = microseconds(self.slowest);
@@ -573,6 +607,53 @@ impl Frames {
         ),
         ("slowest_microseconds".to_string(), Value::Count(slowest)),
       ],
+    })
+    .run(services)
+  }
+}
+
+#[derive(Clone, Copy)]
+struct Interaction {
+  input: Duration,
+  committed: Duration,
+  presented: Duration,
+  timed: Timed,
+}
+
+impl Interaction {
+  fn record(
+    self,
+    who: &str,
+    response: Duration,
+    handling: Duration,
+    services: &mut (impl TimingSources + Journal),
+  ) -> Result<(), Never> {
+    let Self {
+      input,
+      committed,
+      presented,
+      timed,
+    } = self;
+    let Ok(context) = crate::observation::at_time(Some(presented)).run(services);
+    let Ok(input_at) = fitted::<_, u64>(input.as_nanos());
+    let Ok(committed_at) = fitted::<_, u64>(committed.as_nanos());
+    let Ok(refresh) = microseconds(timed.refresh);
+    let mut notes = context.notes;
+    notes.extend([
+      ("input_monotonic_ns".to_owned(), Value::Count(input_at)),
+      ("commit_monotonic_ns".to_owned(), Value::Count(committed_at)),
+      ("refresh_microseconds".to_owned(), Value::Count(refresh)),
+    ]);
+    written_down(Record {
+      who: who.to_owned(),
+      what: "interaction".to_owned(),
+      waited: response,
+      marks: vec![
+        ("handling".to_owned(), handling),
+        ("painting".to_owned(), timed.painted),
+        ("compositing".to_owned(), timed.composited),
+      ],
+      notes,
     })
     .run(services)
   }
@@ -665,6 +746,13 @@ mod proofs;
 mod tests {
   use super::*;
   use crate::LocalTiming;
+
+  #[test]
+  fn a_deadline_miss_cannot_wrap_the_reported_count() {
+    let mut count = u64::MAX;
+    let Ok(()) = record_missed_deadline(&mut count);
+    assert_eq!(count, u64::MAX);
+  }
 
   const AT_144: Duration = Duration::from_nanos(6_944_444);
 

@@ -9,8 +9,9 @@
 
 use console_core_bytes::Bytes;
 use console_core_state_machine::{
-  Decoder, EffectDependencies, Encoder, Machine, Never, Observation, ParseError, Queue,
-  Serializable, SerializableMachine, Service, Version, restore, run, snapshot, verify,
+  Decoder, EffectCollector, EffectDependencies, Encoder, MultiEffectMachine, Never, Observation,
+  ParseError, Queue, Serializable, SerializableMachine, Service, Version, restore, run, snapshot,
+  verify,
 };
 
 type Failure = Box<dyn std::error::Error>;
@@ -113,7 +114,17 @@ impl Serializable for Mode {
 
 struct ButtonGuide;
 
-impl Machine for ButtonGuide {
+#[doc = "Owner = The input driver owns the visible guide and selected row."]
+#[doc = "Lifetime = 1 guide session from opening until close or teardown"]
+#[doc = "Cost = 2 display effects at most when restoring an open guide"]
+#[doc = "Failure = Navigation on a closed guide produces no display work."]
+#[doc = "Recovery = Restore the saved open row and request a matching highlight."]
+#[doc = "Late events = The test driver serializes key presses and accepts no display callbacks."]
+#[doc = "Authorize Initialize by guide driver -> ShowGuide, Highlight"]
+#[doc = "Authorize GuideButton by input driver -> ShowGuide, HideGuide"]
+#[doc = "Authorize Back by input driver -> HideGuide"]
+#[doc = "Authorize Down by input driver -> Highlight"]
+impl MultiEffectMachine for ButtonGuide {
   type Input = ();
   type State = Mode;
   type Request = ButtonPress;
@@ -122,7 +133,7 @@ impl Machine for ButtonGuide {
   fn initialize(
     _input: &(),
     previous: Option<Mode>,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Mode, Never> {
     match previous {
       None | Some(Mode::Closed) => Ok(Mode::Closed),
@@ -137,7 +148,7 @@ impl Machine for ButtonGuide {
   fn handle(
     state: Mode,
     request: ButtonPress,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Mode, Never> {
     match (state, request) {
       (Mode::Closed, ButtonPress::GuideButton) => {
@@ -200,7 +211,17 @@ fn verification_includes_quiet_turns_and_stops_at_the_first_violation() {
 
 struct LaterGuide;
 
-impl Machine for LaterGuide {
+#[doc = "Owner = The input driver owns the visible guide and selected row."]
+#[doc = "Lifetime = 1 guide session from opening until close or teardown"]
+#[doc = "Cost = 2 display effects at most when restoring an open guide"]
+#[doc = "Failure = Navigation on a closed guide produces no display work."]
+#[doc = "Recovery = Migrate the previous version before restoring its open row and request a matching highlight."]
+#[doc = "Late events = The test driver serializes key presses and accepts no display callbacks."]
+#[doc = "Authorize Initialize by guide driver -> ShowGuide, Highlight"]
+#[doc = "Authorize GuideButton by input driver -> ShowGuide, HideGuide"]
+#[doc = "Authorize Back by input driver -> HideGuide"]
+#[doc = "Authorize Down by input driver -> Highlight"]
+impl MultiEffectMachine for LaterGuide {
   type Input = ();
   type State = Mode;
   type Request = ButtonPress;
@@ -209,7 +230,7 @@ impl Machine for LaterGuide {
   fn initialize(
     input: &(),
     previous: Option<Mode>,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Mode, Never> {
     ButtonGuide::initialize(input, previous, effects)
   }
@@ -217,7 +238,7 @@ impl Machine for LaterGuide {
   fn handle(
     state: Mode,
     request: ButtonPress,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Mode, Never> {
     ButtonGuide::handle(state, request, effects)
   }
@@ -370,7 +391,14 @@ impl Serializable for Book {
 
 struct Shelf;
 
-impl Machine for Shelf {
+#[doc = "Owner = The test fixture owns the restored book list."]
+#[doc = "Lifetime = 1 decoded snapshot until the test releases it"]
+#[doc = "Cost = 1 traversal of the supplied list without any effects"]
+#[doc = "Failure = The decoder rejects malformed snapshots before initialization."]
+#[doc = "Recovery = Initialize with the restored books or an empty shelf."]
+#[doc = "Late events = No requests are representable."]
+#[doc = "Authorize Initialize by snapshot decoder -> none"]
+impl MultiEffectMachine for Shelf {
   type Input = ();
   type State = Vec<Book>;
   type Request = Never;
@@ -379,7 +407,7 @@ impl Machine for Shelf {
   fn initialize(
     _input: &(),
     previous: Option<Vec<Book>>,
-    _effects: &mut Queue<Never>,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Vec<Book>, Never> {
     Ok(previous.into_iter().flatten().collect())
   }
@@ -387,7 +415,7 @@ impl Machine for Shelf {
   fn handle(
     _state: Vec<Book>,
     request: Never,
-    _effects: &mut Queue<Never>,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Vec<Book>, Never> {
     match request {}
   }

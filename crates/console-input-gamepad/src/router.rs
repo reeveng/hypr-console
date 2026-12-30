@@ -32,6 +32,7 @@
 use std::collections::BTreeSet;
 
 use console_core_never::Never;
+use console_core_schema::{Effect, Identity, Schema};
 
 use crate::devices::Has;
 use crate::routing;
@@ -54,38 +55,38 @@ pub struct Router {
 
 impl Router {
   pub fn of(capabilities: &BTreeSet<String>) -> Result<Self, Never> {
-    let mut router = Router::default();
+    let mut candidates = BTreeSet::new();
 
     for capability in capabilities {
-      let button = match capability.strip_prefix(BUTTON) {
-        Some(button) => button,
-        None => continue,
-      };
+      let Ok(candidate) = routing::button_candidate(capability);
 
-      match RoutedButton::from(
-        ["Trigger", "StickTouch"]
-          .into_iter()
-          .any(|suffix| button.ends_with(suffix)),
-      ) {
-        RoutedButton::Excluded => continue,
-        RoutedButton::Candidate => {}
-      }
-
-      match routing::ROUTE.iter().find(|(named, _)| *named == button) {
-        Some((named, _)) => router.buttons.push(named),
-        None => router.without.push(button.to_string()),
+      match candidate {
+        Some(button) => {
+          candidates.insert(button);
+        }
+        None => {}
       }
     }
 
-    router.buttons.sort_unstable_by_key(|button| {
-      routing::ROUTE.iter().position(|(named, _)| named == button)
-    });
+    let mut buttons = Vec::new();
 
-    Ok(router)
+    for (name, _) in routing::ROUTE {
+      match candidates.take(name) {
+        Some(_) => buttons.push(name),
+        None => {}
+      }
+    }
+
+    let without = candidates.into_iter().map(str::to_owned).collect();
+
+    Ok(Self { buttons, without })
   }
 
   pub fn has(&self, button: &str) -> Result<Has, Never> {
-    Ok(Has::from(self.buttons.contains(&button)))
+    let Ok(found) = Identity::SCHEMA
+      .first_in(&self.buttons, &button)
+      .run(&mut ());
+    Ok(Has::from(found))
   }
 
   pub fn yaml(&self) -> Result<String, Never> {
@@ -158,9 +159,9 @@ impl Router {
 
 pub fn legion_go() -> Result<BTreeSet<String>, Never> {
   Ok(
-    crate::vocabulary::BUTTONS
+    crate::vocabulary::Button::PROFILE_SCHEMA_VARIANTS
       .iter()
-      .map(|(_, named)| format!("{BUTTON}{named}"))
+      .map(|row| format!("{BUTTON}{}", row.encoded))
       .chain(
         crate::vocabulary::AXES
           .iter()
@@ -205,20 +206,6 @@ pub fn every_profile<Dependency: console_core_atomic_writes::filesystem::FileSys
 
     profiles.insert(NAME.to_string(), routed);
     Ok(profiles)
-  }
-}
-
-enum RoutedButton {
-  Excluded,
-  Candidate,
-}
-
-impl From<bool> for RoutedButton {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Excluded,
-      false => Self::Candidate,
-    }
   }
 }
 
@@ -290,17 +277,16 @@ mod tests {
     let profile = written(&router)?;
 
     for trigger in PASSED {
-      let held = profile
-        .mappings
-        .iter()
-        .find(|mapping| {
-          mapping.source
-            == Source::Trigger {
-              name: trigger.to_string(),
-              deadzone: Some(0.3),
-            }
+      let expected = Source::Trigger {
+        name: trigger.to_string(),
+        deadzone: Some(0.3),
+      };
+      let Ok(mapping) =
+        console_core_schema::first_by_key(&profile.mappings, &expected, |mapping| {
+          &mapping.source
         })
-        .ok_or_else(|| format!("{trigger} is not in the profile"))?;
+        .run(&mut ());
+      let held = mapping.ok_or_else(|| format!("{trigger} is not in the profile"))?;
 
       assert_eq!(
         held.targets,
@@ -343,12 +329,8 @@ mod tests {
       profile.mappings.len(),
       router.buttons.len().within_limits_add(4)
     );
-    assert!(
-      profile
-        .mappings
-        .iter()
-        .any(|mapping| mapping.source == Source::Button("LeftPaddle1".to_string()))
-    );
+    let paddle = profile.for_button("left-paddle-top")?;
+    assert_eq!(paddle.len(), 1);
 
     Ok(())
   }

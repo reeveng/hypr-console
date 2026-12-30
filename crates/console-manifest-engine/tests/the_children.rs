@@ -33,22 +33,47 @@
 
 mod reading;
 
+use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_repository::sources::{Spelled, Word, spells};
 use reading::{Failure, missing, naming, read};
 
-const EXCUSED: [&str; 7] = [
+const EXCUSED: [&str; 4] = [
   "console-operating-system-processes",
   "console-program-lifetime",
   "console-operating-system-linux-process-supervision",
   "console-test-desktop",
+];
+
+// These crates also use Child for syntax, directory entries, UI text or
+// ConsoleOS pipes. Keep checking any of their modules that use std.
+const OTHER_USES: [&str; 7] = [
   "console-core-cascading-style-sheets",
   "console-core-base-media-boxes",
   "console-core-video-decoding-matroska-container",
+  "console-core-effect-path",
+  "console-application-native-launcher",
+  "console-operating-system-consoleos-process-supervision",
+  "console-operating-system-unified-extensible-firmware-interface",
 ];
 
 #[test]
 fn nothing_holds_a_child_without_saying_how_long_for() -> Result<(), Failure> {
   let word = format!("{}{}", "Chi", "ld");
-  let holding = naming(&word, &EXCUSED)?;
+  let Ok(root) = reading::root();
+  let crates = root.join("crates");
+  let mut holding = Vec::new();
+  for file in naming(&word, &EXCUSED)? {
+    let path = std::path::Path::new(&file);
+    let source = LocalFiles::run(filesystem::read_text(path))?;
+    let Ok(standard) = spells(&source, Word("std"));
+    let other = OTHER_USES
+      .iter()
+      .any(|name| path.starts_with(crates.join(name)));
+    match (other, standard) {
+      (true, Spelled::No) => {}
+      (true, Spelled::Yes) | (false, _) => holding.push(file),
+    }
+  }
 
   assert!(
     holding.is_empty(),
@@ -107,7 +132,7 @@ fn login_workers_and_their_sessions_have_no_command_deadline() -> Result<(), Fai
 
 #[test]
 fn every_excused_crate_is_a_crate() {
-  let Ok(missing) = missing(&EXCUSED);
+  let Ok(missing) = missing(&[EXCUSED.as_slice(), OTHER_USES.as_slice()].concat());
 
   assert!(
     missing.is_empty(),

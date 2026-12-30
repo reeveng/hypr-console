@@ -15,6 +15,7 @@ serde = ["dep:serde"]
 
 [dependencies]
 console-core-failures.workspace = true
+console-core-finite-numbers.workspace = true
 console-core-time.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-iteration.workspace = true

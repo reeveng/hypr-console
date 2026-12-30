@@ -10,13 +10,28 @@ use std::process::{Command, ExitStatus};
 use console_core_processes::pipe::TimedPipe;
 use console_operating_system::program_lifetime::{BoundToParent, alongside, terminate_and_wait};
 
-use super::{LocalAudio, Output, media_properties, playback, recording};
+use super::{LocalAudio, Output, playback, recording};
 use crate::{Effect, Pcm};
+use console_core_state_machine::Never;
 
 #[derive(Clone, Copy)]
 pub enum PlaybackApp {
   Music,
   Viewer,
+}
+
+fn media_properties(app: PlaybackApp, indexed_gain: Option<f64>) -> Result<String, Never> {
+  let identity = match app {
+    PlaybackApp::Music => "application.id = org.console.Music application.name = Music",
+    PlaybackApp::Viewer => {
+      "application.id = org.console.Viewer application.name = \"Media Viewer\""
+    }
+  };
+
+  Ok(match indexed_gain {
+    Some(gain) => format!("{{ {identity} console.balance.indexed-gain = {gain} }}"),
+    None => format!("{{ {identity} }}"),
+  })
 }
 
 pub struct Media {

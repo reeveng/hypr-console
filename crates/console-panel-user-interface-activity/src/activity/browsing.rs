@@ -10,7 +10,9 @@ use console_panel_user_interface_canvas::canvas::{Align, Area, AreaLayout, ROW_R
 use console_panel_user_interface_list::list::{self, Label};
 use console_panel_user_interface_strip::strip;
 
-use super::{BrowserHistory, Coverage, SCOPE_WIDTH, Scene, VisitedPage, scope_choices};
+use super::{
+  BrowserHistory, Coverage, Lettering, SCOPE_WIDTH, Scene, VisitedPage, scope_choices,
+};
 
 const ROW: i32 = {
   let Ok(value) = WithinLimits(strip::HEIGHT).add(strip::PAD);
@@ -46,9 +48,11 @@ pub(super) fn draw(scene: &mut Scene<'_>, column: Area) -> Result<i32, Never> {
       ..column
     },
     "Most visited pages",
-    TextStyle::Headline,
-    scene.palette.ink,
-    Align::Left,
+    Lettering {
+      style: TextStyle::Headline,
+      ink: scene.palette.ink,
+      align: Align::Left,
+    },
   );
   let rows = Area {
     origin: Point {
@@ -124,9 +128,11 @@ fn message(scene: &mut Scene<'_>, area: Area, text: &str) -> Result<i32, Never> 
   let Ok(()) = scene.text(
     row,
     text,
-    TextStyle::Callout,
-    scene.palette.quiet,
-    Align::Left,
+    Lettering {
+      style: TextStyle::Callout,
+      ink: scene.palette.quiet,
+      align: Align::Left,
+    },
   );
 
   row.bottom()
@@ -201,8 +207,10 @@ fn page_row(scene: &mut Scene<'_>, row: Area, page: &VisitedPage) -> Result<(), 
   scene.text(
     count,
     &text,
-    TextStyle::Footnote,
-    colors.quiet,
-    Align::Right,
+    Lettering {
+      style: TextStyle::Footnote,
+      ink: colors.quiet,
+      align: Align::Right,
+    },
   )
 }

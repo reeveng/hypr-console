@@ -9,7 +9,7 @@ use super::canvas::CanvasSpec;
 use super::effects::DiagramEffectSet;
 use super::semantic::ThemeRuleSet;
 use super::typography::TypographySpec;
-use super::{FontCatalogSpec, ThemeCompileValidationError};
+use super::{FontCatalogueSpec, ThemeCompileValidationError};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MermaidThemeCompatibility {
@@ -222,19 +222,19 @@ fn validate_theme_value(
 
 #[derive(Debug, Clone, Default)]
 pub struct ThemeAssets {
-    font_catalog: Option<FontCatalogSpec>,
+    font_catalogue: Option<FontCatalogueSpec>,
 }
 
 impl ThemeAssets {
     #[must_use]
-    pub fn with_font_catalog(mut self, catalog: FontCatalogSpec) -> Self {
-        self.font_catalog = Some(catalog);
+    pub fn with_font_catalogue(mut self, catalogue: FontCatalogueSpec) -> Self {
+        self.font_catalogue = Some(catalogue);
         self
     }
 
     #[must_use]
-    pub const fn font_catalog(&self) -> Option<&FontCatalogSpec> {
-        self.font_catalog.as_ref()
+    pub const fn font_catalogue(&self) -> Option<&FontCatalogueSpec> {
+        self.font_catalogue.as_ref()
     }
 }
 
@@ -444,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn mermaid_theme_compatibility_uses_the_shared_theme_catalog() {
+    fn mermaid_theme_compatibility_uses_the_shared_theme_catalogue() {
         for &theme in MermaidThemeId::ALL {
             let compatibility = MermaidThemeCompatibility::default()
                 .with_theme(theme.as_str())

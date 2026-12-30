@@ -13,6 +13,9 @@ name = "launcher"
 path = "src/bin/launcher.rs"
 
 [dependencies]
+console-core-search.workspace = true
+console-core-effect.workspace = true
+console-launcher-search.workspace = true
 console-core-file-names.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
@@ -22,6 +25,7 @@ console-home-screen.workspace = true
 console-screen.workspace = true
 console-applications.workspace = true
 console-compositor.workspace = true
+console-core-number-conversion.workspace = true
 console-core-places.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-arguments.workspace = true
@@ -29,6 +33,9 @@ console-core-directory-listing.workspace = true
 console-core-internal-programs.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
+console-core-operation-slots.workspace = true
+console-core-schema.workspace = true
+console-core-synchronization.workspace = true
 console-panel-user-interface.workspace = true
 console-actor.workspace = true
 console-core-state-machine.workspace = true

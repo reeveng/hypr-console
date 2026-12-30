@@ -155,24 +155,29 @@ pub fn widen(text: &str, run: std::ops::Range<u32>) -> Result<std::ops::Range<u3
   let (start, end) = (run.start.min(run.end), run.start.max(run.end));
 
   let Ok(from) = index(start);
-  let Ok(to) = index(end);
 
   let before = match text.get(..from) {
     Some(before) => before,
     None => "",
   };
-  let after = match text.get(to..) {
-    Some(after) => after,
-    None => "",
-  };
 
   let Ok(start_2) = widen_rfind(before);
-  let Ok(end_2) = match after.find(char::is_whitespace).map(fitted::<_, u32>) {
-    Some(Ok(space)) => Ok(end.within_limits_add(space)),
-    None => fitted::<_, u32>(text.len()),
-  };
+  let Ok(end_2) = widen_end(text, end);
 
   Ok(start_2..end_2)
+}
+
+fn widen_end(text: &str, end: u32) -> Result<u32, Never> {
+  let Ok(to) = index(end);
+  let whitespace = text
+    .get(to..)
+    .and_then(|after| after.find(char::is_whitespace))
+    .map(fitted::<_, u32>);
+
+  match whitespace {
+    Some(Ok(space)) => Ok(end.within_limits_add(space)),
+    None => fitted::<_, u32>(text.len()),
+  }
 }
 
 fn widen_rfind(before: &str) -> Result<u32, Never> {
@@ -364,22 +369,32 @@ fn strokes(path: &str) -> Result<Vec<Stroke>, Never> {
   let mut read: Vec<Stroke> = Vec::new();
 
   for step in words.chunks(3) {
-    let point = match step {
-      [word, x, y] => match (x.parse::<i32>(), y.parse::<i32>()) {
-        (Ok(x_2), Ok(y_2)) => (*word, Point { x: x_2, y: y_2 }),
-        (Err(_not_a_number), _) | (_, Err(_not_a_number)) => return Ok(read),
-      },
-      _ => return Ok(read),
-    };
+    let Ok(command) = stroke_point(step);
 
-    match (point.0, read.last_mut()) {
-      ("L", Some(stroke)) => stroke.0.push(point.1),
-      ("M", _) | ("L", None) => read.push(Stroke(vec![point.1])),
-      (_, _) => return Ok(read),
+    match (command, read.last_mut()) {
+      (Some(("L", point)), Some(stroke)) => stroke.0.push(point),
+      (Some(("M", point)), _) | (Some(("L", point)), None) => read.push(Stroke(vec![point])),
+      (Some(_), _) | (None, _) => return Ok(read),
     }
   }
 
   Ok(read)
+}
+
+fn stroke_point<'a>(step: &[&'a str]) -> Result<Option<(&'a str, Point<i32>)>, Never> {
+  Ok(match step {
+    [word, x, y] => match (x.parse::<i32>(), y.parse::<i32>()) {
+      (Ok(horizontal), Ok(vertical)) => Some((
+        *word,
+        Point {
+          x: horizontal,
+          y: vertical,
+        },
+      )),
+      (Err(_not_a_number), _) | (_, Err(_not_a_number)) => None,
+    },
+    _ => None,
+  })
 }
 
 fn numbers(words: &[&str]) -> Result<Option<Vec<u32>>, Never> {
@@ -519,6 +534,14 @@ pub fn parse(text: &str) -> Result<Vec<Note>, Never> {
   let mut reading = Reading::default();
 
   for line in text.lines() {
+    let Ok(()) = reading.line(line);
+  }
+
+  Ok(reading.notes)
+}
+
+impl Reading {
+  fn line(&mut self, line: &str) -> Result<(), Never> {
     let anchor = line
       .strip_prefix(ANCHOR)
       .and_then(|rest| rest.strip_suffix(ANCHOR_END));
@@ -535,42 +558,48 @@ pub fn parse(text: &str) -> Result<Vec<Note>, Never> {
       anchor,
     ) {
       (Some(heading), _, _, _) => {
-        reading.heading = heading.to_string();
-        reading.context.clear();
-        reading.picture.clear();
-        reading.typed.clear();
+        self.heading = heading.to_string();
+        self.context.clear();
+        self.picture.clear();
+        self.typed.clear();
       }
-      (None, Some(quote), _, _) => reading.context.push(quote.to_string()),
-      (None, None, Some(path), _) => reading.picture = path.to_string(),
+      (None, Some(quote), _, _) => self.context.push(quote.to_string()),
+      (None, None, Some(path), _) => self.picture = path.to_string(),
       (None, None, None, Some(said)) => {
-        let typed = reading.typed.join("\n");
-        let Ok(read) = read_anchor(AnchorLine {
-          said,
-          picture: &reading.picture,
-          typed: typed.trim_matches('\n'),
-        });
-
-        reading.typed.clear();
-
-        match read {
-          Some((spot, mark)) => reading.notes.push(Note {
-            spot,
-            mark,
-            heading: reading.heading.clone(),
-            context: reading.context.join("\n"),
-          }),
-          None => {}
-        }
+        let Ok(()) = self.anchor(said);
       }
       (None, None, None, None) => {
         let Ok(line_2) = unescaped(line);
 
-        reading.typed.push(line_2.to_string());
+        self.typed.push(line_2.to_string());
       }
     }
+
+    Ok(())
   }
 
-  Ok(reading.notes)
+  fn anchor(&mut self, said: &str) -> Result<(), Never> {
+    let typed = self.typed.join("\n");
+    let Ok(read) = read_anchor(AnchorLine {
+      said,
+      picture: &self.picture,
+      typed: typed.trim_matches('\n'),
+    });
+
+    self.typed.clear();
+
+    match read {
+      Some((spot, mark)) => self.notes.push(Note {
+        spot,
+        mark,
+        heading: self.heading.clone(),
+        context: self.context.join("\n"),
+      }),
+      None => {}
+    }
+
+    Ok(())
+  }
 }
 
 #[cfg(test)]

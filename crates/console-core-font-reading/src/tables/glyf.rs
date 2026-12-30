@@ -1306,22 +1306,22 @@ impl Transform {
     )
   )]
   pub fn compute_flags(&self) -> CompositeGlyphFlags {
-    let skewed = !matches!((self.yx, self.xy), (F2Dot14::ZERO, F2Dot14::ZERO));
-    let uneven_scale = self.xx != self.yy;
-    let scaled = self.xx != F2Dot14::ONE;
+    use console_core_schema::{Equivalence, Identity, Schema};
 
-    match (
-      skewed.then_some(()),
-      uneven_scale.then_some(()),
-      scaled.then_some(()),
-    ) {
-      (Some(()), _, _) => CompositeGlyphFlags::WE_HAVE_A_TWO_BY_TWO,
-      (None, Some(()), _) => CompositeGlyphFlags::WE_HAVE_AN_X_AND_Y_SCALE,
-      (None, None, Some(())) => CompositeGlyphFlags::WE_HAVE_A_SCALE,
-      (None, None, None) => {
+    let Ok(scale) = Identity::<F2Dot14>::SCHEMA.equivalent(&self.xx, &self.yy);
+
+    match (self.yx, self.xy, scale, self.xx) {
+      (F2Dot14::ZERO, F2Dot14::ZERO, Equivalence::Different, _) => {
+        CompositeGlyphFlags::WE_HAVE_AN_X_AND_Y_SCALE
+      }
+      (F2Dot14::ZERO, F2Dot14::ZERO, Equivalence::Equal, F2Dot14::ONE) => {
         let Ok(flags) = CompositeGlyphFlags::empty();
         flags
       }
+      (F2Dot14::ZERO, F2Dot14::ZERO, Equivalence::Equal, _) => {
+        CompositeGlyphFlags::WE_HAVE_A_SCALE
+      }
+      _skewed => CompositeGlyphFlags::WE_HAVE_A_TWO_BY_TWO,
     }
   }
 }

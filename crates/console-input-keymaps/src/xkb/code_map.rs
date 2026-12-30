@@ -3,7 +3,6 @@ use crate::xkb::span::Span;
 use crate::xkb::span::SpanUnit;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
-use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
@@ -42,10 +41,10 @@ pub(crate) struct CodeInfo<'a> {
 
 fn line_starts(lo: SpanUnit, code: &Code) -> Result<Vec<SpanUnit>, Never> {
   let Ok(bytes) = code.as_bytes();
-  let after_newlines = (1_u32..)
-    .zip(bytes)
-    .reject(|(_, byte)| **byte != b'\n')
-    .map(|(after, _)| lo.within_limits_add(after));
+  let after_newlines = (1_u32..).zip(bytes).flat_map(|(after, byte)| match *byte {
+    b'\n' => Some(lo.within_limits_add(after)),
+    _ => None,
+  });
 
   Ok(iter::once(lo).chain(after_newlines).collect())
 }
@@ -134,8 +133,14 @@ impl CodeMap {
   }
 
   pub(crate) fn get(&self, span: Span) -> Result<Option<CodeInfo<'_>>, Never> {
-    let Ok(found) =
-      fitted::<_, u32>(self.ranges.partition_point(|range| range.span.hi < span.lo));
+    let Ok(found) = fitted::<_, u32>(
+      match self
+        .ranges
+        .binary_search_by_key(&span.lo, |range| range.span.hi)
+      {
+        Ok(at) | Err(at) => at,
+      },
+    );
     let Ok(count) = self.codes();
     let at = match Equality::from(found == count) {
       Equality::Equal => found.within_limits_subtract(1),

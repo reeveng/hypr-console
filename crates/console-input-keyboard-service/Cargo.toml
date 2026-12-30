@@ -18,6 +18,10 @@ name = "console-keyboard"
 path = "src/bin/keyboard.rs"
 required-features = ["port"]
 
+[[test]]
+name = "the_alphabets"
+required-features = ["port"]
+
 [features]
 default = ["port"]
 port = [
@@ -25,6 +29,7 @@ port = [
     "dep:console-core-atomic-writes",
     "dep:console-core-parallel-execution",
     "console-operating-system/wayland-virtual-keyboard",
+    "dep:console-core-schema",
     "dep:console-input-gamepad",
     "dep:console-input-focus",
     "dep:console-response-times",
@@ -49,6 +54,7 @@ console-core-arguments.workspace = true
 console-core-atomic-writes = { workspace = true, optional = true }
 console-concurrency = { workspace = true, optional = true }
 console-core-parallel-execution = { workspace = true, optional = true }
+console-core-finite-numbers.workspace = true
 console-core-number-conversion.workspace = true
 console-core-color.workspace = true
 console-operating-system-palette.workspace = true
@@ -63,6 +69,7 @@ console-core-logging.workspace = true
 console-core-never.workspace = true
 console-core-walking.workspace = true
 
+console-core-schema = { workspace = true, optional = true }
 console-input-gamepad = { workspace = true, optional = true }
 console-input-focus = { workspace = true, optional = true }
 console-response-times = { workspace = true, optional = true }
@@ -78,6 +85,7 @@ console-core-fonts = { workspace = true, optional = true }
 console-core-state-machine.workspace = true
 
 [dev-dependencies]
+console-core-atomic-writes.workspace = true
 console-core-external-programs.workspace = true
 console-program-lifetime.workspace = true
 console-input-controller.workspace = true

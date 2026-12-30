@@ -133,7 +133,7 @@ pub struct ResvgCompatibleSvg {
     prepared_math_terminal_receipt: Option<PreparedMathTerminalReceipt>,
     prepared_math_evidence_valid: bool,
     finalization_report: SvgFinalizationReport,
-    font_catalog: crate::diagram_theme::FontCatalog,
+    font_catalogue: crate::diagram_theme::FontCatalogue,
     font_source_policy: crate::diagram_theme::FontSourcePolicy,
 }
 
@@ -269,7 +269,7 @@ impl ResvgCompatibleSvg {
             }
         };
         execution.checkpoint()?;
-        let font_catalog = session.font_catalog().clone();
+        let font_catalogue = session.font_catalogue().clone();
         let font_source_policy = session.font_source_policy().clone();
         execution.checkpoint()?;
         Ok(Self {
@@ -279,7 +279,7 @@ impl ResvgCompatibleSvg {
             prepared_math_terminal_receipt,
             prepared_math_evidence_valid,
             finalization_report: SvgFinalizationReport::from_pipeline(pipeline, terminal_3),
-            font_catalog,
+            font_catalogue,
             font_source_policy,
         })
     }
@@ -322,8 +322,8 @@ impl ResvgCompatibleSvg {
     }
 
     #[must_use]
-    pub const fn font_catalog(&self) -> &crate::diagram_theme::FontCatalog {
-        &self.font_catalog
+    pub const fn font_catalogue(&self) -> &crate::diagram_theme::FontCatalogue {
+        &self.font_catalogue
     }
 
     #[must_use]
@@ -354,7 +354,7 @@ impl fmt::Debug for ResvgCompatibleSvg {
                 &self.prepared_math_terminal_receipt,
             )
             .field("finalization_report", &self.finalization_report)
-            .field("font_catalog", &self.font_catalog.fingerprint())
+            .field("font_catalogue", &self.font_catalogue.fingerprint())
             .field("font_source_policy", &self.font_source_policy)
             .finish()
     }
@@ -367,7 +367,7 @@ impl PartialEq for ResvgCompatibleSvg {
             && self.prepared_math_terminal_receipt == other.prepared_math_terminal_receipt
             && self.prepared_math_evidence_valid == other.prepared_math_evidence_valid
             && self.finalization_report == other.finalization_report
-            && self.font_catalog.fingerprint() == other.font_catalog.fingerprint()
+            && self.font_catalogue.fingerprint() == other.font_catalogue.fingerprint()
             && self.font_source_policy == other.font_source_policy
     }
 }

@@ -36,26 +36,13 @@
 use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 
-use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
+use console_core_state_machine::{
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition,
+};
 
 use crate::generations::{self, Boot, Generation, SnapshotNumber};
 use crate::unapplied::Unapplied;
-
-enum GenerationMatch {
-  Same,
-  Different,
-}
-
-impl From<bool> for GenerationMatch {
-  fn from(same: bool) -> Self {
-    match same {
-      true => Self::Same,
-      false => Self::Different,
-    }
-  }
-}
 
 pub const TRIES: u32 = 3;
 
@@ -122,7 +109,16 @@ pub(crate) enum Report {
 
 pub(crate) struct BootRecord;
 
-impl Machine for BootRecord {
+#[doc = "Owner = the boot recorder owns the selected generation"]
+#[doc = "Lifetime = 1 turn per boot report"]
+#[doc = "Cost = 1 storage or boot selection operation per turn"]
+#[doc = "Failure = return the first persistence or selection fault"]
+#[doc = "Recovery = reconcile the current selection on the next boot"]
+#[doc = "Late events = ignore reports outside the pending step"]
+#[doc = "Authorize Initialize by boot driver -> Remember, Select"]
+#[doc = "Authorize Remembered by generation store -> Select"]
+#[doc = "Authorize Selected by boot selector -> Remember"]
+impl SingleEffectMachine for BootRecord {
   type Input = Recording;
   type State = State;
   type Request = Report;
@@ -131,102 +127,89 @@ impl Machine for BootRecord {
   fn initialize(
     input: &Recording,
     _previous: Option<State>,
-    effects: &mut Queue<Effect>,
-  ) -> Result<State, Never> {
+  ) -> Result<SingleTransition<State, Effect>, Never> {
     let Ok(decision) = decide(input.event, &input.kept);
 
     match (decision.generation, decision.one_shot) {
-      (Some(generation), OneShot::Clear) => {
-        let Ok(()) = effects.offer(Effect::Select(Selection::Clear));
-
-        Ok(State::Clearing(generation))
-      }
-      (Some(generation), next) => {
-        let Ok(()) = effects.offer(Effect::Remember(generation));
-
-        Ok(State::Remembering(next))
-      }
-      (None, next) => select(next, effects),
+      (Some(generation), OneShot::Clear) => Ok(SingleTransition {
+        state: State::Clearing(generation),
+        effect: Some(Effect::Select(Selection::Clear)),
+      }),
+      (Some(generation), next) => remember_generation(generation, next),
+      (None, next) => select(next),
     }
   }
 
-  fn handle(state: State, report: Report, effects: &mut Queue<Effect>) -> Result<State, Never> {
+  fn handle(state: State, report: Report) -> Result<SingleTransition<State, Effect>, Never> {
     match (state, report) {
-      (State::Remembering(next), Report::Remembered(Ok(()))) => select(next, effects),
-      (State::Remembering(_), Report::Remembered(Err(fault))) => Ok(State::Finished(Err(fault))),
+      (State::Remembering(next), Report::Remembered(Ok(()))) => select(next),
       (State::Clearing(generation), Report::Selected(Ok(()))) => {
-        let Ok(()) = effects.offer(Effect::Remember(generation));
-
-        Ok(State::Remembering(OneShot::Leave))
+        remember_generation(generation, OneShot::Leave)
       }
-      (State::Clearing(_), Report::Selected(Err(fault))) => Ok(State::Finished(Err(fault))),
-      split_rest => handle_continued(split_rest.0, split_rest.1, effects),
+      (State::Remembering(_), Report::Remembered(Err(fault)))
+      | (State::Clearing(_), Report::Selected(Err(fault))) => finish(Err(fault)),
+      (State::Selecting, Report::Selected(result)) => finish(result),
+      (unchanged, _) => Ok(SingleTransition {
+        state: unchanged,
+        effect: None,
+      }),
     }
   }
 }
 
-fn handle_continued(
-  state: State,
-  report: Report,
-  effects: &mut Queue<Effect>,
-) -> Result<State, Never> {
-  match (state, report) {
-    (State::Selecting, Report::Selected(result)) => Ok(State::Finished(result)),
-    split_rest => handle_continued_2(split_rest.0, split_rest.1, effects),
-  }
+fn remember_generation(
+  generation: Generation,
+  next: OneShot,
+) -> Result<SingleTransition<State, Effect>, Never> {
+  Ok(SingleTransition {
+    state: State::Remembering(next),
+    effect: Some(Effect::Remember(generation)),
+  })
 }
 
-fn handle_continued_2(
-  state: State,
-  report: Report,
-  _effects: &mut Queue<Effect>,
-) -> Result<State, Never> {
-  match (state, report) {
-    (unchanged, _) => Ok(unchanged),
-  }
+fn select(one_shot: OneShot) -> Result<SingleTransition<State, Effect>, Never> {
+  let selection = match one_shot {
+    OneShot::Leave => return finish(Ok(())),
+    OneShot::Clear => Selection::Clear,
+    OneShot::Snapshot(number) => Selection::Snapshot(number),
+  };
+
+  Ok(SingleTransition {
+    state: State::Selecting,
+    effect: Some(Effect::Select(selection)),
+  })
+}
+
+fn finish(result: Result<(), Unapplied>) -> Result<SingleTransition<State, Effect>, Never> {
+  Ok(SingleTransition {
+    state: State::Finished(result),
+    effect: None,
+  })
 }
 
 pub(crate) fn record(
   input: &Recording,
-  mut remember: impl FnMut(&Generation) -> Result<(), Unapplied>,
-  mut select_boot: impl FnMut(Selection) -> Result<(), Unapplied>,
+  remember: impl FnMut(&Generation) -> Result<(), Unapplied>,
+  select_boot: impl FnMut(Selection) -> Result<(), Unapplied>,
 ) -> Result<(), Unapplied> {
-  let Ok(first) = BootRecord::initial_transition(input, None);
-  let ended = iterate(
-    (first, &mut remember, &mut select_boot),
-    |(turn, save, choose)| {
-      let Transition {
-        state: current,
-        effects,
-      } = turn;
-      let requested: Result<[Effect; 1], _> = effects.try_into();
-      let (state, effect) = match (current, requested) {
-        (State::Finished(result), _) => return Ok(Step::Halt(result)),
-        (waiting, Ok([effect])) => (waiting, effect),
-        (_, Err(_unexpected)) => return Ok(Step::Halt(Err(Unapplied::BootRecordingStopped))),
-      };
-      let report = match effect {
-        Effect::Remember(generation) => Report::Remembered(save(&generation)),
-        Effect::Select(selection) => Report::Selected(choose(selection)),
-      };
-      let Ok(next) = BootRecord::transition(state, report);
-
-      Ok(Step::Again((next, save, choose)))
+  const WRITE_AND_SELECT: u32 = 2;
+  let Ok(first) = BootRecord::initialize(input, None);
+  let ended = BootRecord::run_effects(
+    first,
+    WRITE_AND_SELECT,
+    &mut (remember, select_boot),
+    |(save, choose), effect| match effect {
+      Effect::Remember(generation) => Report::Remembered(save(&generation)),
+      Effect::Select(selection) => Report::Selected(choose(selection)),
     },
   );
 
-  ended.map_err(|_endless| Unapplied::BootRecordingStopped)?
-}
-
-fn select(one_shot: OneShot, effects: &mut Queue<Effect>) -> Result<State, Never> {
-  let selection = match one_shot {
-    OneShot::Leave => return Ok(State::Finished(Ok(()))),
-    OneShot::Clear => Selection::Clear,
-    OneShot::Snapshot(number) => Selection::Snapshot(number),
-  };
-  let Ok(()) = effects.offer(Effect::Select(selection));
-
-  Ok(State::Selecting)
+  match ended {
+    Ok(State::Finished(result)) => result,
+    Ok(State::Remembering(_) | State::Clearing(_) | State::Selecting) | Err(_) => {
+      Err(Unapplied::BootRecordingStopped)
+    }
+  }
 }
 
 pub fn decide(event: Event, kept: &[Generation]) -> Result<Decided, Never> {
@@ -247,13 +230,16 @@ fn way_back(kept: &[Generation]) -> Result<Option<SnapshotNumber>, Never> {
 
   newest_first.sort_by_key(|one| std::cmp::Reverse(one.number));
 
-  Ok(
-    newest_first
-      .into_iter()
-      .take_while(|one| one.boot == Boot::Pending)
-      .flat_map(|one| one.before)
-      .last(),
-  )
+  let mut back = None;
+
+  for one in newest_first {
+    match one.boot {
+      Boot::Pending => back = one.before.or(back),
+      Boot::Good => break,
+    }
+  }
+
+  Ok(back)
 }
 
 fn armed(kept: &[Generation], tries: u32) -> Result<OneShot, Never> {
@@ -333,12 +319,10 @@ pub fn failed(kept: &[Generation]) -> Result<Decided, Never> {
   };
   let taken_back: Vec<Generation> = kept
     .iter()
-    .map(
-      |one| match GenerationMatch::from(one.number == newest_3.number) {
-        GenerationMatch::Same => pending.clone(),
-        GenerationMatch::Different => one.clone(),
-      },
-    )
+    .map(|one| match one.number.cmp(&newest_3.number) {
+      Ordering::Equal => pending.clone(),
+      Ordering::Less | Ordering::Greater => one.clone(),
+    })
     .collect();
   let Ok(one_shot) = armed(&taken_back, newest_3.tries);
 
@@ -388,23 +372,22 @@ mod tests {
       kept: vec![generation],
     };
 
-    let Ok(remembering) = BootRecord::initial_transition(&input, None);
+    let Ok(remembering) = BootRecord::initialize(&input, None);
     assert!(
-      matches!(remembering.effects.as_slice(), [Effect::Remember(record)] if record.tries == TRIES)
+      matches!(remembering.effect, Some(Effect::Remember(record)) if record.tries == TRIES)
     );
-    let Ok(selecting) = BootRecord::transition(remembering.state, Report::Remembered(Ok(())));
+    let Ok(selecting) = BootRecord::handle(remembering.state, Report::Remembered(Ok(())));
     assert_eq!(
-      selecting.effects,
-      [Effect::Select(Selection::Snapshot(SnapshotNumber(12)))]
+      selecting.effect,
+      Some(Effect::Select(Selection::Snapshot(SnapshotNumber(12))))
     );
-    let Ok(done) = BootRecord::transition(selecting.state, Report::Selected(Ok(())));
+    let Ok(done) = BootRecord::handle(selecting.state, Report::Selected(Ok(())));
     assert!(matches!(done.state, super::State::Finished(Ok(()))));
 
-    let Ok(remembering_2) = BootRecord::initial_transition(&input, None);
+    let Ok(remembering_2) = BootRecord::initialize(&input, None);
     let failure = Unapplied::OneShotRefused("temporary disk failure".to_string());
-    let Ok(failed) =
-      BootRecord::transition(remembering_2.state, Report::Remembered(Err(failure)));
-    assert!(failed.effects.is_empty());
+    let Ok(failed) = BootRecord::handle(remembering_2.state, Report::Remembered(Err(failure)));
+    assert!(failed.effect.is_none());
     assert!(matches!(
       failed.state,
       super::State::Finished(Err(Unapplied::OneShotRefused(message))) if message == "temporary disk failure"
@@ -423,30 +406,30 @@ mod tests {
     completed: std::cell::Cell<u8>,
   }
 
-  enum BootWrite {
-    Full,
-    SpaceAvailable,
+  enum AfterWrite {
+    Stop,
+    Continue,
   }
 
-  impl From<bool> for BootWrite {
-    fn from(full: bool) -> Self {
-      match full {
-        true => Self::Full,
-        false => Self::SpaceAvailable,
-      }
-    }
-  }
+  impl Failure {
+    fn before(self, now: u8, at: &Path) -> Result<AfterWrite, Unapplied> {
+      match self {
+        Self::None => Ok(AfterWrite::Continue),
+        Self::DiskFullBefore(cut) => match cut.cmp(&now) {
+          Ordering::Equal => {
+            let fault = console_core_atomic_writes::Unwritten::Filling(
+              at.to_path_buf(),
+              std::io::Error::from(std::io::ErrorKind::StorageFull),
+            );
 
-  enum BootWriteInterruption {
-    Killed,
-    Continued,
-  }
-
-  impl From<bool> for BootWriteInterruption {
-    fn from(killed: bool) -> Self {
-      match killed {
-        true => Self::Killed,
-        false => Self::Continued,
+            Err(Unapplied::from(fault))
+          }
+          Ordering::Less | Ordering::Greater => Ok(AfterWrite::Continue),
+        },
+        Self::KillAfter(cut) => match cut.cmp(&now) {
+          Ordering::Equal => Ok(AfterWrite::Stop),
+          Ordering::Less | Ordering::Greater => Ok(AfterWrite::Continue),
+        },
       }
     }
   }
@@ -458,30 +441,17 @@ mod tests {
       write: impl FnOnce() -> Result<(), Unapplied>,
     ) -> Result<(), Unapplied> {
       let now = self.completed.get().within_limits_add(1);
-      let full = matches!(self.failure, Failure::DiskFullBefore(cut) if cut == now);
-
-      match BootWrite::from(full) {
-        BootWrite::Full => {
-          let fault = console_core_atomic_writes::Unwritten::Filling(
-            at.to_path_buf(),
-            std::io::Error::from(std::io::ErrorKind::StorageFull),
-          );
-
-          return Err(Unapplied::from(fault));
-        }
-        BootWrite::SpaceAvailable => {}
-      }
+      let after = self.failure.before(now, at)?;
 
       write()?;
       self.completed.set(now);
-      let killed = matches!(self.failure, Failure::KillAfter(cut) if cut == now);
 
-      match BootWriteInterruption::from(killed) {
-        BootWriteInterruption::Killed => {
+      match after {
+        AfterWrite::Stop => {
           let _sent = LocalSignals::interrupt_current(Insistence::Insist);
           Err(Unapplied::BootRecordingStopped)
         }
-        BootWriteInterruption::Continued => Ok(()),
+        AfterWrite::Continue => Ok(()),
       }
     }
   }
@@ -551,7 +521,8 @@ mod tests {
   #[test]
   fn rollback_and_confirmation_recover_after_each_durable_write()
   -> Result<(), Box<dyn std::error::Error>> {
-    let executable = std::env::current_exe()?;
+    use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
+    let executable = LocalInternalPrograms.current_executable()?;
 
     for (event, spelling, tries, initial) in [
       (Event::Started, "start", 2, CLEARED),
@@ -698,12 +669,10 @@ mod tests {
         let kept_3: Vec<Generation> = match decided.generation {
           Some(counted) => kept_2
             .into_iter()
-            .map(
-              |one| match GenerationMatch::from(one.number == counted.number) {
-                GenerationMatch::Same => counted.clone(),
-                GenerationMatch::Different => one,
-              },
-            )
+            .map(|one| match one.number.cmp(&counted.number) {
+              Ordering::Equal => counted.clone(),
+              Ordering::Less | Ordering::Greater => one,
+            })
             .collect(),
           None => kept_2,
         };

@@ -54,6 +54,8 @@ None.
 #![deny(missing_copy_implementations)]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 #[cfg(test)]
 #[cfg_attr(

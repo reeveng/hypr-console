@@ -149,21 +149,17 @@ fn chords(table: &Table, on: Input) -> Result<Vec<Vec<String>>, Never> {
   let Ok(every) = table.every();
   let mut held: BTreeSet<Vec<String>> = BTreeSet::new();
 
-  for (_, bound) in every {
-    'over_binds: for one in bound.iter().reject(|one| one.on != on) {
-      let Ok(played) = one.played();
+  for one in every
+    .flat_map(|(_, bound)| bound)
+    .reject(|one| one.on != on)
+  {
+    let Ok(played) = one.played();
 
-      match played {
-        Played::ByNothing => continue 'over_binds,
-        Played::ByAPress => {}
+    match (played, one.held.as_slice()) {
+      (Played::ByAPress, [_, ..]) => {
+        let _ = held.insert(one.held.clone());
       }
-
-      match one.held.len() {
-        0 => continue 'over_binds,
-        1.. => {
-          let _ = held.insert(one.held.clone());
-        }
-      }
+      (Played::ByNothing, _) | (Played::ByAPress, []) => {}
     }
   }
 
@@ -560,7 +556,7 @@ mod tests {
       assert!(
         every
           .iter()
-          .any(|section| section.title == title && !section.lines.is_empty()),
+          .any(|section| (section.title.as_str(), section.lines.is_empty()) == (title, false)),
         "{title} is where the guide can open, so it has to be a page with something on it"
       );
     }
@@ -588,7 +584,7 @@ mod tests {
       assert!(
         every
           .iter()
-          .any(|section| section.title == title && !section.lines.is_empty()),
+          .any(|section| (section.title.as_str(), section.lines.is_empty()) == (title, false)),
         "{title} is where the guide can open, and an empty page is not drawn at all"
       );
     }

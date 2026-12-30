@@ -18,7 +18,6 @@ console-music-client.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-application-settings-security = { path = "../console-application-settings-security" }
 console-battery.workspace = true
-console-core-arguments.workspace = true
 console-core-external-programs.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-internal-programs.workspace = true
@@ -27,6 +26,8 @@ console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-state-machine.workspace = true
 console-core-words.workspace = true
+console-core-schema.workspace = true
+console-defaults.workspace = true
 console-lock-screen.workspace = true
 console-notifications-client.workspace = true
 console-events-client.workspace = true

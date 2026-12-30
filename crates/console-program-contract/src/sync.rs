@@ -5,6 +5,7 @@
 //! head on restart. A trace asks the provider for authenticated parent links,
 //! nearest first, when comparing immediate parents cannot establish ancestry.
 
+use console_core_effect::channel_schema::{Equivalence, Identity, Schema};
 use console_core_state_machine::identity::Device;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
@@ -189,9 +190,9 @@ impl State {
   }
 
   fn damaged(mut self, peer: Device) -> Result<Turn, Never> {
-    match Fit::from(self.peer == peer) {
-      Fit::Other => stay(self),
-      Fit::Same => {
+    match Identity::SCHEMA.equivalent(&self.peer, &peer) {
+      Ok(Equivalence::Different) => stay(self),
+      Ok(Equivalence::Equal) => {
         self.phase = Phase::Repair;
         self.notice = Notice::Repair;
         stay(self)
@@ -201,10 +202,12 @@ impl State {
 
   pub fn retention(self) -> Result<Retention, Never> {
     Ok(match self.phase {
-      Phase::Current => match Fit::from(self.confirmed == self.local.version.revision) {
-        Fit::Same => Retention::Releasable,
-        Fit::Other => Retention::Held,
-      },
+      Phase::Current => {
+        match Identity::SCHEMA.equivalent(&self.confirmed, &self.local.version.revision) {
+          Ok(Equivalence::Equal) => Retention::Releasable,
+          Ok(Equivalence::Different) => Retention::Held,
+        }
+      }
       Phase::Comparing
       | Phase::Tracing(_)
       | Phase::Publishing(_)
@@ -215,6 +218,23 @@ impl State {
   }
 }
 
+#[doc = "Owner = the replica service for one file and one authorized peer"]
+#[doc = "Lifetime = 1 transition per input, with each external request bounded by its provider"]
+#[doc = "Cost = 1 comparison state and at most one exchange, trace, publication or inspection per turn"]
+#[doc = "Failure = keep the local head and retain unresolved conflicts or damage for repair"]
+#[doc = "Recovery = compare again or inspect the uncertain publication against the saved head"]
+#[doc = "Late events = match peer and pending publication, never install an acknowledged head"]
+#[doc = "Authorize Initialize by the replica owner -> Exchange, Trace, Inspect"]
+#[doc = "Authorize Due by the replica scheduler -> Exchange"]
+#[doc = "Authorize Heads by the authenticated peer -> Trace, Publish"]
+#[doc = "Authorize Traced by the lineage provider -> Publish"]
+#[doc = "Authorize Published by the local file owner -> none"]
+#[doc = "Authorize Rejected by the local file owner -> none"]
+#[doc = "Authorize Lost by the publication transport -> Inspect"]
+#[doc = "Authorize Found by the local file owner -> none"]
+#[doc = "Authorize Missing by the local file owner -> none"]
+#[doc = "Authorize Acknowledged by the authenticated peer -> none"]
+#[doc = "Authorize Damaged by the replica verifier -> none"]
 impl SingleEffectMachine for Sync {
   type Input = Input;
   type State = State;
@@ -225,9 +245,13 @@ impl SingleEffectMachine for Sync {
     match previous {
       None => current(input.local, input.confirmed, input.peer, Notice::Quiet),
       Some(saved) => {
-        match Fit::from((&saved.peer, &saved.local) == (&input.peer, &input.local)) {
-          Fit::Same => restore(saved),
-          Fit::Other => current(input.local, input.confirmed, input.peer, Notice::Quiet),
+        match Identity::SCHEMA
+          .equivalent(&(&saved.peer, &saved.local), &(&input.peer, &input.local))
+        {
+          Ok(Equivalence::Equal) => restore(saved),
+          Ok(Equivalence::Different) => {
+            current(input.local, input.confirmed, input.peer, Notice::Quiet)
+          }
         }
       }
     }
@@ -265,8 +289,7 @@ fn comparison(state: State, event: Event) -> Result<Turn, Never> {
 
 fn publication(state: State, event: Event) -> Result<Turn, Never> {
   match event {
-    Event::Published { peer, incoming } => published(state, peer, incoming),
-    Event::Found { peer, incoming } => found(state, peer, incoming),
+    Event::Published { .. } | Event::Found { .. } => completed(state, event),
     Event::Lost(peer) => lost(state, peer),
     Event::Rejected { peer } | Event::Missing(peer) => {
       match_publication_failure(state, peer, event)
@@ -276,21 +299,6 @@ fn publication(state: State, event: Event) -> Result<Turn, Never> {
     | Event::Traced(_)
     | Event::Acknowledged { .. }
     | Event::Damaged(_) => stay(state),
-  }
-}
-
-#[derive(Clone, Copy)]
-enum Fit {
-  Same,
-  Other,
-}
-
-impl From<bool> for Fit {
-  fn from(same: bool) -> Self {
-    match same {
-      true => Self::Same,
-      false => Self::Other,
-    }
   }
 }
 
@@ -338,9 +346,9 @@ fn restore(state: State) -> Result<Turn, Never> {
 }
 
 fn due(state: State, peer: Device) -> Result<Turn, Never> {
-  match Fit::from(state.peer == peer) {
-    Fit::Other => stay(state),
-    Fit::Same => match state.phase {
+  match Identity::SCHEMA.equivalent(&state.peer, &peer) {
+    Ok(Equivalence::Different) => stay(state),
+    Ok(Equivalence::Equal) => match state.phase {
       Phase::Current | Phase::Repair => state.exchange(),
       Phase::Comparing
       | Phase::Tracing(_)
@@ -352,12 +360,14 @@ fn due(state: State, peer: Device) -> Result<Turn, Never> {
 }
 
 fn heads(state: State, peer: Device, remote: Option<Lineage>) -> Result<Turn, Never> {
-  match (state.phase, Fit::from(state.peer == peer)) {
-    (Phase::Comparing, Fit::Same) => match remote {
+  let Ok(owner) = Identity::SCHEMA.equivalent(&state.peer, &peer);
+
+  match (state.phase, owner) {
+    (Phase::Comparing, Equivalence::Equal) => match remote {
       None => current(state.local, state.confirmed, state.peer, Notice::Offline),
       Some(other) => relate(state, other),
     },
-    (Phase::Comparing, Fit::Other)
+    (Phase::Comparing, Equivalence::Different)
     | (
       Phase::Current
       | Phase::Tracing(_)
@@ -371,9 +381,11 @@ fn heads(state: State, peer: Device, remote: Option<Lineage>) -> Result<Turn, Ne
 }
 
 fn relate(state: State, remote: Lineage) -> Result<Turn, Never> {
-  match Fit::from(state.local.version.file == remote.version.file) {
-    Fit::Other => current(state.local, state.confirmed, state.peer, Notice::Foreign),
-    Fit::Same => reconcile(state, remote),
+  match Identity::SCHEMA.equivalent(&state.local.version.file, &remote.version.file) {
+    Ok(Equivalence::Different) => {
+      current(state.local, state.confirmed, state.peer, Notice::Foreign)
+    }
+    Ok(Equivalence::Equal) => reconcile(state, remote),
   }
 }
 
@@ -405,34 +417,25 @@ fn matched(state: State, remote: Lineage) -> Result<Turn, Never> {
 }
 
 fn kinship(local: Lineage, remote: Lineage) -> Result<Kinship, Never> {
-  match Fit::from(local.version.revision == remote.version.revision) {
-    Fit::Same => return Ok(Kinship::Same),
-    Fit::Other => {}
+  match Identity::SCHEMA.equivalent(&local.version.revision, &remote.version.revision) {
+    Ok(Equivalence::Equal) => return Ok(Kinship::Same),
+    Ok(Equivalence::Different) => {}
   }
 
   let Ok(descendant) = child_of(remote, local.version.revision);
   let Ok(ancestor) = child_of(local, remote.version.revision);
-  direction(
-    descendant,
-    ancestor,
-    Fit::from(local.parent == remote.parent),
-  )
-}
-
-fn direction(descendant: Fit, ancestor: Fit, siblings: Fit) -> Result<Kinship, Never> {
+  let Ok(siblings) = Identity::SCHEMA.equivalent(&local.parent, &remote.parent);
+  use Equivalence::{Different, Equal};
   Ok(match (descendant, ancestor, siblings) {
-    (Fit::Same, Fit::Other, _) => Kinship::Newer,
-    (Fit::Other, Fit::Same, _) => Kinship::Older,
-    (Fit::Other, Fit::Other, Fit::Same) => Kinship::Independent,
-    (Fit::Same, Fit::Same, _) | (Fit::Other, Fit::Other, Fit::Other) => Kinship::Unknown,
+    (Equal, Different, _) => Kinship::Newer,
+    (Different, Equal, _) => Kinship::Older,
+    (Different, Different, Equal) => Kinship::Independent,
+    (Equal, Equal, _) | (Different, Different, Different) => Kinship::Unknown,
   })
 }
 
-fn child_of(candidate: Lineage, base: [u8; 32]) -> Result<Fit, console_core_never::Never> {
-  Ok(match candidate.parent {
-    Some(parent) => Fit::from(parent == base),
-    None => Fit::Other,
-  })
+fn child_of(candidate: Lineage, base: [u8; 32]) -> Result<Equivalence, Never> {
+  Identity::SCHEMA.equivalent(&candidate.parent, &Some(base))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -453,9 +456,9 @@ enum Path {
 fn position(head: Lineage, target: Version) -> Result<Path, Never> {
   Ok(match head.parent {
     None => Path::Root,
-    Some(revision) => match Fit::from(revision == target.revision) {
-      Fit::Same => Path::Reached,
-      Fit::Other => Path::Incomplete,
+    Some(revision) => match Identity::SCHEMA.equivalent(&revision, &target.revision) {
+      Ok(Equivalence::Equal) => Path::Reached,
+      Ok(Equivalence::Different) => Path::Incomplete,
     },
   })
 }
@@ -469,12 +472,12 @@ fn follow(mut head: Lineage, parents: &[Lineage], target: Version) -> Result<Pat
       Path::Incomplete => {}
     }
 
-    let linked =
-      (head.parent, parent.version.file) == (Some(parent.version.revision), target.file);
+    let candidate = (head.parent, parent.version.file);
+    let expected = (Some(parent.version.revision), target.file);
 
-    match Fit::from(linked) {
-      Fit::Same => head = *parent,
-      Fit::Other => return Ok(Path::Incomplete),
+    match Identity::SCHEMA.equivalent(&candidate, &expected) {
+      Ok(Equivalence::Equal) => head = *parent,
+      Ok(Equivalence::Different) => return Ok(Path::Incomplete),
     }
   }
 
@@ -508,42 +511,37 @@ impl History {
   }
 
   fn apply(self, state: State) -> Result<Turn, Never> {
-    let fit = match Fit::from((&state.peer, &state.local) == (&self.peer, &self.local)) {
-      Fit::Same => Fit::from(state.phase == Phase::Tracing(self.remote)),
-      Fit::Other => Fit::Other,
-    };
+    let observed = (&state.peer, &state.local, &state.phase);
+    let expected = (&self.peer, &self.local, &Phase::Tracing(self.remote));
 
-    match fit {
-      Fit::Other => stay(state),
-      Fit::Same => resolve(state, self.remote, self.relation),
+    match Identity::SCHEMA.equivalent(&observed, &expected) {
+      Ok(Equivalence::Different) => stay(state),
+      Ok(Equivalence::Equal) => resolve(state, self.remote, self.relation),
     }
   }
 }
 
-fn published(state: State, peer: Device, incoming: Lineage) -> Result<Turn, Never> {
-  match state.phase {
-    Phase::Publishing(expected) => match (
-      Fit::from(state.peer == peer),
-      Fit::from(expected == incoming),
-    ) {
-      (Fit::Same, Fit::Same) => current(incoming, state.confirmed, state.peer, Notice::Updated),
-      (Fit::Same, Fit::Other) | (Fit::Other, Fit::Same) | (Fit::Other, Fit::Other) => stay(state),
-    },
-    Phase::Current
-    | Phase::Comparing
-    | Phase::Tracing(_)
-    | Phase::Confirming(_)
-    | Phase::Conflict(_)
-    | Phase::Repair => stay(state),
+fn completed(state: State, event: Event) -> Result<Turn, Never> {
+  match (state.phase, event) {
+    (Phase::Publishing(expected), Event::Published { peer, incoming })
+    | (Phase::Confirming(expected), Event::Found { peer, incoming }) => {
+      match Identity::SCHEMA.equivalent(&(state.peer, expected), &(peer, incoming)) {
+        Ok(Equivalence::Equal) => current(incoming, state.confirmed, state.peer, Notice::Updated),
+        Ok(Equivalence::Different) => stay(state),
+      }
+    }
+    _ => stay(state),
   }
 }
 
 fn match_publication_failure(state: State, peer: Device, event: Event) -> Result<Turn, Never> {
   match (state.phase, event) {
     (Phase::Publishing(_), Event::Rejected { .. }) | (Phase::Confirming(_), _) => {
-      match Fit::from(state.peer == peer) {
-        Fit::Same => current(state.local, state.confirmed, state.peer, Notice::Ahead),
-        Fit::Other => stay(state),
+      match Identity::SCHEMA.equivalent(&state.peer, &peer) {
+        Ok(Equivalence::Equal) => {
+          current(state.local, state.confirmed, state.peer, Notice::Ahead)
+        }
+        Ok(Equivalence::Different) => stay(state),
       }
     }
     (Phase::Publishing(_), _)
@@ -557,9 +555,9 @@ fn match_publication_failure(state: State, peer: Device, event: Event) -> Result
 fn lost(state: State, peer: Device) -> Result<Turn, Never> {
   match state.phase {
     Phase::Publishing(incoming) | Phase::Confirming(incoming) => {
-      match Fit::from(state.peer == peer) {
-        Fit::Same => state.inspect(incoming),
-        Fit::Other => stay(state),
+      match Identity::SCHEMA.equivalent(&state.peer, &peer) {
+        Ok(Equivalence::Equal) => state.inspect(incoming),
+        Ok(Equivalence::Different) => stay(state),
       }
     }
     Phase::Current
@@ -570,28 +568,10 @@ fn lost(state: State, peer: Device) -> Result<Turn, Never> {
   }
 }
 
-fn found(state: State, peer: Device, incoming: Lineage) -> Result<Turn, Never> {
-  match state.phase {
-    Phase::Confirming(expected) => match (
-      Fit::from(state.peer == peer),
-      Fit::from(expected == incoming),
-    ) {
-      (Fit::Same, Fit::Same) => current(incoming, state.confirmed, state.peer, Notice::Updated),
-      (Fit::Same, Fit::Other) | (Fit::Other, Fit::Same) | (Fit::Other, Fit::Other) => stay(state),
-    },
-    Phase::Current
-    | Phase::Comparing
-    | Phase::Tracing(_)
-    | Phase::Publishing(_)
-    | Phase::Conflict(_)
-    | Phase::Repair => stay(state),
-  }
-}
-
 fn acknowledge(mut state: State, peer: Device, revision: [u8; 32]) -> Result<Turn, Never> {
-  match Fit::from(state.peer == peer) {
-    Fit::Other => stay(state),
-    Fit::Same => {
+  match Identity::SCHEMA.equivalent(&state.peer, &peer) {
+    Ok(Equivalence::Different) => stay(state),
+    Ok(Equivalence::Equal) => {
       let Ok(confirmed) = advance(state.local, state.confirmed, revision);
 
       state.confirmed = confirmed;
@@ -602,11 +582,11 @@ fn acknowledge(mut state: State, peer: Device, revision: [u8; 32]) -> Result<Tur
 }
 
 fn advance(local: Lineage, confirmed: [u8; 32], revision: [u8; 32]) -> Result<[u8; 32], Never> {
-  match Fit::from(revision == local.version.revision) {
-    Fit::Same => Ok(local.version.revision),
-    Fit::Other => match Fit::from(revision == confirmed) {
-      Fit::Same => Ok(confirmed),
-      Fit::Other => ancestor(local, confirmed, revision),
+  match Identity::SCHEMA.equivalent(&revision, &local.version.revision) {
+    Ok(Equivalence::Equal) => Ok(local.version.revision),
+    Ok(Equivalence::Different) => match Identity::SCHEMA.equivalent(&revision, &confirmed) {
+      Ok(Equivalence::Equal) => Ok(confirmed),
+      Ok(Equivalence::Different) => ancestor(local, confirmed, revision),
     },
   }
 }
@@ -614,8 +594,10 @@ fn advance(local: Lineage, confirmed: [u8; 32], revision: [u8; 32]) -> Result<[u
 fn ancestor(local: Lineage, confirmed: [u8; 32], revision: [u8; 32]) -> Result<[u8; 32], Never> {
   let Ok(parent) = child_of(local, revision);
 
-  match (parent, Fit::from(confirmed == local.version.revision)) {
-    (Fit::Same, Fit::Other) => Ok(revision),
-    (Fit::Same, Fit::Same) | (Fit::Other, _) => Ok(confirmed),
+  let Ok(current) = Identity::SCHEMA.equivalent(&confirmed, &local.version.revision);
+
+  match (parent, current) {
+    (Equivalence::Equal, Equivalence::Different) => Ok(revision),
+    (Equivalence::Equal, Equivalence::Equal) | (Equivalence::Different, _) => Ok(confirmed),
   }
 }

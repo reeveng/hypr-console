@@ -11,12 +11,11 @@
 //! desktop in front of you is reading them: `press a` clicks whatever the
 //! pointer is on.
 
-use console_core_iteration::reject::*;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use console_core_arguments::{
-  Command, Flag, Operands, Subcommand, Takes, ValidationError, read_with,
+  Command, CommandLine, Flag, Operands, Subcommand, Takes, ValidationError, read_with,
 };
 use console_core_never::Never;
 use console_core_words::Words;
@@ -31,10 +30,15 @@ use console_input_gamepad::uinput::Uinput;
 use console_waiting::clock::LiveClock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Action {
+enum Emulation {
   Interactive,
   ButtonPress(Vec<String>),
   Run(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Action {
+  Emulate(Emulation),
   Describe(Vec<String>),
   Devices,
 }
@@ -100,42 +104,54 @@ fn run(asked: Arguments) -> Result<ExitCode, Unemulated> {
   match &asked.effect {
     Action::Describe(buttons) => {
       let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
-
       let Ok(()) = what(buttons, &profiles);
-
-      return Ok(ExitCode::SUCCESS);
     }
     Action::Devices => {
       let Ok(()) = devices();
-
-      return Ok(ExitCode::SUCCESS);
     }
-    Action::Interactive | Action::ButtonPress(_) | Action::Run(_) => (),
+    Action::Emulate(request) => return request.run(&asked, &root),
   }
-
-  let mut go = run_go(&asked, &root)?;
-
-  match &asked.effect {
-    Action::ButtonPress(buttons) => {
-      for button in buttons {
-        go.press(button)?;
-      }
-    }
-    Action::Run(scenario) => {
-      let text = console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read_text(scenario),
-      )
-      .map_err(|fault| Unemulated::Read(scenario.clone(), fault))?;
-      script::play(&mut go, &text)?;
-    }
-    Action::Interactive | Action::Describe(_) | Action::Devices => {
-      let Ok(()) = interactive(&mut go);
-    }
-  }
-
-  let Ok(()) = go.close();
 
   Ok(ExitCode::SUCCESS)
+}
+
+impl Emulation {
+  fn run(&self, asked: &Arguments, root: &std::path::Path) -> Result<ExitCode, Unemulated> {
+    let mut go = run_go(asked, root)?;
+    let outcome = self.perform(&mut go);
+    let Ok(()) = go.close();
+    outcome?;
+
+    Ok(ExitCode::SUCCESS)
+  }
+
+  fn perform(&self, go: &mut LegionGo<Uinput, LiveClock>) -> Result<(), Unemulated> {
+    match self {
+      Self::ButtonPress(buttons) => {
+        for button in buttons {
+          go.press(button)?;
+        }
+      }
+      Self::Run(scenario) => return play_file(go, scenario),
+      Self::Interactive => {
+        let Ok(()) = interactive(go);
+      }
+    }
+
+    Ok(())
+  }
+}
+
+fn play_file(
+  go: &mut LegionGo<Uinput, LiveClock>,
+  scenario: &std::path::Path,
+) -> Result<(), Unemulated> {
+  let text = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(scenario),
+  )
+  .map_err(|fault| Unemulated::Read(scenario.to_path_buf(), fault))?;
+  script::play(go, &text)?;
+  Ok(())
 }
 
 fn run_root(asked: &Arguments) -> Result<PathBuf, Unemulated> {
@@ -145,7 +161,10 @@ fn run_root(asked: &Arguments) -> Result<PathBuf, Unemulated> {
   })
 }
 
-fn run_go(asked: &Arguments, root: &PathBuf) -> Result<LegionGo<Uinput, LiveClock>, Unemulated> {
+fn run_go(
+  asked: &Arguments,
+  root: &std::path::Path,
+) -> Result<LegionGo<Uinput, LiveClock>, Unemulated> {
   let descriptors = load_capture().map_err(Unemulated::NoDevices)?;
   let sink = Uinput::of(&descriptors).map_err(Unemulated::NoUinput)?;
   let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(root))?;
@@ -203,27 +222,9 @@ const COMMAND: Command = Command {
 
 fn asked(words: &[String]) -> Result<Arguments, ValidationError> {
   let line = read_with::<Verb, String>(&COMMAND, words)?;
-  let Ok(verb) = line.subcommand();
-  let Ok(operands) = line.operands();
   let Ok(profile) = line.value(PROFILE);
   let Ok(root) = line.value(ROOT);
-
-  let effect = match verb {
-    None => Action::Interactive,
-    Some(Verb::Press) => Action::ButtonPress(operands.to_vec()),
-    Some(Verb::Describe) => Action::Describe(operands.to_vec()),
-    Some(Verb::Devices) => {
-      let [] = line.exactly([])?;
-
-      Action::Devices
-    }
-    Some(Verb::Run) => {
-      let [scenario] = line.exactly(["SCENARIO"])?;
-
-      Action::Run(PathBuf::from(scenario))
-    }
-  };
-
+  let effect = action(&line)?;
   let Ok(profile_2) = asked_profile(profile);
 
   Ok(Arguments {
@@ -231,6 +232,21 @@ fn asked(words: &[String]) -> Result<Arguments, ValidationError> {
     profile: profile_2.to_string(),
     root: root.map(PathBuf::from),
   })
+}
+
+fn action(line: &CommandLine<Verb>) -> Result<Action, ValidationError> {
+  let Ok(verb) = line.subcommand();
+  let Ok(operands) = line.operands();
+
+  match verb {
+    None => Ok(Action::Emulate(Emulation::Interactive)),
+    Some(Verb::Press) => Ok(Action::Emulate(Emulation::ButtonPress(operands.to_vec()))),
+    Some(Verb::Describe) => Ok(Action::Describe(operands.to_vec())),
+    Some(Verb::Devices) => line.exactly([]).map(|_| Action::Devices),
+    Some(Verb::Run) => line
+      .exactly(["SCENARIO"])
+      .map(|[scenario]| Action::Emulate(Emulation::Run(PathBuf::from(scenario)))),
+  }
 }
 
 fn asked_profile(profile: Option<&str>) -> Result<&str, Never> {
@@ -295,42 +311,44 @@ fn what(
   for spoken in buttons {
     println!("{spoken}");
 
-    'over_profiles: for (name, profile) in profiles {
-      let mappings = match profile.for_button(spoken) {
-        Ok(mappings) => mappings,
+    'profiles: for (name, profile) in profiles {
+      match describe_button((name, profile), spoken) {
+        Ok(()) => {}
         Err(fault) => {
           println!("  {fault}");
-          break 'over_profiles;
+          break 'profiles;
         }
-      };
-
-      match mappings.len() {
-        0 => {
-          let Ok(does) = what_for_profile(profile);
-          println!("  {name:<9} {does}");
-          continue 'over_profiles;
-        }
-        1.. => {}
-      }
-
-      for mapping in mappings {
-        let Ok(said) = mapping.does();
-
-        let Ok(does) = what_for_mapping(said);
-
-        let mut reaches = String::new();
-
-        for target in &mapping.targets {
-          let Ok(kind) = target.kind.said();
-
-          reaches.push_str(&format!("[{kind} {}]", target.name));
-        }
-
-        println!("  {name:<9} {does}  {reaches}");
       }
     }
 
     println!();
+  }
+
+  Ok(())
+}
+
+fn describe_button((name, profile): (&str, &Profile), spoken: &str) -> Result<(), GamepadError> {
+  let mappings = profile.for_button(spoken)?;
+
+  match mappings.len() {
+    0 => {
+      let Ok(does) = what_for_profile(profile);
+      println!("  {name:<9} {does}");
+    }
+    1.. => {}
+  }
+
+  for mapping in mappings {
+    let Ok(said) = mapping.does();
+    let Ok(does) = what_for_mapping(said);
+    let mut reaches = String::new();
+
+    for target in &mapping.targets {
+      let Ok(kind) = target.kind.said();
+      reaches.push_str(&format!("[{kind} {}]", target.name));
+    }
+
+    println!("  {name:<9} {does}  {reaches}");
   }
 
   Ok(())
@@ -369,9 +387,11 @@ fn devices() -> Result<(), Never> {
       ("EV_MSC", held.miscellaneous.len()),
       ("EV_REL", held.relative.len()),
     ]
-    .iter()
-    .reject(|(_, many)| *many <= 0)
-    .map(|(kind, many)| format!("{kind}×{many}"))
+    .into_iter()
+    .flat_map(|(kind, many)| match many {
+      0 => None,
+      1.. => Some(format!("{kind}×{many}")),
+    })
     .collect();
     println!("{role:<9} {:<34} {}", descriptor.name, kinds.join(", "));
   }

@@ -1,6 +1,7 @@
 //! RFC 1950 framing around a raw DEFLATE stream.
 //!
-//! Decoding rejects bytes between the raw stream and its checksum, and trailing bytes.
+//! [`decode`] requires the entire input to be one stream. [`decode_prefix`]
+//! allows enclosing formats to supply data after the checksum.
 
 use alloc::vec::Vec;
 use console_core_arithmetic::WithinLimitsAdd;
@@ -25,28 +26,29 @@ pub fn encode(bytes: &[u8]) -> Result<Vec<u8>, DeflateError> {
 }
 
 pub fn decode(bytes: &[u8], limit: u32) -> Result<Vec<u8>, DeflateError> {
-  let (flags, rest) = decode_flags(bytes)?;
+  let payload = decode_header(bytes)?;
+  let (output, trailer, rest) = crate::inflate::with_trailer(payload, limit)?;
 
-  let framed_length = decode_framed_length(flags, rest)?;
-  let (payload, trailer) = rest
-    .split_last_chunk::<4>()
-    .ok_or(DeflateError::Truncated)?;
-  let expected = u32::from_be_bytes(*trailer);
-  let (output, consumed) = crate::inflate::stream(payload, limit)?;
-
-  (consumed.within_limits_add(4) == framed_length)
-    .then_some(())
-    .ok_or(DeflateError::Corrupt)?;
-
-  decode_of(expected, output)
+  match rest {
+    [] => decode_of(u32::from_be_bytes(*trailer), output),
+    [_, ..] => Err(DeflateError::Corrupt),
+  }
 }
 
-fn decode_flags(bytes: &[u8]) -> Result<(u8, &[u8]), DeflateError> {
-  let (method, flags, rest) = match bytes {
-    [method, flags, rest @ ..] => (*method, *flags, rest),
-    _ => return Err(DeflateError::Truncated),
-  };
+pub fn decode_prefix(bytes: &[u8], limit: u32) -> Result<Vec<u8>, DeflateError> {
+  let payload = decode_header(bytes)?;
+  let (output, trailer, _rest) = crate::inflate::with_trailer(payload, limit)?;
+  decode_of(u32::from_be_bytes(*trailer), output)
+}
 
+fn decode_header(bytes: &[u8]) -> Result<&[u8], DeflateError> {
+  let (header, rest) = bytes.split_first_chunk().ok_or(DeflateError::Truncated)?;
+  validate_header(*header)?;
+  u32::try_from(rest.len()).map_err(|_too_large| DeflateError::TooLarge)?;
+  Ok(rest)
+}
+
+fn validate_header([method, flags]: [u8; 2]) -> Result<(), DeflateError> {
   match (
     method & 0x0F,
     method.wrapping_shr(4),
@@ -56,16 +58,10 @@ fn decode_flags(bytes: &[u8]) -> Result<(u8, &[u8]), DeflateError> {
     _ => return Err(DeflateError::Corrupt),
   }
 
-  Ok((flags, rest))
-}
-
-fn decode_framed_length(flags: u8, rest: &[u8]) -> Result<u32, DeflateError> {
   match flags & 0x20 {
-    0 => {}
-    _ => return Err(DeflateError::UnsupportedDictionary),
+    0 => Ok(()),
+    _ => Err(DeflateError::UnsupportedDictionary),
   }
-
-  u32::try_from(rest.len()).map_err(|_too_large| DeflateError::TooLarge)
 }
 
 fn decode_of(expected: u32, output: Vec<u8>) -> Result<Vec<u8>, DeflateError> {
@@ -157,9 +153,14 @@ mod tests {
       damaged.extend_from_slice(junk);
       damaged.extend_from_slice(checksum);
       assert_eq!(decode(&damaged, 5), Err(DeflateError::Corrupt));
+      assert_eq!(
+        decode_prefix(&damaged, 5),
+        Err(DeflateError::ChecksumMismatch)
+      );
       let mut trailing = HELLO.to_vec();
       trailing.extend_from_slice(junk);
       assert_eq!(decode(&trailing, 5), Err(DeflateError::Corrupt));
+      assert_eq!(decode_prefix(&trailing, 5), Ok(b"Hello".to_vec()));
     }
 
     Ok(())

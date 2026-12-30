@@ -9,6 +9,7 @@ use console_application_settings_controls::words::Word;
 
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
+use console_core_schema::{Identity, Schema};
 use console_default_applications::clock::{self, Clock};
 use console_default_applications::engines;
 use console_panel_user_interface::page::{Aside, Handler, NOW, Row};
@@ -17,27 +18,15 @@ use console_program_contract::Command;
 
 const NOWHERE_SAID: &str = "";
 
-enum Selection {
-  Current,
-  Other,
-}
-
-impl From<bool> for Selection {
-  fn from(current: bool) -> Self {
-    match current {
-      true => Self::Current,
-      false => Self::Other,
-    }
-  }
-}
-
-impl Selection {
-  fn mark(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Current => NOW,
-      Self::Other => "",
-    })
-  }
+pub(crate) fn selection_mark<T: PartialEq + ?Sized>(
+  offered: &T,
+  selected: &T,
+) -> Result<&'static str, Never> {
+  let Ok(mark) = Identity::<&T>::SCHEMA.when_equivalent(&offered, &selected, || NOW);
+  Ok(match mark {
+    Some(selected_mark) => selected_mark,
+    None => NOWHERE_SAID,
+  })
 }
 
 pub fn search_rows(engine: &str, back: impl Chosen) -> Result<Vec<Row>, Never> {
@@ -57,8 +46,10 @@ pub fn search_rows_with<P: crate::General>(
   rows.extend(sources);
   rows.push(naming);
 
-  for offered in &engines::EVERY {
-    let Ok(mark) = Selection::from(offered.key == engine).mark();
+  let Ok(choices) = engines::SEARCH.schema.describe();
+
+  for offered in choices {
+    let Ok(mark) = selection_mark(offered.key, engine);
     let key = offered.key;
     let back_2 = back.clone();
     let Ok(telling) = P::engine_command(key);
@@ -78,12 +69,8 @@ pub fn search_rows_with<P: crate::General>(
 }
 
 pub fn engine_says(engine: &str) -> Result<String, Never> {
-  let known = engines::one(engine)?;
-
-  Ok(match known.map(|found| found.says.to_string()) {
-    Some(says) => says,
-    None => String::new(),
-  })
+  let Ok(label) = engines::SEARCH.schema.label_for(engine);
+  Ok(label.map_or_else(String::new, str::to_owned))
 }
 
 pub fn set_engine_command(engine: &str) -> Result<Command, Never> {
@@ -117,7 +104,7 @@ pub fn region_rows(
   let Ok(here) = hours::part_of(told);
 
   for (at, region) in regions.iter().enumerate() {
-    let Ok(mark) = Selection::from(*region == here).mark();
+    let Ok(mark) = selection_mark(region, &here);
     let Ok(at_2) = console_core_number_conversion::fitted::<_, u32>(at);
     let Ok(opens) = opening(at_2.within_limits_add(first), region);
     let Ok(row) = Row::new(region, Aside(mark), opens);
@@ -153,7 +140,7 @@ pub fn zone_rows_with<P: crate::General>(
   };
 
   for place in places {
-    let Ok(mark) = Selection::from(place.zone == here).mark();
+    let Ok(mark) = selection_mark(place.zone.as_str(), here);
     let Ok(choosing) = P::set_zone(&place.zone);
     let Ok(chooses) = running(choosing, None, back.clone());
     let Ok(row) = Row::new(&place.says, Aside(mark), chooses);
@@ -176,8 +163,11 @@ pub fn clock_rows_with<P: crate::General>(
   let Ok(the_clock) = LocalLocale::run(text(&Word::TimeFormat));
   let Ok(mut rows) = leading(&the_clock, leaving);
 
-  for reading in clock::EVERY {
-    let Ok(mark) = Selection::from(reading == now).mark();
+  let Ok(formats) = clock::FORMAT.describe();
+
+  for format in formats {
+    let reading = format.value;
+    let Ok(mark) = selection_mark(&reading, &now);
     let Ok(says) = reading.says();
     let leaving_2 = back.clone();
     let Ok(chooses) = Handler::and_stay(move |showing| {

@@ -6,7 +6,7 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 
 use console_core_never::Never;
@@ -134,7 +134,11 @@ impl HuffmanTable {
     let mut low = minimum;
     let Ok(budget) = reader.remaining();
 
-    for _line in 0..budget.within_limits_multiply(8) {
+    let bits = budget
+      .checked_mul(8)
+      .ok_or(DecodeError::InvalidHuffmanCode)?;
+
+    for _line in 0..bits {
       match ::core::cmp::PartialOrd::partial_cmp(&(low), &(maximum)) {
         Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => break,
         Some(::core::cmp::Ordering::Less) => {

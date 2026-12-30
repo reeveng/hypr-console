@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::whole;
+use console_core_computer_concepts::Membership;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_repository::{RelativePath, root};
@@ -34,6 +35,7 @@ fn declared_path(base: &Path, name: &str) -> Result<PathBuf, Never> {
   Ok(base.join(name))
 }
 
+#[doc = "With automatic discovery off, a declared binary's siblings may be modules."]
 fn roots(at: &Path) -> Result<Vec<PathBuf>, Never> {
   let mut found = vec![at.join("src/lib.rs"), at.join("src/main.rs")];
 
@@ -44,24 +46,20 @@ fn roots(at: &Path) -> Result<Vec<PathBuf>, Never> {
     Err(_no_programs) => Vec::new(),
   };
 
-  let Ok(()) = roots_bin(&mut found, bins);
-
   let Ok(manifest) = roots_manifest(at);
 
-  for line in manifest.lines().map(str::trim) {
-    match line
-      .strip_prefix("path")
-      .map(str::trim)
-      .and_then(|rest| rest.strip_prefix('='))
-    {
-      Some(named) => {
-        let Ok(path) = declared_path(at, named.trim().trim_matches('"'));
+  let explicit_only = manifest
+    .lines()
+    .any(|line| line.trim() == "autobins = false");
 
-        found.push(path);
-      }
-      None => {}
+  match Membership::from(explicit_only) {
+    Membership::Included => {}
+    Membership::Excluded => {
+      let Ok(()) = roots_bin(&mut found, bins);
     }
   }
+
+  let Ok(()) = declared_roots(at, &manifest, &mut found);
 
   Ok(
     found
@@ -74,6 +72,24 @@ fn roots(at: &Path) -> Result<Vec<PathBuf>, Never> {
       })
       .collect(),
   )
+}
+
+fn declared_roots(at: &Path, manifest: &str, found: &mut Vec<PathBuf>) -> Result<(), Never> {
+  for line in manifest.lines().map(str::trim) {
+    match line
+      .strip_prefix("path")
+      .map(str::trim)
+      .and_then(|rest| rest.strip_prefix('='))
+    {
+      Some(named) => {
+        let Ok(path) = declared_path(at, named.trim().trim_matches('"'));
+        found.push(path);
+      }
+      None => {}
+    }
+  }
+
+  Ok(())
 }
 
 fn roots_bin(found: &mut Vec<PathBuf>, bins: Vec<PathBuf>) -> Result<(), Never> {
@@ -143,15 +159,14 @@ fn moved(line: &str) -> Result<Option<&str>, Never> {
 
 fn beneath(file: &Path, roots: &[PathBuf]) -> Result<PathBuf, Never> {
   let Ok(holding) = containing_directory(file);
-  let stem = file.file_stem().and_then(|it| it.to_str());
-  let owns_its_folder = match stem {
-    Some("mod") => true,
-    Some(_) | None => roots.iter().any(|root| root == file),
-  };
+  let stem = file
+    .file_stem()
+    .and_then(|it| it.to_str())
+    .reject(|_| roots.iter().any(|root| root == file));
 
-  match (owns_its_folder, stem) {
-    (true, _) | (false, None) => Ok(holding),
-    (false, Some(stem_2)) => match RelativePath::new(Path::new(stem_2)) {
+  match stem {
+    Some("mod") | None => Ok(holding),
+    Some(name) => match RelativePath::new(Path::new(name)) {
       Ok(relative) => Ok(holding.join(relative)),
       Err(_no_directory_stem) => Ok(holding),
     },
@@ -165,7 +180,8 @@ fn containing_directory(file: &Path) -> Result<PathBuf, Never> {
   })
 }
 
-fn children(file: &Path, roots: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
+#[doc = "Explicit path attributes add roots so child modules resolve beside the selected file."]
+fn children(file: &Path, roots: &mut Vec<PathBuf>) -> Result<Vec<PathBuf>, Never> {
   let said = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(file),
   ) {
@@ -174,48 +190,21 @@ fn children(file: &Path, roots: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
   };
   let Ok(holding) = containing_directory(file);
   let Ok(under) = beneath(file, roots);
-  let mut found = Vec::new();
-  let mut elsewhere: Option<String> = None;
+  let mut modules = Modules {
+    holding,
+    under,
+    roots,
+    found: Vec::new(),
+    elsewhere: None,
+  };
 
   for line in said.lines() {
-    let included = line
-      .trim()
-      .strip_prefix("include!(\"")
-      .and_then(|literal| literal.strip_suffix("\");"));
-
-    let Ok(()) = children_for_line(&holding, &mut found, included);
-
-    let Ok(path) = moved(line);
-    let Ok(named) = declared(line);
-
-    match (path, named) {
-      (Some(path_2), _) => elsewhere = Some(path_2.to_string()),
-      (None, Some(named_2)) => match elsewhere.take() {
-        Some(path_3) => {
-          let Ok(resolved) = declared_path(&holding, &path_3);
-
-          found.push(resolved);
-        }
-        None => match RelativePath::new(Path::new(named_2)) {
-          Ok(directory) => {
-            let source = format!("{named_2}.rs");
-            let Ok(resolved) = declared_path(&under, &source);
-
-            found.push(resolved);
-            found.push(under.join(directory).join("mod.rs"));
-          }
-          Err(_outside_module_tree) => continue,
-        },
-      },
-      (None, None) => match PrefixMatch::from(line.trim_start().starts_with("#[")) {
-        PrefixMatch::Found => {}
-        PrefixMatch::NotFound => elsewhere = None,
-      },
-    }
+    let Ok(()) = modules.read(line);
   }
 
   Ok(
-    found
+    modules
+      .found
       .into_iter()
       .reject(|candidate| {
         !console_core_atomic_writes::LocalFiles::run(
@@ -225,6 +214,62 @@ fn children(file: &Path, roots: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
       })
       .collect(),
   )
+}
+
+struct Modules<'roots, 'text> {
+  holding: PathBuf,
+  under: PathBuf,
+  roots: &'roots mut Vec<PathBuf>,
+  found: Vec<PathBuf>,
+  elsewhere: Option<&'text str>,
+}
+
+impl<'text> Modules<'_, 'text> {
+  fn read(&mut self, line: &'text str) -> Result<(), Never> {
+    let included = line
+      .trim()
+      .strip_prefix("include!(\"")
+      .and_then(|literal| literal.strip_suffix("\");"));
+
+    let Ok(()) = children_for_line(&self.holding, &mut self.found, included);
+
+    let Ok(attribute) = moved(line);
+    let Ok(named) = declared(line);
+
+    match (attribute, named) {
+      (Some(path), _) => self.elsewhere = Some(path),
+      (None, Some(name)) => return self.module(name),
+      (None, None) => match PrefixMatch::from(line.trim_start().starts_with("#[")) {
+        PrefixMatch::Found => {}
+        PrefixMatch::NotFound => self.elsewhere = None,
+      },
+    }
+
+    Ok(())
+  }
+
+  fn module(&mut self, name: &str) -> Result<(), Never> {
+    match self.elsewhere.take() {
+      Some(path) => {
+        let Ok(resolved) = declared_path(&self.holding, path);
+
+        self.roots.push(resolved.clone());
+        self.found.push(resolved);
+      }
+      None => match RelativePath::new(Path::new(name)) {
+        Ok(directory) => {
+          let source = format!("{name}.rs");
+          let Ok(resolved) = declared_path(&self.under, &source);
+
+          self.found.push(resolved);
+          self.found.push(self.under.join(directory).join("mod.rs"));
+        }
+        Err(_outside_module_tree) => {}
+      },
+    }
+
+    Ok(())
+  }
 }
 
 fn children_for_line(
@@ -255,10 +300,10 @@ fn compiled(at: &Path) -> Result<BTreeSet<PathBuf>, Never> {
 fn compiled_seen(
   at: &Path,
 ) -> Result<Result<BTreeSet<PathBuf>, console_core_iteration::Endless>, Never> {
-  let Ok(roots) = roots(at);
+  let Ok(targets) = roots(at);
   Ok(console_core_iteration::iterate(
-    (BTreeSet::new(), roots.clone()),
-    |(mut seen, mut walking)| {
+    (BTreeSet::new(), targets.clone(), targets),
+    |(mut seen, mut walking, mut roots)| {
       let file = match walking.pop() {
         Some(file) => file,
         None => return Ok(Step::Halt(seen)),
@@ -266,16 +311,30 @@ fn compiled_seen(
 
       match Visit::from(seen.insert(file.clone())) {
         Visit::First => {
-          let Ok(found) = children(&file, &roots);
+          let Ok(found) = children(&file, &mut roots);
 
           walking.extend(found);
         }
         Visit::Repeated => {}
       }
 
-      Ok(Step::Again((seen, walking)))
+      Ok(Step::Again((seen, walking, roots)))
     },
   ))
+}
+
+fn missing_sources(at: &Path) -> Result<Vec<PathBuf>, Never> {
+  let Ok(reached) = compiled(at);
+  let Ok(found) = console_repository::sources::LocalSources::run(
+    console_repository::sources::under(&at.join("src")),
+  );
+
+  Ok(
+    found
+      .into_iter()
+      .reject(|file| reached.contains(file))
+      .collect(),
+  )
 }
 
 #[test]
@@ -287,18 +346,12 @@ fn every_source_file_is_one_a_module_names() -> Result<(), Box<dyn Error>> {
   let mut unnamed: Vec<String> = Vec::new();
 
   for at in crates.flatten().map(|entry| entry.path()) {
-    let Ok(reached) = compiled(&at);
-    let Ok(found) = console_repository::sources::LocalSources::run(
-      console_repository::sources::under(&at.join("src")),
-    );
+    let Ok(missing) = missing_sources(&at);
 
-    for file in found {
-      match (reached.contains(&file), file.strip_prefix(&root)) {
-        (true, _) => {}
-        (false, Ok(inside)) => unnamed.push(inside.display().to_string()),
-        (false, Err(_outside)) => unnamed.push(file.display().to_string()),
-      }
-    }
+    unnamed.extend(missing.iter().map(|file| match file.strip_prefix(&root) {
+      Ok(inside) => inside.display().to_string(),
+      Err(_outside) => file.display().to_string(),
+    }));
   }
 
   unnamed.sort();
@@ -316,6 +369,21 @@ fn the_walk_finds_a_file_nothing_names() -> Result<(), Box<dyn Error>> {
   let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::fresh("every-file"),
   )?;
+  prepare_modules(&here)?;
+  prepare_nested_modules(&here)?;
+  let Ok(missing) = missing_sources(&here);
+
+  assert_eq!(missing, vec![here.join("src/forgotten.rs")]);
+
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_folder_tree(&here),
+  )?;
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn prepare_modules(here: &Path) -> Result<(), Box<dyn Error>> {
   console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::create_folders(here.join("src")),
   )?;
@@ -327,32 +395,19 @@ fn the_walk_finds_a_file_nothing_names() -> Result<(), Box<dyn Error>> {
   console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::create_folders(here.join("src/named")),
   )?;
-  check_reached(&here)
+
+  Ok(())
 }
 
 #[cfg(test)]
-fn check_reached(here: &PathBuf) -> Result<(), Box<dyn Error>> {
+fn prepare_nested_modules(here: &Path) -> Result<(), Box<dyn Error>> {
   LocalFiles::run(whole(&here.join("src/named/nested.rs"), b""))?;
   console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::create_folders(here.join("src/moved")),
   )?;
-  LocalFiles::run(whole(&here.join("src/moved/away.rs"), b""))?;
+  LocalFiles::run(whole(&here.join("src/moved/away.rs"), b"mod sibling;\n"))?;
+  LocalFiles::run(whole(&here.join("src/moved/sibling.rs"), b""))?;
   LocalFiles::run(whole(&here.join("src/forgotten.rs"), b""))?;
-
-  let Ok(reached) = compiled(here);
-  let Ok(found) = console_repository::sources::LocalSources::run(
-    console_repository::sources::under(&here.join("src")),
-  );
-  let missing: Vec<PathBuf> = found
-    .into_iter()
-    .reject(|file| reached.contains(file))
-    .collect();
-
-  assert_eq!(missing, vec![here.join("src/forgotten.rs")]);
-
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_folder_tree(here),
-  )?;
 
   Ok(())
 }

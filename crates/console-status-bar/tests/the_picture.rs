@@ -28,6 +28,8 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_shapes::Shape;
 use console_draw_painting::{Frame, Run, measure_text, onto};
+use console_draw_surface::memory::{LocalSharedMemory, Shared};
+use console_draw_surface::retained::{BufferRevision, Retained};
 use console_operating_system_resource_usage::{Percent, Usage};
 use console_panel_user_interface::settings::SettingsTab;
 use console_status_bar::arrangement::{Movement, Section, Widget};
@@ -38,6 +40,7 @@ use console_status_bar::preferences::{
   BatteryDisplay, Item, Placement, Preferences, Resource, Thickness,
 };
 use console_status_bar::reading::{Reading, StatusItem, Tone};
+use console_status_bar::retained::{HoverFrame, VolumeTiles, pixels};
 use console_status_bar::showing::{
   self, Bar, BarAction, Face, Filling, Fitting, Lit, Measured, Slot, Span, Wearing,
 };
@@ -92,10 +95,6 @@ fn pointer_feedback_marks_the_click_target_and_leaves_the_progress_strip_plain()
 #[test]
 fn retained_hover_matches_full_redraw_when_moving_between_targets_and_leaving()
 -> Result<(), Box<dyn Error>> {
-  use console_draw_surface::memory::{LocalSharedMemory, Shared};
-  use console_draw_surface::retained::{BufferRevision, Retained};
-  use console_status_bar::retained::{HoverFrame, pixels};
-
   let Ok((bar, _)) = bar(Filling::At(250));
   let wearing = sample_palette()?;
   let Ok(drawn) = showing::along(&bar, &wearing, SCREEN);
@@ -103,12 +102,16 @@ fn retained_hover_matches_full_redraw_when_moving_between_targets_and_leaving()
     .room
     .map(|points| points.within_limits_multiply(5).div_euclid(2));
   let frame = HoverFrame::new(&drawn, device)?;
-  let mut retained = Retained::default();
-  let mut revision = BufferRevision::default();
-  let bytes = u64::from(device.width)
-    .within_limits_multiply(u64::from(device.height))
-    .within_limits_multiply(4);
-  let buffer = LocalSharedMemory::run(Shared::of(bytes))?;
+  let mut capture = Capture::new(device)?;
+  check_hover_path(&mut capture, &frame, &drawn, wearing)
+}
+
+fn check_hover_path(
+  capture: &mut Capture,
+  frame: &HoverFrame,
+  drawn: &showing::Rendered,
+  wearing: Wearing,
+) -> Result<(), Box<dyn Error>> {
   let position = |action| {
     drawn
       .touching
@@ -121,18 +124,70 @@ fn retained_hover_matches_full_redraw_when_moving_between_targets_and_leaving()
     position(BarAction::Settings(SettingsTab::Sound)).ok_or("sound click target is missing")?;
 
   for at in [None, Some(calendar), Some(sound), None] {
-    let Ok(target) = drawn.hit_at(at);
-    let mut full = drawn.clone();
-    assert_eq!(full.show_hover(at, wearing), Ok(target.copied()));
-    let expected = pixels(&full, device)?;
-    frame.show(target.copied(), wearing, &mut retained)?;
-    retained.copy_to(&buffer, &mut revision)?;
-    let mut actual = vec![0; expected.len()];
-    LocalSharedMemory::run(buffer.read_pixels_at(&mut actual, 0))?;
-    assert_eq!(actual, expected);
+    capture.hover(frame, drawn, wearing, at)?;
   }
 
   Ok(())
+}
+
+struct Capture {
+  device: Size<u32>,
+  retained: Retained,
+  revision: BufferRevision,
+  buffer: Shared,
+  actual: Vec<u8>,
+}
+
+impl Capture {
+  fn new(device: Size<u32>) -> Result<Self, Box<dyn Error>> {
+    let bytes = u64::from(device.width)
+      .within_limits_multiply(u64::from(device.height))
+      .within_limits_multiply(4);
+    let buffer = LocalSharedMemory::run(Shared::of(bytes))?;
+    let Ok(length) = index(bytes);
+    Ok(Self {
+      device,
+      buffer,
+      actual: vec![0; length.min(2_147_483_647)],
+      retained: Retained::default(),
+      revision: BufferRevision::default(),
+    })
+  }
+
+  fn read(&mut self) -> Result<&[u8], Box<dyn Error>> {
+    self.retained.copy_to(&self.buffer, &mut self.revision)?;
+    LocalSharedMemory::run(self.buffer.read_pixels_at(&mut self.actual, 0))?;
+    Ok(&self.actual)
+  }
+
+  fn check_volume(
+    &mut self,
+    tiles: &VolumeTiles,
+    expected: &[u8],
+    volume: console_status_bar::retained::Volume,
+  ) -> Result<(), Box<dyn Error>> {
+    tiles.update(volume, &mut self.retained)?;
+    let actual = self.read()?;
+    assert!(actual == expected, "retained pixels differ for {volume:?}");
+    Ok(())
+  }
+
+  fn hover(
+    &mut self,
+    frame: &HoverFrame,
+    drawn: &showing::Rendered,
+    wearing: Wearing,
+    at: Option<Point<i32>>,
+  ) -> Result<(), Box<dyn Error>> {
+    let Ok(target) = drawn.hit_at(at);
+    let mut full = drawn.clone();
+    assert_eq!(full.show_hover(at, wearing), Ok(target.copied()));
+    let expected = pixels(&full, self.device)?;
+    frame.show(target.copied(), wearing, &mut self.retained)?;
+    let actual = self.read()?;
+    assert_eq!(actual, expected);
+    Ok(())
+  }
 }
 
 #[test]
@@ -222,22 +277,18 @@ fn configured_scene_places_readings_and_battery_percentage_on_a_compact_sidebar(
     focus: None,
   })
   .render();
-  let text = |matches: &str| {
-    drawn
-      .shapes
-      .iter()
-      .flat_map(|shape| match shape {
-        Shape::Text(text) => Some(text),
-        Shape::Panel(_)
-        | Shape::Picture(_)
-        | Shape::Cropped(_)
-        | Shape::Line(_)
-        | Shape::Clip(_) => None,
-      })
-      .find(|text| text.said.trim() == matches)
-      .map(|text| text.at.y)
-      .ok_or_else(|| format!("{matches} did not fit on the sidebar"))
-  };
+  check_sidebar_readings(&drawn)
+}
+
+fn sidebar_text(drawn: &showing::Rendered, matches: &str) -> Result<i32, Box<dyn Error>> {
+  let Ok(mut runs) = console_core_shapes::text_runs(&drawn.shapes);
+  runs
+    .find(|text| text.said.trim() == matches)
+    .map(|text| text.at.y)
+    .ok_or_else(|| format!("{matches} did not fit on the sidebar").into())
+}
+
+fn check_sidebar_readings(drawn: &showing::Rendered) -> Result<(), Box<dyn Error>> {
   let launcher = drawn
     .touching
     .iter()
@@ -248,9 +299,9 @@ fn configured_scene_places_readings_and_battery_percentage_on_a_compact_sidebar(
     .iter()
     .find(|hit| hit.action == BarAction::Settings(SettingsTab::Battery))
     .ok_or("battery percentage does not have a hit region")?;
-  let cpu_name = text("CPU")?;
-  let cpu_value = text("37%")?;
-  let battery_value = text("100%")?;
+  let cpu_name = sidebar_text(drawn, "CPU")?;
+  let cpu_value = sidebar_text(drawn, "37%")?;
+  let battery_value = sidebar_text(drawn, "100%")?;
   assert!(cpu_name < cpu_value);
   assert!(cpu_value < launcher.panel.at.y);
   assert!(battery_value >= battery.panel.at.y);
@@ -301,25 +352,7 @@ fn sidebar_items_fit_and_use_their_drawn_hit_regions_on_both_edges() -> Result<(
     assert_eq!(drawn.room, room);
     assert_eq!(room.width, 40);
 
-    let mut clock_rows = drawn.shapes.iter().flat_map(|shape| match shape {
-      Shape::Text(text) => match text.said.as_str() {
-        "12" | "59" | "pm" => Some(text),
-        _ => None,
-      },
-      Shape::Panel(_)
-      | Shape::Picture(_)
-      | Shape::Cropped(_)
-      | Shape::Line(_)
-      | Shape::Clip(_) => None,
-    });
-    let mut previous_y = i32::MIN;
-
-    for part in ["12", "59", "pm"] {
-      let row = clock_rows.next().ok_or("missing sidebar clock row")?;
-      assert_eq!(row.said, part);
-      assert!(row.at.y > previous_y);
-      previous_y = row.at.y;
-    }
+    check_clock_rows(&drawn)?;
 
     assert!(
       drawn
@@ -361,6 +394,21 @@ fn sidebar_items_fit_and_use_their_drawn_hit_regions_on_both_edges() -> Result<(
         height: ::core::primitive::u32::wrapping_div(SCREEN.height, 4)
       }
     );
+  }
+
+  Ok(())
+}
+
+fn check_clock_rows(drawn: &showing::Rendered) -> Result<(), Box<dyn Error>> {
+  let Ok(runs) = console_core_shapes::text_runs(&drawn.shapes);
+  let mut clock_rows = runs.reject(|text| !matches!(text.said.as_str(), "12" | "59" | "pm"));
+  let mut previous_y = i32::MIN;
+
+  for part in ["12", "59", "pm"] {
+    let row = clock_rows.next().ok_or("missing sidebar clock row")?;
+    assert_eq!(row.said, part);
+    assert!(row.at.y > previous_y);
+    previous_y = row.at.y;
   }
 
   Ok(())
@@ -799,9 +847,7 @@ fn a_row_hangs_under_the_bar_inside_the_screen_and_a_thumb_on_each_choice_lands_
 
 #[test]
 fn the_volume_tiles_match_full_paints_after_reusing_a_buffer() -> Result<(), Box<dyn Error>> {
-  use console_draw_surface::memory::Shared;
-  use console_draw_surface::retained::{BufferRevision, Retained};
-  use console_status_bar::retained::{Scene, Volume, VolumeTiles, pixels};
+  use console_status_bar::retained::{Scene, Volume};
 
   let Ok(mut held) = sample_state();
   set_test_volume(&mut held, Volume::High)?;
@@ -829,16 +875,32 @@ fn the_volume_tiles_match_full_paints_after_reusing_a_buffer() -> Result<(), Box
   };
   let prepared = VolumeTiles::prepare(scene, device)?;
   let tiles = prepared.ok_or("volume tiles should fit the slot")?;
-  let initial = pixels(&rendered, device)?;
-  let Ok(length) = fitted::<_, u64>(initial.len());
-  let mut actual = vec![0; initial.len()];
-  let mut retained = Retained::default();
-  retained.replace(device, initial)?;
-  let buffer = console_draw_surface::memory::LocalSharedMemory::run(Shared::of(length))?;
-  let mut revision = BufferRevision::default();
-  retained.copy_to(&buffer, &mut revision)?;
-  let mut changed = held.clone();
-  let mut packed = PackedTileCapture::new(&tiles)?;
+  verify_volume_updates(scene, frame, &rendered, &tiles)
+}
+
+fn verify_volume_updates(
+  scene: console_status_bar::retained::Scene<'_>,
+  frame: Frame,
+  rendered: &showing::Rendered,
+  tiles: &VolumeTiles,
+) -> Result<(), Box<dyn Error>> {
+  let mut capture = Capture::new(frame.device)?;
+  let initial = pixels(rendered, frame.device)?;
+  capture.retained.replace(frame.device, initial)?;
+  let _first = capture.read()?;
+  let mut packed = PackedTileCapture::new(tiles)?;
+  check_volume_sequence(scene, frame, tiles, &mut capture, &mut packed)
+}
+
+fn check_volume_sequence(
+  scene: console_status_bar::retained::Scene<'_>,
+  frame: Frame,
+  tiles: &VolumeTiles,
+  capture: &mut Capture,
+  packed: &mut PackedTileCapture,
+) -> Result<(), Box<dyn Error>> {
+  use console_status_bar::retained::{Scene, Volume};
+  let mut changed = scene.held.clone();
 
   for volume in [
     Volume::Low,
@@ -848,18 +910,14 @@ fn the_volume_tiles_match_full_paints_after_reusing_a_buffer() -> Result<(), Box
     Volume::Unavailable,
   ] {
     set_test_volume(&mut changed, volume)?;
-    tiles.update(volume, &mut retained)?;
     let Ok(expected_frame) = (Scene {
       held: &changed,
       ..scene
     })
     .render();
-    let expected = pixels(&expected_frame, device)?;
-    retained.copy_to(&buffer, &mut revision)?;
-    console_draw_surface::memory::LocalSharedMemory::run(buffer.read_pixels_at(&mut actual, 0))?;
-    assert!(actual == expected, "retained pixels differ for {volume:?}");
-
-    packed.verify(&tiles, volume, frame, &expected)?;
+    let expected = pixels(&expected_frame, frame.device)?;
+    capture.check_volume(tiles, &expected, volume)?;
+    packed.verify(tiles, volume, frame, &expected)?;
   }
 
   Ok(())
@@ -887,7 +945,6 @@ struct PackedTileCapture {
 
 impl PackedTileCapture {
   fn new(tiles: &console_status_bar::retained::VolumeTiles) -> Result<Self, Box<dyn Error>> {
-    use console_draw_surface::memory::Shared;
     use console_status_bar::retained::Volume;
 
     let Ok(tile) = tiles.tile(Volume::High);

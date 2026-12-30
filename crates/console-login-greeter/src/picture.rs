@@ -214,9 +214,9 @@ pub fn painted(
       reason = "the total frame size is limited to MAX_FRAME_BYTES before it is passed to the allocator"
     )
   )]
-  let reserved = pixels.try_reserve_exact(long.within_limits_subtract(pixels.len()));
+  let allocation = pixels.try_reserve_exact(long.within_limits_subtract(pixels.len()));
 
-  match reserved {
+  match allocation {
     Ok(()) => {}
     Err(_allocation) => {
       let Ok(available) = fitted::<_, u64>(pixels.capacity());
@@ -736,11 +736,15 @@ mod tests {
       canvas,
     );
     let inside = |panel: &Panel| {
-      matches!((panel.at.x, panel.at.y), (0.., 0..))
-        && i64::from(panel.at.x).within_limits_add(i64::from(panel.size.width))
-          <= i64::from(canvas.width)
-        && i64::from(panel.at.y).within_limits_add(i64::from(panel.size.height))
-          <= i64::from(canvas.height)
+      let right = i64::from(panel.at.x).within_limits_add(i64::from(panel.size.width));
+      let bottom = i64::from(panel.at.y).within_limits_add(i64::from(panel.size.height));
+      [
+        matches!((panel.at.x, panel.at.y), (0.., 0..)),
+        right <= i64::from(canvas.width),
+        bottom <= i64::from(canvas.height),
+      ]
+      .into_iter()
+      .all(|fits| fits)
     };
 
     let Ok(drawn) = console_core_shapes::panels(&shapes);
@@ -985,7 +989,11 @@ mod tests {
       );
 
       assert!(
-        back.x.abs_diff(dot.centre.x) <= 1 && back.y.abs_diff(dot.centre.y) <= 1,
+        back
+          .x
+          .abs_diff(dot.centre.x)
+          .max(back.y.abs_diff(dot.centre.y))
+          <= 1,
         "{} came back at {back:?}",
         dot.key
       );

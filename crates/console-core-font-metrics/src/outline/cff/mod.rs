@@ -6,7 +6,7 @@ use console_core_iteration::reject::*;
 mod hint;
 
 use super::{GlyphHMetrics, OutlinePen};
-use crate::explicit_answers::{Cff2Class, CompactFontVersion, Flag};
+use crate::explicit_answers::{Cff2Class, Flag};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::{
   FontData, FontRead, FontRef, ReadError, TableProvider,
@@ -47,7 +47,7 @@ pub(crate) struct Outlines<'a> {
   offset_data: FontData<'a>,
   global_subrs: Index<'a>,
   top_dict: TopDict<'a>,
-  version: u16,
+  version: CffVersion,
   units_per_em: u16,
 }
 
@@ -107,7 +107,7 @@ impl<'a> Outlines<'a> {
         value
       },
       top_dict_data,
-      CompactFontVersion::First,
+      CffVersion::Cff1,
     ) {
       Ok(value) => value,
       Err(_invalid_font_dictionary) => return Ok(None),
@@ -122,7 +122,7 @@ impl<'a> Outlines<'a> {
           ::console_core_font_reading::ps::cff::v1::Index<'_>,
         >>::from(cff1.global_subrs()),
       top_dict,
-      version: 1,
+      version: CffVersion::Cff1,
       units_per_em,
     }))
   }
@@ -151,7 +151,7 @@ impl<'a> Outlines<'a> {
         value
       },
       cff2.top_dict_data(),
-      CompactFontVersion::Second,
+      CffVersion::Cff2,
     ) {
       Ok(value) => value,
       Err(_invalid_font_dictionary) => return Ok(None),
@@ -166,14 +166,17 @@ impl<'a> Outlines<'a> {
           ::console_core_font_reading::ps::cff::v2::Index<'_>,
         >>::from(cff2.global_subrs()),
       top_dict,
-      version: 2,
+      version: CffVersion::Cff2,
       units_per_em,
     }))
   }
 
   #[must_use]
   pub fn is_cff2(&self) -> core::result::Result<Cff2Class, Never> {
-    Ok(Cff2Class::from(self.version == 2))
+    Ok(match self.version {
+      CffVersion::Cff1 => Cff2Class::Other,
+      CffVersion::Cff2 => Cff2Class::Cff2,
+    })
   }
 
   #[must_use]
@@ -308,10 +311,9 @@ impl<'a> Outlines<'a> {
 
     let Ok(hint_scale) = scale_for_hinting(scale);
     let Ok(hint_state) = HintState::new(&private_dict.hint_params, hint_scale);
-    let Ok(is_cff2) = self.is_cff2();
 
     Ok(Subfont {
-      is_cff2: matches!(is_cff2, Cff2Class::Cff2),
+      version: self.version,
       scale,
       scale_requested,
       subrs_offset: private_dict.subrs_offset,
@@ -521,7 +523,7 @@ impl CharstringEvaluator<'_> {
   )
 )]
 pub(crate) struct Subfont {
-  is_cff2: bool,
+  version: CffVersion,
   scale: Option<Fixed>,
   #[doc = " When we have a font matrix, we might force a scale even if the user"]
   #[doc = " requested unscaled output. In this case, we shouldn't apply hinting"]
@@ -549,7 +551,7 @@ impl Subfont {
           Some(present) => present,
           None => &[],
         };
-        let index = Index::new(index_data, CffVersion::from(self.is_cff2))?;
+        let index = Index::new(index_data, self.version)?;
 
         Ok(Some(index))
       }
@@ -794,10 +796,8 @@ impl<'a> TopDict<'a> {
   fn new(
     table_data: &'a [u8],
     top_dict_data: &'a [u8],
-    compact_font_version: CompactFontVersion,
+    version: CffVersion,
   ) -> Result<Self, Error> {
-    let is_cff2 = matches!(compact_font_version, CompactFontVersion::Second);
-
     let mut items = Self {
       charstrings: Index::default(),
       font_dicts: Index::default(),
@@ -819,7 +819,7 @@ impl<'a> TopDict<'a> {
               Some(present) => present,
               None => &[],
             },
-            CffVersion::from(is_cff2),
+            version,
           )?;
           items.charstrings = index;
         }
@@ -831,7 +831,7 @@ impl<'a> TopDict<'a> {
               Some(present) => present,
               None => &[],
             },
-            CffVersion::from(is_cff2),
+            version,
           )?;
           items.font_dicts = index;
         }
@@ -851,9 +851,9 @@ impl<'a> TopDict<'a> {
           items.font_matrix = Some(matrix.normalize());
         }
         dict::Entry::VariationStoreOffset(offset) => {
-          match Flag::from(is_cff2) {
-            Flag::Clear => continue,
-            Flag::Set => {}
+          match version {
+            CffVersion::Cff1 => continue,
+            CffVersion::Cff2 => {}
           }
 
           let read = Self::from_variation_store_offset(table_data, offset)?;
@@ -1168,7 +1168,7 @@ mod tests {
         value
       },
       cff2.top_dict_data(),
-      CompactFontVersion::Second,
+      CffVersion::Cff2,
     )?;
     assert!(top_dict.var_store.is_some());
     assert!(top_dict.font_dicts.count() != 0);
@@ -1295,7 +1295,7 @@ mod tests {
     let top_dict = console_core_font_fixtures::be_buffer! { (29u8), (-1i32), (24u8) }.to_vec();
 
     assert!(matches!(
-      TopDict::new(&[], &top_dict, CompactFontVersion::Second),
+      TopDict::new(&[], &top_dict, CffVersion::Cff2),
       Err(Error::Read(ReadError::OutOfBounds))
     ));
   }

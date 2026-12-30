@@ -33,25 +33,19 @@ use console_core_arithmetic::{
 };
 use console_core_color::Oklch;
 use console_core_color::palette::Wearing;
-use console_core_finite_numbers::FiniteF64;
 use console_core_fonts::{Font, Weight};
 use console_core_geometry::Size;
 use console_core_never::Never;
-use console_defaults::LocalDefaults;
+use console_core_schema::Effect;
+use console_defaults::{LocalDefaults, Store};
 
 use super::Style;
 use console_core_number_conversion::{Float, whole_u32};
 use console_core_words::Words;
 
-const BACKGROUND: &str = "books-background";
+mod schemas;
 
-const TEXT: &str = "books-text";
-
-const TYPEFACE: &str = "books-typeface";
-
-const TEXT_SIZE: &str = "books-text-size";
-
-const DESKTOP: &str = "desktop";
+pub use schemas::{DESKTOP, FACE, InvalidPaint, PaintSchema, SIZE, SizeSchema};
 
 const ACROSS: u32 = 10;
 
@@ -98,13 +92,17 @@ pub enum Paint {
   Chosen(Oklch),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
+#[schema(word)]
 pub enum ColorRole {
+  #[words(word = "background", key = "books-background")]
   Background,
+  #[words(word = "text", key = "books-text")]
   Text,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Words)]
+#[schema(word)]
 pub enum Typeface {
   #[default]
   #[words(word = "serif", says = "Serif")]
@@ -117,12 +115,7 @@ pub enum Typeface {
   Fantasque,
 }
 
-pub const TYPEFACES: &[Typeface] = &[
-  Typeface::Serif,
-  Typeface::SansSerif,
-  Typeface::Monospaced,
-  Typeface::Fantasque,
-];
+pub const TYPEFACES: &[Typeface] = Typeface::VARIANTS;
 
 impl Typeface {
   #[must_use]
@@ -136,12 +129,7 @@ impl Typeface {
   }
 
   pub fn choose(self) -> Result<(), Never> {
-    let Ok(value) = self.word();
-
-    LocalDefaults::run(console_defaults::set(console_defaults::Setting {
-      key: TYPEFACE,
-      value,
-    }))
+    LocalDefaults::run(FACE.choose(self))
   }
 }
 
@@ -150,7 +138,7 @@ pub struct TextSize(pub u32);
 
 impl Default for TextSize {
   fn default() -> Self {
-    TextSize(22)
+    SIZE.fallback
   }
 }
 
@@ -186,10 +174,7 @@ impl TextSize {
   }
 
   pub fn choose(self) -> Result<(), Never> {
-    LocalDefaults::run(console_defaults::set(console_defaults::Setting {
-      key: TEXT_SIZE,
-      value: &self.0.to_string(),
-    }))
+    LocalDefaults::run(SIZE.choose(self))
   }
 }
 
@@ -229,7 +214,7 @@ impl Default for Appearance {
     Appearance {
       background: Paint::Desktop,
       text: Paint::Desktop,
-      typeface: Typeface::Serif,
+      typeface: FACE.fallback,
       text_size: TextSize::default(),
     }
   }
@@ -299,68 +284,43 @@ impl Appearance {
 
   #[must_use]
   pub fn current() -> Result<Appearance, Never> {
-    let background = LocalDefaults::run(console_defaults::setting(BACKGROUND))?;
-    let text = LocalDefaults::run(console_defaults::setting(TEXT))?;
-    let typeface = LocalDefaults::run(console_defaults::setting(TYPEFACE))?;
-    let text_size = LocalDefaults::run(console_defaults::setting(TEXT_SIZE))?;
+    LocalDefaults::run(Self::load())
+  }
 
-    Appearance::read(Settings {
-      background: background.as_deref(),
-      text: text.as_deref(),
-      typeface: typeface.as_deref(),
-      text_size: text_size.as_deref(),
-    })
+  #[must_use = "read one defaults snapshot for the entire appearance"]
+  pub fn load<S: Store>() -> impl Effect<Appearance, Never, S> {
+    |store: &mut S| {
+      let Ok(profile) = console_defaults::snapshot().run(store);
+      let Ok(page) = ColorRole::Background.key();
+      let Ok(ink) = ColorRole::Text.key();
+      let Ok(background) = profile.value(page);
+      let Ok(text) = profile.value(ink);
+      let Ok(typeface) = profile.value(FACE.key);
+      let Ok(text_size) = profile.value(SIZE.key);
+      Self::read(Settings {
+        background,
+        text,
+        typeface,
+        text_size,
+      })
+    }
   }
 
   #[must_use]
   pub fn read(said: Settings<'_>) -> Result<Appearance, Never> {
-    let Ok(background) = paint(said.background);
-    let Ok(text) = paint(said.text);
-    let typeface = TYPEFACES
-      .iter()
-      .copied()
-      .find(|typeface| said.typeface.map(Ok) == Some(typeface.word()));
-    let Ok(text_size) = match said.text_size.map(str::parse::<u32>) {
-      Some(Ok(size)) => TextSize::within(size),
-      Some(Err(_not_a_size)) => Ok(TextSize::default()),
-      None => Ok(TextSize::default()),
-    };
-
+    let Ok(page) = ColorRole::Background.preference();
+    let Ok(ink) = ColorRole::Text.preference();
+    let Ok(background) = page.read(said.background);
+    let Ok(text) = ink.read(said.text);
+    let Ok(typeface) = FACE.read(said.typeface);
+    let Ok(text_size) = SIZE.read(said.text_size);
     Ok(Appearance {
       background,
       text,
-      typeface: match typeface {
-        Some(typeface_2) => typeface_2,
-        None => Typeface::Serif,
-      },
+      typeface,
       text_size,
     })
   }
-}
-
-fn paint(said: Option<&str>) -> Result<Paint, Never> {
-  let said_3 = match said {
-    Some(said_2) => said_2,
-    None => return Ok(Paint::Desktop),
-  };
-
-  let mut numbers = said_3.split_whitespace().map(str::parse::<FiniteF64>);
-
-  Ok(
-    match (
-      numbers.next(),
-      numbers.next(),
-      numbers.next(),
-      numbers.next(),
-    ) {
-      (Some(Ok(lightness)), Some(Ok(chroma)), Some(Ok(hue)), None) => Paint::Chosen(Oklch {
-        lightness: f64::from(lightness),
-        chroma: f64::from(chroma),
-        hue: console_core_color::Hue(f64::from(hue)),
-      }),
-      (_, _, _, _) => Paint::Desktop,
-    },
-  )
 }
 
 #[must_use]
@@ -373,16 +333,8 @@ pub fn serialize(paint: Paint) -> Result<String, Never> {
 
 impl ColorRole {
   pub fn choose(self, paint: Paint) -> Result<(), Never> {
-    let key = match self {
-      ColorRole::Background => BACKGROUND,
-      ColorRole::Text => TEXT,
-    };
-    let Ok(value) = serialize(paint);
-
-    LocalDefaults::run(console_defaults::set(console_defaults::Setting {
-      key,
-      value: &value,
-    }))
+    let Ok(preference) = self.preference();
+    LocalDefaults::run(preference.choose(paint))
   }
 }
 

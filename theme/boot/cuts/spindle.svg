@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 400 400" fill="currentColor">
+  <title>Spindle</title>
+  <defs>
+    <mask id="coils" maskUnits="userSpaceOnUse" x="0" y="0" width="400" height="400">
+      <g fill="black" stroke="white" stroke-width="4.5">
+        <ellipse transform="translate(147.4 141.1) rotate(-65.9)" rx="81" ry="48"/>
+        <ellipse transform="translate(156.9 133.8) rotate(-61.5)" rx="81" ry="48"/>
+        <ellipse transform="translate(167.4 128.1) rotate(-57.2)" rx="81" ry="48"/>
+        <ellipse transform="translate(178.6 124.0) rotate(-52.9)" rx="81" ry="48"/>
+        <ellipse transform="translate(190.3 121.6) rotate(-48.5)" rx="81" ry="48"/>
+        <ellipse transform="translate(202.3 121.0) rotate(-44.2)" rx="81" ry="48"/>
+        <ellipse transform="translate(214.2 122.3) rotate(-39.8)" rx="81" ry="48"/>
+        <ellipse transform="translate(225.8 125.3) rotate(-35.5)" rx="81" ry="48"/>
+        <ellipse transform="translate(236.7 130.1) rotate(-31.1)" rx="81" ry="48"/>
+        <ellipse transform="translate(246.9 136.4) rotate(-26.8)" rx="81" ry="48"/>
+        <ellipse transform="translate(255.9 144.2) rotate(-22.5)" rx="81" ry="48"/>
+        <ellipse transform="translate(263.7 153.3) rotate(-18.1)" rx="81" ry="48"/>
+        <ellipse transform="translate(270.0 163.5) rotate(-13.8)" rx="81" ry="48"/>
+        <ellipse transform="translate(274.8 174.5) rotate(-9.4)" rx="81" ry="48"/>
+        <ellipse transform="translate(277.8 186.1) rotate(-5.1)" rx="81" ry="48"/>
+        <ellipse transform="translate(279.0 198.0) rotate(-0.7)" rx="81" ry="48"/>
+        <ellipse transform="translate(278.4 209.9) rotate(3.6)" rx="81" ry="48"/>
+        <ellipse transform="translate(276.0 221.6) rotate(7.9)" rx="81" ry="48"/>
+        <ellipse transform="translate(271.8 232.9) rotate(12.3)" rx="81" ry="48"/>
+        <ellipse transform="translate(266.1 243.3) rotate(16.6)" rx="81" ry="48"/>
+        <ellipse transform="translate(258.7 252.8) rotate(21.0)" rx="81" ry="48"/>
+        <ellipse transform="translate(250.1 261.1) rotate(25.3)" rx="81" ry="48"/>
+        <ellipse transform="translate(240.3 267.9) rotate(29.7)" rx="81" ry="48"/>
+        <ellipse transform="translate(229.6 273.3) rotate(34.0)" rx="81" ry="48"/>
+        <ellipse transform="translate(218.2 276.9) rotate(38.4)" rx="81" ry="48"/>
+        <ellipse transform="translate(206.4 278.7) rotate(42.7)" rx="81" ry="48"/>
+        <ellipse transform="translate(194.4 278.8) rotate(47.0)" rx="81" ry="48"/>
+        <ellipse transform="translate(182.5 277.0) rotate(51.4)" rx="81" ry="48"/>
+        <ellipse transform="translate(171.1 273.5) rotate(55.7)" rx="81" ry="48"/>
+        <ellipse transform="translate(160.3 268.3) rotate(60.1)" rx="81" ry="48"/>
+        <ellipse transform="translate(150.5 261.5) rotate(64.4)" rx="81" ry="48"/>
+        <ellipse transform="translate(141.7 253.4) rotate(68.8)" rx="81" ry="48"/>
+      </g>
+      <ellipse transform="translate(141.7 253.4) rotate(68.8)" rx="47" ry="27" fill="white"/>
+    </mask>
+  </defs>
+  <rect x="0" y="0" width="400" height="400" mask="url(#coils)" transform="translate(-22 0)"/>
+</svg>

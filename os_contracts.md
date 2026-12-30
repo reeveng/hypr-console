@@ -11,6 +11,38 @@ cannot keep a promise must say so. The [implementation map](docs/architecture/op
 records what works today. The [machine model](os_design.md) sets the limits
 on what a provider may do.
 
+## Guarantees for every transition
+
+The [kernel security laws](os_design.md#kernel-security-laws) apply equally
+to applications, services, drivers and the kernel itself. Follow a request
+through every internal call, interrupt and deferred action that can cause
+an effect. Each contract must answer six questions.
+
+| Question | What the provider must enforce |
+| --- | --- |
+| Who may cause this effect? | Bind the authenticated caller to the specific operation and resource. Check live authority at the point of use, including delayed work and retries. |
+| Who pays for each resource? | Reserve capacity before acceptance. Keep one accountable owner for each allocation, queue entry, handle and pending reply. Transfer or release each charge exactly once. |
+| What stops the operation? | Bound work, memory, output, waiting and retries. Name the deadline or finite step limit and who enforces it. A resident service handles bounded requests throughout its lifetime. |
+| What survives failure? | Reject before committing or record the accepted work and its owner. Reconcile uncertain outcomes before retry. Retire stale authority and prevent late replies from settling replacement work. |
+| Why is this privilege necessary? | Name the protection domain that performs the work and the least authority it needs. For each privileged step, identify what would become unsafe if delegated. Run every responsibility that can safely leave the kernel in an independently isolated and accountable userspace process. |
+| Which capabilities does the operation use directly? | Declare only those requirements. Supply implementation dependencies when constructing the provider. Keep unrelated authority out of the caller's interface and grants. |
+
+For example, saving a file requires authority to change that file. It gives
+the editor no right to program a disk controller. The
+[filesystem service and storage driver](os_design.md#native-protection-domain-separation)
+each need their own grants. The kernel must justify and account for the work
+it does on their behalf, including cleanup after either process exits.
+
+Test initial state and each transition against those answers. Include denial,
+exhaustion, cancellation, expiry, provider exit and restart. Check emitted
+effects and remaining charges as well as the reply. When cleanup cannot
+finish safely, keep the resource isolated under an accountable owner and
+report the failure within the caller's bound.
+
+The [effect contracts](docs/architecture/effect-contracts.md) connect these
+guarantees to acquisition, cancellation, scheduling, streaming and recovery.
+They include a search replacement trace and links to the executable tests.
+
 ## What a program can ask for
 
 Start with the request, the authority it needs and the answer a caller can
@@ -23,6 +55,7 @@ what survives a restart. Only then split the work into effects.
 | Share a collection or service | Delegate the specified rights to that peer | The shared library or work queue shows just the granted scope. Each app still needs its own grant. |
 | Open a file | Read that file | Return a handle and the version being read. Fetch missing bytes as needed. Distinguish an offline copy from a confirmed current one. |
 | Save an edit against a version | Write that file | **Saved** means the new version can be reopened on this device after restart. Report sync separately. |
+| Checkpoint a draft | Publish to this program's recovery slot for the item | The covered revision can be recovered locally. The original file and its unsaved status are unchanged. |
 | Keep temporarily on another device | Read the source and place a replica at the destination | The source keeps the file. The destination has a local copy of the same file. Changes sync both ways where authorized. Space pressure can release the temporary copy. |
 | Keep on this device | Reserve storage and read the file | The version is available offline and pinned. A pending download is not a pin fulfilled. Unpinning permits later reclamation. |
 | Move to another device | Transfer responsibility to the destination and release the source | The destination keeps the file durably and the source no longer holds its local copy. The library entry and file identity survive. |
@@ -36,11 +69,26 @@ is a side effect of reclaiming storage.
 
 ## The boundary every service shares
 
+Expose external work as a typed effect. Constructing or dropping the request
+performs no I/O and spends no grant. The driver supplies the provider at
+execution, when the provider checks authority and returns the typed outcome.
+Provider methods and pure calculations may return `Result` directly.
+
+Use an effect machine when the service must remember work between turns.
+Its state owns pending operations and its transitions emit the work for the
+driver. Feed completion, refusal, cancellation and recovery back as events.
+Use a pure state machine when transitions have no external work to issue.
+For example, the boot file manager submits a directory edit as an effect.
+The [publication machine](crates/console-operating-system-unified-extensible-firmware-interface/src/virtio_block/recovery/publication.rs)
+drives each write, flush and readback. The file manager may display the
+new directory only after the commit sector is confirmed.
+
 The [program contract](crates/console-program-contract/src/effect.rs) calls
 what a program wants done an effect. Its [dependencies](crates/console-core-state-machine/src/dependency.rs)
-name the services the driver must supply directly. An editor needs `FileSystem`
-to open a document. The file service may need `Network` to fetch it. That
-does not give the editor a network connection or a block device.
+name service families for the driver. Within a family, each portable effect
+requires only the provider trait it uses. An editor needs `FileOpening` to
+open a document and `FileReading` to read it. The provider may need a network
+connection or a block device to fetch it. Neither passes to the editor.
 
 Choose [message storage](crates/console-program-contract/src/message_storage.rs)
 when running a command or job builder. Supply `Inline<N>` for up to N borrowed
@@ -92,6 +140,31 @@ perform(effect, supplied dependencies)   → outcome event
 
 ## Supplying services
 
+Start with the narrowest role that can perform the operation. For example,
+[`read_blocks`](crates/console-program-contract/src/services/storage.rs)
+accepts a provider that implements only `BlockReading`. A volume that also
+writes and flushes can implement all three roles. Bind them to the same
+volume when ordering matters. Keep the publication and its receipt under
+one owner even when different clients can read and write.
+
+The [provider tests](crates/console-program-contract/tests/the_service_requirements.rs)
+exercise individual roles without stubs for unrelated operations. Check
+live grants and quotas at use even when the compiler has verified every
+provider. A Rust trait bounds the operations visible to generic code.
+Independent scheduling and fault containment require a process boundary.
+
+| Caller | Required provider role | Authority supplied separately |
+| --- | --- | --- |
+| Device interrupt handler | [`DeviceInterrupts`](crates/console-program-contract/src/services/devices.rs) | Binding, mapping, submission and reset |
+| Name lookup or datagram client | [`NameResolution` or `Datagrams`](crates/console-program-contract/src/services/links.rs) | Listening, opening streams and authenticating peers |
+| Identifier generator | [`Randomness`](crates/console-core-effect-random/src/lib.rs) | Using or forgetting a credential |
+| Display or audio output | [`DisplayPresentation` or `AudioPlayback`](crates/console-program-contract/src/services/desktop.rs) | Capturing the screen or microphone |
+| Remote viewer | [`RemoteViewing`](crates/console-program-contract/src/services/control.rs) | Acquiring the lease, forwarding input and routing results |
+| Grant inspector | [`GrantInspection`](crates/console-program-contract/src/services/connectivity.rs) | Delegation, revocation and closing registrations |
+| Progress view | [`WorkObservation`](crates/console-core-effect-worker/src/lib.rs) | Submitting, executing, cancelling and recovering work |
+| Event consumer | [`EventSubscription`](crates/console-core-effect-subscription/src/lib.rs) | Publishing a notice |
+| Local failure handler | [`IncidentRecording`](crates/console-core-effect-error-reporter/src/lib.rs) | Sending a report |
+
 Compose services at the driver boundary. Keep the machine's requests and
 replies as data. A driver interprets a request with an
 `Effect<Value, Error, Requirements>`. The service trait limits what the
@@ -121,7 +194,7 @@ Use `run(&mut ())` once the graph supplies every requirement.
 - Use the synchronous `Layer::scoped` with `Exit` when explicit release can
   fail and the caller needs both failures. Keep blocking cleanup out of
   destructors.
-- Use [`AsyncLayer`](crates/console-core-effect/src/async_effect/layer.rs)
+- Use [`AsyncLayer`](crates/console-core-effect-runtime/src/layer.rs)
   for hosted work that can suspend. `value` shares an existing instance.
   `effect` constructs one per run. `scoped` registers release after child
   shutdown. Put a shared provider before a `zip` to acquire it once. Use
@@ -129,13 +202,13 @@ Use `run(&mut ())` once the graph supplies every requirement.
   This path pays for shared ownership, futures and scheduling.
 
 Declare a group of portable roles with
-[`service_bundle!`](crates/console-core-effect/src/portable/bundle.rs).
+[`service_bundle!`](crates/console-core-effect-context/src/lib.rs).
 Each field names its role and provider type. The macro generates the struct
 and the corresponding `Provides` implementations. The operation declares
 which roles it uses. Two fields may supply different instances of one type.
 
 To bound a portable operation, wrap its provider in
-[`Metered`](crates/console-core-effect/src/budget.rs). Wrap individual calls
+[`Metered`](crates/console-core-effect-budget/src/lib.rs). Wrap individual calls
 with `budget::call`, or use `budget::copying` to reserve one call and one
 input copy. A refusal starts no work. A failed attempt uses its reservation.
 This measures the operations and buffers explicitly charged at the boundary.
@@ -187,6 +260,12 @@ and initialization knows how to recover it. Its `checkpoint` operation
 returns that state at the limit. A restart can require a receipt check
 even when an immediate continuation would issue a write.
 
+The [program recovery contract](docs/architecture/program-recovery.md)
+lets each program declare what survives an interruption. A shared machine
+schedules checkpoints after edits and on preparation for pause, sleep or
+hibernation. The program selects safe data at a completed turn and
+reconciles pending effects on restart.
+
 A local provider's `run` is a convenience at the process boundary.
 Use `provide_service` for an existing value, `provide_default` for a
 default constructor, or `provide_with` for a constructor effect. For
@@ -230,7 +309,8 @@ records work before resume runs it. A
 reveals the previous grant when the latest one closes. A
 [prompt](crates/console-core-state-machine/src/prompt.rs) treats a correction
 as the next input. The system simulation drives those four through
-`Events`, `WorkQueue`, grants and `Terminal`.
+event subscriptions and publication, work submission and recovery, grants
+and `Terminal`.
 
 ### Execution and communication
 
@@ -242,6 +322,43 @@ as the next input. The system simulation drives those four through
 | `Compute` | Evaluate a calculation over named inputs with a resource limit | Return a result satisfying its precision and ordering rules or a failure. Attempts have private scratch space. Changing processor or retrying cannot publish an external change. |
 | `Console` | Print or stream output; report diagnostics | Preserve order per stream and expose a closed or blocked sink. Diagnostics go through `console-core-logging`. Upload requires separate permission. |
 | `Terminal` | Prompt, read input, attach or resize an interactive session | Address the granted session. Distinguish a choice, a cancellation, the end of input, and a correction. A correction is the next input and leaves the prompt open. A late answer cannot reopen a settled prompt. A disconnected terminal cannot silently answer a prompt. |
+
+### Who owns each observation
+
+The [job lifecycle](crates/console-program-contract/src/background_job/lifecycle.rs)
+accepts a completion for one invocation. The
+[Linux provider](crates/console-operating-system-linux-background-job/src/queue/settlement.rs)
+records the receipt and resulting queue intent together before updating either
+view. Recovery finishes that publication under the records lock before admitting
+more work. An older invocation cannot publish over its replacement.
+
+The [desktop observation](crates/console-program-contract/src/services/desktop/observation.rs)
+binds windows, workspaces, outputs and focus to one generation and revision.
+Each reader checks its own cursor. The Linux relay shares a capture among
+readers and translates changes for legacy listeners. The bar uses its own
+configured surface size for drawing.
+
+The [session relay](crates/console-events-service/src/observations.rs)
+subscribes to the current D-Bus owner of each service. Playback and bell
+updates are replaceable observations. At admission and after a gap, read
+the current properties or inbox summary. A newer complete update supersedes
+an outstanding read. Owner changes and incomplete updates invalidate the
+observation. The bell receives only the waiting count, critical flag and
+effective quiet setting. The detailed panel reads the private inbox.
+
+### Execution capacity and lifetime
+
+The [execution provider](crates/console-core-parallel-execution/src/lib.rs)
+supplies the parallelism limit and permission to use scoped host threads.
+Film decoding passes that provider to each codec. The opened
+[film](crates/console-film-decoding/src/lib.rs) owns the source and indexes
+used by the picture, subtitle and soundtrack readers. Standalone audio
+keeps its streaming reader.
+
+An existing worker can run a synchronous platform effect directly. The
+[event transport](crates/console-events-transport/src/lib.rs) uses a hosted
+runtime for asynchronous socket work. Its driver waits for readiness,
+interrupts work on cancellation and joins before releasing the scope.
 
 ### Replacing a service with clients waiting
 
@@ -293,6 +410,15 @@ translation need their own retirement evidence.
 | `Audio` | Select a route, play, capture, adjust levels, drain or stop | Negotiate a format and report actual routing, progress, underrun or loss. Recording requires its own grant. Drained and discarded buffers have different outcomes. |
 | `MediaPlayer` | Select content, play, pause, seek, observe the queue | Report the active item, playback state and confirmed position. Ignore completions for a replaced item. Playback control grants no access to unrelated media. |
 
+On Linux, [panel placement](crates/console-panel-user-interface/src/handoff.rs)
+keeps settings, updates, task management, input mapping, clipboard and
+notifications in their own processes. The resident host checks placement
+again before accepting a card. A private panel's frames stay out of the
+shared cache. The [clipboard reader](crates/console-clipboard-service/src/main.rs)
+can read the current selection without acquiring the watcher's history
+store. Separate processes still run under the same desktop account, so
+these choices alone supply no filesystem or device access restrictions.
+
 ### Responsibilities behind the services
 
 Some dependencies already have narrower contracts. Others are needed to
@@ -305,7 +431,7 @@ network socket. Neither calls for a new variant on every program effect.
 | Identity and grants | Establish a principal, confirm a peer, derive narrower authority, revoke descendants and report the effective scope. The latest open registration of a name is the grant in force. Closing it reveals the previous open registration, and the stored grant is the value captured at registration. Secret storage permits use by the named principal without exposing key material to callers. |
 | Library and storage | Resolve visible collections, query versions and placements, reserve capacity, synchronize, verify, repair and restore. Return the versions actually recoverable and which device is responsible for each. |
 | Work queue | Accept, route, observe, cancel and recover operations. Accepting records the operation before an attempt runs. The same operation is the same admission. A wake only reports that admitted work is waiting. Resume starts or joins the attempt. Interrupt withdraws the running attempt and leaves the admission. Restoring a process fails a running attempt instead of replaying it. The worker can compute a result; only the service owning the destination can publish it. |
-| Software and application selection | Resolve a document type to an allowed handler, verify and install an immutable [software closure](crates/console-kernel-software/src/lib.rs), activate or roll back a generation. Keep running and recovery generations reachable. Opening a document delegates only the requested access. |
+| Software and application selection | Resolve a document type to an allowed handler, verify and install an immutable [software closure](crates/console-operating-system-consoleos-software/src/lib.rs), activate or roll back a generation. Keep running and recovery generations reachable. Opening a document delegates only the requested access. |
 | Resource accounting | Supply the [processor budget](crates/console-operating-system-processor-budget/src/lib.rs), memory and storage limits, [usage](crates/console-operating-system-resource-usage/src/lib.rs) and pressure events. A measurement is not a reservation. Release a charge only when its resource is free. |
 | Appearance and language | Resolve locale, time zone, palette, scale, text direction, fonts and fallback for a session. Return the chosen resources and invalidate affected layouts when they change. |
 | Camera and sensors | Enumerate permitted sources, negotiate format and rate, start and stop observation. Timestamp samples, report gaps and end delivery on revocation or removal. |
@@ -341,7 +467,7 @@ peer cannot recall bytes already disclosed to it.
 ### Identity, saving and synchronization
 
 Use the originating filesystem identity together with its
-[file ID](crates/console-kernel-files/src/lib.rs). A replica carries that
+[file ID](crates/console-operating-system-consoleos-file-versions/src/lib.rs). A replica carries that
 pair even when its local store assigns a different physical address. Moving
 the file does not require the original machine to stay online. Names can
 change or collide. A name search returns all visible matches. A retired ID
@@ -484,9 +610,9 @@ the provider lives on another computer.
 | Connectivity | Supply bounded packet or stream transport, peer authentication and protected sessions. Report interruptions and readiness. Service owners decide what may cross a connection. |
 | Devices | Enumerate granted devices, negotiate capabilities, submit work, deliver interrupts and retire generations. Restrict device memory access and confirm release before reuse. A driver restart alone proves no device reset. |
 
-The [kernel security laws](os_design.md#kernel-security-laws) still apply
-when a provider combines operations for speed. The observable grants,
-charges, cancellation and results must agree with the separate operations.
+Combining operations for speed must preserve required protection domains
+as well as the grants, charges, cancellation and results of the separate
+operations.
 
 ## Acceptance traces
 

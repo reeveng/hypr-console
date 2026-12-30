@@ -39,26 +39,32 @@ pub mod showing;
 pub mod state;
 pub mod watch;
 
-use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
+use console_core_effect::filesystem::{
+  LinkResolution, PlatformError, SystemError, open_nonblocking_read, read_text,
+};
+use console_core_effect::portable::Effect;
 use console_operating_system::files::LocalFileDescriptors;
-use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
 
 fn read_optional(at: &Path, limit: u32) -> io::Result<Option<String>> {
   let file = match LocalFileDescriptors::run(open_nonblocking_read(at, LinkResolution::Follow)) {
     Ok(file) => file,
-    Err(error) => match error.kind().cmp(&io::ErrorKind::NotFound) {
-      Ordering::Equal => return Ok(None),
-      Ordering::Less | Ordering::Greater => return Err(error),
-    },
+    Err(PlatformError::SystemError {
+      kind: SystemError::NotFound,
+      ..
+    }) => return Ok(None),
+    Err(error) => return Err(io::Error::from(error)),
   };
 
+  read_regular(file, limit)
+}
+
+fn read_regular(mut file: std::fs::File, limit: u32) -> io::Result<Option<String>> {
   read_run_shared(&file)?;
 
-  let text = console_core_bounded_reads::run(file, console_core_bounded_reads::text(limit))?;
-
-  Ok(Some(text))
+  let contents = read_text(limit).run(&mut file)?;
+  Ok(Some(contents))
 }
 
 fn read_run_shared(file: &std::fs::File) -> io::Result<()> {

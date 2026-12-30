@@ -571,9 +571,9 @@ fn the_walk_is_about_the_buttons_it_names() -> Result<(), Failure> {
     let Ok(bindings) = table.bindings(slug);
 
     assert!(
-      bindings
-        .iter()
-        .any(|one| one.pressed == button && one.held.is_empty() && one.on == Input::Pad),
+      bindings.iter().any(
+        |one| (one.pressed.as_str(), one.held.is_empty(), one.on) == (button, true, Input::Pad)
+      ),
       "{slug} is not on {button} any more, and this flow is walking the old machine"
     );
   }

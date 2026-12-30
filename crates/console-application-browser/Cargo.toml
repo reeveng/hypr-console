@@ -42,13 +42,17 @@ console-core-initialization-files.workspace = true
 console-core-internal-programs.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
+console-core-schema.workspace = true
 console-core-never.workspace = true
+console-core-words.workspace = true
+console-core-finite-numbers.workspace = true
 console-core-number-conversion.workspace = true
+console-core-operation-slots.workspace = true
 console-core-places.workspace = true
 console-core-state-machine.workspace = true
 console-core-temporary-directories.workspace = true
+console-core-text-boundaries.workspace = true
 console-core-time.workspace = true
-console-core-uniform-resource-locators = { path = "../console-core-uniform-resource-locators" }
 console-core-web-engine.workspace = true
 console-default-applications = { path = "../console-default-applications" }
 console-applications.workspace = true

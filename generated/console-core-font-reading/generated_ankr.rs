@@ -105,7 +105,7 @@ impl<'a> Ankr<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Ankr::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Ankr::MIN_SIZE;
 
 impl Default for Ankr<'_> {
     fn default() -> Self {
@@ -212,7 +212,7 @@ impl<'a> GlyphDataEntry<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(GlyphDataEntry::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - GlyphDataEntry::MIN_SIZE;
 
 impl Default for GlyphDataEntry<'_> {
     fn default() -> Self {
@@ -262,10 +262,10 @@ pub struct AnchorPoint {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<AnchorPoint>() == 4);
-  assert!(core::mem::align_of::<AnchorPoint>() == 1);
-  assert!(core::mem::offset_of!(AnchorPoint, x) == 0);
-  assert!(core::mem::offset_of!(AnchorPoint, y) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<AnchorPoint>()];
+  let _: [(); 1] = [(); core::mem::align_of::<AnchorPoint>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(AnchorPoint, x)];
+  let _: [(); 2] = [(); core::mem::offset_of!(AnchorPoint, y)];
 };
 
 impl AnchorPoint {

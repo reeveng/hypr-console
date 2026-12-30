@@ -26,7 +26,6 @@
 //! costs a handheld -- so how long to sleep for is a decision like any other,
 //! and one a test can hold against the clock rather than against a stopwatch.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
@@ -35,23 +34,25 @@ use std::path::{Path, PathBuf};
 
 use crate::units::UnixSeconds;
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes};
-use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, single_flight};
+use console_core_state_machine::{
+  EffectCollector, MultiEffectMachine, SingleEffectMachine, effect_services, message_groups,
+};
 use console_location::Coordinates;
 use console_program_contract::{
-  Answer, Change, Effect, Elapsed, Event, EventGroup, Exit, Fork, JobId, JobOwner, Subscription,
-  Task, Timer,
+  Answer, Change, Effect, Elapsed, Event, EventGroup, Exit, JobId, Subscription, Timer,
 };
-use console_weather_client::conditions::{self, Weather};
+use console_weather_client::conditions::Weather;
 
 use crate::choose::{self, Outside, Picture, Selection, Turn, Wanted};
 use crate::covered::{self, Covered, Worth};
 use crate::rules::{self, Rules};
 
+mod forecast;
 mod scenes;
-use scenes::Scenes;
+use forecast::Forecast;
 pub use scenes::{SceneAction, SceneOutcome};
+use scenes::{SceneRequest, Scenes};
 
 pub const NOW: Flag = Flag {
   spelling: "--now",
@@ -107,12 +108,22 @@ pub enum Rendered {
   No,
 }
 
-const ASK_AGAIN: Duration = Duration::from_secs(1200);
-const ASK_SOONER: Duration = Duration::from_secs(60);
+enum TimerMatch {
+  Current,
+  Other,
+}
+
+impl From<bool> for TimerMatch {
+  fn from(current: bool) -> Self {
+    match current {
+      true => Self::Current,
+      false => Self::Other,
+    }
+  }
+}
+
 const LOOK_TIMER: &str = "wallpaper look";
-const WEATHER_TIMER: &str = "wallpaper weather";
 const COMPOSITOR: Subscription = Subscription::EventGroup(EventGroup::Compositor);
-const WEATHER_OWNER: JobOwner = JobOwner("wallpaper weather");
 
 pub struct Input<'a> {
   pub going: Going,
@@ -129,10 +140,13 @@ pub struct Sky<'a> {
   pictures: &'a [Picture],
   rule_directory: Option<&'a Path>,
   look_timer: Option<Timer>,
-  weather_timer: Option<Timer>,
-  weather_delay: Duration,
-  weather_attempt: u64,
-  weather_job: single_flight::State<Task>,
+  session: Option<Session>,
+}
+
+#[doc = "Dropping the session revokes both children while retaining the last picture and weather in Sky."]
+#[derive(Debug, Clone)]
+struct Session {
+  forecast: Forecast,
   scenes: Scenes,
 }
 
@@ -163,25 +177,23 @@ pub struct Observation {
   pub scene: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum WallpaperEvent {
-  Reconnected,
-  Observed(Observation),
-  WeatherLocation(Coordinates),
-  Weather(Option<Weather>),
-  Looked {
-    elapsed: Elapsed,
-    covered: Covered,
-    chosen: Option<Chosen>,
-  },
-  Rendered {
-    at: PathBuf,
-    went: Rendered,
-  },
-  SceneChanged {
-    id: JobId,
-    outcome: SceneOutcome,
-  },
+message_groups! {
+  #[derive(Debug, Clone, PartialEq)]
+  pub enum WallpaperEvent => enum Update {
+    Desktop {
+      Reconnected,
+      Observed(observed: Observation),
+    },
+    Conditions {
+      WeatherLocation(at: Coordinates),
+      Weather(weather: Option<Weather>),
+    },
+    Display {
+      Looked { elapsed: Elapsed, covered: Covered, chosen: Option<Chosen> },
+      Rendered { at: PathBuf, went: Rendered },
+      SceneChanged { id: JobId, outcome: SceneOutcome },
+    },
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,48 +202,56 @@ pub struct Chosen {
   pub still: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WallpaperEffect {
-  Observe,
-  Resolve {
-    name: String,
-    elapsed: Elapsed,
-    covered: Covered,
-  },
-  WeatherLocation,
-  ReadWeather(Answer),
-  PublishWeather(Weather),
-  Paint(PathBuf),
-  Freeze(PathBuf),
-  ChangeScene {
-    id: JobId,
-    action: SceneAction,
-  },
+message_groups! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum WallpaperEffect => pub enum WallpaperTask<'a> {
+    PictureTask<'a> {
+      Observe,
+      Resolve { name: String, elapsed: Elapsed, covered: Covered },
+      Paint(picture: PathBuf),
+      Freeze(picture: PathBuf),
+    },
+    WeatherTask<'a> {
+      WeatherLocation,
+      ReadWeather(answer: Answer),
+      PublishWeather(weather: Weather),
+    },
+    SceneTask<'a> {
+      ChangeScene { id: JobId, action: SceneAction },
+    },
+  }
 }
 
-impl EffectDependencies for WallpaperEffect {
-  fn services(&self) -> Result<&'static [Service], Never> {
-    Ok(match self {
-      Self::Observe => &[
-        Service::Clock,
-        Service::Compositor,
-        Service::Configuration,
-        Service::FileSystem,
-      ],
-      Self::Resolve { .. } | Self::PublishWeather(_) => &[Service::FileSystem],
-      Self::WeatherLocation => &[Service::Clock, Service::Configuration],
-      Self::ReadWeather(_) => &[],
-      WallpaperEffect::Paint(_) | WallpaperEffect::Freeze(_) => {
-        &[Service::FileSystem, Service::Display]
-      }
-      WallpaperEffect::ChangeScene { .. } => &[Service::Process],
-    })
+effect_services! {
+  WallpaperEffect {
+    Self::Observe => [Clock, Compositor, Configuration, FileSystem],
+    Self::Resolve { .. } | Self::PublishWeather(_) => [FileSystem],
+    Self::WeatherLocation => [Clock, Configuration],
+    Self::ReadWeather(_) => [],
+    Self::Paint(_) | Self::Freeze(_) => [FileSystem, Display],
+    Self::ChangeScene { .. } => [Process],
   }
 }
 
 pub struct Sun<'a>(PhantomData<&'a [Picture]>);
 
-impl<'a> Machine for Sun<'a> {
+#[doc = "Owner = the wallpaper session owns scene and weather subscriptions"]
+#[doc = "Lifetime = 1 turn per wallpaper event"]
+#[doc = "Cost = 1 pending forecast per session"]
+#[doc = "Failure = report one-shot render failure"]
+#[doc = "Recovery = observe again on a relevant change"]
+#[doc = "Late events = ignore events after the session is taken on stop"]
+#[doc = "Authorize Initialize by runtime -> none"]
+#[doc = "Authorize Chosen by runtime -> none"]
+#[doc = "Authorize Custom by wallpaper driver -> Custom, Fork, Stop, Subscribe, Unsubscribe"]
+#[doc = "Authorize Modified by configuration watcher -> Custom"]
+#[doc = "Authorize Opened by runtime -> Subscribe, Custom"]
+#[doc = "Authorize Replied by forecast worker -> Custom"]
+#[doc = "Authorize Stopping by runtime -> Unsubscribe"]
+#[doc = "Authorize Tick by timer driver -> Custom"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Forbid Interrupt, Notify, Print, Prompt, Run, Spawn, Stream, Write"]
+impl<'a> MultiEffectMachine for Sun<'a> {
   type Input = Input<'a>;
   type State = Sky<'a>;
   type Request = Event<WallpaperEvent>;
@@ -240,8 +260,9 @@ impl<'a> Machine for Sun<'a> {
   fn initialize(
     input: &Input<'a>,
     _previous: Option<Sky<'a>>,
-    _effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Sky<'a>, Never> {
+    let Ok(forecast) = Forecast::initialize(&input.going, None, effects);
     Ok(Sky {
       showing: None,
       covered_since: None,
@@ -250,52 +271,158 @@ impl<'a> Machine for Sun<'a> {
       pictures: input.pictures,
       rule_directory: input.rule_directory,
       look_timer: None,
-      weather_timer: None,
-      weather_delay: ASK_SOONER,
-      weather_attempt: 0,
-      weather_job: single_flight::State::Idle,
-      scenes: Scenes::default(),
+      session: Some(Session {
+        forecast,
+        scenes: Scenes::default(),
+      }),
     })
   }
 
   fn handle(
     mut state: Sky<'a>,
     event: Event<WallpaperEvent>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Sky<'a>, Never> {
-    let Ok(()) = match event {
-      Event::Opened => opened(&state, effects),
-      Event::Modified(change) => modified(&state, change, effects),
-      Event::Custom(WallpaperEvent::Reconnected) => {
-        effects.offer(Effect::Custom(WallpaperEffect::Observe))
+    state.session = match (state.session.take(), event) {
+      (None, _) => None,
+      (Some(session), Event::Stopping) => {
+        let Ok(()) = stop(&mut state, effects);
+        let Ok(()) = session.forecast.stop(effects);
+        None
       }
-      Event::Custom(WallpaperEvent::Observed(observed)) => observe(&mut state, observed, effects),
-      Event::Custom(WallpaperEvent::WeatherLocation(at)) => ask_weather(&mut state, &at, effects),
-      Event::Custom(WallpaperEvent::Weather(weather)) => {
-        weather_arrived(&mut state, weather, effects)
+      (Some(mut session), Event::Custom(update)) => {
+        let Ok(()) = session.custom(&mut state, update, effects);
+        Some(session)
       }
-      Event::Custom(WallpaperEvent::Rendered { at, went }) => {
-        rendered(&mut state, at, went, effects)
+      (Some(mut session), runtime) => {
+        let Ok(()) = session.runtime(&state, runtime, effects);
+        Some(session)
       }
-      Event::Custom(WallpaperEvent::SceneChanged { id, outcome }) => {
-        state.scenes.finished(id, outcome, effects)
-      }
-      Event::Custom(WallpaperEvent::Looked {
-        elapsed,
-        covered,
-        chosen,
-      }) => looked(&mut state, elapsed, covered, chosen.as_ref(), effects),
-      Event::Tick(timer, _) => tick(&mut state, timer, effects),
-      Event::Replied(answer) => replied(&mut state, answer, effects),
-      Event::Stopping => stop(&mut state, effects),
-      Event::Written(_) | Event::Chosen(_) => Ok(()),
     };
 
     Ok(state)
   }
 }
 
-fn modified(state: &Sky<'_>, change: Change, effects: &mut Effects) -> Result<(), Never> {
+impl Session {
+  fn runtime(
+    &mut self,
+    state: &Sky<'_>,
+    event: Event<WallpaperEvent>,
+    effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
+  ) -> Result<(), Never> {
+    match event {
+      Event::Opened => opened(state, effects),
+      Event::Modified(change) => modified(state, change, effects),
+      Event::Tick(timer, _) => self.tick(state, timer, effects),
+      Event::Replied(answer) => self
+        .forecast
+        .send(forecast::Request::Replied(answer), effects),
+      Event::Written(_) | Event::Chosen(_) | Event::Stopping | Event::Custom(_) => Ok(()),
+    }
+  }
+
+  fn custom(
+    &mut self,
+    state: &mut Sky<'_>,
+    event: WallpaperEvent,
+    effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
+  ) -> Result<(), Never> {
+    match Update::from(event) {
+      Update::Desktop(Desktop::Reconnected) => {
+        effects.offer(Effect::Custom(WallpaperEffect::Observe))
+      }
+      Update::Desktop(Desktop::Observed(reading)) => self.observe(state, reading, effects),
+      Update::Conditions(Conditions::WeatherLocation(at)) => {
+        self.forecast.send(forecast::Request::Fetch(at), effects)
+      }
+      Update::Conditions(Conditions::Weather(weather)) => {
+        let Ok(()) = self
+          .forecast
+          .send(forecast::Request::Observed(weather), effects);
+        state.weather = weather.or(state.weather);
+        effects.offer(Effect::Custom(WallpaperEffect::Observe))
+      }
+      Update::Display(display) => self.display(state, display, effects),
+    }
+  }
+
+  fn display(
+    &mut self,
+    state: &mut Sky<'_>,
+    display: Display,
+    effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
+  ) -> Result<(), Never> {
+    match display {
+      Display::Looked {
+        elapsed,
+        covered,
+        chosen,
+      } => looked(state, elapsed, covered, chosen.as_ref(), effects),
+      Display::Rendered { at, went } => rendered(state, at, went, effects),
+      Display::SceneChanged { id, outcome } => {
+        self.scene(SceneRequest::Finished(id, outcome), effects)
+      }
+    }
+  }
+
+  fn scene(
+    &mut self,
+    request: SceneRequest,
+    effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
+  ) -> Result<(), Never> {
+    let Ok(start) = Scenes::apply_to(&mut self.scenes, request);
+    effects.offer_all(start.map(|command| {
+      Effect::Custom(WallpaperEffect::ChangeScene {
+        id: command.id,
+        action: command.value,
+      })
+    }))
+  }
+
+  fn tick(
+    &mut self,
+    state: &Sky<'_>,
+    timer: Timer,
+    effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
+  ) -> Result<(), Never> {
+    match TimerMatch::from(state.look_timer == Some(timer)) {
+      TimerMatch::Current => effects.offer(Effect::Custom(WallpaperEffect::Observe)),
+      TimerMatch::Other => self.forecast.send(forecast::Request::Tick(timer), effects),
+    }
+  }
+
+  fn observe(
+    &mut self,
+    state: &mut Sky<'_>,
+    mut reading: Observation,
+    effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
+  ) -> Result<(), Never> {
+    match state.going {
+      Going::KeepGoing => {
+        let Ok(()) = self.scene(SceneRequest::Select(reading.scene.take()), effects);
+      }
+      Going::Once => {}
+    }
+
+    let Ok(pinned) = pinned_name(state, &reading);
+    let Ok(attempt) = self.forecast.attempts();
+    let Ok(next) = after_pin(state.going, attempt, pinned);
+
+    match next {
+      AfterPin::Ask => self
+        .forecast
+        .send(forecast::Request::Fetch(reading.at), effects),
+      AfterPin::Choose(name) => resolve_picture(state, &reading, name, effects),
+    }
+  }
+}
+
+fn modified(
+  state: &Sky<'_>,
+  change: Change,
+  effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
+) -> Result<(), Never> {
   match change {
     Change {
       event_group: EventGroup::Compositor,
@@ -317,41 +444,20 @@ fn modified(state: &Sky<'_>, change: Change, effects: &mut Effects) -> Result<()
   }
 }
 
-fn offer_if_waking(worth: Worth, effects: &mut Effects) -> Result<(), Never> {
+fn offer_if_waking(
+  worth: Worth,
+  effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
+) -> Result<(), Never> {
   match worth {
     Worth::Waking => effects.offer(Effect::Custom(WallpaperEffect::Observe)),
     Worth::Ignoring => Ok(()),
   }
 }
 
-fn tick(state: &mut Sky<'_>, timer: Timer, effects: &mut Effects) -> Result<(), Never> {
-  let look = state.look_timer.reject(|scheduled| *scheduled != timer);
-  let weather = state.weather_timer.reject(|scheduled| *scheduled != timer);
-
-  match (look, weather) {
-    (Some(_), _) => effects.offer(Effect::Custom(WallpaperEffect::Observe)),
-    (None, Some(_)) => {
-      state.weather_timer = None;
-
-      effects.offer(Effect::Custom(WallpaperEffect::WeatherLocation))
-    }
-    (None, None) => Ok(()),
-  }
-}
-
-fn replied(state: &mut Sky<'_>, answer: Answer, effects: &mut Effects) -> Result<(), Never> {
-  let job = match answer.job {
-    Some(task) => task,
-    None => return Ok(()),
-  };
-  let Ok(completed) = state.weather_job.complete(job);
-
-  effects.offer_all(completed.map(|_| Effect::Custom(WallpaperEffect::ReadWeather(answer))))
-}
-
-type Effects = Queue<Effect<WallpaperEffect>>;
-
-fn opened(state: &Sky<'_>, effects: &mut Effects) -> Result<(), Never> {
+fn opened(
+  state: &Sky<'_>,
+  effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
+) -> Result<(), Never> {
   match state.going {
     Going::KeepGoing => {
       let Ok(()) = effects.offer(Effect::Subscribe(COMPOSITOR));
@@ -376,7 +482,7 @@ fn rendered(
   state: &mut Sky<'_>,
   at: PathBuf,
   went: Rendered,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
 ) -> Result<(), Never> {
   match (went, state.going) {
     (Rendered::Yes, going) => {
@@ -449,32 +555,6 @@ enum AfterPin<'a> {
   Choose(Option<&'a str>),
 }
 
-fn observe(
-  state: &mut Sky<'_>,
-  reading: Observation,
-  effects: &mut Effects,
-) -> Result<(), Never> {
-  let Ok(()) = watch_scene(state, &reading, effects);
-  let Ok(pinned) = pinned_name(state, &reading);
-  let Ok(next) = after_pin(state.going, state.weather_attempt, pinned);
-
-  match next {
-    AfterPin::Ask => ask_weather(state, &reading.at, effects),
-    AfterPin::Choose(name) => resolve_picture(state, &reading, name, effects),
-  }
-}
-
-fn watch_scene(
-  state: &mut Sky<'_>,
-  reading: &Observation,
-  effects: &mut Effects,
-) -> Result<(), Never> {
-  match state.going {
-    Going::KeepGoing => state.scenes.observe(reading.scene.clone(), effects),
-    Going::Once => Ok(()),
-  }
-}
-
 fn pinned_name<'a>(state: &Sky<'a>, reading: &'a Observation) -> Result<Option<&'a str>, Never> {
   Ok(match (&reading.pinned_file, &reading.wanted.selection) {
     (PinnedFile::Available, Selection::Still | Selection::Live(_)) => {
@@ -504,7 +584,7 @@ fn resolve_picture(
   state: &mut Sky<'_>,
   reading: &Observation,
   pinned: Option<&str>,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
 ) -> Result<(), Never> {
   let Ok(wanted) = wanted_name(state, reading, pinned);
 
@@ -533,66 +613,10 @@ fn wanted_name<'a>(
   }
 }
 
-fn ask_weather(
+fn stop(
   state: &mut Sky<'_>,
-  at: &Coordinates,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
 ) -> Result<(), Never> {
-  let candidate = Task {
-    owner: WEATHER_OWNER,
-    id: JobId(state.weather_attempt.within_limits_add(1)),
-  };
-  let Ok(accepted) = state.weather_job.admit(candidate);
-  let job = match accepted {
-    Some(task) => task,
-    None => return Ok(()),
-  };
-  state.weather_attempt = job.id.0;
-  let Ok(url) = conditions::request_url(at);
-  let Ok(arguments) = conditions::request_arguments(&url);
-  let Ok(command) = console_program_contract::Command::external(Program::Curl, &arguments);
-
-  effects.offer(Effect::Fork(Fork { job, command }))
-}
-
-fn weather_arrived(
-  state: &mut Sky<'_>,
-  weather: Option<Weather>,
-  effects: &mut Effects,
-) -> Result<(), Never> {
-  match state.going {
-    Going::KeepGoing => {
-      let interval = match weather {
-        Some(observed) => {
-          let Ok(()) = effects.offer(Effect::Custom(WallpaperEffect::PublishWeather(observed)));
-          state.weather = Some(observed);
-          state.weather_delay = ASK_SOONER;
-          ASK_AGAIN
-        }
-        None => {
-          let delay = state.weather_delay;
-          state.weather_delay = delay.within_limits_multiply(2).min(ASK_AGAIN);
-          delay
-        }
-      };
-      let timer = Timer {
-        name: WEATHER_TIMER,
-        interval,
-      };
-      let Ok(()) = change_timer(
-        &mut state.weather_timer,
-        Some(timer),
-        Subscription::Once,
-        effects,
-      );
-    }
-    Going::Once => state.weather = weather.or(state.weather),
-  }
-
-  effects.offer(Effect::Custom(WallpaperEffect::Observe))
-}
-
-fn stop(state: &mut Sky<'_>, effects: &mut Effects) -> Result<(), Never> {
   match state.going {
     Going::KeepGoing => {
       let Ok(()) = effects.offer(Effect::Unsubscribe(COMPOSITOR));
@@ -609,20 +633,14 @@ fn stop(state: &mut Sky<'_>, effects: &mut Effects) -> Result<(), Never> {
     Going::Once => {}
   }
 
-  let Ok(()) = change_timer(&mut state.look_timer, None, Subscription::Timer, effects);
-  let Ok(()) = change_timer(&mut state.weather_timer, None, Subscription::Once, effects);
-
-  let Ok(()) = state.weather_job.stop();
-  let Ok(()) = state.scenes.discard();
-
-  Ok(())
+  change_timer(&mut state.look_timer, None, Subscription::Timer, effects)
 }
 
 fn change_timer(
   current: &mut Option<Timer>,
   next: Option<Timer>,
   subscription: fn(Timer) -> Subscription,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
 ) -> Result<(), Never> {
   match std::mem::replace(current, next) {
     Some(timer) => {
@@ -654,7 +672,7 @@ fn looked(
   elapsed: Elapsed,
   covered: Covered,
   chosen: Option<&Chosen>,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
 ) -> Result<(), Never> {
   let Ok(since) = covered_since(state.covered_since, covered, elapsed);
   state.covered_since = since;
@@ -691,7 +709,7 @@ fn apply_chosen(
   state: &mut Sky<'_>,
   chosen: Option<&Chosen>,
   away: Away,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
 ) -> Result<(), Never> {
   match chosen {
     Some(chosen_2) => {
@@ -710,7 +728,7 @@ fn schedule_look(
   state: &mut Sky<'_>,
   settling: Option<Duration>,
   away: Away,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
 ) -> Result<(), Never> {
   match state.going {
     Going::Once => Ok(()),

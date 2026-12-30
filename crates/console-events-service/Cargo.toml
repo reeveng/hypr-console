@@ -18,6 +18,9 @@ name = "console-events"
 path = "src/bin/console-events.rs"
 
 [dependencies]
+console-core-schema.workspace = true
+console-defaults.workspace = true
+console-input-bindings.workspace = true
 console-core-failures.workspace = true
 console-events-client.workspace = true
 console-events-transport.workspace = true
@@ -44,7 +47,6 @@ console-core-places.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-onscreen.workspace = true
-console-core-reconnect.workspace = true
 console-core-text-encodings.workspace = true
 console-core-external-programs.workspace = true
 console-program-lifetime.workspace = true
@@ -54,6 +56,7 @@ console-operating-system-descriptors.workspace = true
 serde_json = "1"
 
 [dev-dependencies]
+console-core-internal-programs.workspace = true
 console-events-transport = { workspace = true, features = ["test-support"] }
 console-core-temporary-directories.workspace = true
 criterion.workspace = true

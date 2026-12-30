@@ -1,17 +1,20 @@
 //! Exercise the live renderer and native window against the browser fixture.
 
+use console_waiting::clock::Instant;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use console_browser_renderer::{Effect, invalid};
 use console_core_geometry::{Point, Size};
+use console_core_highlight::Heading;
 use console_core_never::Never;
 use console_core_places::Locations;
+use console_core_schema::{Identity, Schema};
 use console_core_time::{Duration, ElapsedTime};
 use console_core_web_engine::DownloadState;
 use console_input_key_symbols::Keysym;
-use console_panel_user_interface::ui::surface::{KeyPress, PointerEvent};
+use console_panel_user_interface::ui::browsing::{Control, WindowInput};
+use console_panel_user_interface::ui::surface::{KeyPress, PhysicalKeyPress, PointerEvent};
 
 use super::{
   Browser, FileAction, FileProgress, NewTab, PageLoad, Renderer, content_viewport, download_view,
@@ -26,11 +29,20 @@ pub(super) enum CheckProgress {
 enum DownloadCheck {
   Link(String),
   Address(String),
-  Catalog,
+  Catalogue,
   Trashing {
     removed: downloads::Id,
     kept: downloads::Id,
   },
+}
+
+fn typed(key: Keysym) -> Result<PhysicalKeyPress, Never> {
+  let Ok(translated) = KeyPress::unmodified(key);
+  Ok(PhysicalKeyPress {
+    code: 0,
+    depressed_modifiers: 0,
+    translated,
+  })
 }
 
 struct CheckedDownloads {
@@ -40,8 +52,8 @@ struct CheckedDownloads {
 }
 
 fn open_download(view: &mut download_view::View) -> io::Result<downloads::Id> {
-  let Ok(_focused) = view.key(Keysym::Down, 0);
-  let Ok(action) = view.key(Keysym::Return, 0);
+  let Ok(_focused) = view.input(WindowInput::Control(Control::Toward(Heading::Down)));
+  let Ok(action) = view.input(WindowInput::Control(Control::Activate));
 
   match action {
     download_view::Action::Open(download_view::Target::File(id)) => Ok(id),
@@ -50,7 +62,7 @@ fn open_download(view: &mut download_view::View) -> io::Result<downloads::Id> {
     | download_view::Action::Refresh
     | download_view::Action::Open(download_view::Target::Folder)
     | download_view::Action::File { .. } => {
-      Err(invalid("download catalog did not open the focused file"))
+      Err(invalid("download catalogue did not open the focused file"))
     }
   }
 }
@@ -59,8 +71,8 @@ impl CheckedDownloads {
   fn search(browser: &mut Browser) -> io::Result<Self> {
     for character in "report ordinary.test".chars() {
       let Ok(key) = Keysym::from_char(character);
-      let Ok(press) = KeyPress::unmodified(key);
-      browser.keyboard(press)?;
+      let Ok(press) = typed(key);
+      browser.window_key(press)?;
     }
 
     let view = &mut browser.download_view;
@@ -69,7 +81,7 @@ impl CheckedDownloads {
     match count {
       2 => Self::open(view),
       _ => Err(invalid(
-        "catalog search did not find both fixture downloads",
+        "catalogue search did not find both fixture downloads",
       )),
     }
   }
@@ -79,10 +91,10 @@ impl CheckedDownloads {
     let second = open_download(view)?;
     let () = (first != second)
       .then_some(())
-      .ok_or_else(|| invalid("download catalog did not resolve separate files by ID"))?;
+      .ok_or_else(|| invalid("download catalogue did not resolve separate files by ID"))?;
     let paths = Self::paths(view, &first, &second)?;
     Self::reveal(view, &second)?;
-    println!("The native download catalog found and resolved both IDs.");
+    println!("The native download catalogue found and resolved both IDs.");
     Ok(Self {
       first,
       second,
@@ -97,18 +109,20 @@ impl CheckedDownloads {
   ) -> io::Result<[PathBuf; 2]> {
     let first_path = view.file(first)?;
     let second_path = view.file(second)?;
-    let expected = [&first_path, &second_path]
-      .iter()
-      .all(|path| path.file_name() == Some(std::ffi::OsStr::new("report.txt")));
+    let expected = Some(std::ffi::OsStr::new("report.txt"));
 
-    expected
-      .then_some([first_path, second_path])
-      .ok_or_else(|| invalid("catalog did not open the expected fixture paths"))
+    for path in [&first_path, &second_path] {
+      let Ok(report) = Identity::SCHEMA.when_equivalent(&path.file_name(), &expected, || ());
+      let () =
+        report.ok_or_else(|| invalid("catalogue did not open the expected fixture paths"))?;
+    }
+
+    Ok([first_path, second_path])
   }
 
   fn reveal(view: &mut download_view::View, expected: &downloads::Id) -> io::Result<()> {
-    let Ok(_menu) = view.key(Keysym::Right, 0);
-    let Ok(reveal) = view.key(Keysym::Return, 0);
+    let Ok(_menu) = view.input(WindowInput::Control(Control::Toward(Heading::Right)));
+    let Ok(reveal) = view.input(WindowInput::Control(Control::Activate));
 
     Self::selected(&reveal, expected, FileAction::Reveal)
   }
@@ -118,19 +132,16 @@ impl CheckedDownloads {
     expected: &downloads::Id,
     operation: FileAction,
   ) -> io::Result<()> {
-    let correct = match action {
-      download_view::Action::File { id, action: chosen } => {
-        (&id, &(*chosen)) == (&expected, &operation)
-      }
+    let selected = match action {
+      download_view::Action::File { id, action: chosen } => Some((id, *chosen)),
       download_view::Action::Handled
       | download_view::Action::Dismiss
       | download_view::Action::Refresh
-      | download_view::Action::Open(_) => false,
+      | download_view::Action::Open(_) => None,
     };
-
-    correct
-      .then_some(())
-      .ok_or_else(|| invalid("the catalog did not select the focused file action"))
+    let Ok(correct) =
+      Identity::SCHEMA.when_equivalent(&selected, &Some((expected, operation)), || ());
+    correct.ok_or_else(|| invalid("the catalogue did not select the focused file action"))
   }
 
   fn trash(self, browser: &mut Browser, root: &Path) -> io::Result<DownloadCheck> {
@@ -141,15 +152,15 @@ impl CheckedDownloads {
     }
 
     let view = &mut browser.download_view;
-    let Ok(_menu) = view.key(Keysym::Right, 0);
-    let Ok(_select) = view.key(Keysym::Down, 0);
-    let Ok(trash) = view.key(Keysym::Return, 0);
+    let Ok(_menu) = view.input(WindowInput::Control(Control::Toward(Heading::Right)));
+    let Ok(_select) = view.input(WindowInput::Control(Control::Toward(Heading::Down)));
+    let Ok(trash) = view.input(WindowInput::Control(Control::Activate));
     Self::selected(&trash, &self.second, FileAction::Trash)?;
     browser.download_action(trash)?;
     let Ok(progress) = browser.download_view.file_busy();
     let () = (progress == FileProgress::Working)
       .then_some(())
-      .ok_or_else(|| invalid("the catalog did not queue Move to Trash"))?;
+      .ok_or_else(|| invalid("the catalogue did not queue Move to Trash"))?;
 
     Ok(DownloadCheck::Trashing {
       removed: self.second,
@@ -163,7 +174,7 @@ impl DownloadCheck {
     Ok(match self {
       Self::Link(_) => "downloading the clicked link",
       Self::Address(_) => "returning from the address download",
-      Self::Catalog => "opening the catalog",
+      Self::Catalogue => "opening the catalogue",
       Self::Trashing { .. } => "moving the report to Trash",
     })
   }
@@ -198,7 +209,7 @@ impl DownloadCheck {
     trash_root: Option<&Path>,
   ) -> io::Result<CheckProgress> {
     let next = match self {
-      Self::Catalog => return self.catalog(browser, trash_root),
+      Self::Catalogue => return self.catalogue(browser, trash_root),
       Self::Trashing { removed, kept } => return Self::trashed(browser, removed, kept),
       Self::Link(page) => Self::open_second(browser, page),
       Self::Address(page) => Self::returned(browser, page),
@@ -243,15 +254,14 @@ impl DownloadCheck {
       browser.active.loading,
     ) {
       (CheckProgress::Complete, true, PageLoad::Ready) => {
-        let Ok(press) = KeyPress::with_modifiers(Keysym::j, KeyPress::CONTROL);
-        browser.keyboard(press)?;
-        Ok(Some(Self::Catalog))
+        browser.navigation_command(super::browsing::Navigation::Downloads)?;
+        Ok(Some(Self::Catalogue))
       }
       _ => Ok(None),
     }
   }
 
-  fn catalog(
+  fn catalogue(
     &mut self,
     browser: &mut Browser,
     trash_root: Option<&Path>,
@@ -261,7 +271,7 @@ impl DownloadCheck {
 
     match (visible, available) {
       (download_view::Visibility::Hidden, _) => {
-        return Err(invalid("Ctrl+J did not open the download catalog"));
+        return Err(invalid("Ctrl+J did not open the download catalogue"));
       }
       (_, download_view::Availability::Pending) => return Ok(CheckProgress::Pending),
       (_, download_view::Availability::Ready) => {}
@@ -306,7 +316,7 @@ impl DownloadCheck {
     let Ok(count) = view.count();
     let () = (count == 1)
       .then_some(())
-      .ok_or_else(|| invalid("the catalog should contain one report after Trash"))?;
+      .ok_or_else(|| invalid("the catalogue should contain one report after Trash"))?;
     let _retained = view.file(kept)?;
     Self::missing(view, removed)?;
     Self::verify_icon(browser)
@@ -314,7 +324,7 @@ impl DownloadCheck {
 
   fn missing(view: &download_view::View, removed: &downloads::Id) -> io::Result<()> {
     match view.file(removed) {
-      Ok(_path) => Err(invalid("the trashed download is still in the catalog")),
+      Ok(_path) => Err(invalid("the trashed download is still in the catalogue")),
       Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
         std::cmp::Ordering::Equal => Ok(()),
         std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
@@ -333,7 +343,7 @@ impl DownloadCheck {
       Ok(download_view::Visibility::Hidden)
     )
     .then_some(())
-    .ok_or_else(|| invalid("the download icon did not close the catalog"))?;
+    .ok_or_else(|| invalid("the download icon did not close the catalogue"))?;
 
     browser.pointer(PointerEvent::Down { at: icon })?;
 
@@ -342,7 +352,7 @@ impl DownloadCheck {
       Ok(download_view::Visibility::Visible)
     )
     .then_some(())
-    .ok_or_else(|| invalid("the download icon did not open the catalog"))?;
+    .ok_or_else(|| invalid("the download icon did not open the catalogue"))?;
 
     Ok(CheckProgress::Complete)
   }
@@ -372,8 +382,8 @@ impl InputCheck {
         browser.pointer(click).map(|_| Self::Click)
       }
       (Self::Click, "Console browser input focused") => {
-        let Ok(press) = KeyPress::unmodified(Keysym::z);
-        browser.keyboard(press).map(|_| Self::Text)
+        let Ok(press) = typed(Keysym::z);
+        browser.window_key(press).map(|_| Self::Text)
       }
       (Self::Text, "Console browser input typed") => browser
         .pointer(PointerEvent::Scrolled { by: 120.0 })
@@ -421,10 +431,43 @@ enum Stage {
   Initial,
   Input(InputCheck),
   Return,
-  FreshTab,
-  PrivateTab { previous: u32 },
-  RestoredTab,
+  Tabs(TabCheck),
   Downloads(DownloadCheck),
+}
+
+enum TabCheck {
+  Fresh,
+  Private { previous: u32 },
+  Restored,
+}
+
+impl TabCheck {
+  fn phase(&self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Fresh => "checking a fresh tab",
+      Self::Private { .. } => "checking a private tab",
+      Self::Restored => "returning to the standard tab",
+    })
+  }
+
+  fn advance(&self, browser: &mut Browser) -> io::Result<Stage> {
+    match self {
+      Self::Fresh => Self::open_private(browser),
+      Self::Private { previous } => {
+        let Ok(()) = browser.select_tab(*previous, super::PreviousTab::Close);
+        Ok(Stage::Tabs(Self::Restored))
+      }
+      Self::Restored => DownloadCheck::begin(browser).map(Stage::Downloads),
+    }
+  }
+
+  fn open_private(browser: &mut Browser) -> io::Result<Stage> {
+    let previous = browser.active.id;
+    let address = browser.active.address.clone();
+    browser.new_tab(NewTab::Private)?;
+    browser.open(&address)?;
+    Ok(Stage::Tabs(Self::Private { previous }))
+  }
 }
 
 impl Stage {
@@ -433,9 +476,7 @@ impl Stage {
       Self::Initial => Ok("rendering the initial page"),
       Self::Input(input) => input.phase(),
       Self::Return => Ok("switching back to Chromium"),
-      Self::FreshTab => Ok("checking a fresh tab"),
-      Self::PrivateTab { .. } => Ok("checking a private tab"),
-      Self::RestoredTab => Ok("returning to the standard tab"),
+      Self::Tabs(check) => check.phase(),
       Self::Downloads(check) => check.phase(),
     }
   }
@@ -512,20 +553,12 @@ impl SmokeCheck {
   }
 
   pub(super) fn advance(&mut self, browser: &mut Browser) -> io::Result<CheckProgress> {
-    let _worker = browser
-      .active
-      .worker
-      .as_ref()
-      .ok_or_else(|| io::Error::other(browser.active.title.clone()))?;
+    let Ok(connection) = browser.active.connection.worker();
+    let _worker = connection.ok_or_else(|| io::Error::other(browser.active.title.clone()))?;
 
     match &mut self.stage {
       Stage::Downloads(check) => check.advance(browser, self.trash_root.as_deref()),
-      Stage::Initial
-      | Stage::Input(_)
-      | Stage::Return
-      | Stage::FreshTab
-      | Stage::PrivateTab { .. }
-      | Stage::RestoredTab => self.render(browser),
+      Stage::Initial | Stage::Input(_) | Stage::Return | Stage::Tabs(_) => self.render(browser),
     }
   }
 
@@ -548,17 +581,15 @@ impl SmokeCheck {
   fn page_ready(&mut self, browser: &mut Browser) -> io::Result<CheckProgress> {
     let title = browser.active.title.as_str();
 
-    match (
-      ["Browser ", "Chromium exposed "]
-        .iter()
-        .any(|prefix| title.starts_with(prefix)),
-      &mut self.stage,
-      title,
-    ) {
-      (true, _, _) => Err(io::Error::other(title.to_owned())),
-      (_, Stage::Input(check), _) => check.advance(browser),
-      (_, _, "Console browser test") => Ok(CheckProgress::Complete),
-      _ => Ok(CheckProgress::Pending),
+    let failure = title
+      .strip_prefix("Browser ")
+      .or_else(|| title.strip_prefix("Chromium exposed "));
+
+    match (failure, &mut self.stage, title) {
+      (Some(_), _, _) => Err(io::Error::other(title.to_owned())),
+      (None, Stage::Input(check), _) => check.advance(browser),
+      (None, _, "Console browser test") => Ok(CheckProgress::Complete),
+      (None, _, _) => Ok(CheckProgress::Pending),
     }
   }
 
@@ -582,22 +613,9 @@ impl SmokeCheck {
         browser.switch(Renderer::Chromium).map(|()| Stage::Return)
       }
       (Stage::Return | Stage::Input(_), _) => Self::fresh_tab(browser),
-      (Stage::FreshTab, _) => Self::start_next_for_fresh_tab(browser),
-      (Stage::PrivateTab { previous }, _) => {
-        let Ok(()) = browser.select_tab(*previous, super::PreviousTab::Close);
-        Ok(Stage::RestoredTab)
-      }
-      (Stage::RestoredTab, _) => DownloadCheck::begin(browser).map(Stage::Downloads),
+      (Stage::Tabs(check), _) => check.advance(browser),
       (Stage::Downloads(_), _) => Err(invalid("unexpected render during the download check")),
     }
-  }
-
-  fn start_next_for_fresh_tab(browser: &mut Browser) -> io::Result<Stage> {
-    let previous = browser.active.id;
-    let address = browser.active.address.clone();
-    browser.new_tab(NewTab::Private)?;
-    browser.open(&address)?;
-    Ok(Stage::PrivateTab { previous })
   }
 
   fn fresh_tab(browser: &mut Browser) -> io::Result<Stage> {
@@ -605,7 +623,7 @@ impl SmokeCheck {
     browser.default_engine = Renderer::Chromium;
     browser.new_tab(NewTab::Inherit)?;
     browser.open(&address)?;
-    Ok(Stage::FreshTab)
+    Ok(Stage::Tabs(TabCheck::Fresh))
   }
 
   pub(super) fn remaining(&self, browser: &Browser, now: Instant) -> io::Result<Duration> {

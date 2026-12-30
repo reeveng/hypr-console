@@ -24,7 +24,8 @@ use serde::de::IgnoredAny;
 use crate::setup::{Mode, Output, OutputFocus, OutputRule, OutputScale, RefreshHertz};
 use crate::tile_position::{Motion, Move, Placement};
 use crate::{
-  Action, Carrying, Layer, Monitor, RequestedDirection, TileChange, Workspace, WorkspaceTarget,
+  Action, Carrying, Layer, Monitor, RequestedDirection, ResizeScope, TileChange, Workspace,
+  WorkspaceTarget,
 };
 
 mod actions;
@@ -32,8 +33,8 @@ mod launch;
 pub(crate) use launch::start_with_rules;
 mod shell;
 pub(crate) use actions::{ConfigurationStep, Step, result, run_steps, steps};
+pub use shell::Shell;
 pub(crate) use shell::snapshot;
-pub use shell::{Changes, Shell};
 
 const PATIENCE: Duration = Duration::from_millis(250);
 const LAYOUT_PATIENCE: Duration = Duration::from_secs(1);
@@ -80,20 +81,6 @@ pub enum WorkspaceUpdate {
   Disconnected,
 }
 
-enum UpdateReadFailure {
-  Retry,
-  Failed,
-}
-
-impl From<bool> for UpdateReadFailure {
-  fn from(retryable: bool) -> Self {
-    match retryable {
-      true => Self::Retry,
-      false => Self::Failed,
-    }
-  }
-}
-
 #[must_use = "this effect does nothing until it is run"]
 pub fn read_update<'a>() -> impl Effect<WorkspaceUpdate, io::Error, &'a UnixStream> {
   move |stream: &mut &'a UnixStream| {
@@ -108,22 +95,25 @@ pub fn read_update<'a>() -> impl Effect<WorkspaceUpdate, io::Error, &'a UnixStre
 }
 
 fn updated_events(events: &[u8]) -> Result<WorkspaceUpdate, io::Error> {
-  match events.iter().find(|&&version| version != 1) {
-    None => Ok(WorkspaceUpdate::Modified),
-    Some(_unsupported_version) => Err(io::Error::new(
-      io::ErrorKind::InvalidData,
-      "unknown compositor notification",
-    )),
+  for version in events {
+    match version {
+      1 => {}
+      _ => {
+        return Err(io::Error::new(
+          io::ErrorKind::InvalidData,
+          "unknown compositor notification",
+        ));
+      }
+    }
   }
+
+  Ok(WorkspaceUpdate::Modified)
 }
 
 fn failed_update(fault: io::Error) -> Result<WorkspaceUpdate, io::Error> {
-  match UpdateReadFailure::from(matches!(
-    fault.kind(),
-    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-  )) {
-    UpdateReadFailure::Retry => Ok(WorkspaceUpdate::Pending),
-    UpdateReadFailure::Failed => Err(fault),
+  match fault.kind() {
+    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => Ok(WorkspaceUpdate::Pending),
+    _ => Err(fault),
   }
 }
 
@@ -431,7 +421,8 @@ fn request_patience(request: &Command) -> Result<Duration, Never> {
     Command::Shell
     | Command::PlaceBeside { .. }
     | Command::MoveWindowToWorkspace { .. }
-    | Command::ResizeWindow { .. } => LAYOUT_PATIENCE,
+    | Command::ResizeWindow { .. }
+    | Command::ResizeAligned { .. } => LAYOUT_PATIENCE,
     Command::SetLayouts { .. }
     | Command::SwitchLayout { .. }
     | Command::SetDisplayPower { .. } => SLOW_REQUEST_PATIENCE,
@@ -796,10 +787,9 @@ fn dispatch_tile(at: &Path, change: TileChange) -> Result<(), Error> {
   let command = match change {
     TileChange::Swap(direction) => Command::SwapDirection { direction },
     TileChange::ToggleSplit => Command::ToggleSplit,
-    TileChange::Resize(direction) => {
-      let Ok(command) = resized_window(direction);
-
-      command
+    TileChange::Resize(scope, direction) => {
+      let Ok(resize) = resize_command(scope, direction);
+      resize
     }
     TileChange::MoveToRoot => Command::MoveToRoot,
     TileChange::Place { column, edge } => return positioned(at, Placement { column, edge }),
@@ -808,15 +798,14 @@ fn dispatch_tile(at: &Path, change: TileChange) -> Result<(), Error> {
   send_command(at, command)
 }
 
-fn resized_window(direction: RequestedDirection) -> Result<Command, Never> {
-  let (x, y) = match direction {
-    RequestedDirection::Left => (-32, 0),
-    RequestedDirection::Right => (32, 0),
-    RequestedDirection::Up => (0, -32),
-    RequestedDirection::Down => (0, 32),
-  };
-
-  Ok(Command::ResizeWindow { id: None, x, y })
+fn resize_command(scope: ResizeScope, direction: RequestedDirection) -> Result<Command, Never> {
+  Ok(match scope {
+    ResizeScope::Aligned => Command::ResizeAligned { direction },
+    ResizeScope::Window => {
+      let Ok((x, y)) = direction.resize_delta();
+      Command::ResizeWindow { id: None, x, y }
+    }
+  })
 }
 
 fn positioned(at: &Path, placement: Placement) -> Result<(), Error> {

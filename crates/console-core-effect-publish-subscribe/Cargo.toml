@@ -1,0 +1,17 @@
+[package]
+name = "console-core-effect-publish-subscribe"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-effect-queue = { path = "../console-core-effect-queue" }
+console-core-effect-transaction = { path = "../console-core-effect-transaction" }
+console-core-effect-take = { path = "../console-core-effect-take" }
+console-core-never.workspace = true
+
+[lints]
+workspace = true

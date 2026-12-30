@@ -83,36 +83,164 @@ pub(crate) enum Operation {
   Erase,
 }
 
-impl Document {
-  fn anchor(&self, at: Point<i32>) -> Result<Option<(u32, String, Fields)>, Error> {
-    for (position, record) in self.elements.iter().enumerate().rev() {
-      let (id, path) = match (&record.links.id, &record.drawing) {
-        (Some(id), Drawing::Editable(path)) => (id, path),
-        _ => continue,
-      };
-      let Ok(hit) = path.hits(at);
+#[derive(Clone, Copy)]
+enum Role {
+  Selected,
+  Linked,
+}
 
-      match hit {
-        console_core_geometry::Containment::Outside => continue,
-        console_core_geometry::Containment::Inside => {}
+struct Anchor {
+  slot: u32,
+  id: String,
+  fields: Fields,
+}
+
+impl Anchor {
+  fn hit(record: &Record, at: Point<i32>) -> Result<Option<&str>, Never> {
+    let (id, path) = match (&record.links.id, &record.drawing) {
+      (Some(id), Drawing::Editable(path)) => (id, path),
+      _ => return Ok(None),
+    };
+    let Ok(hit) = path.hits(at);
+
+    Ok(match hit {
+      console_core_geometry::Containment::Outside => None,
+      console_core_geometry::Containment::Inside => Some(id),
+    })
+  }
+
+  fn from_record(slot: u32, record: &Record, id: &str) -> Result<Option<Self>, Error> {
+    let fields = object(record.raw.get())?;
+    let kind = required::<super::Kind>(&fields, "type")?;
+
+    match kind {
+      super::Kind::Rectangle
+      | super::Kind::Diamond
+      | super::Kind::Ellipse
+      | super::Kind::Image => Ok(Some(Self {
+        slot,
+        id: id.to_owned(),
+        fields,
+      })),
+      super::Kind::Arrow
+      | super::Kind::Line
+      | super::Kind::Frame
+      | super::Kind::Freedraw
+      | super::Kind::Text => Ok(None),
+    }
+  }
+
+  fn bind(mut self, id: &str) -> Result<(u32, Record), Error> {
+    let mut refs = Document::attach_for_anchor(&self.fields)?;
+    let link = to_raw_value(&serde_json::json!({"type":"arrow","id":id}))?;
+    refs.push(link);
+    set(&mut self.fields, "boundElements", &refs)?;
+    let updated = Record::revised(self.fields)?;
+    Ok((self.slot, updated))
+  }
+}
+
+#[derive(Default)]
+struct SelectionIndex<'a> {
+  groups: BTreeMap<&'a str, Vec<u32>>,
+  children: BTreeMap<&'a str, Vec<u32>>,
+  by_id: BTreeMap<&'a str, u32>,
+}
+
+impl<'a> SelectionIndex<'a> {
+  fn build(elements: &'a [Record], operation: Operation) -> Result<Self, Never> {
+    let mut lookup = Self::default();
+
+    for (position, record) in elements.iter().enumerate() {
+      let Ok(key) = fitted::<_, u32>(position);
+      let links = &record.links;
+      let Ok(()) = lookup.add_membership(key, links, operation);
+
+      for id in links.id.iter() {
+        let _ = lookup.by_id.insert(id, key);
       }
+    }
 
-      let fields = object(record.raw.get())?;
-      let kind = required::<super::Kind>(&fields, "type")?;
+    Ok(lookup)
+  }
 
-      match kind {
-        super::Kind::Rectangle
-        | super::Kind::Diamond
-        | super::Kind::Ellipse
-        | super::Kind::Image => {
-          let Ok(slot) = fitted(position);
-          return Ok(Some((slot, id.clone(), fields)));
+  fn add_membership(
+    &mut self,
+    key: u32,
+    links: &'a Links,
+    operation: Operation,
+  ) -> Result<(), Never> {
+    for group in links.groups.iter().rev().take(1) {
+      self.groups.entry(group).or_default().push(key);
+    }
+
+    for parent in links.container.iter() {
+      self.children.entry(parent).or_default().push(key);
+    }
+
+    match (operation, links.frame.as_deref()) {
+      (Operation::Move(_) | Operation::Resize(_), Some(parent)) => {
+        self.children.entry(parent).or_default().push(key)
+      }
+      _ => {}
+    }
+
+    Ok(())
+  }
+
+  fn take_related(
+    index: &mut BTreeMap<&str, Vec<u32>>,
+    id: Option<&String>,
+  ) -> Result<Option<Vec<u32>>, Never> {
+    Ok(match id {
+      Some(key) => index.remove(key.as_str()),
+      None => None,
+    })
+  }
+
+  fn enqueue(
+    &mut self,
+    links: &Links,
+    queue: &mut VecDeque<u32>,
+    seen: &mut BTreeSet<u32>,
+  ) -> Result<(), Never> {
+    let Ok(group) = Self::take_related(&mut self.groups, links.groups.last());
+    let Ok(dependents) = Self::take_related(&mut self.children, links.id.as_ref());
+    let parent = links
+      .container
+      .as_deref()
+      .and_then(|id| self.by_id.get(id))
+      .copied();
+
+    for adjacent in group
+      .into_iter()
+      .flatten()
+      .chain(dependents.into_iter().flatten())
+      .chain(parent)
+    {
+      match seen.insert(adjacent).then_some(adjacent) {
+        Some(new) => queue.push_back(new),
+        None => {}
+      }
+    }
+
+    Ok(())
+  }
+}
+
+impl Document {
+  fn anchor(&self, at: Point<i32>) -> Result<Option<Anchor>, Error> {
+    for (position, record) in self.elements.iter().enumerate().rev() {
+      let Ok(hit) = Anchor::hit(record, at);
+
+      for id in hit.into_iter() {
+        let Ok(slot) = fitted(position);
+        let anchor = Anchor::from_record(slot, record, id)?;
+
+        match anchor {
+          Some(found) => return Ok(Some(found)),
+          None => {}
         }
-        super::Kind::Arrow
-        | super::Kind::Line
-        | super::Kind::Frame
-        | super::Kind::Freedraw
-        | super::Kind::Text => {}
       }
     }
 
@@ -127,29 +255,36 @@ impl Document {
     let id = required::<String>(arrow, "id")?;
     let start = self.anchor(a)?;
     let end = self.anchor(b)?;
+    let endpoints = start
+      .as_ref()
+      .zip(end.as_ref())
+      .map(|(first, last)| first.slot.cmp(&last.slot));
+
+    match endpoints {
+      Some(std::cmp::Ordering::Equal) => Ok(Vec::new()),
+      Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater) | None => {
+        Self::bind_endpoints(arrow, &id, start, end)
+      }
+    }
+  }
+
+  fn bind_endpoints(
+    arrow: &mut Fields,
+    id: &str,
+    start: Option<Anchor>,
+    end: Option<Anchor>,
+  ) -> Result<Vec<(u32, Record)>, Error> {
     let mut edits = Vec::new();
 
-    match (&start, &end) {
-      (Some((first, ..)), Some((last, ..))) => match first.cmp(last) {
-        std::cmp::Ordering::Equal => return Ok(edits),
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
-      },
-      _ => {}
-    }
-
     for (key, anchor) in [("startBinding", start), ("endBinding", end)] {
-      let (slot, target, mut fields) = match anchor {
+      let target = match anchor {
         Some(attachment) => attachment,
         None => continue,
       };
-      let binding = serde_json::json!({"elementId":target,"focus":0,"gap":1});
+      let binding = serde_json::json!({"elementId":target.id,"focus":0,"gap":1});
       set(arrow, key, &binding)?;
-      let mut refs = Self::attach_for_anchor(&fields)?;
-      let link = to_raw_value(&serde_json::json!({"type":"arrow","id":id}))?;
-      refs.push(link);
-      set(&mut fields, "boundElements", &refs)?;
-      let updated = Record::revised(fields)?;
-      edits.push((slot, updated));
+      let updated = target.bind(id)?;
+      edits.push(updated);
     }
 
     Ok(edits)
@@ -176,37 +311,7 @@ impl Document {
     slots: BTreeSet<u32>,
     operation: Operation,
   ) -> Result<BTreeMap<u32, Path>, Never> {
-    let mut groups = BTreeMap::<&str, Vec<u32>>::new();
-    let mut children = BTreeMap::<&str, Vec<u32>>::new();
-    let mut by_id = BTreeMap::new();
-
-    for (position, record) in self.elements.iter().enumerate() {
-      let Ok(key) = fitted::<_, u32>(position);
-      let links = &record.links;
-
-      for group in links.groups.iter().rev().take(1) {
-        groups.entry(group).or_default().push(key);
-      }
-
-      for parent in links.container.iter() {
-        children.entry(parent).or_default().push(key);
-      }
-
-      match (operation, links.frame.as_deref()) {
-        (Operation::Move(_) | Operation::Resize(_), Some(parent)) => {
-          children.entry(parent).or_default().push(key)
-        }
-        _ => {}
-      }
-
-      match links.id.as_deref() {
-        Some(id) => {
-          let _ = by_id.insert(id, key);
-        }
-        None => {}
-      }
-    }
-
+    let Ok(mut lookup) = SelectionIndex::build(&self.elements, operation);
     let mut queue = slots.iter().copied().collect::<VecDeque<_>>();
     let mut selection = BTreeMap::new();
     let mut seen = slots;
@@ -216,45 +321,30 @@ impl Document {
         Some(next) => next,
         None => break,
       };
-      let Ok(position) = index(key);
-      let record = match self.elements.get(position) {
-        Some(record) => record,
+      let Ok(editable) = self.editable(key);
+      let (path, links) = match editable {
+        Some(found) => found,
         None => continue,
       };
-      let path = match &record.drawing {
-        Drawing::Editable(path) => path,
-        Drawing::Fixed(_) | Drawing::Deleted | Drawing::Unsupported => continue,
-      };
       let _ = selection.insert(key, path.clone());
-      let links = &record.links;
-      let group = match links.groups.last().map(String::as_str) {
-        Some(id) => groups.remove(id),
-        None => None,
-      };
-      let dependents = match links.id.as_deref() {
-        Some(id) => children.remove(id),
-        None => None,
-      };
-      let parent = links
-        .container
-        .as_deref()
-        .and_then(|id| by_id.get(id))
-        .copied();
-
-      for adjacent in group
-        .into_iter()
-        .flatten()
-        .chain(dependents.into_iter().flatten())
-        .chain(parent)
-      {
-        match seen.insert(adjacent).then_some(adjacent) {
-          Some(new) => queue.push_back(new),
-          None => {}
-        }
-      }
+      let Ok(()) = lookup.enqueue(links, &mut queue, &mut seen);
     }
 
     Ok(selection)
+  }
+
+  fn editable(&self, key: u32) -> Result<Option<(&Path, &Links)>, Never> {
+    let Ok(position) = index(key);
+
+    Ok(
+      self
+        .elements
+        .get(position)
+        .and_then(|record| match &record.drawing {
+          Drawing::Editable(path) => Some((path, &record.links)),
+          Drawing::Fixed(_) | Drawing::Deleted | Drawing::Unsupported => None,
+        }),
+    )
   }
 
   pub(super) fn related(
@@ -268,36 +358,54 @@ impl Document {
 
     for (position, record) in self.elements.iter().enumerate() {
       let Ok(slot) = fitted::<_, u32>(position);
-      let Ok(touches) = record.links.touches(&names);
-      let selected = slots.contains(&slot);
-      let mut fields = match (&record.drawing, selected, touches) {
-        (Drawing::Editable(_) | Drawing::Fixed(_), true, _)
-        | (Drawing::Editable(_) | Drawing::Fixed(_), false, Some(())) => {
-          object(record.raw.get())?
-        }
-        _ => continue,
-      };
-
-      match (operation, selected) {
-        (Operation::Erase, true) => set(&mut fields, "isDeleted", &true)?,
-        (Operation::Erase, false) => detach(&mut fields, &record.links, &names)?,
-        (Operation::Move(ends), true) => translate(&mut fields, ends)?,
-        (Operation::Resize(scale), true) => resize(&mut fields, scale)?,
-        (Operation::Move(_) | Operation::Resize(_), false) => {
-          let changed = stretch(&mut fields, &record.links, &names, operation)?;
-
-          match changed {
-            Attachment::Unchanged => continue,
-            Attachment::Moved => {}
-          }
-        }
-      }
-
-      let revised = Record::revised(fields)?;
-      edits.push((slot, revised));
+      let update = Self::related_edit(record, slots.get(&slot), &names, operation)?;
+      edits.extend(update.map(|revised| (slot, revised)));
     }
 
     Ok(edits)
+  }
+
+  fn related_edit(
+    record: &Record,
+    selected: Option<&u32>,
+    names: &BTreeSet<&str>,
+    operation: Operation,
+  ) -> Result<Option<Record>, Error> {
+    let Ok(touches) = record.links.touches(names);
+    let role = match (&record.drawing, selected, touches) {
+      (Drawing::Editable(_) | Drawing::Fixed(_), Some(_), _) => Role::Selected,
+      (Drawing::Editable(_) | Drawing::Fixed(_), None, Some(())) => Role::Linked,
+      _ => return Ok(None),
+    };
+    let mut fields = object(record.raw.get())?;
+    let changed = Self::update_linked(&mut fields, &record.links, names, operation, role)?;
+    Self::revision(fields, changed)
+  }
+
+  fn update_linked(
+    fields: &mut Fields,
+    links: &Links,
+    names: &BTreeSet<&str>,
+    operation: Operation,
+    role: Role,
+  ) -> Result<Attachment, Error> {
+    let update = match (operation, role) {
+      (Operation::Erase, Role::Selected) => set(fields, "isDeleted", &true),
+      (Operation::Erase, Role::Linked) => detach(fields, links, names),
+      (Operation::Move(ends), Role::Selected) => translate(fields, ends),
+      (Operation::Resize(scale), Role::Selected) => resize(fields, scale),
+      (Operation::Move(_) | Operation::Resize(_), Role::Linked) => {
+        return stretch(fields, links, names, operation);
+      }
+    };
+    update.map(|()| Attachment::Moved)
+  }
+
+  fn revision(fields: Fields, changed: Attachment) -> Result<Option<Record>, Error> {
+    match changed {
+      Attachment::Unchanged => Ok(None),
+      Attachment::Moved => Record::revised(fields).map(Some),
+    }
   }
 
   fn related_names(&self, slots: &BTreeSet<u32>) -> Result<BTreeSet<&str>, Never> {
@@ -384,6 +492,11 @@ pub(super) fn translate(fields: &mut Fields, [a, b]: [Point<i32>; 2]) -> Result<
 
 fn resize(fields: &mut Fields, scale: Resize) -> Result<(), Error> {
   resize_fields(fields, scale)?;
+  resize_lengths(fields, scale)?;
+  resize_points(fields, scale)
+}
+
+fn resize_lengths(fields: &mut Fields, scale: Resize) -> Result<(), Error> {
   let ratio = f64::from(scale.percent) / 100.0;
 
   for key in ["width", "height", "fontSize"] {
@@ -394,6 +507,12 @@ fn resize(fields: &mut Fields, scale: Resize) -> Result<(), Error> {
       None => {}
     }
   }
+
+  Ok(())
+}
+
+fn resize_points(fields: &mut Fields, scale: Resize) -> Result<(), Error> {
+  let ratio = f64::from(scale.percent) / 100.0;
 
   let points = optional::<Option<Vec<[f64; 2]>>>(fields, "points")?;
 

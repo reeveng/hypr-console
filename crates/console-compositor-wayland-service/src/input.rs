@@ -32,20 +32,6 @@ pub enum TouchSupport {
   Unavailable,
 }
 
-enum ReadFailure {
-  Defer,
-  Fatal,
-}
-
-impl From<bool> for ReadFailure {
-  fn from(retryable: bool) -> Self {
-    match retryable {
-      true => Self::Defer,
-      false => Self::Fatal,
-    }
-  }
-}
-
 impl EventNode {
   pub fn from_device(device: Device, id: u64) -> io::Result<Option<Self>> {
     let Ok(capabilities) = Capabilities::from_device(&device);
@@ -124,14 +110,9 @@ impl EventNode {
     let events = match Device::read_events().run(&mut self.device) {
       Ok(events) => events,
       Err(fault) => {
-        let recovery = ReadFailure::from(matches!(
-          fault.kind(),
-          io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-        ));
-
-        return match recovery {
-          ReadFailure::Defer => Ok(()),
-          ReadFailure::Fatal => Err(fault),
+        return match fault.kind() {
+          io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => Ok(()),
+          _ => Err(fault),
         };
       }
     };

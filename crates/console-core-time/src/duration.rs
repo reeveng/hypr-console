@@ -74,7 +74,6 @@ impl From<f64> for WithinLimitsDuration {
 
 #[cfg(test)]
 mod tests {
-  extern crate std;
   use super::{Duration, DurationArithmetic, ElapsedTime, WithinLimitsDuration};
 
   #[test]
@@ -91,15 +90,12 @@ mod tests {
   }
 
   #[test]
-  fn elapsed_time_stops_at_zero_when_clocks_are_reversed() -> std::io::Result<()> {
-    let start = std::time::Instant::now();
-    let end = start
-      .checked_add(Duration::from_secs(2))
-      .ok_or_else(|| std::io::Error::other("the clock cannot represent two seconds from now"))?;
+  fn elapsed_time_stops_at_zero_when_clocks_are_reversed() {
+    let start = Duration::from_secs(4);
+    let end = Duration::from_secs(6);
     assert_eq!(end.time_since_or_zero(start), Duration::from_secs(2));
     assert_eq!(start.time_since_or_zero(start), Duration::ZERO);
     assert_eq!(start.time_since_or_zero(end), Duration::ZERO);
-    Ok(())
   }
 
   #[test]

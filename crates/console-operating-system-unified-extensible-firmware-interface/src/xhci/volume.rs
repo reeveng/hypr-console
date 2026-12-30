@@ -119,7 +119,7 @@ impl Port {
     for pci in all {
       let Ok(id) = pci.requester();
 
-      let Ok(owner) = super::Owner::emulated(id.0);
+      let Ok(owner) = crate::generation::CONTROLLERS.owner(id.0);
 
       match owner {
         super::Owner::Volume => {}

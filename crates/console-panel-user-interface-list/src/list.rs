@@ -5,7 +5,9 @@ use console_core_fonts::TextStyle;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 
-use console_panel_user_interface_canvas::canvas::{Align, Area, Canvas, Face, RowColors};
+use console_panel_user_interface_canvas::canvas::{
+  Align, Area, Canvas, Face, RowColors, TextPaint,
+};
 
 pub use console_panel_user_interface_canvas::scrollbar;
 
@@ -26,9 +28,11 @@ pub fn label<A: Copy + PartialEq>(
     "" => canvas.text(
       area,
       label.title,
-      headline,
-      Face::Medium,
-      colors.ink,
+      TextPaint {
+        height: headline,
+        face: Face::Medium,
+        ink: colors.ink,
+      },
       Align::Left,
     ),
     detail => {
@@ -51,18 +55,22 @@ pub fn label<A: Copy + PartialEq>(
       let Ok(()) = canvas.text(
         upper,
         label.title,
-        headline,
-        Face::Medium,
-        colors.ink,
+        TextPaint {
+          height: headline,
+          face: Face::Medium,
+          ink: colors.ink,
+        },
         Align::Left,
       );
 
       canvas.text(
         lower,
         detail,
-        footnote,
-        Face::Body,
-        colors.quiet,
+        TextPaint {
+          height: footnote,
+          face: Face::Body,
+          ink: colors.quiet,
+        },
         Align::Left,
       )
     }

@@ -7,16 +7,13 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 
-const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_FLATE_BYTES: u32 = 256 * 1024 * 1024;
 
 pub(crate) mod flate {
   use super::*;
   use crate::filter::lzw_flate::{PredictorParams, apply_predictor};
   use crate::object::Dict;
-  #[cfg(feature = "unsafe")]
-  use console_core_arithmetic::WithinLimitsAdd;
 
-  #[cfg(feature = "unsafe")]
   #[cfg_attr(
     dylint_lib = "explicit049_no_recursion",
     expect(
@@ -24,93 +21,50 @@ pub(crate) mod flate {
       reason = "Predictor fields can resolve indirect references through the bounded object reader"
     )
   )]
-  pub(crate) fn decode(
-    data: &[u8],
-    params: &Dict<'_>,
-  ) -> core::result::Result<Option<Vec<u8>>, console_core_never::Never> {
-    use flate2::read::{DeflateDecoder, ZlibDecoder};
-    use std::io::Read;
+  pub(crate) fn decode(data: &[u8], params: &Dict<'_>) -> Result<Option<Vec<u8>>, Never> {
+    #[cfg(feature = "unsafe")]
+    let Ok(stream) = decode_stream(data);
+    #[cfg(not(feature = "unsafe"))]
+    let Ok(stream) = fallback::decode(data);
 
-    #[cfg_attr(
-      dylint_lib = "explicit057_no_unbounded_wait",
-      expect(
-        explicit057_no_unbounded_wait,
-        reason = "Both callers pass an in-memory decoder, and Take bounds the decompressed output"
-      )
-    )]
-    fn read_stream(decoder: impl Read) -> Result<Option<Vec<u8>>, console_core_never::Never> {
-      let mut bounded = decoder.take(MAX_DECODED_BYTES.within_limits_add(1));
-      let mut output = Vec::new();
-
-      Ok(match bounded.read_to_end(&mut output) {
-        Ok(count) => {
-          let Ok(length) = fixed_index(count);
-
-          match length {
-            0..=MAX_DECODED_BYTES => Some(output),
-            _over_output_limit => None,
-          }
-        }
-        Err(_invalid_flate_stream) => None,
-      })
-    }
-
-    let decoded = match ({
-      let Ok(explicit_value) = read_stream(ZlibDecoder::new(data));
-      explicit_value
-    })
-    .or_else(|| {
-      let Ok(explicit_value) = read_stream(DeflateDecoder::new(data));
-      explicit_value
-    })
-    .or_else(|| {
-      warn!("flate stream is broken, decoding with fallback");
-
-      let Ok(decode) = fallback::decode(data);
-
-      decode
-    }) {
-      Some(value) => value,
+    let decoded = match stream {
+      Some(bytes) => bytes,
       None => return Ok(None),
     };
-    let Ok(params_2) = PredictorParams::from_params(params);
-
-    Ok({
-      let Ok(explicit_value) = apply_predictor(decoded, &params_2);
-      explicit_value
-    })
+    let Ok(predictor) = PredictorParams::from_params(params);
+    apply_predictor(decoded, &predictor)
   }
 
-  #[cfg(not(feature = "unsafe"))]
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Predictor fields can resolve indirect references through the bounded object reader"
-    )
-  )]
-  pub(crate) fn decode(
-    data: &[u8],
-    params: &Dict<'_>,
-  ) -> core::result::Result<Option<Vec<u8>>, console_core_never::Never> {
-    let Ok(explicit_value) = fallback::decode(data);
-    let decoded = match explicit_value {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let Ok(params_2) = PredictorParams::from_params(params);
+  #[cfg(feature = "unsafe")]
+  fn decode_stream(data: &[u8]) -> Result<Option<Vec<u8>>, Never> {
+    use console_core_deflate::{DeflateError, zlib};
 
-    Ok({
-      let Ok(explicit_value_2) = apply_predictor(decoded, &params_2);
-      explicit_value_2
-    })
+    match zlib::decode_prefix(data, MAX_FLATE_BYTES) {
+      Ok(bytes) => Ok(Some(bytes)),
+      Err(DeflateError::OutputLimitExceeded) => Ok(None),
+      Err(_invalid_zlib) => decode_raw(data),
+    }
+  }
+
+  #[cfg(feature = "unsafe")]
+  fn decode_raw(data: &[u8]) -> Result<Option<Vec<u8>>, Never> {
+    use console_core_deflate::{DeflateError, inflate};
+
+    match inflate(data, MAX_FLATE_BYTES) {
+      Ok(bytes) => Ok(Some(bytes)),
+      Err(DeflateError::OutputLimitExceeded) => Ok(None),
+      Err(_invalid_deflate) => {
+        warn!("flate stream is broken, decoding with fallback");
+        fallback::decode(data)
+      }
+    }
   }
 
   mod fallback {
     use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
     use core::cmp::Ordering;
 
-    use super::{MAX_DECODED_BYTES, Never, fixed_index, index};
+    use super::{MAX_FLATE_BYTES, Never, fixed_index, index};
     use alloc::vec::Vec;
 
     enum Framing {
@@ -209,7 +163,7 @@ pub(crate) mod flate {
         let Ok(length) = fixed_index(self.output.len());
 
         Ok(
-          match bytes.cmp(&MAX_DECODED_BYTES.within_limits_subtract(length)) {
+          match bytes.cmp(&u64::from(MAX_FLATE_BYTES).within_limits_subtract(length)) {
             core::cmp::Ordering::Less | core::cmp::Ordering::Equal => OutputRoom::Available,
             core::cmp::Ordering::Greater => {
               self.status = FlateStatus::OutputLimitExceeded;
@@ -384,53 +338,22 @@ pub(crate) mod flate {
       }
 
       fn read_compressed_block(&mut self, table_kind: HuffmanTables) -> Result<(), Never> {
-        let (literals, distances) = match table_kind {
-          HuffmanTables::Fixed => {
-            let Ok(literals) = get_fixed_lit_table();
-            let Ok(distances) = get_fixed_dist_table();
-            (literals, distances)
-          }
-          HuffmanTables::Dynamic => {
-            let Ok(parsed) = self.read_dynamic_tables();
-
-            match parsed {
-              Some(tables) => tables,
-              None => {
-                self.status = FlateStatus::Finished;
-                return Ok(());
-              }
-            }
+        let Ok(tables) = self.tables(table_kind);
+        let (literals, distances) = match tables {
+          Some(pair) => pair,
+          None => {
+            self.status = FlateStatus::Finished;
+            return Ok(());
           }
         };
 
         for _symbol_bit in 0..self.input_size.within_limits_multiply(8) {
           let Ok(symbol) = self.get_code(&literals);
+          let Ok(step) = self.process_symbol(symbol, &distances);
 
-          match symbol {
-            Some(literal @ 0..=255) => {
-              let Ok(room) = self.room_for(1);
-
-              match room {
-                OutputRoom::Available => {
-                  let Ok(byte) = console_core_number_conversion::wrapped::<_, u8>(literal);
-                  self.output.push(byte);
-                }
-                OutputRoom::LimitExceeded => return Ok(()),
-              }
-            }
-            Some(256) => return Ok(()),
-            Some(code) => {
-              let Ok(copied) = self.copy_reference(code, &distances);
-
-              match copied {
-                ReferenceCopy::Continues => {}
-                ReferenceCopy::Stopped => return Ok(()),
-              }
-            }
-            None => {
-              self.status = FlateStatus::Finished;
-              return Ok(());
-            }
+          match step {
+            BlockStep::Continue => {}
+            BlockStep::Stop => return Ok(()),
           }
         }
 
@@ -438,45 +361,93 @@ pub(crate) mod flate {
         Ok(())
       }
 
+      fn tables(
+        &mut self,
+        kind: HuffmanTables,
+      ) -> Result<Option<(HuffmanTable, HuffmanTable)>, Never> {
+        match kind {
+          HuffmanTables::Fixed => {
+            let Ok(literals) = get_fixed_lit_table();
+            let Ok(distances) = get_fixed_dist_table();
+            Ok(Some((literals, distances)))
+          }
+          HuffmanTables::Dynamic => self.read_dynamic_tables(),
+        }
+      }
+
+      fn process_symbol(
+        &mut self,
+        symbol: Option<u16>,
+        distances: &HuffmanTable,
+      ) -> Result<BlockStep, Never> {
+        match symbol {
+          Some(literal @ 0..=255) => self.emit_literal(literal),
+          Some(256) => Ok(BlockStep::Stop),
+          Some(code) => self.copy_reference(code, distances),
+          None => self.end_stream(),
+        }
+      }
+
+      fn emit_literal(&mut self, literal: u16) -> Result<BlockStep, Never> {
+        let Ok(room) = self.room_for(1);
+
+        match room {
+          OutputRoom::Available => {
+            let Ok(byte) = console_core_number_conversion::wrapped::<_, u8>(literal);
+            self.output.push(byte);
+            Ok(BlockStep::Continue)
+          }
+          OutputRoom::LimitExceeded => Ok(BlockStep::Stop),
+        }
+      }
+
       fn copy_reference(
         &mut self,
         symbol: u16,
         distances: &HuffmanTable,
-      ) -> Result<ReferenceCopy, Never> {
+      ) -> Result<BlockStep, Never> {
         let Ok(length_code) = Self::copy_length_code(symbol);
         let Ok(extent) = self.read_extent(length_code);
         let length = match extent {
           Some(length) => length,
-          None => return self.end_reference(),
+          None => return self.end_stream(),
         };
+        let Ok(distance) = self.read_distance(distances);
+
+        match distance {
+          Some(back) => self.copy_bytes(BackReference { length, back }),
+          None => self.end_stream(),
+        }
+      }
+
+      fn read_distance(&mut self, distances: &HuffmanTable) -> Result<Option<u32>, Never> {
         let Ok(next_distance) = self.get_code(distances);
         let distance_code = match next_distance {
           Some(code) => code,
-          None => return self.end_reference(),
+          None => return Ok(None),
         };
         let Ok(distance_slot) = index(distance_code);
-        let descriptor = match DIST_DECODE.get(distance_slot) {
-          Some(code) => *code,
+
+        match DIST_DECODE.get(distance_slot) {
+          Some(code) => self.read_extent(*code),
           None => {
             warn!("invalid distance code {} in flate stream", distance_code);
-            return self.end_reference();
+            Ok(None)
           }
-        };
-        let Ok(extent_2) = self.read_extent(descriptor);
-        let distance = match extent_2 {
-          Some(distance) => distance,
-          None => return self.end_reference(),
-        };
-        let Ok(room) = self.room_for(u64::from(length));
+        }
+      }
+
+      fn copy_bytes(&mut self, reference: BackReference) -> Result<BlockStep, Never> {
+        let Ok(room) = self.room_for(u64::from(reference.length));
 
         match room {
           OutputRoom::Available => {}
-          OutputRoom::LimitExceeded => return Ok(ReferenceCopy::Stopped),
+          OutputRoom::LimitExceeded => return Ok(BlockStep::Stop),
         }
 
-        let Ok(back) = index(distance);
+        let Ok(back) = index(reference.back);
 
-        for _ in 0..length {
+        for _ in 0..reference.length {
           let byte = match self
             .output
             .len()
@@ -489,7 +460,7 @@ pub(crate) mod flate {
           self.output.push(byte);
         }
 
-        Ok(ReferenceCopy::Continues)
+        Ok(BlockStep::Continue)
       }
 
       fn copy_length_code(symbol: u16) -> Result<u32, Never> {
@@ -508,9 +479,9 @@ pub(crate) mod flate {
         Ok(extra.map(|extra_2| (descriptor & 0xffff).wrapping_add(extra_2)))
       }
 
-      fn end_reference(&mut self) -> Result<ReferenceCopy, Never> {
+      fn end_stream(&mut self) -> Result<BlockStep, Never> {
         self.status = FlateStatus::Finished;
-        Ok(ReferenceCopy::Stopped)
+        Ok(BlockStep::Stop)
       }
 
       fn read_dynamic_tables(&mut self) -> Result<Option<(HuffmanTable, HuffmanTable)>, Never> {
@@ -519,25 +490,11 @@ pub(crate) mod flate {
           Some(counts_2) => counts_2,
           None => return Ok(None),
         };
-        let mut code_length_code_lengths = [0_u8; 19];
-        let Ok(read_limit) = index(length_symbols);
-
-        for &symbol in CODE_LEN_CODE_MAP.iter().take(read_limit) {
-          let Ok(bits) = self.get_bits(3);
-          let length = match bits {
-            Some(length) => length,
-            None => return Ok(None),
-          };
-          let Ok(symbol_index) = index(symbol);
-          let slot = match code_length_code_lengths.get_mut(symbol_index) {
-            Some(slot) => slot,
-            None => return Ok(None),
-          };
-          let Ok(width) = console_core_number_conversion::wrapped::<_, u8>(length);
-          *slot = width;
-        }
-
-        let Ok(length_table) = generate_huffman_table(&code_length_code_lengths);
+        let Ok(table) = self.read_length_table(length_symbols);
+        let length_table = match table {
+          Some(parsed) => parsed,
+          None => return Ok(None),
+        };
         let Ok(parsed) =
           self.read_code_lengths(&length_table, literals.within_limits_add(distances));
         Ok(parsed.and_then(|lengths| {
@@ -548,6 +505,28 @@ pub(crate) mod flate {
 
           Some((literal_table, distance_table))
         }))
+      }
+
+      fn read_length_table(&mut self, symbols: u32) -> Result<Option<HuffmanTable>, Never> {
+        let mut widths = [0_u8; 19];
+        let Ok(read_limit) = index(symbols);
+
+        for &symbol in CODE_LEN_CODE_MAP.iter().take(read_limit) {
+          let Ok(bits) = self.get_bits(3);
+          let length = match bits {
+            Some(length) => length,
+            None => return Ok(None),
+          };
+          let Ok(symbol_index) = index(symbol);
+          let slot = match widths.get_mut(symbol_index) {
+            Some(slot) => slot,
+            None => return Ok(None),
+          };
+          let Ok(width) = console_core_number_conversion::wrapped::<_, u8>(length);
+          *slot = width;
+        }
+
+        generate_huffman_table(&widths).map(Some)
       }
 
       fn read_dynamic_counts(&mut self) -> Result<Option<(u32, u32, u32)>, Never> {
@@ -590,12 +569,7 @@ pub(crate) mod flate {
             1.. => {}
           }
 
-          let Ok(code) = self.get_code(table);
-          let code_3 = match code {
-            Some(code_2) => code_2,
-            None => return Ok(None),
-          };
-          let Ok(repetition) = self.read_repetition(&lengths, code_3);
+          let Ok(repetition) = self.read_repetition(&lengths, table);
           let (width, repeat) = match repetition {
             Some(run) => run,
             None => return Ok(None),
@@ -611,13 +585,18 @@ pub(crate) mod flate {
       fn read_repetition(
         &mut self,
         lengths: &[u8],
-        code_3: u16,
+        table: &HuffmanTable,
       ) -> Result<Option<(u8, u32)>, Never> {
+        let Ok(symbol) = self.get_code(table);
+        let code = match symbol {
+          Some(code) => code,
+          None => return Ok(None),
+        };
         let previous = match lengths.last() {
           Some(length) => *length,
           None => 0,
         };
-        self.read_length_run(code_3, previous)
+        self.read_length_run(code, previous)
       }
 
       fn read_length_run(&mut self, code: u16, previous: u8) -> Result<Option<(u8, u32)>, Never> {
@@ -637,9 +616,14 @@ pub(crate) mod flate {
       }
     }
 
-    enum ReferenceCopy {
-      Continues,
-      Stopped,
+    enum BlockStep {
+      Continue,
+      Stop,
+    }
+
+    struct BackReference {
+      length: u32,
+      back: u32,
     }
 
     struct HuffmanTable {
@@ -827,14 +811,13 @@ pub(crate) mod flate {
 
 pub(crate) mod lzw {
   use alloc::vec::Vec;
-  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_lempel_ziv_welch::{BitOrder, End, Parameters};
   use console_core_never::Never;
 
   use crate::filter::lzw_flate::{PredictorParams, apply_predictor};
   use crate::object::Dict;
 
-  use super::MAX_DECODED_BYTES;
+  const LZW_OVERFLOW_PROBE: u64 = 256 * 1024 * 1024 + 1;
 
   #[cfg_attr(
     dylint_lib = "explicit049_no_recursion",
@@ -849,7 +832,7 @@ pub(crate) mod lzw {
       bit_order: BitOrder::MostSignificantFirst,
       literal_width: 8,
       width_growth: predictor.width_growth,
-      output_limit: Some(MAX_DECODED_BYTES.within_limits_add(1)),
+      output_limit: Some(LZW_OVERFLOW_PROBE),
     };
     let decoded = match console_core_lempel_ziv_welch::decode(data, parameters) {
       Ok(decoded) => decoded,
@@ -976,8 +959,31 @@ fn apply_predictor(data: Vec<u8>, params: &PredictorParams) -> Result<Option<Vec
     10..=u8::MAX => PredictorKind::Png,
     _unsupported => PredictorKind::Unrecognized,
   };
+  reconstruct_rows(&data, params, kind)
+}
+
+fn reconstruct_rows(
+  data: &[u8],
+  params: &PredictorParams,
+  kind: PredictorKind,
+) -> Result<Option<Vec<u8>>, Never> {
   let pixel_bits =
     u16::from(params.colors).within_limits_multiply(u16::from(params.bits_per_component));
+  let Ok(counts) = row_lengths(data, params, kind, pixel_bits);
+
+  match counts {
+    None => Ok(None),
+    Some(RowLengths { rows: 0, .. }) => Ok(Some(Vec::new())),
+    Some(lengths) => predict_rows(data, params, kind, pixel_bits, lengths),
+  }
+}
+
+fn row_lengths(
+  data: &[u8],
+  params: &PredictorParams,
+  kind: PredictorKind,
+  pixel_bits: u16,
+) -> Result<Option<RowLengths>, Never> {
   let stride = params
     .columns
     .within_limits_multiply(u64::from(pixel_bits))
@@ -993,11 +999,20 @@ fn apply_predictor(data: Vec<u8>, params: &PredictorParams) -> Result<Option<Vec
     None => return Ok(None),
   };
 
-  match rows {
-    0 => return Ok(Some(Vec::new())),
-    1.. => {}
-  }
+  Ok(Some(RowLengths {
+    row_len,
+    input_row_len,
+    rows,
+  }))
+}
 
+fn predict_rows(
+  data: &[u8],
+  params: &PredictorParams,
+  kind: PredictorKind,
+  pixel_bits: u16,
+  lengths: RowLengths,
+) -> Result<Option<Vec<u8>>, Never> {
   match params.bits_per_component {
     1 | 2 | 4 | 8 | 16 => {}
     _invalid_depth => {
@@ -1021,16 +1036,7 @@ fn apply_predictor(data: Vec<u8>, params: &PredictorParams) -> Result<Option<Vec
     }
   };
 
-  decode_predicted_rows(
-    &data,
-    kind,
-    layout,
-    RowLengths {
-      row_len,
-      input_row_len,
-      rows,
-    },
-  )
+  decode_predicted_rows(data, kind, layout, lengths)
 }
 
 fn apply_input_row_len(kind: PredictorKind, row_len: u64) -> Result<u64, Never> {
@@ -1054,84 +1060,105 @@ fn decode_predicted_rows(
 ) -> Result<Option<Vec<u8>>, Never> {
   let zero_row = (0..lengths.row_len).map(|_| 0).collect::<Vec<_>>();
   let Ok(samples) = index(layout.samples);
-  let Ok(previous) = BitChunks::new(&zero_row, layout.bits, samples);
-  let mut prev_row = match previous {
+  let Ok(initial) = BitChunks::new(&zero_row, layout.bits, samples);
+  let previous = match initial {
     Some(row) => row,
     None => return Ok(None),
   };
-  let Ok(zero_col) = BitChunk::new(0, samples);
+  let Ok(zero) = BitChunk::new(0, samples);
   let decoded_size = lengths.rows.within_limits_multiply(lengths.row_len);
   let mut output = (0..decoded_size).map(|_| 0).collect::<Vec<_>>();
   let Ok(writer_result) = BitWriter::new(&mut output, layout.bits);
-  let mut writer = match writer_result {
+  let writer = match writer_result {
     Some(writer) => writer,
     None => return Ok(None),
   };
-  let Ok(stride) = index(lengths.input_row_len);
-  let mut remaining = data;
+  let state = PredictionRows {
+    kind,
+    layout,
+    previous,
+    zero,
+    writer,
+  };
+  let Ok(decoded) = state.decode(data, lengths);
+  Ok(decoded.map(|()| output))
+}
 
-  for _ in 0..lengths.rows {
-    let (row, next) = match remaining.split_at_checked(stride) {
-      Some(row) => row,
-      None => return Ok(None),
-    };
-    let Ok(status) = decode_prediction_row(row, kind, layout, prev_row, &zero_col, &mut writer);
+struct PredictionRows<'a> {
+  kind: PredictorKind,
+  layout: ChunkLayout,
+  previous: BitChunks<'a>,
+  zero: BitChunk,
+  writer: BitWriter<'a>,
+}
+
+impl PredictionRows<'_> {
+  fn decode(mut self, data: &[u8], lengths: RowLengths) -> Result<Option<()>, Never> {
+    let Ok(stride) = index(lengths.input_row_len);
+
+    for row in data.chunks_exact(stride.max(1)) {
+      let Ok(next) = self.advance(row);
+      self = match next {
+        Some(state) => state,
+        None => return Ok(None),
+      };
+    }
+
+    Ok(Some(()))
+  }
+
+  fn advance(mut self, row: &[u8]) -> Result<Option<Self>, Never> {
+    let Ok(status) = self.write_row(row);
 
     match Advance::from(status) {
       Advance::Complete => {}
       Advance::Incomplete => return Ok(None),
     }
 
-    let Ok((decoded, next_writer)) = writer.split_off();
-    writer = next_writer;
-    let Ok(previous_2) = BitChunks::new(decoded, layout.bits, samples);
-    prev_row = match previous_2 {
-      Some(row_2) => row_2,
-      None => return Ok(None),
-    };
-    remaining = next;
+    let Ok((decoded, writer)) = self.writer.split_off();
+    self.writer = writer;
+    let Ok(samples) = index(self.layout.samples);
+    let Ok(chunks) = BitChunks::new(decoded, self.layout.bits, samples);
+    Ok(chunks.map(|previous| Self { previous, ..self }))
   }
 
-  Ok(Some(output))
+  fn write_row(&mut self, input: &[u8]) -> Result<Option<()>, Never> {
+    match (self.kind, input) {
+      (PredictorKind::Png, [tag, pixels @ ..]) => {
+        let Ok(filter) = png_filter(*tag);
+
+        match filter {
+          Some(selected) => self.filtered(pixels, selected),
+          None => self
+            .writer
+            .write_bits(pixels.iter().copied().map(u32::from)),
+        }
+      }
+      (PredictorKind::Tiff, _) => self.filtered(input, RowFilter::Left),
+      (PredictorKind::Png, []) | (PredictorKind::Unrecognized, _) => Ok(None),
+    }
+  }
+
+  fn filtered(&mut self, bytes: &[u8], filter: RowFilter) -> Result<Option<()>, Never> {
+    let Ok(samples) = index(self.layout.samples);
+    let Ok(chunked) = BitChunks::new(bytes, self.layout.bits, samples);
+    let row = match chunked {
+      Some(row) => row,
+      None => return Ok(None),
+    };
+    let Ok(result) = self.filter_row(filter, row);
+    decode_kind(self.kind, result)
+  }
 }
 
-fn decode_prediction_row<'a>(
-  input: &'a [u8],
-  kind: PredictorKind,
-  layout: ChunkLayout,
-  previous: BitChunks<'a>,
-  zero: &BitChunk,
-  writer: &mut BitWriter<'a>,
-) -> Result<Option<()>, Never> {
-  let (bytes, filter) = match kind {
-    PredictorKind::Png => match input {
-      [tag, pixels @ ..] => match tag {
-        1 => (pixels, RowFilter::Left),
-        2 => (pixels, RowFilter::Above),
-        3 => (pixels, RowFilter::Average),
-        4 => (pixels, RowFilter::Paeth),
-        _copy => {
-          for &sample in pixels {
-            let Ok(_written) = writer.write(u32::from(sample));
-          }
-
-          return Ok(Some(()));
-        }
-      },
-      [] => return Ok(None),
-    },
-    PredictorKind::Tiff => (input, RowFilter::Left),
-    PredictorKind::Unrecognized => return Ok(None),
-  };
-  let Ok(samples) = index(layout.samples);
-  let Ok(chunked) = BitChunks::new(bytes, layout.bits, samples);
-  let row = match chunked {
-    Some(row) => row,
-    None => return Ok(None),
-  };
-  let Ok(result) = filter_row(filter, layout, row, previous, zero, writer);
-
-  decode_kind(kind, result)
+fn png_filter(tag: u8) -> Result<Option<RowFilter>, Never> {
+  Ok(match tag {
+    1 => Some(RowFilter::Left),
+    2 => Some(RowFilter::Above),
+    3 => Some(RowFilter::Average),
+    4 => Some(RowFilter::Paeth),
+    _copy => None,
+  })
 }
 
 fn decode_kind(kind: PredictorKind, result: Option<()>) -> Result<Option<()>, Never> {
@@ -1141,36 +1168,78 @@ fn decode_kind(kind: PredictorKind, result: Option<()>) -> Result<Option<()>, Ne
   })
 }
 
-fn filter_row<'a>(
-  filter: RowFilter,
-  layout: ChunkLayout,
-  input: BitChunks<'a>,
-  previous: BitChunks<'a>,
-  zero: &BitChunk,
-  writer: &mut BitWriter<'a>,
-) -> Result<Option<()>, Never> {
-  let mut left = zero.clone();
-  let mut upper_left = zero.clone();
-  let Ok(samples) = index(layout.samples);
-  let Ok(mask) = bit_mask(layout.bits);
+impl PredictionRows<'_> {
+  fn filter_row(&mut self, filter: RowFilter, input: BitChunks<'_>) -> Result<Option<()>, Never> {
+    let Self {
+      zero,
+      previous,
+      writer,
+      layout,
+      ..
+    } = self;
+    let mut left = zero.clone();
+    let mut upper_left = zero.clone();
+    let Ok(samples) = index(layout.samples);
+    let Ok(mask) = bit_mask(layout.bits);
 
-  for (current, above) in input.zip(previous) {
-    let Ok(console_core_computer_concepts::BitPosition(position)) = writer.bit_position();
+    for (current, above) in input.zip(previous) {
+      let Ok(console_core_computer_concepts::BitPosition(position)) = writer.bit_position();
+      let neighbors = Neighbors {
+        left: &left,
+        upper_left: &upper_left,
+        above: &above,
+      };
+      let Ok(written) = neighbors.write(&current, &filter, mask, writer);
+
+      match Advance::from(written) {
+        Advance::Complete => {}
+        Advance::Incomplete => return Ok(None),
+      }
+
+      let Ok(output) = writer.get_data();
+      let Ok(offset) = index(position);
+      let Ok(mut reader) = BitReader::new_with(output, offset);
+      let Ok(decoded) = BitChunk::from_reader(&mut reader, layout.bits, samples);
+      left = match decoded {
+        Some(chunk) => chunk,
+        None => return Ok(None),
+      };
+      upper_left = above;
+    }
+
+    Ok(Some(()))
+  }
+}
+
+struct Neighbors<'a> {
+  left: &'a BitChunk,
+  upper_left: &'a BitChunk,
+  above: &'a BitChunk,
+}
+
+impl Neighbors<'_> {
+  fn write(
+    &self,
+    current: &BitChunk,
+    filter: &RowFilter,
+    mask: u32,
+    writer: &mut BitWriter<'_>,
+  ) -> Result<Option<()>, Never> {
     let Ok(current_values) = current.iter();
-    let Ok(above_values) = above.iter();
-    let Ok(left_values) = left.iter();
-    let Ok(upper_left_values) = upper_left.iter();
+    let Ok(above_values) = self.above.iter();
+    let Ok(left_values) = self.left.iter();
+    let Ok(upper_left_values) = self.upper_left.iter();
 
-    for (((input_2, above_2), left_2), upper_left_2) in current_values
+    for (((input, above), left), upper_left) in current_values
       .zip(above_values)
       .zip(left_values)
       .zip(upper_left_values)
     {
       let Ok(predicted) = filter.predict(PredictionSample {
-        input: input_2,
-        above: above_2,
-        left: left_2,
-        upper_left: upper_left_2,
+        input,
+        above,
+        left,
+        upper_left,
       });
       let Ok(written) = writer.write(u32::from(predicted) & mask);
 
@@ -1180,18 +1249,8 @@ fn filter_row<'a>(
       }
     }
 
-    let Ok(output) = writer.get_data();
-    let Ok(offset) = index(position);
-    let Ok(mut reader) = BitReader::new_with(output, offset);
-    let Ok(written) = BitChunk::from_reader(&mut reader, layout.bits, samples);
-    left = match written {
-      Some(chunk) => chunk,
-      None => return Ok(None),
-    };
-    upper_left = above;
+    Ok(Some(()))
   }
-
-  Ok(Some(()))
 }
 
 enum RowFilter {
@@ -1274,6 +1333,17 @@ mod tests {
 
         let decoded = flate::decode(&input, &Dict::default());
         assert_eq!(decoded, Ok(Some(b"Hello".to_vec())));
+    }
+
+    #[test]
+    fn flate_recovers_trailing_data_and_a_damaged_checksum() {
+        let body = [0x78, 0x9c, 0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00];
+
+        for trailer in [b"\x05\x8c\x01\xf5\r\n".as_slice(), &[0; 4], &[]] {
+            let input = [body.as_slice(), trailer].concat();
+            let decoded = flate::decode(&input, &Dict::default());
+            assert_eq!(decoded, Ok(Some(b"Hello".to_vec())));
+        }
     }
 
     #[test]

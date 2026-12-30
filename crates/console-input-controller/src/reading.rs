@@ -11,6 +11,7 @@ use console_input_event_devices::{AbsoluteAxisCode, EventType, KeyCode};
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_places::Locations;
+use console_core_state_machine::distinct::Distinct;
 use console_core_state_machine::portable;
 use console_core_words::Words;
 use console_input_gamepad::axis::Range;
@@ -21,8 +22,7 @@ use console_input_gamepad::vocabulary::{
 
 use console_input_bindings::bound::Input;
 
-use crate::actions::{ButtonPress, MappedAction, RepeatMode, Table};
-use crate::buttons;
+use crate::actions::{ButtonPress, Table};
 use crate::clock::Seconds;
 use crate::effect::Effect;
 use crate::mode::{InputHandling, Mode};
@@ -192,34 +192,8 @@ impl Default for Ranges {
   }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-struct Stepping {
-  button: &'static str,
-  action: MappedAction,
-  until: Seconds,
-  gap: Seconds,
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-enum Repeat {
-  #[default]
-  Idle,
-  Pressed(Stepping),
-}
-
-enum PressStatus {
-  AlreadyHeld,
-  New,
-}
-
-impl core::convert::From<bool> for PressStatus {
-  fn from(held: bool) -> Self {
-    match held {
-      true => Self::AlreadyHeld,
-      false => Self::New,
-    }
-  }
-}
+mod held;
+mod repeat;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Controller {
@@ -229,10 +203,8 @@ pub struct Controller {
   pub finger: Touch,
   pub ranges: Ranges,
   pub table: Table,
-  using: Option<Input>,
-  holding: Vec<(&'static str, MappedAction)>,
-  pressed_buttons: Vec<&'static str>,
-  repeat: Repeat,
+  using: Distinct<Input>,
+  buttons: held::Held,
   hat: (i32, i32),
   thumbstick: (f64, f64),
 }
@@ -250,7 +222,9 @@ impl Controller {
     let Ok(now) = mode.input_handling();
 
     match (before, now) {
-      (InputHandling::Enabled, InputHandling::Disabled) => self.let_go(),
+      (InputHandling::Enabled, InputHandling::Disabled) => {
+        self.buttons.apply(held::Request::Suspend)
+      }
       (InputHandling::Enabled, InputHandling::Enabled)
       | (InputHandling::Disabled, InputHandling::Disabled)
       | (InputHandling::Disabled, InputHandling::Enabled) => Ok(Vec::new()),
@@ -261,9 +235,7 @@ impl Controller {
     self.thumbstick = (0.0, 0.0);
     self.hat = (0, 0);
     self.pulled = Pulled::default();
-    self.pressed_buttons.clear();
-
-    self.let_go()
+    self.buttons.apply(held::Request::Disconnected)
   }
 
   pub fn saw(&mut self, seen: Arrived) -> Result<Vec<Effect>, Never> {
@@ -276,7 +248,7 @@ impl Controller {
   }
 
   pub fn using(&mut self, on: Input) -> Result<(), Never> {
-    self.using = Some(on);
+    self.using = Distinct::Current(on);
 
     Ok(())
   }
@@ -289,17 +261,13 @@ impl Controller {
   }
 
   fn now_using(&mut self, on: Input) -> Result<Vec<Effect>, Never> {
-    match self.using {
-      Some(was) => match Equality::from(was == on) {
-        Equality::Equal => return Ok(Vec::new()),
-        Equality::Unequal => {}
-      },
-      None => {}
-    }
-
-    self.using = Some(on);
-
-    Ok(vec![Effect::Input(crate::effect::InputNotice::Using(on))])
+    let Ok(changed) = self.using.changed(on);
+    Ok(
+      changed
+        .into_iter()
+        .map(|&input| Effect::Input(crate::effect::InputNotice::Using(input)))
+        .collect(),
+    )
   }
 
   fn on_pad(&mut self, kind: EventType, code: u16, value: i32) -> Result<Vec<Effect>, Never> {
@@ -486,7 +454,7 @@ impl Controller {
         let Ok(name) = spoken_for(button);
         let Ok(pressed) = match edge {
           ButtonPress::Down => self.press(name),
-          ButtonPress::Up => self.release(name),
+          ButtonPress::Up => self.buttons.apply(held::Request::Up(name)),
         };
 
         done.extend(pressed);
@@ -516,123 +484,18 @@ impl Controller {
 
     match value {
       1 => self.press(button_2),
-      0 => self.release(button_2),
+      0 => self.buttons.apply(held::Request::Up(button_2)),
       _ => Ok(Vec::new()),
     }
   }
 
   fn press(&mut self, button: &'static str) -> Result<Vec<Effect>, Never> {
-    match PressStatus::from(self.holding.iter().any(|(down, _)| *down == button)) {
-      PressStatus::AlreadyHeld => return Ok(Vec::new()),
-      PressStatus::New => {}
-    }
-
-    let Ok(held) = self.held_buttons();
-    let Ok(found) = buttons::job_for(&self.table, self.mode, &held, button);
-
-    self.pressed_buttons.push(button);
-
-    let action = match found {
-      Some(job) => job.action.clone(),
-      None => return Ok(Vec::new()),
-    };
-    let Ok(holding) = console_core_number_conversion::fitted::<_, u32>(self.holding.len());
-
-    let Ok(()) = self.hold_press(button, action.clone(), holding);
-
-    let Ok(acted) = buttons::acted(&action, ButtonPress::Down);
-
-    Ok(acted.into_iter().collect())
-  }
-
-  fn hold_press(
-    &mut self,
-    button: &'static str,
-    action: MappedAction,
-    holding: u32,
-  ) -> Result<(), Never> {
-    match ::core::cmp::PartialOrd::partial_cmp(&(holding), &(AT_ONCE)) {
-      Some(::core::cmp::Ordering::Less) => self.hold_now(button, action),
-      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(()),
-    }
-  }
-
-  fn hold_now(&mut self, button: &'static str, action: MappedAction) -> Result<(), Never> {
-    self.holding.push((button, action.clone()));
-
-    let Ok(repeats) = action.repeats();
-
-    match repeats {
-      RepeatMode::WhileHeld => {
-        self.repeat = Repeat::Pressed(Stepping {
-          button,
-          action,
-          until: Seconds(STEP_AFTER),
-          gap: Seconds(STEP_FIRST),
-        });
-
-        Ok(())
-      }
-      RepeatMode::Once => Ok(()),
-    }
-  }
-
-  fn release(&mut self, button: &'static str) -> Result<Vec<Effect>, Never> {
-    self.pressed_buttons.retain(|held| *held != button);
-
-    let matched = self
-      .holding
-      .extract_if(.., |(down, _)| *down == button)
-      .next();
-    let (_, action) = match matched {
-      Some(holding) => holding,
-      None => return Ok(Vec::new()),
-    };
-
-    let Ok(()) = self.stop_repeat(button);
-
-    let Ok(acted) = buttons::acted(&action, ButtonPress::Up);
-
-    Ok(acted.into_iter().collect())
-  }
-
-  fn stop_repeat(&mut self, button: &'static str) -> Result<(), Never> {
-    match &self.repeat {
-      Repeat::Pressed(held) => match Equality::from(held.button == button) {
-        Equality::Equal => {
-          self.repeat = Repeat::Idle;
-
-          Ok(())
-        }
-        Equality::Unequal => Ok(()),
-      },
-      Repeat::Idle => Ok(()),
-    }
-  }
-
-  fn held_buttons(&self) -> Result<Vec<&'static str>, Never> {
-    let Ok(mut held) = self.pulled.held_names();
-
-    held.extend(self.pressed_buttons.iter().copied());
-
-    Ok(held)
-  }
-
-  fn let_go(&mut self) -> Result<Vec<Effect>, Never> {
-    self.repeat = Repeat::Idle;
-
-    let held = std::mem::take(&mut self.holding);
-
-    Ok(
-      held
-        .into_iter()
-        .flat_map(|(_, action)| {
-          let Ok(acted) = buttons::acted(&action, ButtonPress::Up);
-
-          acted
-        })
-        .collect(),
-    )
+    self.buttons.apply(held::Request::Down(held::Press {
+      button,
+      table: &self.table,
+      mode: self.mode,
+      pulled: self.pulled,
+    }))
   }
 
   fn on_touch(
@@ -693,49 +556,20 @@ fn touch_press(value: i32) -> Result<ButtonPress, Never> {
 
 impl Controller {
   pub fn tick(&mut self, seconds: Seconds) -> Result<Vec<Effect>, Never> {
-    let Ok(mut done) = self.tick_repeat(seconds);
+    let Ok(mut done) = self.buttons.apply(held::Request::Tick(seconds));
     let by = Point {
       x: self.thumbstick.0,
       y: self.thumbstick.1,
     };
-    let Ok(notches) = self.wheel.scroll(by, seconds);
-
-    match notches.len() {
-      0 => {}
-      1.. => done.push(Effect::Frame(notches)),
-    }
+    let Ok(frame) = self.wheel.frame(by, seconds);
+    done.extend(frame);
 
     Ok(done)
   }
 
-  fn tick_repeat(&mut self, seconds: Seconds) -> Result<Vec<Effect>, Never> {
-    let held = match &mut self.repeat {
-      Repeat::Pressed(held) => held,
-      Repeat::Idle => return Ok(Vec::new()),
-    };
-
-    held.until.0 -= seconds.0;
-
-    match ::core::cmp::PartialOrd::partial_cmp(&(held.until.0), &(0.0)) {
-      Some(::core::cmp::Ordering::Greater) => return Ok(Vec::new()),
-      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-    }
-
-    held.gap = Seconds((held.gap.0 * STEP_GATHER).max(STEP_FASTEST));
-    held.until = held.gap;
-
-    let Ok(acted) = buttons::acted(&held.action, ButtonPress::Down);
-
-    Ok(acted.into_iter().collect())
-  }
-
   pub fn wake(&self) -> Result<Wake, Never> {
     let Ok(finger) = self.finger.wake();
-
-    let stepping = match self.repeat {
-      Repeat::Pressed(_) => Wake::Within(POLL),
-      Repeat::Idle => Wake::OnInput,
-    };
+    let Ok(stepping) = self.buttons.wake();
 
     let stick = match (
       self.thumbstick.0.abs().partial_cmp(&0.0),
@@ -1469,11 +1303,12 @@ mod tests {
       now: THEN,
     });
 
-    assert!(
-      !typed
-        .iter()
-        .any(|what| matches!(what, Effect::Run(_) | Effect::Frame(_))),
-      "the compositor carries a key, and the daemon acting on one too is it happening twice"
+    assert_eq!(
+      typed,
+      [Effect::Input(crate::effect::InputNotice::Using(
+        Input::Keyboard
+      ))],
+      "the compositor alone acts on a physical key"
     );
     assert_eq!(
       held.saw(Arrived {

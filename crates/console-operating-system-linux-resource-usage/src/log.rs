@@ -1,6 +1,7 @@
 //! Read the Linux log with a fixed limit per record.
 
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_never::Never;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -8,8 +9,7 @@ use console_core_atomic_writes::{
   Effect,
   filesystem::{self, FileSystem},
 };
-use console_core_never::Never;
-use console_core_number_conversion::fitted;
+use console_core_number_conversion::{fitted, index};
 use console_resource_usage::{MAX_RECORD_BYTES, Moment, of};
 
 #[doc = "Bound the work of opening Battery independently of the log lifetime."]
@@ -57,10 +57,11 @@ fn sleep_in_tail_read_moments(
 ) -> io::Result<Option<console_resource_usage::Sleep>> {
   let records = match start {
     0 => bytes.as_slice(),
-    _ => match bytes.splitn(2, |byte| *byte == b'\n').nth(1) {
-      Some(complete) => complete,
-      None => return Ok(None),
-    },
+    _ => {
+      let mut lines = Lines(bytes);
+      let _partial = lines.next();
+      lines.0
+    }
   };
   let Ok(moments) = read_moments(records);
   let Ok(sleep) = console_resource_usage::last_battery_sleep(&moments);
@@ -85,10 +86,35 @@ pub(super) fn read_log<Files: FileSystem>(
   }
 }
 
-fn read_moments(bytes: &[u8]) -> Result<Vec<Moment>, Never> {
-  let mut moments = Vec::new();
+#[doc = "Split bytes before UTF-8 validation so a broken log entry affects only its own line."]
+pub(super) struct Lines<'a>(pub(super) &'a [u8]);
 
-  for record in bytes.split_inclusive(|byte| *byte == b'\n') {
+impl<'a> Iterator for Lines<'a> {
+  type Item = &'a [u8];
+
+  fn next(&mut self) -> Option<Self::Item> {
+    self.0.first()?;
+    let (line, rest) = match self
+      .0
+      .iter()
+      .enumerate()
+      .find_map(|(offset, byte)| match byte {
+        b'\n' => offset.checked_add(1),
+        _ => None,
+      }) {
+      Some(end) => self.0.split_at_checked(end)?,
+      None => (self.0, <&[u8]>::default()),
+    };
+    self.0 = rest;
+    Some(line)
+  }
+}
+
+fn read_moments(bytes: &[u8]) -> Result<Vec<Moment>, Never> {
+  let mut moments: Vec<Moment> = Vec::new();
+  let mut start = 0_u64;
+
+  for record in Lines(bytes) {
     let line = match record.strip_suffix(b"\n") {
       Some(terminated) => terminated,
       None => record,
@@ -109,28 +135,59 @@ fn read_moments(bytes: &[u8]) -> Result<Vec<Moment>, Never> {
       Err(_not_text) => continue,
     };
     let Ok(moment) = of(said);
-    moments.extend(moment);
+    let sample = match moment {
+      Some(reading) => reading,
+      None => continue,
+    };
+
+    let Ok(previous) = clock(moments.last());
+    let Ok(current) = clock(Some(&sample));
+
+    match previous.zip(current) {
+      Some((before, after)) if before == after => {}
+      Some(_) | None => {
+        let Ok(()) = order_run(&mut moments, start);
+        let Ok(boundary) = fitted(moments.len());
+        start = boundary;
+      }
+    }
+
+    moments.push(sample);
   }
 
-  for boot in moments.chunk_by_mut(|before, after| {
-    before
-      .power
-      .boot
-      .as_ref()
-      .is_some_and(|_| before.power.boot == after.power.boot)
-      && before.power.monotonic_ns.is_some()
-      && after.power.monotonic_ns.is_some()
-  }) {
-    boot.sort_by_key(|moment| moment.power.monotonic_ns);
-  }
-
+  let Ok(()) = order_run(&mut moments, start);
   Ok(moments)
+}
+
+fn clock(moment: Option<&Moment>) -> Result<Option<&str>, Never> {
+  Ok(moment.and_then(|sample| sample.power.monotonic_ns.and(sample.power.boot.as_deref())))
+}
+
+fn order_run(moments: &mut [Moment], start: u64) -> Result<(), Never> {
+  let Ok(offset) = index(start);
+
+  if let Some(run) = moments.get_mut(offset..) {
+    run.sort_by_key(|sample| sample.power.monotonic_ns);
+  }
+
+  Ok(())
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
   use console_core_atomic_writes::LocalFiles;
+
+  #[test]
+  fn a_missing_clock_delimits_runs_even_without_a_trailing_newline() {
+    let records = br#"{"at":4,"power":{"boot":"a","monotonic_ns":500}}
+{"at":3,"power":{"boot":"a"}}
+{"at":2,"power":{"boot":"a","monotonic_ns":200}}
+{"at":1,"power":{"boot":"a","monotonic_ns":100}}"#;
+    let Ok(logged) = read_moments(records);
+    let timestamps: Vec<_> = logged.into_iter().map(|moment| moment.at).collect();
+    assert_eq!(timestamps, [4, 3, 1, 2]);
+  }
 
   #[test]
   fn reading_recovers_at_the_next_line_after_oversized_or_unknown_records() -> io::Result<()> {

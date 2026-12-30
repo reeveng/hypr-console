@@ -4,7 +4,7 @@
 
 use core::marker::PhantomData;
 
-use crate::{EffectDependencies, Machine, Never, Queue, Service};
+use crate::{EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Publish {
@@ -51,6 +51,13 @@ impl State {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+  dylint_lib = "explicit116_no_unscoped_completion",
+  expect(
+    explicit116_no_unscoped_completion,
+    reason = "one ordered reader delivers exactly one reply per accepted read, with no overlapping or replaceable slot"
+  )
+)]
 pub enum Request<T> {
   Refresh,
   Completed(T),
@@ -75,7 +82,18 @@ impl<T> EffectDependencies for Effect<T> {
 pub struct Refresh<T>(PhantomData<fn() -> T>);
 
 #[doc = "Reject unknown services."]
-impl<T> Machine for Refresh<T> {
+#[doc = "Owner = One ordered reader owns the active read and the parent retains one follow-up flag."]
+#[doc = "Lifetime = 1 read per submission through its reply or queue rejection"]
+#[doc = "Cost = 2 effects at most per turn, publishing before the next read"]
+#[doc = "Failure = Rejection clears the pending read without publishing."]
+#[doc = "Recovery = Start idle with a fresh reader and submit a new refresh."]
+#[doc = "Late events = Stop ignores all replies and the driver serializes reads with exactly one reply each."]
+#[doc = "Authorize Initialize by reader owner -> none"]
+#[doc = "Authorize Refresh by observer -> Read"]
+#[doc = "Authorize Completed by ordered reader -> Publish, Read"]
+#[doc = "Authorize Rejected by submission queue -> none"]
+#[doc = "Authorize Stop by reader owner -> none"]
+impl<T> MultiEffectMachine for Refresh<T> {
   type Input = Policy;
   type State = State;
   type Request = Request<T>;
@@ -84,7 +102,7 @@ impl<T> Machine for Refresh<T> {
   fn initialize(
     policy: &Policy,
     _previous: Option<State>,
-    _effects: &mut Queue<Effect<T>>,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<State, Never> {
     Ok(State {
       policy: *policy,
@@ -95,7 +113,7 @@ impl<T> Machine for Refresh<T> {
   fn handle(
     state: State,
     request: Request<T>,
-    effects: &mut Queue<Effect<T>>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<State, Never> {
     let policy = state.policy;
     let Ok(phase) = match request {
@@ -112,7 +130,7 @@ impl<T> Machine for Refresh<T> {
 fn refresh<T>(
   phase: Phase,
   policy: Policy,
-  effects: &mut Queue<Effect<T>>,
+  effects: &mut impl EffectCollector<Effect<T>>,
 ) -> Result<Phase, Never> {
   match phase {
     Phase::Stopped => Ok(Phase::Stopped),
@@ -128,7 +146,7 @@ fn completed<T>(
   phase: Phase,
   policy: Policy,
   value: T,
-  effects: &mut Queue<Effect<T>>,
+  effects: &mut impl EffectCollector<Effect<T>>,
 ) -> Result<Phase, Never> {
   match phase {
     Phase::Stopped => Ok(Phase::Stopped),
@@ -144,7 +162,7 @@ fn completed<T>(
 fn follow_up<T>(
   policy: Policy,
   value: T,
-  effects: &mut Queue<Effect<T>>,
+  effects: &mut impl EffectCollector<Effect<T>>,
 ) -> Result<Phase, Never> {
   match policy.publish {
     Publish::Each => {
@@ -164,7 +182,7 @@ fn rejected(phase: Phase) -> Result<Phase, Never> {
   }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "alloc"))]
 mod tests {
   use super::*;
 

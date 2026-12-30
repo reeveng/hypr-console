@@ -36,7 +36,6 @@
 
 use console_bus::cli;
 use console_bus::messages::{Message, Value, Whom};
-use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_program_contract::Command;
 
@@ -188,7 +187,10 @@ pub fn quoted_string(said: &str) -> Result<Option<&str>, Never> {
 pub fn one_said(said: &str) -> Result<Option<String>, Never> {
   let Ok(quoted) = quoted_string(said);
 
-  Ok(quoted.reject(|value| value.is_empty()).map(str::to_owned))
+  Ok(match quoted {
+    None | Some("") => None,
+    Some(text) => Some(text.to_owned()),
+  })
 }
 
 pub const DEVICES: &str = "/proc/bus/input/devices";
@@ -225,19 +227,10 @@ impl Front {
 
     let capability = crate::vocabulary::capability_of(button)?;
 
-    Ok(Has::from(has.contains(&capability)))
+    Ok(Has::from(has.get(&capability)))
   }
 
   pub fn missing_buttons<'a>(&self, buttons: &[&'a str]) -> Result<Vec<&'a str>, Never> {
-    match Capabilities::from(self.capabilities.is_some()) {
-      Capabilities::Available => {}
-      Capabilities::Unreported => return Ok(Vec::new()),
-    }
-
-    self.missing_buttons_button(buttons)
-  }
-
-  fn missing_buttons_button<'a>(&self, buttons: &[&'a str]) -> Result<Vec<&'a str>, Never> {
     let mut missing = Vec::new();
 
     for button in buttons.iter().copied() {
@@ -268,10 +261,11 @@ impl Front {
 
     Ok(
       has
-        .iter()
-        .reject(|said| !said.starts_with(crate::vocabulary::BUTTON))
-        .reject(|said| taken.contains(said.as_str()))
-        .cloned()
+        .difference(&taken)
+        .flat_map(|said| {
+          let Ok(button) = crate::vocabulary::button_of(said);
+          button.map(|_| said.clone())
+        })
         .collect(),
     )
   }
@@ -282,8 +276,10 @@ pub fn capabilities(said: &str) -> Result<Option<BTreeSet<String>>, Never> {
     .split('"')
     .skip(1)
     .step_by(2)
-    .reject(|said_2| said_2.trim().is_empty())
-    .map(str::to_string)
+    .flat_map(|capability| match capability.trim() {
+      "" => None,
+      _ => Some(capability.to_string()),
+    })
     .collect();
 
   Ok(match found.len() {
@@ -292,66 +288,72 @@ pub fn capabilities(said: &str) -> Result<Option<BTreeSet<String>>, Never> {
   })
 }
 
-enum Probe {
-  Readable,
-  ReadError,
+enum Evidence {
+  Found,
+  Unreadable,
+  Other,
 }
 
-pub fn touchscreen(devices: &str) -> Result<Option<Has>, Never> {
-  match devices.trim() {
-    "" => return Ok(None),
-    _listed => {}
-  }
+fn detect(
+  devices: &str,
+  examine: impl Fn(&str) -> Result<Evidence, Never>,
+) -> Result<Option<Has>, Never> {
+  let absent = match devices.trim() {
+    "" => None,
+    _listed => Some(Has::No),
+  };
 
-  let mut probe = Probe::Readable;
+  scan_devices(devices, examine, absent)
+}
 
+fn scan_devices(
+  devices: &str,
+  examine: impl Fn(&str) -> Result<Evidence, Never>,
+  mut absent: Option<Has>,
+) -> Result<Option<Has>, Never> {
   for line in devices.lines() {
-    let Ok(properties) = properties(line);
+    let Ok(evidence) = examine(line);
 
-    match properties {
-      Properties::Bits(bits) => match bits & DIRECT {
-        DIRECT => return Ok(Some(Has::Yes)),
-        _elsewhere => {}
-      },
-      Properties::ReadFailed => probe = Probe::ReadError,
-      Properties::Elsewhere => {}
+    match evidence {
+      Evidence::Found => return Ok(Some(Has::Yes)),
+      Evidence::Unreadable => absent = None,
+      Evidence::Other => {}
     }
   }
 
-  absent_device(probe)
-}
-
-fn absent_device(probe: Probe) -> Result<Option<Has>, Never> {
-  Ok(match probe {
-    Probe::ReadError => None,
-    Probe::Readable => Some(Has::No),
-  })
+  Ok(absent)
 }
 
 const DIRECT: u64 = 1 << 1;
 
+pub fn touchscreen(devices: &str) -> Result<Option<Has>, Never> {
+  detect(devices, |line| {
+    let Ok(properties) = properties(line);
+
+    Ok(match properties {
+      Properties::Bits(bits) => match bits & DIRECT {
+        DIRECT => Evidence::Found,
+        _elsewhere => Evidence::Other,
+      },
+      Properties::ReadFailed => Evidence::Unreadable,
+      Properties::Elsewhere => Evidence::Other,
+    })
+  })
+}
+
 pub fn pad(devices: &str) -> Result<Option<Has>, Never> {
-  match devices.trim() {
-    "" => return Ok(None),
-    _listed => {}
-  }
-
-  let mut probe = Probe::Readable;
-
-  for line in devices.lines() {
+  detect(devices, |line| {
     let Ok(buttons) = buttons(line);
 
-    match buttons {
+    Ok(match buttons {
       Buttons::Bits(bits) => match bits & PAD {
-        0 => {}
-        _gamepad => return Ok(Some(Has::Yes)),
+        0 => Evidence::Other,
+        _gamepad => Evidence::Found,
       },
-      Buttons::ReadFailed => probe = Probe::ReadError,
-      Buttons::Below | Buttons::Elsewhere => {}
-    }
-  }
-
-  absent_device(probe)
+      Buttons::ReadFailed => Evidence::Unreadable,
+      Buttons::Below | Buttons::Elsewhere => Evidence::Other,
+    })
+  })
 }
 
 const PAD: u64 = 0xffff_ffff_0000_0000;
@@ -404,20 +406,6 @@ fn properties(line: &str) -> Result<Properties, Never> {
     Ok(bits) => Properties::Bits(bits),
     Err(_not_hex) => Properties::ReadFailed,
   })
-}
-
-enum Capabilities {
-  Available,
-  Unreported,
-}
-
-impl From<bool> for Capabilities {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Available,
-      false => Self::Unreported,
-    }
-  }
 }
 
 #[cfg(test)]
@@ -521,9 +509,14 @@ B: ABS=10000000003
       !spare.contains(&"Gamepad:Button:South".to_string()),
       "{spare:?}"
     );
-    assert!(
-      spare.iter().all(|said| said.starts_with("Gamepad:Button:")),
-      "{spare:?}"
+    assert_eq!(
+      spare,
+      [
+        "Gamepad:Button:DPadLeft",
+        "Gamepad:Button:LeftPaddle1",
+        "Gamepad:Button:QuickAccess",
+        "Gamepad:Button:RightPaddle3",
+      ]
     );
   }
 

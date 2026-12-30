@@ -231,34 +231,45 @@ fn asked(words: &[String]) -> Result<Arguments, ValidationError> {
 
   let decided = match session {
     None => asked_window(name, autologin, fell),
-    Some(kind) => match (autologin, kind, fell) {
-      (Presence::Absent, GREETER_SESSION, Presence::Absent) => Ok(Arguments::Worker(
-        Worker::Greeter(Before::Boot),
-        name.clone(),
-      )),
-      (Presence::Absent, GREETER_SESSION, Presence::Present) => Ok(Arguments::Worker(
-        Worker::Greeter(Before::Desktop(Ended::Fell)),
-        name.clone(),
-      )),
-      (Presence::Absent, DESKTOP_SESSION, Presence::Absent) => {
-        Ok(Arguments::Worker(Worker::Desktop, name.clone()))
-      }
-      (Presence::Absent, DESKTOP_SESSION, Presence::Present) => {
-        Err(Reason::ExtraArgument(FELL.spelling.to_string()))
-      }
-      (Presence::Present, _kind, Presence::Absent | Presence::Present) => {
-        Err(Reason::ExtraArgument(AUTOLOGIN.spelling.to_string()))
-      }
-      (Presence::Absent, other, Presence::Absent | Presence::Present) => {
-        Err(Reason::InvalidValue {
-          of: SESSION.spelling,
-          value: other.to_string(),
-        })
-      }
-    },
+    Some(kind) => asked_worker((name, kind), autologin, fell),
   };
 
   asked_with_decided(&line, decided)
+}
+
+fn asked_worker(
+  (name, kind): (&str, &str),
+  autologin: Presence,
+  fell: Presence,
+) -> Result<Arguments, Reason> {
+  let worker = match (autologin, kind, fell) {
+    (Presence::Present, _, _) => {
+      return Err(Reason::ExtraArgument(AUTOLOGIN.spelling.to_owned()));
+    }
+    (Presence::Absent, GREETER_SESSION, _) => {
+      let Ok(before) = greeter_start(fell);
+      Worker::Greeter(before)
+    }
+    (Presence::Absent, DESKTOP_SESSION, Presence::Absent) => Worker::Desktop,
+    (Presence::Absent, DESKTOP_SESSION, Presence::Present) => {
+      return Err(Reason::ExtraArgument(FELL.spelling.to_owned()));
+    }
+    (Presence::Absent, other, _) => {
+      return Err(Reason::InvalidValue {
+        of: SESSION.spelling,
+        value: other.to_owned(),
+      });
+    }
+  };
+
+  Ok(Arguments::Worker(worker, name.to_owned()))
+}
+
+fn greeter_start(fell: Presence) -> Result<Before, Never> {
+  Ok(match fell {
+    Presence::Absent => Before::Boot,
+    Presence::Present => Before::Desktop(Ended::Fell),
+  })
 }
 
 fn asked_window(
@@ -626,11 +637,7 @@ fn desktop_session(
   let session = open_desktop(person)?;
   let Ok(mut starting) = console_core_external_programs::command_for(program);
   let Ok(()) = prepared(&mut starting, &session, person);
-  let opened_2 = LocalLoginResources::run(system::console(Path::new(CONSOLE)));
-  let console = opened_2.map_err(LoginWindowError::Console)?;
-  let wired = wired(&mut starting, &console);
-
-  wired?;
+  let _console = wire_desktop(&mut starting)?;
   starting.args(rest);
 
   LocalLoginResources::run(system::started_as(
@@ -639,14 +646,24 @@ fn desktop_session(
     Terminal::Controlling,
   ))
   .map_err(LoginWindowError::Starting)?;
-  let ended = run_session(&mut starting, &mut LocalPolling, |_| {
-    let mut pipe = io::stdout().lock();
-    pipe.write_all(&STARTED)?;
-    pipe.flush()
-  });
+  let ended = run_session(&mut starting, &mut LocalPolling, |_| report_started());
   drop(session);
 
   ended
+}
+
+fn report_started() -> io::Result<()> {
+  let mut pipe = io::stdout().lock();
+  pipe.write_all(&STARTED)?;
+  pipe.flush()
+}
+
+fn wire_desktop(starting: &mut Command) -> Result<File, LoginWindowError> {
+  let opened = LocalLoginResources::run(system::console(Path::new(CONSOLE)));
+  let console = opened.map_err(LoginWindowError::Console)?;
+
+  wired(starting, &console)?;
+  Ok(console)
 }
 
 fn desktop_command(named: &str) -> Result<Vec<String>, LoginWindowError> {
@@ -754,20 +771,7 @@ fn greeted(
 
   let began = console_operating_system::Effect::run(alongside(), &mut starting);
   let mut running = began.map_err(LoginWindowError::Starting)?;
-  let Ok(reading) = running.take_stdout();
-  let Ok(writing) = running.take_stdin();
-  let (pipe, output) = match (reading, writing) {
-    (Some(from_greeter), Some(to_greeter)) => (from_greeter, to_greeter),
-    (None, _) | (Some(_), None) => return Err(LoginWindowError::GreeterLeft),
-  };
-  let Ok(fingerprint) = Verifier::new(&person.name).run(&mut LocalLoginResources);
-  let input = Reader::new(pipe, REQUEST_BYTES).map_err(LoginWindowError::Starting)?;
-  let mut conversation = Conversation {
-    input,
-    output,
-    fingerprint,
-    patterns: PatternAttempts::default(),
-  };
+  let mut conversation = conversation_with(&mut running, person)?;
   let Ok(ended) = greeted_iterate(hash, &mut conversation);
   let choice = match ended {
     Ok(outcome) => outcome?,
@@ -777,6 +781,26 @@ fn greeted(
   drop(conversation.fingerprint);
 
   greeted_with_running(&mut running, choice)
+}
+
+fn conversation_with(
+  running: &mut BoundToParent,
+  person: &Person,
+) -> Result<Conversation, LoginWindowError> {
+  let Ok(reading) = running.take_stdout();
+  let Ok(writing) = running.take_stdin();
+  let (pipe, output) = match (reading, writing) {
+    (Some(from_greeter), Some(to_greeter)) => (from_greeter, to_greeter),
+    (None, _) | (Some(_), None) => return Err(LoginWindowError::GreeterLeft),
+  };
+  let Ok(fingerprint) = Verifier::new(&person.name).run(&mut LocalLoginResources);
+  let input = Reader::new(pipe, REQUEST_BYTES).map_err(LoginWindowError::Starting)?;
+  Ok(Conversation {
+    input,
+    output,
+    fingerprint,
+    patterns: PatternAttempts::default(),
+  })
 }
 
 fn greeted_iterate(
@@ -826,7 +850,7 @@ impl Conversation {
   fn heard(
     &mut self,
     hash: &Hash,
-    clock: impl Fn() -> std::time::Instant,
+    clock: impl Fn() -> console_waiting::clock::Instant,
   ) -> Result<Step<(), Choice>, LoginWindowError> {
     let ready = listening(&self.input, &self.fingerprint).map_err(LoginWindowError::Starting)?;
 
@@ -842,7 +866,7 @@ impl Conversation {
   fn read_request(
     &mut self,
     hash: &Hash,
-    clock: impl Fn() -> std::time::Instant,
+    clock: impl Fn() -> console_waiting::clock::Instant,
   ) -> Result<Step<(), Choice>, LoginWindowError> {
     let line = match self.input.read() {
       Ok(Some(line)) => line,
@@ -862,7 +886,7 @@ impl Conversation {
     &mut self,
     request: Option<FromGreeter>,
     hash: &Hash,
-    clock: impl Fn() -> std::time::Instant,
+    clock: impl Fn() -> console_waiting::clock::Instant,
   ) -> Result<Step<(), Choice>, LoginWindowError> {
     let reply = match request {
       Some(FromGreeter::Ready) => return Self::signal_ready(),

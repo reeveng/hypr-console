@@ -139,7 +139,6 @@ fn ask_for(showing: &dyn Showing, wanted: &Wanted, going_on: &str) -> Result<(),
 
 fn dropped_jobs() -> std::io::Result<Vec<console_program_contract::background_job::Work>> {
   use console_core_atomic_writes::filesystem;
-  use console_program_contract::background_job::{FileOperation, Work};
   let Ok(directory) = place::LocalPlaces::run(place::dropped());
   let folder = directory.ok_or(std::io::ErrorKind::NotFound)?;
   let files = LocalFiles::run(filesystem::read_directory(&folder))?;
@@ -147,17 +146,25 @@ fn dropped_jobs() -> std::io::Result<Vec<console_program_contract::background_jo
 
   for file in files {
     let item = file?;
-    let path = item.path();
-    let Ok(status) = place::LocalFiles::run(place::file_status(&path));
-
-    match (status, path.to_str()) {
-      (place::FileStatus::File, Some(path_2)) => jobs.push(Work::File {
-        path: path_2.to_owned(),
-        operation: FileOperation::RenderWallpaper,
-      }),
-      (place::FileStatus::Other, _) | (_, None) => {}
-    }
+    let Ok(job) = render_job(&item.path());
+    jobs.extend(job);
   }
 
   Ok(jobs)
+}
+
+fn render_job(
+  path: &std::path::Path,
+) -> Result<Option<console_program_contract::background_job::Work>, Never> {
+  use console_program_contract::background_job::{FileOperation, Work};
+
+  let Ok(status) = place::LocalFiles::run(place::file_status(path));
+
+  Ok(match (status, path.to_str()) {
+    (place::FileStatus::File, Some(path_2)) => Some(Work::File {
+      path: path_2.to_owned(),
+      operation: FileOperation::RenderWallpaper,
+    }),
+    (place::FileStatus::Other, _) | (_, None) => None,
+  })
 }

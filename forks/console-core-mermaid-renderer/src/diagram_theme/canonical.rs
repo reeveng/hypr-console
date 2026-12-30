@@ -11,14 +11,14 @@ use super::typography::{
     LineHeight, Specified, TextAlign, TextDecoration, TextStyle, TextStylePatch, TextTransform,
     TypographySpec, WhiteSpace, WrapMode,
 };
-use super::{FontCatalog, FontStack, FontStyle};
+use super::{FontCatalogue, FontStack, FontStyle};
 
 const RECIPE_FINGERPRINT_DOMAIN: &[u8] = b"merman-theme-recipe-v1";
 
 #[must_use]
 pub(crate) fn recipe_fingerprint(
     spec: &DiagramThemeSpec,
-    catalog: &FontCatalog,
+    catalogue: &FontCatalogue,
     requirements: &ThemeRequirements,
 ) -> [u8; 32] {
     let mut encoder = CanonicalEncoder::new(RECIPE_FINGERPRINT_DOMAIN);
@@ -30,7 +30,7 @@ pub(crate) fn recipe_fingerprint(
     encoder.field("canvas", |encoder_5| encode_canvas(encoder_5, spec.canvas()));
     encoder.field("effects", |encoder_6| encode_effects(encoder_6, spec.effects()));
     encoder.field("font-catalog", |encoder_7| {
-        encoder_7.bytes(catalog.fingerprint().as_bytes())
+        encoder_7.bytes(catalogue.fingerprint().as_bytes())
     });
     encoder.field("requirements", |encoder_8| {
         encoder_8.field("theme-capabilities", |encoder_9| {
@@ -2188,9 +2188,9 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(
-            left.report().font_catalog_fingerprint(),
-            right.report().font_catalog_fingerprint(),
-            "requirements must not alter the retained catalog"
+            left.report().font_catalogue_fingerprint(),
+            right.report().font_catalogue_fingerprint(),
+            "requirements must not alter the retained catalogue"
         );
         assert_ne!(
             left.recipe_fingerprint(),

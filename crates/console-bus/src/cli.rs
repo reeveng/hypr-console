@@ -57,11 +57,3 @@ fn captured<P: Programs>(words: &[&str], programs: &mut P) -> std::io::Result<St
     }
   }
 }
-
-pub fn monitor_session(rules: &[String]) -> Result<Command, Never> {
-  let Ok(mut buffering) = Program::Stdbuf.command();
-  let Ok(words) = arguments(["--user", "monitor"]);
-  buffering.arg("-oL").args(words).args(rules);
-
-  Ok(buffering)
-}

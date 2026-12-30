@@ -69,46 +69,57 @@ fn label(text: &str) -> core::result::Result<String, console_core_never::Never> 
   )
 }
 
-fn mermaid(spans: &[Span], range: Range<u64>) -> Result<String> {
-  let mut lanes = BTreeMap::<String, Vec<(u64, u64)>>::new();
+type Lanes = BTreeMap<String, Vec<Range<u64>>>;
+
+fn add_period(
+  lanes: &mut Lanes,
+  name: &str,
+  period: Range<u64>,
+) -> core::result::Result<(), console_core_never::Never> {
+  let Ok(section) = label(name);
+  let lane = lanes.entry(section).or_default();
+
+  match lane
+    .last_mut()
+    .reject(|previous| previous.end != period.start)
+  {
+    Some(previous) => previous.end = period.end,
+    None => lane.push(period),
+  }
+
+  Ok(())
+}
+
+fn clipped(
+  spans: &[Span],
+  range: Range<u64>,
+) -> core::result::Result<Lanes, console_core_never::Never> {
+  let mut lanes = Lanes::new();
 
   for span in spans {
     let start = span.start.max(range.start);
     let end = span.end.min(range.end);
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(start), &(end)) {
-      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-        continue;
-      }
-      Some(::core::cmp::Ordering::Less) | None => {}
+    match start.cmp(&end) {
+      std::cmp::Ordering::Greater | std::cmp::Ordering::Equal => continue,
+      std::cmp::Ordering::Less => {}
     }
 
-    'over_name_2: for name in [
+    let names = [
       Some(span.activity.app.as_str()),
       span.activity.site.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-      let lane = lanes
-        .entry({
-          let Ok(explicit_value) = label(name);
-          explicit_value
-        })
-        .or_default();
+    ];
 
-      match lane.last_mut().reject(|previous| previous.1 != start) {
-        Some(previous) => {
-          previous.1 = end;
-          continue 'over_name_2;
-        }
-        None => {}
-      }
-
-      lane.push((start, end));
+    for name in names.into_iter().flatten() {
+      let Ok(()) = add_period(&mut lanes, name, start..end);
     }
   }
 
+  Ok(lanes)
+}
+
+fn mermaid(spans: &[Span], range: Range<u64>) -> Result<String> {
+  let Ok(lanes) = clipped(spans, range);
   let mut document =
     String::from("# Habits\n\nSampled foreground activity. Blank time is unmeasured.\n\n");
 
@@ -120,13 +131,17 @@ fn mermaid(spans: &[Span], range: Range<u64>) -> Result<String> {
     1.. => {}
   }
 
+  write_lanes(document, lanes)
+}
+
+fn write_lanes(mut document: String, lanes: Lanes) -> Result<String> {
   document.push_str("```mermaid\ngantt\n    title Foreground activity\n    dateFormat X\n    axisFormat %b %d %H:%M\n    todayMarker off\n");
   let mut id = 0;
 
   for (name, periods) in lanes {
     writeln!(document, "    section {name}")?;
 
-    for (start, end) in periods {
+    for Range { start, end } in periods {
       id = i32::wrapping_add(id, 1);
       writeln!(
         document,

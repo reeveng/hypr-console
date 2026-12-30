@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 use console_operating_system_files_local::transactions::open_read_write;
-use console_operating_system_linux_login::system;
+use console_operating_system_linux_login::system::{self, LoginResources};
 use rustix::{pty, termios};
 
 const OPENING: &str = "CONSOLE_TEST_OPENING";
@@ -55,7 +55,7 @@ fn owned(terminal: &File) -> Result<Owned, Never> {
 
 fn opened_in_a_session_of_its_own(how: &str) -> Result<Owned, io::Error> {
   let (_master, at) = pseudo()?;
-  let this_test = std::env::current_exe()?;
+  let this_test = system::LocalLoginResources.executable()?;
   let child = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
     {

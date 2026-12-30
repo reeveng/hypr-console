@@ -1,4 +1,7 @@
-use crate::{ScaleFactor, derive_settings};
+use crate::{
+  RenderError, ScaleFactor,
+  canvas::{Brush, Canvas, Draw},
+};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
@@ -6,6 +9,10 @@ use console_core_never::Never;
 use console_core_number_conversion::{
   fitted, index, nearest_f32_from_f64, nearest_f32_from_u64, toward_zero_u8, toward_zero_u16,
   toward_zero_u32, whole_u16,
+};
+use console_core_path_rasterizer::{
+  Color, CoverageMode, FilterQuality, IntSize, LineCap, LineJoin, Mask, Pixmap, PixmapPaint,
+  SpreadMode, Stroke, StrokeDash,
 };
 use console_core_picture_scaling::{Channels, catmull_rom};
 use console_core_portable_document_interpreter::encode::EncodedShadingPattern;
@@ -20,19 +27,53 @@ use console_core_portable_document_interpreter::{
 use kurbo::{Affine, BezPath, Point, Rect, Shape, Vec2};
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::sync::Arc;
-use vello_cpu::color::palette::css::{BLACK, TRANSPARENT};
-use vello_cpu::color::{AlphaColor, Srgb};
-use vello_cpu::peniko::{Compose, Fill, ImageQuality, ImageSampler, Mix};
-use vello_cpu::{
-  Image, ImageSource, Mask, PaintType, Pixmap, RenderContext, RenderSettings, peniko,
-};
 
 const MAX_IMAGE_PIXELS: u64 = 1 << 28;
 
-enum StrokeTarget {
-  Text,
-  Path,
+struct GlyphPlacement {
+  transform: Affine,
+  glyph_transform: Affine,
+}
+
+enum StrokeTarget<'a> {
+  Text(&'a StrokeProps),
+  Path(&'a StrokeProps),
+}
+
+impl<'a> StrokeTarget<'a> {
+  fn parameters(self) -> Result<(&'a StrokeProps, f32), Never> {
+    Ok(match self {
+      Self::Text(props) => (props, 0.25),
+      Self::Path(props) => (props, 1.0),
+    })
+  }
+}
+
+fn join(value: kurbo::Join) -> Result<LineJoin, Never> {
+  Ok(match value {
+    kurbo::Join::Round => LineJoin::Round,
+    kurbo::Join::Miter => LineJoin::Miter,
+    kurbo::Join::Bevel => LineJoin::Bevel,
+  })
+}
+
+fn cap(value: kurbo::Cap) -> Result<LineCap, Never> {
+  Ok(match value {
+    kurbo::Cap::Round => LineCap::Round,
+    kurbo::Cap::Square => LineCap::Square,
+    kurbo::Cap::Butt => LineCap::Butt,
+  })
+}
+
+fn dash_pattern(props: &StrokeProps) -> Result<Option<StrokeDash>, Never> {
+  let mut lengths = props.dash_array.clone();
+
+  match lengths.chunks_exact(2).remainder() {
+    [] => {}
+    [_last, ..] => lengths.extend_from_within(..),
+  }
+
+  StrokeDash::new(lengths, props.dash_offset)
 }
 
 enum Surface {
@@ -43,30 +84,6 @@ enum Surface {
 enum GlyphContext {
   Ordinary,
   Type3,
-}
-
-#[derive(Clone, Copy)]
-enum Transparency {
-  Opaque,
-  Possible,
-}
-
-impl From<bool> for Transparency {
-  fn from(possible: bool) -> Self {
-    match possible {
-      true => Self::Possible,
-      false => Self::Opaque,
-    }
-  }
-}
-
-impl From<Transparency> for bool {
-  fn from(transparency: Transparency) -> Self {
-    match transparency {
-      Transparency::Possible => true,
-      Transparency::Opaque => false,
-    }
-  }
 }
 
 enum AlphaLayout {
@@ -83,23 +100,176 @@ impl From<bool> for AlphaLayout {
   }
 }
 
-#[derive(Clone, Copy)]
-enum AlphaChannel {
-  Present,
-  Absent,
-}
-
-#[derive(Clone, Copy)]
 enum Resampling {
-  Downsample,
+  Downsample(Size<u32>),
   Original,
 }
 
-impl From<bool> for Resampling {
-  fn from(downsample: bool) -> Self {
-    match downsample {
-      true => Self::Downsample,
-      false => Self::Original,
+struct Samples {
+  size: Size<u32>,
+  channels: Channels,
+  bytes: Vec<u8>,
+}
+
+impl Samples {
+  fn validated(data: ImageData, alpha: Option<LumaData>) -> Result<Option<Self>, Never> {
+    let Ok(width) = data.width();
+    let Ok(height) = data.height();
+    let size = Size { width, height };
+    let Ok(area) = image_area(size);
+    let count = match area {
+      Some(pixels) => u64::from(pixels),
+      None => return Ok(None),
+    };
+    let Ok(source) = Self::source(data, size, count);
+
+    match (source, alpha) {
+      (Some(samples), Some(mask)) => samples.with_alpha(mask, count),
+      (Some(samples), None) => Ok(Some(samples)),
+      (None, _) => Ok(None),
+    }
+  }
+
+  fn source(data: ImageData, size: Size<u32>, count: u64) -> Result<Option<Self>, Never> {
+    let (channels, bytes, expected) = match data {
+      ImageData::Rgb(rgb) => (Channels::Rgb, rgb.data, count.within_limits_multiply(3)),
+      ImageData::Luma(luma) => (Channels::Grey, luma.data, count),
+    };
+    let Ok(length) = fitted::<_, u64>(bytes.len());
+
+    match length.cmp(&expected) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => return Ok(None),
+    }
+
+    Ok(Some(Self {
+      channels,
+      bytes,
+      size,
+    }))
+  }
+
+  fn with_alpha(self, mask: LumaData, count: u64) -> Result<Option<Self>, Never> {
+    let Ok(length) = fitted::<_, u64>(mask.data.len());
+
+    match length.cmp(&count) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => return Ok(None),
+    }
+
+    let bytes = match self.channels {
+      Channels::Rgb => self
+        .bytes
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(mask.data)
+        .flat_map(|(&[r, g, b], a)| [r, g, b, a])
+        .collect(),
+      Channels::Grey => self
+        .bytes
+        .into_iter()
+        .zip(mask.data)
+        .flat_map(|(grey, a)| [grey, grey, grey, a])
+        .collect(),
+      Channels::Rgba => return Ok(None),
+    };
+    Ok(Some(Self {
+      channels: Channels::Rgba,
+      bytes,
+      size: self.size,
+    }))
+  }
+
+  fn plan(&self, transform: Affine) -> Result<Option<Resampling>, Never> {
+    let Ok((x, y)) = x_y_advances(&transform);
+    let Ok(x_scale) = nearest_f32_from_f64(x.length());
+    let Ok(y_scale) = nearest_f32_from_f64(y.length());
+
+    match x_scale.min(y_scale).partial_cmp(&1.0) {
+      Some(Ordering::Less) => {}
+      Some(Ordering::Equal | Ordering::Greater) => return Ok(Some(Resampling::Original)),
+      None => return Ok(None),
+    }
+
+    let Ok(width) = nearest_f32_from_u64(u64::from(self.size.width));
+    let Ok(height) = nearest_f32_from_u64(u64::from(self.size.height));
+    const MAX_DOWNSAMPLED_DIMENSION: u16 = u16::MAX / 2;
+    let maximum = f32::from(MAX_DOWNSAMPLED_DIMENSION);
+    let Ok(w) = toward_zero_u32(f64::from((width * x_scale).ceil().max(1.0).min(maximum)));
+    let Ok(h) = toward_zero_u32(f64::from((height * y_scale).ceil().max(1.0).min(maximum)));
+    let target = Size {
+      width: w,
+      height: h,
+    };
+    let Ok(area) = image_area(target);
+    Ok(area.map(|_| Resampling::Downsample(target)))
+  }
+
+  fn rasterize(
+    self,
+    target: Size<u32>,
+    glyph: &GlyphContext,
+  ) -> Result<Option<(Pixmap, Affine)>, Never> {
+    let bytes = match catmull_rom(self.bytes, self.size, target, self.channels) {
+      Ok(pixels) => pixels,
+      Err(_invalid_image) => return Ok(None),
+    };
+    let Ok(rgba) = Self::rgba(self.channels, bytes);
+    Self::positioned(self.channels, rgba, target, glyph)
+  }
+
+  fn rgba(channels: Channels, bytes: Vec<u8>) -> Result<Vec<u8>, Never> {
+    Ok(match channels {
+      Channels::Grey => bytes
+        .into_iter()
+        .flat_map(|grey| [grey, grey, grey, 255])
+        .collect(),
+      Channels::Rgb => bytes
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b]| [r, g, b, 255])
+        .collect(),
+      Channels::Rgba => bytes,
+    })
+  }
+
+  fn positioned(
+    channels: Channels,
+    rgba: Vec<u8>,
+    target: Size<u32>,
+    glyph: &GlyphContext,
+  ) -> Result<Option<(Pixmap, Affine)>, Never> {
+    let (pixels, size, offset) = match glyph {
+      GlyphContext::Ordinary => (rgba, target, Affine::IDENTITY),
+      GlyphContext::Type3 => {
+        let Ok(prepared) = padded_glyph(&rgba, target);
+
+        match prepared {
+          Some(image) => (image.pixels, image.size, Affine::translate((-2.0, -2.0))),
+          None => return Ok(None),
+        }
+      }
+    };
+    let Ok(image) = Self::pixmap_data(channels, size, pixels);
+    Ok(image.map(|pixmap| (pixmap, offset)))
+  }
+
+  fn pixmap_data(
+    channels: Channels,
+    size: Size<u32>,
+    pixels: Vec<u8>,
+  ) -> Result<Option<Pixmap>, Never> {
+    let Ok(dimensions) = IntSize::from_wh(size.width, size.height);
+    let extent = match dimensions {
+      Some(value) => value,
+      None => return Ok(None),
+    };
+
+    match channels {
+      Channels::Rgba => Pixmap::from_rgba8(pixels, extent),
+      Channels::Rgb | Channels::Grey => Pixmap::from_vec(pixels, extent),
     }
   }
 }
@@ -119,44 +289,31 @@ impl From<bool> for Compositing {
 }
 
 pub(crate) struct Renderer<'cache> {
-  pub(crate) ctx: RenderContext,
+  pub(crate) ctx: Canvas,
   surface: Surface,
-  pub(crate) soft_mask_cache: HashMap<u128, Mask>,
+  soft_mask_cache: HashMap<u128, Mask>,
   outlines: &'cache mut HashMap<u128, BezPath>,
-  pub(crate) cur_mask: Option<Mask>,
   glyph: GlyphContext,
-  image_transparency_stack: Vec<Transparency>,
 }
 
 impl<'cache> Renderer<'cache> {
   pub(crate) fn new(
     size: Size<u16>,
-    settings: RenderSettings,
     outlines: &'cache mut HashMap<u128, BezPath>,
   ) -> Result<Self, Never> {
+    let Ok(ctx) = Canvas::new(size);
     Ok(Self {
-      ctx: RenderContext::new_with(size.width, size.height, settings),
+      ctx,
       surface: Surface::Canvas,
       soft_mask_cache: HashMap::default(),
       outlines,
-      cur_mask: None,
       glyph: GlyphContext::Ordinary,
-
-      image_transparency_stack: Vec::new(),
     })
   }
 
-  fn set_stroke_properties(
-    &mut self,
-    stroke_props: &StrokeProps,
-    target: StrokeTarget,
-  ) -> Result<(), Never> {
-    let threshold = match target {
-      StrokeTarget::Text => 0.25,
-      StrokeTarget::Path => 1.0,
-    };
-
-    let Ok(factor) = max_factor(self.ctx.transform());
+  fn set_stroke_properties(&mut self, target: StrokeTarget<'_>) -> Result<(), Never> {
+    let Ok((stroke_props, threshold)) = target.parameters();
+    let Ok(factor) = max_factor(&self.ctx.transform);
     let min_factor = factor.0;
     let mut line_width = stroke_props.line_width.max(0.01);
     let transformed_width = line_width * min_factor;
@@ -173,7 +330,7 @@ impl<'cache> Renderer<'cache> {
       _ => {}
     }
 
-    let widest = 4.0 * (f32::from(self.ctx.width()) + f32::from(self.ctx.height()));
+    let widest = 4.0 * (f32::from(self.ctx.size.width) + f32::from(self.ctx.size.height));
 
     match (
       min_factor.is_finite(),
@@ -186,25 +343,16 @@ impl<'cache> Renderer<'cache> {
       _ => {}
     }
 
-    let stroke = kurbo::Stroke {
-      width: <f64 as ::core::convert::From<::core::primitive::f32>>::from(line_width),
-      join: stroke_props.line_join,
-      miter_limit: <f64 as ::core::convert::From<::core::primitive::f32>>::from(
-        stroke_props.miter_limit,
-      ),
-      start_cap: stroke_props.line_cap,
-      end_cap: stroke_props.line_cap,
-      dash_pattern: stroke_props
-        .dash_array
-        .iter()
-        .map(|n| <f64 as ::core::convert::From<::core::primitive::f32>>::from(*n))
-        .collect(),
-      dash_offset: <f64 as ::core::convert::From<::core::primitive::f32>>::from(
-        stroke_props.dash_offset,
-      ),
+    let Ok(line_join) = join(stroke_props.line_join);
+    let Ok(line_cap) = cap(stroke_props.line_cap);
+    let Ok(dash) = dash_pattern(stroke_props);
+    self.ctx.stroke = Stroke {
+      width: line_width,
+      line_join,
+      line_cap,
+      miter_limit: stroke_props.miter_limit,
+      dash,
     };
-
-    self.ctx.set_stroke(stroke);
 
     Ok(())
   }
@@ -221,31 +369,38 @@ impl<'cache> Renderer<'cache> {
     };
     let Ok(width) = image.width();
     let Ok(height) = image.height();
-    let transform = *self.ctx.transform()
+    let transform = self.ctx.transform
       * Affine::scale_non_uniform(
         f64::from(width) / f64::from(alpha.width),
         f64::from(height) / f64::from(alpha.height),
       );
-    let size = Size {
-      width: self.ctx.width(),
-      height: self.ctx.height(),
-    };
-    let Ok(settings) = derive_settings(self.ctx.render_settings());
-    let Ok(mut renderer) = Renderer::new(size, settings, self.outlines);
-    let mut mask_pix = Pixmap::new(size.width, size.height);
-    renderer.ctx.set_transform(transform);
+    let Ok(mut renderer) = Renderer::new(self.ctx.size, self.outlines);
+    renderer.ctx.transform = transform;
     let Ok(()) = renderer.draw_pixels(rgb_3, Some(alpha));
-    renderer.ctx.flush();
-    let mut resources = vello_cpu::Resources::default();
-    renderer.ctx.render_to_pixmap(&mut resources, &mut mask_pix);
-
-    self.ctx.push_mask_layer(Mask::new_alpha(&mask_pix));
-    self.image_transparency_stack.push(Transparency::Possible);
+    let mask_pix = match renderer.ctx.finish() {
+      Ok(pixmap) => pixmap,
+      Err(error) => return self.ctx.fail(error),
+    };
+    let Ok(mask) = draw_rendered_mask(&mask_pix, MaskType::Alpha);
+    let Ok(()) = self.ctx.push_layer(PixmapPaint::default(), Some(mask));
     let Ok(()) = self.draw_pixels(image, None);
-    self.image_transparency_stack.pop();
-    self.ctx.pop_layer();
+    let Ok(()) = self.ctx.pop_layer();
 
     Ok(())
+  }
+
+  fn draw_decoded(
+    &mut self,
+    decoded: Option<(ImageData, Option<LumaData>)>,
+    transform: Affine,
+  ) -> Result<(), Never> {
+    let (data, alpha) = match decoded {
+      Some(samples) => samples,
+      None => return Ok(()),
+    };
+    let Ok((sx, sy)) = data.scale_factors();
+    self.ctx.transform = transform * Affine::scale_non_uniform(f64::from(sx), f64::from(sy));
+    self.draw_image(data, alpha)
   }
 
   fn draw_image(&mut self, image: ImageData, alpha: Option<LumaData>) -> Result<(), Never> {
@@ -270,283 +425,50 @@ impl<'cache> Renderer<'cache> {
     image_data: ImageData,
     alpha_data: Option<LumaData>,
   ) -> Result<(), Never> {
-    let cur_transform = *self.ctx.transform();
-    let mut additional_transform = Affine::IDENTITY;
-
-    let Ok((x, y)) = x_y_advances(&cur_transform);
-    let Ok(x_scale) = nearest_f32_from_f64(x.length());
-    let Ok(y_scale) = nearest_f32_from_f64(y.length());
-    let Ok(mut img_width) = image_data.width();
-    let Ok(mut img_height) = image_data.height();
-    let Ok(count) = image_area(Size {
-      width: img_width,
-      height: img_height,
-    });
-    let count_2 = match count {
-      Some(pixels) => pixels,
-      None => return Ok(()),
-    };
-    let count_3 = u64::from(count_2);
-    let Ok(rgb_samples) = Self::draw_rgb_samples(&image_data);
-    let expected = match image_data {
-      ImageData::Rgb(_) => count_3.within_limits_multiply(3),
-      ImageData::Luma(_) => count_3,
-    };
-
-    match Equality::from(rgb_samples == expected) {
-      Equality::Equal => {}
-      Equality::Unequal => return Ok(()),
-    }
-
-    match alpha_data.as_ref() {
-      Some(alpha) => {
-        let Ok(samples) = fitted::<_, u64>(alpha.data.len());
-
-        match Equality::from(samples == count_3) {
-          Equality::Equal => {}
-          Equality::Unequal => return Ok(()),
-        }
-      }
-      None => {}
-    }
-
     let Ok(interpolation) = image_data.interpolate();
-    let Ok(mut quality) = Self::draw_quality(interpolation);
-
-    let (alpha, mut transparency) = alpha_data.as_ref().map_or_else(
-      || {
-        let Ok(transparency) = self.image_transparency();
-
-        (AlphaChannel::Absent, transparency)
-      },
-      |_| (AlphaChannel::Present, Transparency::Possible),
-    );
-    let resampling = Resampling::from([x_scale, y_scale].into_iter().any(|value| value < 1.0));
-    let (new_width, new_height) = match resampling {
-      Resampling::Downsample => {
-        let Ok(width) = nearest_f32_from_u64(u64::from(img_width));
-        let Ok(height) = nearest_f32_from_u64(u64::from(img_height));
-        const MAX_DOWNSAMPLED_DIMENSION: u16 = u16::MAX / 2;
-        let maximum = f32::from(MAX_DOWNSAMPLED_DIMENSION);
-        let Ok(w) = toward_zero_u32(f64::from((width * x_scale).ceil().max(1.0).min(maximum)));
-        let Ok(h) = toward_zero_u32(f64::from((height * y_scale).ceil().max(1.0).min(maximum)));
-
-        let Ok(()) = self.adjust_glyph_quality(&mut quality);
-
-        (w, h)
-      }
-      Resampling::Original => (img_width, img_height),
-    };
-
-    let Ok(destination) = image_area(Size {
-      width: new_width,
-      height: new_height,
-    });
-
-    match destination {
-      Some(_pixels) => {}
+    let Ok(quality) = Self::draw_quality(interpolation);
+    let Ok(validated) = Samples::validated(image_data, alpha_data);
+    let samples = match validated {
+      Some(input) => input,
       None => return Ok(()),
-    }
-
-    let mut rgba_data = match (image_data, alpha, resampling) {
-      (ImageData::Luma(luma), AlphaChannel::Absent, _) => {
-        let samples = match resampling {
-          Resampling::Original => luma.data,
-          Resampling::Downsample => {
-            let resized = match catmull_rom(
-              luma.data,
-              Size {
-                width: img_width,
-                height: img_height,
-              },
-              Size {
-                width: new_width,
-                height: new_height,
-              },
-              Channels::Grey,
-            ) {
-              Ok(pixels) => pixels,
-              Err(_invalid_image) => return Ok(()),
-            };
-
-            additional_transform = Affine::scale_non_uniform(
-              f64::from(img_width) / f64::from(new_width),
-              f64::from(img_height) / f64::from(new_height),
-            );
-            img_width = new_width;
-            img_height = new_height;
-            resized
-          }
-        };
-
-        samples
-          .iter()
-          .flat_map(|grey| [*grey, *grey, *grey, 255])
-          .collect()
-      }
-      (ImageData::Rgb(rgb), AlphaChannel::Absent, Resampling::Downsample) => {
-        let resized = match catmull_rom(
-          rgb.data,
-          Size {
-            width: img_width,
-            height: img_height,
-          },
-          Size {
-            width: new_width,
-            height: new_height,
-          },
-          Channels::Rgb,
-        ) {
-          Ok(pixels) => pixels,
-          Err(_invalid_image) => return Ok(()),
-        };
-        additional_transform = Affine::scale_non_uniform(
-          f64::from(img_width) / f64::from(new_width),
-          f64::from(img_height) / f64::from(new_height),
-        );
-        img_width = new_width;
-        img_height = new_height;
-
-        resized
-          .as_chunks::<3>()
-          .0
-          .iter()
-          .flat_map(|&[red, green, blue]| [red, green, blue, 255])
-          .collect()
-      }
-      (data, _, _) => {
-        let rgb = match data {
-          ImageData::Rgb(rgb) => rgb.data,
-          ImageData::Luma(luma) => luma.data.iter().flat_map(|grey| [*grey; 3]).collect(),
-        };
-        let rgba = match alpha_data {
-          None => rgb
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|&[red, green, blue]| [red, green, blue, 255])
-            .collect(),
-          Some(alpha_data_3) => rgb
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .zip(alpha_data_3.data)
-            .flat_map(|(&[red, green, blue], opacity)| [red, green, blue, opacity])
-            .collect(),
-        };
-
-        match resampling {
-          Resampling::Original => rgba,
-          Resampling::Downsample => {
-            let resized = match catmull_rom(
-              rgba,
-              Size {
-                width: img_width,
-                height: img_height,
-              },
-              Size {
-                width: new_width,
-                height: new_height,
-              },
-              Channels::Rgba,
-            ) {
-              Ok(pixels) => pixels,
-              Err(_invalid_image) => return Ok(()),
-            };
-
-            additional_transform = Affine::scale_non_uniform(
-              f64::from(img_width) / f64::from(new_width),
-              f64::from(img_height) / f64::from(new_height),
-            );
-            img_width = new_width;
-            img_height = new_height;
-            resized
-          }
-        }
-      }
     };
-
-    let Ok(()) = Self::draw_alpha(alpha, &mut rgba_data);
-
-    match self.glyph {
-      GlyphContext::Type3 => {
-        let Ok(prepared) = padded_glyph(
-          &rgba_data,
-          Size {
-            width: img_width,
-            height: img_height,
-          },
-        );
-        let image = match prepared {
-          Some(image) => image,
-          None => return Ok(()),
-        };
-        img_width = image.size.width;
-        img_height = image.size.height;
-        additional_transform *= Affine::translate((-2.0, -2.0));
-        transparency = Transparency::Possible;
-        rgba_data = image.pixels;
-      }
-      GlyphContext::Ordinary => {}
-    }
-
-    let (width, height) = match (u16::try_from(img_width), u16::try_from(img_height)) {
-      (Ok(width), Ok(height)) => (width, height),
-      _too_wide_or_tall => return Ok(()),
-    };
-    let rgba = match bytemuck::try_cast_vec(rgba_data) {
-      Ok(rgba) => rgba,
-      Err((_alignment_or_length, _bytes)) => return Ok(()),
-    };
-    let Ok(length) = fitted::<_, u64>(rgba.len());
-
-    match Equality::from(length == u64::from(width).within_limits_multiply(u64::from(height))) {
-      Equality::Equal => {}
-      Equality::Unequal => return Ok(()),
-    }
-
-    let pixmap = Pixmap::from_parts_with_opacity(rgba, width, height, bool::from(transparency));
-
-    self.draw_pixmap(pixmap, quality, cur_transform * additional_transform)
+    self.paint_samples(samples, quality)
   }
 
-  fn draw_rgb_samples(image_data: &ImageData) -> Result<u64, Never> {
-    fitted::<_, u64>(match image_data {
-      ImageData::Rgb(rgb) => rgb.data.len(),
-      ImageData::Luma(luma) => luma.data.len(),
-    })
+  fn paint_samples(&mut self, samples: Samples, mut quality: FilterQuality) -> Result<(), Never> {
+    let Ok(plan) = samples.plan(self.ctx.transform);
+    let (size, transform) = match plan {
+      Some(Resampling::Original) => (samples.size, self.ctx.transform),
+      Some(Resampling::Downsample(target)) => {
+        let Ok(()) = self.adjust_glyph_quality(&mut quality);
+        let placement = self.ctx.transform
+          * Affine::scale_non_uniform(
+            f64::from(samples.size.width) / f64::from(target.width),
+            f64::from(samples.size.height) / f64::from(target.height),
+          );
+        (target, placement)
+      }
+      None => return Ok(()),
+    };
+    let Ok(image) = samples.rasterize(size, &self.glyph);
+
+    match image {
+      Some((pixmap, offset)) => self.draw_pixmap(pixmap, quality, transform * offset),
+      None => Ok(()),
+    }
   }
 
-  fn draw_quality(interpolation: Interpolation) -> Result<ImageQuality, Never> {
+  fn draw_quality(interpolation: Interpolation) -> Result<FilterQuality, Never> {
     Ok(match interpolation {
-      Interpolation::Smooth => ImageQuality::Medium,
-      Interpolation::Nearest => ImageQuality::Low,
+      Interpolation::Smooth => FilterQuality::Bilinear,
+      Interpolation::Nearest => FilterQuality::Nearest,
     })
   }
 
-  fn adjust_glyph_quality(&mut self, quality: &mut ImageQuality) -> Result<(), Never> {
+  fn adjust_glyph_quality(&mut self, quality: &mut FilterQuality) -> Result<(), Never> {
     match self.glyph {
-      GlyphContext::Type3 => *quality = ImageQuality::High,
+      GlyphContext::Type3 => *quality = FilterQuality::Bicubic,
       GlyphContext::Ordinary => {}
-    }
-
-    Ok(())
-  }
-
-  fn draw_alpha(alpha: AlphaChannel, rgba_data: &mut Vec<u8>) -> Result<(), Never> {
-    match alpha {
-      AlphaChannel::Present => {
-        let (chunks, _) = rgba_data.as_chunks_mut::<4>();
-
-        for chunk in chunks {
-          let [red, green, blue, opacity] = *chunk;
-          *chunk = AlphaColor::from_rgba8(red, green, blue, opacity)
-            .premultiply()
-            .to_rgba8()
-            .to_u8_array();
-        }
-      }
-      AlphaChannel::Absent => {}
     }
 
     Ok(())
@@ -556,58 +478,45 @@ impl<'cache> Renderer<'cache> {
     &mut self,
     clip: Option<BezPath>,
     fill: FillRule,
-    draw: impl FnOnce(&mut RenderContext),
+    draw: impl FnOnce(&mut Canvas) -> Result<(), Never>,
   ) -> Result<(), Never> {
     match clip {
       Some(path) => {
         let Ok(()) = self.push_clip_path_inner(&path, fill);
-        draw(&mut self.ctx);
-        self.ctx.pop_clip_path();
+        let Ok(()) = draw(&mut self.ctx);
+        let Ok(()) = self.ctx.pop_clip();
       }
-      None => draw(&mut self.ctx),
+      None => return draw(&mut self.ctx),
     }
 
     Ok(())
   }
 
   fn push_clip_path_inner(&mut self, clip_path: &BezPath, fill: FillRule) -> Result<(), Never> {
-    let old_transform = *self.ctx.transform();
-
     let Ok(rule) = convert_fill_rule(fill);
-
-    self.ctx.set_fill_rule(rule);
-    self.ctx.set_transform(Affine::IDENTITY);
-    self.ctx.push_clip_path(clip_path);
-
-    self.ctx.set_transform(old_transform);
-
-    Ok(())
+    self.ctx.push_clip(clip_path, rule)
   }
 
   fn draw_pixmap(
     &mut self,
     pixmap: Pixmap,
-    quality: ImageQuality,
+    quality: FilterQuality,
     transform: Affine,
   ) -> Result<(), Never> {
-    let (width, height) = (pixmap.width(), pixmap.height());
-    let Ok(image) = sampled_pixmap(
-      pixmap,
-      ImageSampler {
-        x_extend: peniko::Extend::Pad,
-        y_extend: peniko::Extend::Pad,
-        quality,
-        alpha: 1.0,
-      },
-    );
-
-    self.ctx.set_transform(transform);
-    self.ctx.set_paint(image);
-    self
-      .ctx
-      .fill_rect(&Rect::new(0.0, 0.0, f64::from(width), f64::from(height)));
-
-    Ok(())
+    let Ok(width) = pixmap.width();
+    let Ok(height) = pixmap.height();
+    self.ctx.transform = transform;
+    self.ctx.placement = Affine::IDENTITY;
+    self.ctx.brush = Brush::Image {
+      pixels: pixmap,
+      spread: SpreadMode::Pad,
+      quality,
+    };
+    let rect = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+    self.ctx.draw(
+      &rect.to_path(0.1),
+      Draw::Fill(console_core_path_rasterizer::FillRule::Winding),
+    )
   }
 
   fn draw_stencil(
@@ -625,130 +534,106 @@ impl<'cache> Renderer<'cache> {
     match paint {
       Paint::Color(c) => {
         let Ok(rgba) = c.to_rgba();
-        let Ok(color) = rgba.to_rgba8();
-        let (rgb_bytes, alpha) = (
-          stencil
-            .data
-            .iter()
-            .flat_map(|_| {
-              [
-                {
-                  let [element, ..] = color;
-                  element
-                },
-                {
-                  let [_, element, ..] = color;
-                  element
-                },
-                {
-                  let [_, _, element, ..] = color;
-                  element
-                },
-              ]
-            })
-            .collect::<Vec<u8>>(),
-          {
-            let [_, _, _, element, ..] = color;
-            element
-          },
-        );
-
-        let blend_mode = self.ctx.blend_mode();
-        let compositing = match Compositing::from(alpha != 255) {
-          Compositing::Layered => Compositing::Layered,
-          Compositing::Direct => Compositing::from(blend_mode != peniko::BlendMode::default()),
-        };
-        self.ctx.set_transform(displayed);
-
-        match compositing {
-          Compositing::Layered => {
-            self.ctx.push_layer(
-              None,
-              Some(blend_mode),
-              Some(<f32 as ::core::convert::From<::core::primitive::u8>>::from(alpha) / 255.0),
-              None,
-              None,
-            );
-          }
-          Compositing::Direct => {}
-        }
-
-        let old_rule = *self.ctx.fill_rule();
-        self.ctx.set_fill_rule(Fill::NonZero);
-
-        let rgb_data = ImageData::Rgb(RgbData {
-          data: rgb_bytes,
-          width: stencil.width,
-          height: stencil.height,
-          interpolation: stencil.interpolation,
-          scale_factors: stencil.scale_factors,
-        });
-        let Ok(()) = self.draw_image(rgb_data, Some(stencil));
-
-        match compositing {
-          Compositing::Layered => {
-            self.ctx.pop_layer();
-          }
-          Compositing::Direct => {}
-        }
-
-        self.ctx.set_fill_rule(old_rule);
+        let Ok([red, green, blue, alpha]) = rgba.to_rgba8();
+        self.solid_stencil(stencil, [red, green, blue, alpha], displayed)
       }
-      Paint::Pattern(_) => {
-        let (width, height) = (self.ctx.width(), self.ctx.height());
-        let stencil_rect = Rect::new(
-          0.0,
-          0.0,
-          <f64 as ::core::convert::From<::core::primitive::u32>>::from(stencil.width),
-          <f64 as ::core::convert::From<::core::primitive::u32>>::from(stencil.height),
-        );
-        let mask_pix = {
-          let Ok(colored) = mask_color(&stencil, 255);
-          let rgb_bytes = match colored {
-            Some(rgb) => rgb,
-            None => return Ok(()),
-          };
-          let Ok(settings) = derive_settings(self.ctx.render_settings());
-          let mut sub_renderer = Renderer {
-            ctx: RenderContext::new_with(width, height, settings),
-            surface: Surface::Canvas,
-            soft_mask_cache: HashMap::default(),
-            outlines: self.outlines,
-            cur_mask: None,
-            glyph: GlyphContext::Ordinary,
+      Paint::Pattern(_) => self.pattern_stencil(stencil, paint, displayed),
+    }
+  }
 
-            image_transparency_stack: Vec::new(),
-          };
-          let mut sub_pix = Pixmap::new(width, height);
-          sub_renderer.ctx.set_transform(displayed);
-          let Ok(()) = sub_renderer.draw_pixels(rgb_bytes, Some(stencil));
-          sub_renderer.ctx.flush();
-          let mut resources = vello_cpu::Resources::default();
-          sub_renderer
-            .ctx
-            .render_to_pixmap(&mut resources, &mut sub_pix);
-          sub_pix
+  fn solid_stencil(
+    &mut self,
+    stencil: LumaData,
+    [red, green, blue, alpha]: [u8; 4],
+    displayed: Affine,
+  ) -> Result<(), Never> {
+    let rgb_bytes = stencil
+      .data
+      .iter()
+      .flat_map(|_| [red, green, blue])
+      .collect();
+    let blend_mode = self.ctx.blend;
+    let compositing = Compositing::from(
+      (alpha, blend_mode) != (255, console_core_path_rasterizer::BlendMode::SourceOver),
+    );
+    self.ctx.transform = displayed;
+
+    match compositing {
+      Compositing::Layered => {
+        let paint = PixmapPaint {
+          blend_mode,
+          opacity: f32::from(alpha) / 255.0,
+          ..PixmapPaint::default()
         };
+        let Ok(()) = self.ctx.push_layer(paint, None);
+      }
+      Compositing::Direct => {}
+    }
 
-        self.ctx.push_layer(
-          None,
-          Some(self.ctx.blend_mode()),
-          None,
-          Some(Mask::new_luminance(&mask_pix)),
-          None,
-        );
-        self.ctx.set_transform(displayed);
+    let rgb_data = ImageData::Rgb(RgbData {
+      data: rgb_bytes,
+      width: stencil.width,
+      height: stencil.height,
+      interpolation: stencil.interpolation,
+      scale_factors: stencil.scale_factors,
+    });
+    let Ok(()) = self.draw_image(rgb_data, Some(stencil));
 
-        let Ok(clip_path) =
-          self.set_paint(paint, &stencil_rect.to_path(0.1), PaintOperation::Stroke);
+    match compositing {
+      Compositing::Layered => {
+        let Ok(()) = self.ctx.pop_layer();
+      }
+      Compositing::Direct => {}
+    }
 
-        let Ok(()) = self.with_paint_clip(clip_path, FillRule::NonZero, |ctx| {
-          ctx.fill_rect(&stencil_rect);
-        });
+    Ok(())
+  }
 
-        self.ctx.pop_layer();
+  fn pattern_stencil(
+    &mut self,
+    stencil: LumaData,
+    paint: &Paint<'_>,
+    displayed: Affine,
+  ) -> Result<(), Never> {
+    let stencil_rect = Rect::new(
+      0.0,
+      0.0,
+      <f64 as ::core::convert::From<::core::primitive::u32>>::from(stencil.width),
+      <f64 as ::core::convert::From<::core::primitive::u32>>::from(stencil.height),
+    );
+    let mask_pix = {
+      let Ok(colored) = mask_color(&stencil, 255);
+      let rgb_bytes = match colored {
+        Some(rgb) => rgb,
+        None => return Ok(()),
+      };
+      let Ok(mut sub_renderer) = Renderer::new(self.ctx.size, self.outlines);
+      sub_renderer.ctx.transform = displayed;
+      let Ok(()) = sub_renderer.draw_pixels(rgb_bytes, Some(stencil));
+
+      match sub_renderer.ctx.finish() {
+        Ok(pixmap) => pixmap,
+        Err(error) => return self.ctx.fail(error),
       }
     };
+    let Ok(mask) = draw_rendered_mask(&mask_pix, MaskType::Luminosity);
+    let style = PixmapPaint {
+      blend_mode: self.ctx.blend,
+      ..PixmapPaint::default()
+    };
+    let Ok(()) = self.ctx.push_layer(style, Some(mask));
+    self.ctx.transform = displayed;
+
+    let Ok(clip_path) = self.set_paint(paint, &stencil_rect.to_path(0.1), PaintOperation::Stroke);
+
+    let Ok(()) = self.with_paint_clip(clip_path, FillRule::NonZero, |ctx| {
+      ctx.draw(
+        &stencil_rect.to_path(0.1),
+        Draw::Fill(console_core_path_rasterizer::FillRule::Winding),
+      )
+    });
+
+    let Ok(()) = self.ctx.pop_layer();
 
     Ok(())
   }
@@ -764,7 +649,10 @@ impl<'cache> Renderer<'cache> {
         let Ok(rgba) = color.to_rgba();
         let Ok([red, green, blue, alpha]) = rgba.to_rgba8();
         Ok(PreparedPaint {
-          brush: PaintType::Solid(AlphaColor::from_rgba8(red, green, blue, alpha)),
+          brush: Brush::Solid({
+            let Ok(solid) = Color::from_rgba8(red, green, blue, alpha);
+            solid
+          }),
           transform: Affine::IDENTITY,
           clip: None,
         })
@@ -774,8 +662,8 @@ impl<'cache> Renderer<'cache> {
         Pattern::Tiling(pattern_3) => self.tiling_paint(pattern_3, operation),
       },
     };
-    self.ctx.set_paint_transform(prepared.transform);
-    self.ctx.set_paint(prepared.brush);
+    self.ctx.placement = prepared.transform;
+    self.ctx.brush = prepared.brush;
 
     Ok(prepared.clip)
   }
@@ -786,13 +674,13 @@ impl<'cache> Renderer<'cache> {
     path: &BezPath,
     operation: PaintOperation,
   ) -> Result<PreparedPaint, Never> {
-    let transform = self.ctx.transform();
+    let transform = &self.ctx.transform;
     let mut bbox = (*transform * path.clone()).bounding_box();
 
     match operation {
       PaintOperation::Stroke => {
         let Ok((x, y)) = x_y_advances(transform);
-        let expansion = x.length().max(y.length()) * self.ctx.stroke().width;
+        let expansion = x.length().max(y.length()) * f64::from(self.ctx.stroke.width);
         bbox = bbox.inflate(expansion, expansion);
       }
       PaintOperation::Fill => {}
@@ -801,18 +689,17 @@ impl<'cache> Renderer<'cache> {
     let clipped = bbox.intersect(Rect::new(
       0.0,
       0.0,
-      f64::from(self.ctx.width()),
-      f64::from(self.ctx.height()),
+      f64::from(self.ctx.size.width),
+      f64::from(self.ctx.size.height),
     ));
     let Ok(encoded) = pattern.encode();
-    let Ok(canvas_transparency) = self.image_transparency();
-    let Ok(texture) = render_shading_texture(clipped, &encoded, canvas_transparency);
+    let Ok(texture) = render_shading_texture(clipped, &encoded);
     let clip = pattern.shading.clip_path.clone();
 
     match texture {
       Some(pixmap) => {
         let placement = Affine::translate((clipped.x0, clipped.y0));
-        let Ok(brush) = repeated_pixmap(pixmap);
+        let Ok(brush) = Brush::tiled(pixmap);
 
         Ok(PreparedPaint {
           brush,
@@ -821,7 +708,7 @@ impl<'cache> Renderer<'cache> {
         })
       }
       None => Ok(PreparedPaint {
-        brush: PaintType::Solid(TRANSPARENT),
+        brush: Brush::Solid(Color::TRANSPARENT),
         transform: Affine::IDENTITY,
         clip,
       }),
@@ -853,7 +740,7 @@ impl<'cache> Renderer<'cache> {
     match (size.width, size.height) {
       (0, _) | (_, 0) => {
         return Ok(PreparedPaint {
-          brush: PaintType::Solid(TRANSPARENT),
+          brush: Brush::Solid(Color::TRANSPARENT),
           transform: Affine::IDENTITY,
           clip: None,
         });
@@ -861,38 +748,31 @@ impl<'cache> Renderer<'cache> {
       _ => {}
     }
 
-    let transform = *self.ctx.transform();
-    let Ok(settings) = derive_settings(self.ctx.render_settings());
-    let Ok(mut renderer) = Renderer::new(size, settings, self.outlines);
+    let transform = self.ctx.transform;
+    let Ok(mut renderer) = Renderer::new(size, self.outlines);
     renderer.surface = Surface::PatternCell;
-    let mut initial =
+    let initial =
       Affine::scale_non_uniform(f64::from(horizontal.scale.0), f64::from(vertical.scale.0))
         * Affine::translate((-bbox.x0, -bbox.y0));
     let Ok(_) = pattern.interpret(&mut renderer, initial, operation);
-    let mut pixmap = Pixmap::new(size.width, size.height);
-    renderer.ctx.flush();
-    let mut resources = vello_cpu::Resources::default();
-    renderer.ctx.render_to_pixmap(&mut resources, &mut pixmap);
-
-    match ::core::cmp::PartialOrd::partial_cmp(&(horizontal.stride.0), &(0.0)) {
-      Some(::core::cmp::Ordering::Less) => {
-        initial *= Affine::new([-1.0, 0.0, 0.0, 1.0, f64::from(horizontal.scaled.0), 0.0])
+    let pixmap = match renderer.ctx.finish() {
+      Ok(pixels) => pixels,
+      Err(error) => {
+        let Ok(()) = self.ctx.fail(error);
+        return Ok(PreparedPaint {
+          brush: Brush::Solid(Color::TRANSPARENT),
+          transform: Affine::IDENTITY,
+          clip: None,
+        });
       }
-      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
-    }
+    };
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(vertical.stride.0), &(0.0)) {
-      Some(::core::cmp::Ordering::Less) => {
-        initial *= Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, f64::from(vertical.scaled.0)])
-      }
-      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
-    }
-
-    let Ok(brush) = repeated_pixmap(pixmap);
+    let Ok(placement) = tile_placement(initial, horizontal, vertical);
+    let Ok(brush) = Brush::tiled(pixmap);
 
     Ok(PreparedPaint {
       brush,
-      transform: transform.inverse() * pattern.matrix * initial.inverse(),
+      transform: transform.inverse() * pattern.matrix * placement.inverse(),
       clip: None,
     })
   }
@@ -902,16 +782,15 @@ impl<'cache> Renderer<'cache> {
     path: &BezPath,
     transform: Affine,
     paint: &Paint<'_>,
-    stroke_props: &StrokeProps,
-    target: StrokeTarget,
+    target: StrokeTarget<'_>,
   ) -> Result<(), Never> {
-    self.ctx.set_transform(transform);
-    let Ok(()) = self.set_stroke_properties(stroke_props, target);
+    self.ctx.transform = transform;
+    let Ok(()) = self.set_stroke_properties(target);
 
     let Ok(clip_path) = self.set_paint(paint, path, PaintOperation::Stroke);
 
     let Ok(()) = self.with_paint_clip(clip_path, FillRule::NonZero, |ctx| {
-      ctx.stroke_path(path);
+      ctx.draw(path, Draw::Stroke)
     });
 
     Ok(())
@@ -925,14 +804,13 @@ impl<'cache> Renderer<'cache> {
     fill_rule: FillRule,
   ) -> Result<(), Never> {
     let Ok(rule) = convert_fill_rule(fill_rule);
-    self.ctx.set_fill_rule(rule);
-    self.ctx.set_transform(transform);
+
+    self.ctx.transform = transform;
 
     let Ok(clip_path) = self.set_paint(paint, path, PaintOperation::Fill);
 
-    let Ok(()) = self.with_paint_clip(clip_path, fill_rule, |ctx| {
-      ctx.fill_path(path);
-    });
+    let Ok(()) =
+      self.with_paint_clip(clip_path, fill_rule, |ctx| ctx.draw(path, Draw::Fill(rule)));
 
     Ok(())
   }
@@ -968,11 +846,15 @@ impl<'cache> Renderer<'cache> {
   fn stroke_glyph<'a>(
     &mut self,
     glyph: &Glyph<'a>,
-    transform: Affine,
-    glyph_transform: Affine,
+    placement: GlyphPlacement,
     paint: &Paint<'a>,
     stroke_props: &StrokeProps,
   ) -> Result<(), Never> {
+    let GlyphPlacement {
+      transform,
+      glyph_transform,
+    } = placement;
+
     match glyph {
       Glyph::Outline(o) => {
         let Ok(base_outline) = self.cached_outline(o);
@@ -981,8 +863,7 @@ impl<'cache> Renderer<'cache> {
           &(glyph_transform * base_outline),
           transform,
           paint,
-          stroke_props,
-          StrokeTarget::Text,
+          StrokeTarget::Text(stroke_props),
         );
       }
       Glyph::Type3(s) => {
@@ -1008,37 +889,32 @@ impl<'cache> Renderer<'cache> {
     Ok(outline.clone())
   }
 
-  fn cached_mask(&mut self, mask: &SoftMask<'_>) -> Result<Mask, Never> {
-    let size = Size {
-      width: self.ctx.width(),
-      height: self.ctx.height(),
+  fn cached_mask(&mut self, mask: Option<SoftMask<'_>>) -> Result<Option<Mask>, Never> {
+    let source = match mask {
+      Some(value) => value,
+      None => return Ok(None),
     };
-    let settings = *self.ctx.render_settings();
-    let held = self
-      .soft_mask_cache
-      .entry(mask.cache_key())
-      .or_insert_with(|| {
-        let Ok(raster) = draw_soft_mask(mask, settings, size);
-
-        raster
-      });
-
-    Ok(held.clone())
+    self.mask_pixels(&source)
   }
 
-  fn image_transparency(&self) -> Result<Transparency, Never> {
-    Ok(match Transparency::from(self.cur_mask.is_some()) {
-      Transparency::Possible => Transparency::Possible,
-      Transparency::Opaque => match Transparency::from(matches!(
-        self.image_transparency_stack.last(),
-        Some(Transparency::Possible)
-      )) {
-        Transparency::Possible => Transparency::Possible,
-        Transparency::Opaque => {
-          Transparency::from(self.ctx.blend_mode() != peniko::BlendMode::default())
-        }
-      },
-    })
+  fn mask_pixels(&mut self, source: &SoftMask<'_>) -> Result<Option<Mask>, Never> {
+    let key = source.cache_key();
+
+    match self.soft_mask_cache.get(&key) {
+      Some(held) => return Ok(Some(held.clone())),
+      None => {}
+    }
+
+    match draw_soft_mask(source, self.ctx.size) {
+      Ok(raster) => {
+        self.soft_mask_cache.insert(key, raster.clone());
+        Ok(Some(raster))
+      }
+      Err(error) => {
+        let Ok(()) = self.ctx.fail(error);
+        Ok(None)
+      }
+    }
   }
 }
 
@@ -1048,8 +924,8 @@ impl<'a> Device<'a> for Renderer<'_> {
     image: console_core_portable_document_interpreter::Image<'a, '_>,
     transform: Affine,
   ) {
-    self.ctx.set_paint_transform(Affine::IDENTITY);
-    self.ctx.set_aliasing_threshold(Some(1));
+    self.ctx.placement = Affine::IDENTITY;
+    self.ctx.coverage = CoverageMode::Binary;
 
     let Ok(image_width) = image.width();
     let Ok(target_width) = toward_zero_u32(
@@ -1082,19 +958,11 @@ impl<'a> Device<'a> for Renderer<'_> {
       console_core_portable_document_interpreter::Image::Raster(raster) => {
         let Ok(decoded) = raster.decoded_rgba(target);
 
-        match decoded {
-          Some((image_2, alpha)) => {
-            let Ok((sx, sy)) = image_2.scale_factors();
-            let displayed = transform * Affine::scale_non_uniform(f64::from(sx), f64::from(sy));
-            self.ctx.set_transform(displayed);
-            let Ok(()) = self.draw_image(image_2, alpha);
-          }
-          None => {}
-        }
+        let Ok(()) = self.draw_decoded(decoded, transform);
       }
     }
 
-    self.ctx.set_aliasing_threshold(None);
+    self.ctx.coverage = CoverageMode::Antialiased;
   }
 
   fn push_clip_path(&mut self, clip_path: &ClipPath) {
@@ -1107,54 +975,27 @@ impl<'a> Device<'a> for Renderer<'_> {
     mask: Option<SoftMask<'_>>,
     blend_mode: BlendMode,
   ) {
-    let transparency = match Transparency::from(mask.is_some()) {
-      Transparency::Possible => Transparency::Possible,
-      Transparency::Opaque => match Transparency::from(blend_mode != BlendMode::Normal) {
-        Transparency::Possible => Transparency::Possible,
-        Transparency::Opaque => Transparency::from(matches!(
-          self.image_transparency_stack.last(),
-          Some(Transparency::Possible)
-        )),
-      },
-    };
-    let layer_mask = match mask {
-      Some(mask_2) => {
-        let Ok(raster) = self.cached_mask(&mask_2);
-
-        Some(raster)
-      }
-      None => None,
-    };
+    let Ok(layer_mask) = self.cached_mask(mask);
     let Ok(blend) = convert_blend_mode(blend_mode);
-    self
-      .ctx
-      .push_layer(None, Some(blend), Some(opacity), layer_mask, None);
-    self.image_transparency_stack.push(transparency);
+    let paint = PixmapPaint {
+      opacity,
+      blend_mode: blend,
+      ..PixmapPaint::default()
+    };
+    let Ok(()) = self.ctx.push_layer(paint, layer_mask);
   }
 
   fn pop_clip_path(&mut self) {
-    self.ctx.pop_clip_path();
+    let Ok(()) = self.ctx.pop_clip();
   }
 
   fn pop_transparency_group(&mut self) {
-    self.image_transparency_stack.pop();
-    self.ctx.pop_layer();
+    let Ok(()) = self.ctx.pop_layer();
   }
 
   fn set_soft_mask(&mut self, mask: Option<SoftMask<'_>>) {
-    self.cur_mask = match mask {
-      Some(mask_3) => {
-        let Ok(raster) = self.cached_mask(&mask_3);
-
-        Some(raster)
-      }
-      None => None,
-    };
-
-    match self.cur_mask.clone() {
-      Some(mask_2) => self.ctx.set_mask(mask_2),
-      None => self.ctx.reset_mask(),
-    }
+    let Ok(current) = self.cached_mask(mask);
+    let Ok(()) = self.ctx.set_mask(current);
   }
 
   fn draw_path(
@@ -1169,7 +1010,7 @@ impl<'a> Device<'a> for Renderer<'_> {
         let Ok(()) = Self::fill_path(self, path, transform, paint, *f);
       }
       PathDrawMode::Stroke(s) => {
-        let Ok(()) = Self::stroke_path(self, path, transform, paint, s, StrokeTarget::Path);
+        let Ok(()) = Self::stroke_path(self, path, transform, paint, StrokeTarget::Path(s));
       }
     }
   }
@@ -1181,28 +1022,17 @@ impl<'a> Device<'a> for Renderer<'_> {
     paint: &Paint<'_>,
     draw_mode: &PathDrawMode,
   ) -> Result<(), console_core_never::Never> {
-    let path = rect.to_path(0.1);
-
-    match draw_mode {
-      PathDrawMode::Fill(fill_rule) => {
-        let Ok(rule) = convert_fill_rule(*fill_rule);
-        self.ctx.set_fill_rule(rule);
-        self.ctx.set_transform(transform);
-
-        let Ok(clip_path) = self.set_paint(paint, &path, PaintOperation::Fill);
-
-        let Ok(()) = self.with_paint_clip(clip_path, *fill_rule, |ctx| {
-          ctx.fill_rect(rect);
-        });
-      }
-      PathDrawMode::Stroke(s) => {
-        let Ok(()) = Self::stroke_path(self, &path, transform, paint, s, StrokeTarget::Path);
-      }
-    }
-
+    self.draw_path(&rect.to_path(0.1), transform, paint, draw_mode);
     Ok(())
   }
 
+  #[cfg_attr(
+    dylint_lib = "explicit113_function_size",
+    expect(
+      explicit113_function_size,
+      reason = "the interpreter Device trait supplies both transforms and the glyph painting instructions"
+    )
+  )]
   fn draw_glyph(
     &mut self,
     glyph: &Glyph<'a>,
@@ -1216,7 +1046,15 @@ impl<'a> Device<'a> for Renderer<'_> {
         let Ok(()) = Self::fill_glyph(self, glyph, transform, glyph_transform, paint);
       }
       GlyphDrawMode::Stroke(s) => {
-        let Ok(()) = Self::stroke_glyph(self, glyph, transform, glyph_transform, paint, s);
+        let Ok(()) = self.stroke_glyph(
+          glyph,
+          GlyphPlacement {
+            transform,
+            glyph_transform,
+          },
+          paint,
+          s,
+        );
       }
       GlyphDrawMode::Invisible => {}
     }
@@ -1224,7 +1062,7 @@ impl<'a> Device<'a> for Renderer<'_> {
 
   fn set_blend_mode(&mut self, blend_mode: BlendMode) {
     let Ok(blend) = convert_blend_mode(blend_mode);
-    self.ctx.set_blend_mode(blend);
+    self.ctx.blend = blend;
   }
 }
 
@@ -1315,38 +1153,9 @@ fn pad_edge(output: &mut Vec<u8>, row: &[u8]) -> Result<(), Never> {
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Vello requires an Arc to install an owned CPU pixmap as a paint source"
-  )
-)]
-fn sampled_pixmap(pixmap: Pixmap, sampler: ImageSampler) -> Result<Image, Never> {
-  Ok(Image {
-    image: ImageSource::Pixmap(Arc::new(pixmap)),
-    sampler,
-  })
-}
-
-fn repeated_pixmap(pixmap: Pixmap) -> Result<PaintType, Never> {
-  let Ok(image) = sampled_pixmap(
-    pixmap,
-    ImageSampler {
-      x_extend: peniko::Extend::Repeat,
-      y_extend: peniko::Extend::Repeat,
-      quality: ImageQuality::Medium,
-      alpha: 1.0,
-    },
-  );
-
-  Ok(PaintType::Image(image))
-}
-
 fn render_shading_texture(
   bounds: Rect,
   shading: &EncodedShadingPattern,
-  mut transparency: Transparency,
 ) -> Result<Option<Pixmap>, Never> {
   let Ok(span_width) = nearest_f32_from_f64(bounds.width());
   let Ok(span_height) = nearest_f32_from_f64(bounds.height());
@@ -1362,49 +1171,58 @@ fn render_shading_texture(
     None => return Ok(None),
   }
 
+  let Ok(allocated) = Pixmap::new(u32::from(width), u32::from(height));
+  let mut texture = match allocated {
+    Some(value) => value,
+    None => return Ok(None),
+  };
+  let Ok(()) = shade(&mut texture, shading, bounds);
+  Ok(Some(texture))
+}
+
+fn shade(
+  texture: &mut Pixmap,
+  shading: &EncodedShadingPattern,
+  bounds: Rect,
+) -> Result<(), Never> {
   let Ok((x_advance, y_advance)) = x_y_advances(&shading.base_transform);
-  let mut pixels = Vec::new();
+  let Ok(width) = texture.width();
+  let Ok(pixels) = texture.pixels_mut();
+  let Ok(row_width) = index(width);
   let mut start_point =
     shading.base_transform * Affine::translate((0.5, 0.5)) * Point::new(bounds.x0, bounds.y0);
 
-  for _ in 0..height {
+  for row in pixels.chunks_exact_mut(row_width.max(1)) {
     let mut point = start_point;
 
-    for _ in 0..width {
+    for output in row {
       let Ok(sample) = shading.sample(point);
-      let Ok(pixel) = render_pixel(&mut transparency, sample);
-
-      pixels.push(pixel);
+      let Ok(pixel) = render_pixel(sample);
+      *output = pixel;
       point += x_advance;
     }
 
     start_point += y_advance;
   }
 
-  Ok(Some(Pixmap::from_parts_with_opacity(
-    pixels,
-    width,
-    height,
-    bool::from(transparency),
-  )))
+  Ok(())
 }
 
 fn render_pixel(
-  transparency: &mut Transparency,
   sample: [f32; 4],
-) -> Result<crate::vello_cpu::color::PremulRgba8, Never> {
-  let pixel = AlphaColor::<Srgb>::new(sample).premultiply().to_rgba8();
-
-  match pixel.a {
-    255 => {}
-    _ => *transparency = Transparency::Possible,
-  }
-
-  Ok(pixel)
+) -> Result<console_core_path_rasterizer::PremultipliedColorU8, Never> {
+  let [r, g, b, a] = sample.map(|channel| channel.clamp(0.0, 1.0));
+  let Ok(candidate) = Color::from_rgba(r, g, b, a);
+  let color = match candidate {
+    Some(valid) => valid,
+    None => Color::TRANSPARENT,
+  };
+  let Ok(pixel) = color.premultiply();
+  pixel.to_color_u8()
 }
 
 struct PreparedPaint {
-  brush: PaintType,
+  brush: Brush,
   transform: Affine,
   clip: Option<BezPath>,
 }
@@ -1452,6 +1270,28 @@ struct RasterAxis {
   pixels: u16,
 }
 
+fn tile_placement(
+  mut initial: Affine,
+  horizontal: RasterAxis,
+  vertical: RasterAxis,
+) -> Result<Affine, Never> {
+  match ::core::cmp::PartialOrd::partial_cmp(&(horizontal.stride.0), &(0.0)) {
+    Some(::core::cmp::Ordering::Less) => {
+      initial *= Affine::new([-1.0, 0.0, 0.0, 1.0, f64::from(horizontal.scaled.0), 0.0])
+    }
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
+  }
+
+  match ::core::cmp::PartialOrd::partial_cmp(&(vertical.stride.0), &(0.0)) {
+    Some(::core::cmp::Ordering::Less) => {
+      initial *= Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, f64::from(vertical.scaled.0)])
+    }
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
+  }
+
+  Ok(initial)
+}
+
 fn pattern_axis(axis: PatternAxis) -> Result<RasterAxis, Never> {
   const MAXIMUM: u16 = 3000;
   let Ok(span) = nearest_f32_from_f64(axis.bounds.0);
@@ -1476,40 +1316,20 @@ fn pattern_axis(axis: PatternAxis) -> Result<RasterAxis, Never> {
   })
 }
 
-fn draw_soft_mask(
-  mask: &SoftMask<'_>,
-  settings: RenderSettings,
-  Size { width, height }: Size<u16>,
-) -> Result<Mask, Never> {
+fn draw_soft_mask(mask: &SoftMask<'_>, size: Size<u16>) -> Result<Mask, RenderError> {
   let mut outlines = HashMap::new();
-  let Ok(single_threaded) = derive_settings(&settings);
-  let mut renderer = Renderer {
-    ctx: RenderContext::new_with(width, height, single_threaded),
-    surface: Surface::Canvas,
-    cur_mask: None,
-    soft_mask_cache: HashMap::default(),
-    outlines: &mut outlines,
-    glyph: GlyphContext::Ordinary,
-
-    image_transparency_stack: Vec::new(),
-  };
-
+  let Ok(mut renderer) = Renderer::new(size, &mut outlines);
   let Ok(background_color) = mask.background_color();
   let Ok(bg_color) = background_color.to_rgba();
   let Ok(rgba8) = bg_color.to_rgba8();
-  let compositing = Compositing::from(rgba8 != BLACK.to_rgba8().to_u8_array());
+  let compositing = Compositing::from(rgba8 != [0, 0, 0, 255]);
 
   match compositing {
     Compositing::Layered => {
-      let Ok(components) = bg_color.components();
-      renderer.ctx.set_paint(AlphaColor::<Srgb>::new(components));
-      renderer.ctx.fill_rect(&Rect::new(
-        0.0,
-        0.0,
-        <f64 as ::core::convert::From<::core::primitive::u16>>::from(width),
-        <f64 as ::core::convert::From<::core::primitive::u16>>::from(height),
-      ));
-      renderer.ctx.push_layer(None, None, None, None, None);
+      let [r, g, b, a] = rgba8;
+      let Ok(color) = Color::from_rgba8(r, g, b, a);
+      let Ok(()) = renderer.ctx.clear(color);
+      let Ok(()) = renderer.ctx.push_layer(PixmapPaint::default(), None);
     }
     Compositing::Direct => {}
   }
@@ -1518,16 +1338,12 @@ fn draw_soft_mask(
 
   match compositing {
     Compositing::Layered => {
-      renderer.ctx.pop_layer();
+      let Ok(()) = renderer.ctx.pop_layer();
     }
     Compositing::Direct => {}
   }
 
-  let mut pix = Pixmap::new(width, height);
-  renderer.ctx.flush();
-  let mut resources = vello_cpu::Resources::default();
-  renderer.ctx.render_to_pixmap(&mut resources, &mut pix);
-
+  let pix = renderer.ctx.finish()?;
   let Ok(mask_type) = mask.mask_type();
   let Ok(mut rendered_mask) = draw_rendered_mask(&pix, mask_type);
 
@@ -1537,10 +1353,12 @@ fn draw_soft_mask(
 }
 
 fn draw_rendered_mask(pix: &Pixmap, mask_type: MaskType) -> Result<Mask, Never> {
-  Ok(match mask_type {
-    MaskType::Luminosity => Mask::new_luminance(pix),
-    MaskType::Alpha => Mask::new_alpha(pix),
-  })
+  let Ok(view) = pix.as_ref();
+  let channel = match mask_type {
+    MaskType::Luminosity => console_core_path_rasterizer::MaskType::Luminance,
+    MaskType::Alpha => console_core_path_rasterizer::MaskType::Alpha,
+  };
+  Mask::from_pixmap(view, channel)
 }
 
 fn draw_transfer_function(mask: &SoftMask<'_>, rendered_mask: &mut Mask) -> Result<(), Never> {
@@ -1548,21 +1366,13 @@ fn draw_transfer_function(mask: &SoftMask<'_>, rendered_mask: &mut Mask) -> Resu
 
   match mask_transfer_function {
     Some(transfer_function) => {
-      let mut map = Vec::new();
+      let Ok(values) = rendered_mask.data_mut();
 
-      for y in 0..rendered_mask.height() {
-        for x in 0..rendered_mask.width() {
-          let Ok(apply) = transfer_function.apply(
-            <f32 as ::core::convert::From<::core::primitive::u8>>::from(
-              rendered_mask.sample(x, y),
-            ) / 255.0,
-          );
-          let Ok(sample) = toward_zero_u8(f64::from(apply * 255.0 + 0.5));
-          map.push(sample);
-        }
+      for value in values {
+        let Ok(apply) = transfer_function.apply(f32::from(*value) / 255.0);
+        let Ok(sample) = toward_zero_u8(f64::from(apply * 255.0 + 0.5));
+        *value = sample;
       }
-
-      *rendered_mask = Mask::from_parts(map, rendered_mask.width(), rendered_mask.height());
     }
     ::core::option::Option::None => {}
   }
@@ -1586,34 +1396,45 @@ fn x_y_advances(transform: &Affine) -> Result<(Vec2, Vec2), Never> {
   Ok((x.to_vec2(), y.to_vec2()))
 }
 
-fn convert_fill_rule(fill_rule: FillRule) -> Result<Fill, Never> {
+fn convert_fill_rule(
+  fill_rule: FillRule,
+) -> Result<console_core_path_rasterizer::FillRule, Never> {
   Ok(match fill_rule {
-    FillRule::NonZero => Fill::NonZero,
-    FillRule::EvenOdd => Fill::EvenOdd,
+    FillRule::NonZero => console_core_path_rasterizer::FillRule::Winding,
+    FillRule::EvenOdd => console_core_path_rasterizer::FillRule::EvenOdd,
   })
 }
 
-fn convert_blend_mode(blend_mode: BlendMode) -> Result<peniko::BlendMode, Never> {
+#[cfg_attr(
+  dylint_lib = "explicit113_function_size",
+  expect(
+    explicit113_function_size,
+    reason = "each PDF blend mode has one corresponding rasterizer operation in this exhaustive conversion"
+  )
+)]
+fn convert_blend_mode(
+  blend_mode: BlendMode,
+) -> Result<console_core_path_rasterizer::BlendMode, Never> {
   let mix = match blend_mode {
-    BlendMode::Normal => Mix::Normal,
-    BlendMode::Multiply => Mix::Multiply,
-    BlendMode::Screen => Mix::Screen,
-    BlendMode::Overlay => Mix::Overlay,
-    BlendMode::Darken => Mix::Darken,
-    BlendMode::Lighten => Mix::Lighten,
-    BlendMode::ColorDodge => Mix::ColorDodge,
-    BlendMode::ColorBurn => Mix::ColorBurn,
-    BlendMode::HardLight => Mix::HardLight,
-    BlendMode::SoftLight => Mix::SoftLight,
-    BlendMode::Difference => Mix::Difference,
-    BlendMode::Exclusion => Mix::Exclusion,
-    BlendMode::Hue => Mix::Hue,
-    BlendMode::Saturation => Mix::Saturation,
-    BlendMode::Color => Mix::Color,
-    BlendMode::Luminosity => Mix::Luminosity,
+    BlendMode::Normal => console_core_path_rasterizer::BlendMode::SourceOver,
+    BlendMode::Multiply => console_core_path_rasterizer::BlendMode::Multiply,
+    BlendMode::Screen => console_core_path_rasterizer::BlendMode::Screen,
+    BlendMode::Overlay => console_core_path_rasterizer::BlendMode::Overlay,
+    BlendMode::Darken => console_core_path_rasterizer::BlendMode::Darken,
+    BlendMode::Lighten => console_core_path_rasterizer::BlendMode::Lighten,
+    BlendMode::ColorDodge => console_core_path_rasterizer::BlendMode::ColorDodge,
+    BlendMode::ColorBurn => console_core_path_rasterizer::BlendMode::ColorBurn,
+    BlendMode::HardLight => console_core_path_rasterizer::BlendMode::HardLight,
+    BlendMode::SoftLight => console_core_path_rasterizer::BlendMode::SoftLight,
+    BlendMode::Difference => console_core_path_rasterizer::BlendMode::Difference,
+    BlendMode::Exclusion => console_core_path_rasterizer::BlendMode::Exclusion,
+    BlendMode::Hue => console_core_path_rasterizer::BlendMode::Hue,
+    BlendMode::Saturation => console_core_path_rasterizer::BlendMode::Saturation,
+    BlendMode::Color => console_core_path_rasterizer::BlendMode::Color,
+    BlendMode::Luminosity => console_core_path_rasterizer::BlendMode::Luminosity,
   };
 
-  Ok(peniko::BlendMode::new(mix, Compose::SrcOver))
+  Ok(mix)
 }
 
 #[doc = "Lower the render scale of a tiling cell to fit its image limit without changing the geometry of the repeat."]
@@ -1631,4 +1452,40 @@ pub fn tiling_cell_scale(cell: TileCell) -> Result<ScaleFactor, Never> {
       _ => cell.scale,
     },
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn grayscale_samples_are_premultiplied_once_after_resizing()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let row = |data| LumaData {
+      data,
+      width: 2,
+      height: 1,
+      interpolation: Interpolation::Smooth,
+      scale_factors: (1.0, 1.0),
+    };
+    let Ok(validated) = Samples::validated(
+      ImageData::Luma(row(vec![200, 200])),
+      Some(row(vec![128, 128])),
+    );
+    let samples = validated.ok_or("invalid samples")?;
+    let Ok(rendered) = samples.rasterize(
+      Size {
+        width: 1,
+        height: 1,
+      },
+      &GlyphContext::Ordinary,
+    );
+    let (image, _) = rendered.ok_or("missing image")?;
+    let Ok(data) = image.data();
+    assert_eq!(data, [100, 100, 100, 128]);
+    let Ok(truncated) =
+      Samples::validated(ImageData::Luma(row(vec![200, 200])), Some(row(vec![128])));
+    assert!(truncated.is_none());
+    Ok(())
+  }
 }

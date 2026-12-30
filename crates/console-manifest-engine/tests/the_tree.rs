@@ -4,8 +4,6 @@
 //! rather than beside the code. Everything that can be decided from a string
 //! alone is tested next to the function that decides it.
 
-use console_core_iteration::reject::*;
-
 mod reading;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,131 +20,53 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_manifest_engine::manifest::{BuildName, LiveFile};
 use console_manifest_engine::modes;
-use reading::{Failure, Section, read, root, section};
+use reading::{Failure, Section, cargo_manifests, names, read, root, section};
 
-enum TreeOwner {
-  User,
-  Root,
-}
+struct Unit<'a>(&'a str);
 
-impl From<bool> for TreeOwner {
-  fn from(user: bool) -> Self {
-    match user {
-      true => Self::User,
-      false => Self::Root,
-    }
+impl<'a> Unit<'a> {
+  fn directives(&self, keys: &[&str]) -> Result<Vec<&'a str>, Never> {
+    let wanted: BTreeSet<&str> = keys.iter().copied().collect();
+
+    Ok(
+      self
+        .0
+        .lines()
+        .flat_map(|line| {
+          let (key, _) = line.split_once('=')?;
+          wanted.get(key).map(|_| line)
+        })
+        .collect(),
+    )
   }
-}
 
-enum TargetMembership {
-  Wanted,
-  Unlisted,
-}
-
-impl From<bool> for TargetMembership {
-  fn from(wanted: bool) -> Self {
-    match wanted {
-      true => Self::Wanted,
-      false => Self::Unlisted,
-    }
+  fn members(&self, prefix: &str) -> Result<BTreeSet<String>, Never> {
+    Ok(
+      self
+        .0
+        .lines()
+        .flat_map(|line| line.strip_prefix(prefix))
+        .flat_map(str::split_whitespace)
+        .map(str::to_owned)
+        .collect(),
+    )
   }
-}
 
-enum ScriptHeader {
-  Shell,
-  Other,
-}
-
-impl From<bool> for ScriptHeader {
-  fn from(shell: bool) -> Self {
-    match shell {
-      true => Self::Shell,
-      false => Self::Other,
-    }
-  }
-}
-
-enum TestCommand {
-  ExecutableProbe,
-  Other,
-}
-
-impl From<bool> for TestCommand {
-  fn from(executable_probe: bool) -> Self {
-    match executable_probe {
-      true => Self::ExecutableProbe,
-      false => Self::Other,
-    }
-  }
-}
-
-enum Dispatch {
-  Table,
-  Other,
-}
-
-impl From<bool> for Dispatch {
-  fn from(table: bool) -> Self {
-    match table {
-      true => Self::Table,
-      false => Self::Other,
-    }
-  }
-}
-
-enum LinterKey {
-  Known,
-  Unknown,
-}
-
-impl From<bool> for LinterKey {
-  fn from(known: bool) -> Self {
-    match known {
-      true => Self::Known,
-      false => Self::Unknown,
-    }
-  }
-}
-
-enum LinterRule {
-  Enforced,
-  Other,
-}
-
-impl From<bool> for LinterRule {
-  fn from(enforced: bool) -> Self {
-    match enforced {
-      true => Self::Enforced,
-      false => Self::Other,
-    }
-  }
-}
-
-enum Dependency {
-  Present,
-  Absent,
-}
-
-impl From<bool> for Dependency {
-  fn from(present: bool) -> Self {
-    match present {
-      true => Self::Present,
-      false => Self::Absent,
-    }
-  }
-}
-
-enum DependencyOverlap {
-  Disjoint,
-  Overlapping,
-}
-
-impl From<bool> for DependencyOverlap {
-  fn from(disjoint: bool) -> Self {
-    match disjoint {
-      true => Self::Disjoint,
-      false => Self::Overlapping,
-    }
+  fn commands(&self) -> Result<Vec<String>, Never> {
+    Ok(
+      self
+        .0
+        .lines()
+        .flat_map(|line| {
+          let (key, command) = line.split_once('=')?;
+          let _ = key.strip_prefix("Exec")?;
+          Some(command)
+        })
+        .flat_map(str::split_whitespace)
+        .map(|word| word.trim_start_matches(['-', '@', ':', '+', '!']))
+        .flat_map(|word| word.strip_prefix('/').map(|_| word.to_owned()))
+        .collect(),
+    )
   }
 }
 
@@ -162,6 +82,27 @@ fn console(arguments: &[&str]) -> Result<Output, Failure> {
   )?;
 
   Ok(done)
+}
+
+#[test]
+fn service_commands_keep_prefixed_and_repeated_entries_separate() {
+  let unit = Unit(
+    "ExecStartPre=-/bin/before\nExecStart=+/bin/main --config /etc/config\nExecStart=/bin/again\nDescription=/bin/ignored",
+  );
+  let Ok(start) = unit.directives(&["ExecStart"]);
+  let Ok(commands) = unit.commands();
+
+  assert_eq!(
+    start,
+    [
+      "ExecStart=+/bin/main --config /etc/config",
+      "ExecStart=/bin/again"
+    ]
+  );
+  assert_eq!(
+    commands,
+    ["/bin/before", "/bin/main", "/etc/config", "/bin/again"]
+  );
 }
 
 #[test]
@@ -235,20 +176,14 @@ enum EntryKind {
   Absent,
 }
 
-impl From<bool> for EntryKind {
-  fn from(directory: bool) -> Self {
-    match directory {
-      true => Self::Directory,
-      false => Self::File,
-    }
-  }
-}
-
 fn entry_kind(path: &Path) -> Result<EntryKind, Failure> {
   match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::metadata(path),
   ) {
-    Ok(metadata) => Ok(EntryKind::from(metadata.is_dir())),
+    Ok(metadata) => Ok(match metadata.is_dir() {
+      true => EntryKind::Directory,
+      false => EntryKind::File,
+    }),
     Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
       std::cmp::Ordering::Equal => Ok(EntryKind::Absent),
       std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(Failure::from(fault)),
@@ -280,9 +215,11 @@ fn every((under, ending): (&str, &str)) -> Result<Vec<PathBuf>, Failure> {
   Ok(
     carried
       .into_iter()
-      .reject(|(_, live)| !live.contains(under))
-      .reject(|(_, live)| !live.ends_with(ending))
-      .map(|(path, _)| path)
+      .flat_map(|(path, live)| {
+        let _ = live.find(under)?;
+        let _ = live.strip_suffix(ending)?;
+        Some(path)
+      })
       .collect(),
   )
 }
@@ -292,27 +229,6 @@ fn mode_of(live: &str, head: &[u8]) -> Result<u32, Never> {
 }
 
 const SOMEONE: &str = "ada";
-
-fn owner_of(live: &str) -> Result<&'static str, Never> {
-  Ok(match TreeOwner::from(live.starts_with("/home/@user@/")) {
-    TreeOwner::User => SOMEONE,
-    TreeOwner::Root => "root",
-  })
-}
-
-fn named_by(unit: &str) -> Result<Vec<String>, Never> {
-  Ok(
-    unit
-      .lines()
-      .flat_map(|line| line.split_once('='))
-      .reject(|(key, _)| !key.starts_with("Exec"))
-      .flat_map(|(_, command)| command.split_whitespace())
-      .map(|word| word.trim_start_matches(['-', '@', ':', '+', '!']))
-      .reject(|word| !word.starts_with('/'))
-      .map(str::to_owned)
-      .collect(),
-  )
-}
 
 fn carried_or_declared(held: &str) -> Result<BTreeSet<String>, Failure> {
   let files = section(held, Section::Files)?;
@@ -340,54 +256,14 @@ fn manifest() -> Result<String, Failure> {
   Ok(format!("{held}\n{every}"))
 }
 
-fn crate_tables() -> Result<Vec<(PathBuf, toml::Table)>, Failure> {
-  let Ok(root) = root();
-  let mut every = Vec::new();
+fn programs() -> Result<BTreeSet<String>, Failure> {
+  let crates = cargo_manifests()?;
+  let mut made = BTreeSet::new();
 
-  let entries = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(root.join("crates")),
-  )?;
-
-  for entry in entries {
-    let entry_2 = entry?;
-    let at = entry_2.path();
-
-    match LocalFiles::run(console_core_atomic_writes::read(&at.join("Cargo.toml"))) {
-      Ok(Stored::Text(held)) => {
-        let table = held.parse::<toml::Table>()?;
-
-        every.push((at, table));
-      }
-      Ok(Stored::Absent) => {}
-      Ok(Stored::Failed(why)) => return Err(Failure::from(why)),
-    }
-  }
-
-  Ok(every)
-}
-
-fn named(at: &toml::Value) -> Result<Option<String>, Never> {
-  Ok(
-    at.get("name")
-      .and_then(toml::Value::as_str)
-      .map(str::to_owned),
-  )
-}
-
-fn programs() -> Result<Vec<String>, Failure> {
-  let crates = crate_tables()?;
-  let mut made = Vec::new();
-
-  for (_, held) in crates {
-    let written = match held.get("bin").and_then(toml::Value::as_array) {
-      Some(bins) => bins.clone(),
-      None => held.get("package").cloned().into_iter().collect(),
-    };
-
-    for one in &written {
-      let Ok(name) = named(one);
-
-      made.extend(name);
+  for (_, cargo) in crates {
+    match cargo.bin {
+      Some(binaries) => made.extend(binaries.into_iter().map(|binary| binary.name)),
+      None => made.extend(cargo.package),
     }
   }
 
@@ -416,20 +292,16 @@ fn the_manifest_this_desktop_wears_is_one_the_engine_can_read() -> Result<(), Fa
 #[test]
 fn the_paper_service_sets_a_ground_and_paints_no_picture_of_its_own() -> Result<(), Failure> {
   let held = read("files/etc/systemd/user/console-paper.service")?;
-  let sets = held
-    .lines()
-    .reject(|line| !line.starts_with("ExecStart="))
-    .collect::<Vec<_>>();
+  let Ok(sets) = Unit(&held).directives(&["ExecStart"]);
+  let commands = sets.join("\n");
 
   assert!(
-    sets
-      .iter()
-      .any(|line| line.contains("console-paper serve ")),
+    commands.contains("console-paper serve "),
     "the paper service sets no ground color, so the screen is black until \
          console-wallpaper paints: {sets:?}"
   );
   assert!(
-    !sets.iter().any(|line| line.contains(".webp")),
+    !commands.contains(".webp"),
     "the paper service paints a picture of its own: {sets:?}"
   );
 
@@ -439,14 +311,7 @@ fn the_paper_service_sets_a_ground_and_paints_no_picture_of_its_own() -> Result<
 #[test]
 fn the_keyboard_follows_nothing_because_it_takes_the_devices_itself() -> Result<(), Failure> {
   let held = read("files/etc/systemd/user/console-input-keyboard.service")?;
-  let ordered: Vec<&str> = held
-    .lines()
-    .reject(|line| {
-      !["After=", "Requires="]
-        .iter()
-        .any(|prefix| line.starts_with(prefix))
-    })
-    .collect();
+  let Ok(ordered) = Unit(&held).directives(&["After", "Requires"]);
 
   assert!(
     ordered.is_empty(),
@@ -491,13 +356,13 @@ fn files_in_the_users_home_are_installed_as_the_user() -> Result<(), Failure> {
   assert!(!files.is_empty(), "the manifest names no files");
 
   for path in files {
-    let expected = match TreeOwner::from(path.starts_with("/home/@user@/")) {
-      TreeOwner::User => SOMEONE,
-      TreeOwner::Root => "root",
+    let expected = match path.strip_prefix("/home/@user@/") {
+      Some(_) => SOMEONE,
+      None => "root",
     };
 
     assert_eq!(
-      owner_of(&path),
+      modes::owner_of(&path, SOMEONE).as_deref(),
       Ok(expected),
       "{path} would be installed as the wrong user"
     );
@@ -510,8 +375,7 @@ fn files_in_the_users_home_are_installed_as_the_user() -> Result<(), Failure> {
 fn every_program_the_device_builds_is_one_this_repository_holds() -> Result<(), Failure> {
   let (held, machines) = prepare_machines()?;
   let Ok(overlays) = console_manifest_engine::machines::of_every(&machines);
-  let programs = programs()?;
-  let made: BTreeSet<String> = programs.into_iter().collect();
+  let made = programs()?;
   let mut built = section(&held, Section::Build)?;
   let extra_builds = section(&overlays, Section::Build)?;
   built.extend(extra_builds);
@@ -546,10 +410,10 @@ fn the_font_the_bar_draws_its_icons_in_is_one_the_manifest_installs() -> Result<
   );
 
   let manifest = manifest()?;
-  let packages = section(&manifest, Section::Packages)?;
+  let packages = names(&manifest, Section::Packages)?;
 
   assert!(
-    packages.iter().any(|name| name == "ttf-fantasque-nerd"),
+    packages.contains("ttf-fantasque-nerd"),
     "[packages] does not name the font the bar asks for"
   );
 
@@ -701,16 +565,12 @@ fn wanted_services(enabled: &BTreeSet<String>) -> Result<BTreeSet<String>, Failu
   for service in enabled {
     let unit = read(&format!("files/etc/systemd/user/{service}"))?;
 
-    match TargetMembership::from(
-      unit
-        .lines()
-        .any(|line| line.trim() == "WantedBy=console.target"),
-    ) {
-      TargetMembership::Wanted => {
-        wanted.insert(service.clone());
-      }
-      TargetMembership::Unlisted => {}
-    }
+    let directives: BTreeSet<&str> = unit.lines().map(str::trim).collect();
+    wanted.extend(
+      directives
+        .get("WantedBy=console.target")
+        .map(|_| service.clone()),
+    );
   }
 
   Ok(wanted)
@@ -722,18 +582,15 @@ fn rust_session_starts_and_stops_the_desktop_services() -> Result<(), Failure> {
   let services = section(&held, Section::Services)?;
   let mut enabled: BTreeSet<_> = services.into_iter().collect();
   let unit = read("files/etc/systemd/user/console-rust.target")?;
-  let members = |prefix: &str| {
-    unit
-      .lines()
-      .flat_map(|line| line.strip_prefix(prefix))
-      .flat_map(str::split_whitespace)
-      .map(str::to_owned)
-      .collect::<BTreeSet<_>>()
-  };
-  assert_eq!(members("PropagatesStopTo="), enabled);
-  let separately_started_for_lock_recovery = enabled.remove("console-idle.service");
-  assert!(separately_started_for_lock_recovery);
-  assert_eq!(members("Wants="), enabled);
+  let target = Unit(&unit);
+  let Ok(stopped) = target.members("PropagatesStopTo=");
+  let Ok(started) = target.members("Wants=");
+  assert_eq!(stopped, enabled);
+  assert!(
+    enabled.remove("console-idle.service"),
+    "idle starts separately for lock recovery"
+  );
+  assert_eq!(started, enabled);
   Ok(())
 }
 
@@ -757,12 +614,14 @@ fn check_listed(listed: &BTreeSet<String>) -> Result<(), Failure> {
       .file_name()
       .and_then(std::ffi::OsStr::to_str)
       .ok_or("a packaged filename in UTF-8")?;
-    let Ok(started) = named_by(&said);
+    let Ok(started) = Unit(&said).commands();
 
-    for command in started
-      .into_iter()
-      .reject(|at| !at.starts_with("/usr/local/"))
-    {
+    'commands: for command in started {
+      match command.strip_prefix("/usr/local/") {
+        Some(_) => {}
+        None => continue 'commands,
+      }
+
       assert!(
         listed.contains(&command),
         "{name} starts {command}, which is not carried"
@@ -809,23 +668,43 @@ fn check_script_commands(listed: &BTreeSet<String>, found: Vec<PathBuf>) -> Resu
   Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum Identifier {
+  Executable,
+  Rust,
+}
+
+impl Identifier {
+  fn read(self, text: &str) -> Result<String, Never> {
+    let mut name = String::new();
+
+    for letter in text.chars() {
+      match (self, letter) {
+        (Self::Executable, '-') | (Self::Executable | Self::Rust, '_') => name.push(letter),
+        (Self::Executable | Self::Rust, other) => match other.is_alphanumeric() {
+          true => name.push(letter),
+          false => break,
+        },
+      }
+    }
+
+    Ok(name)
+  }
+}
+
 fn reaches_for(said: &str) -> Result<BTreeSet<String>, Never> {
   Ok(
     said
       .split("/usr/local/bin/")
       .skip(1)
-      .map(|rest| {
-        let name: String = rest
-          .chars()
-          .take_while(|letter| match letter {
-            '-' | '_' => true,
-            other => other.is_alphanumeric(),
-          })
-          .collect();
+      .flat_map(|rest| {
+        let Ok(name) = Identifier::Executable.read(rest);
 
-        format!("/usr/local/bin/{name}")
+        match name.as_str() {
+          "" => None,
+          _ => Some(format!("/usr/local/bin/{name}")),
+        }
       })
-      .reject(|at| !(at.len() > "/usr/local/bin/".len()))
       .collect(),
   )
 }
@@ -843,13 +722,15 @@ fn every_shell_script_parses() -> Result<(), Failure> {
     };
     let first = said.lines().next().map_or("", str::trim);
 
-    match ScriptHeader::from(
-      first
-        .strip_prefix("#!")
-        .is_some_and(|shell| ["/sh", "bash"].iter().any(|name| shell.contains(name))),
-    ) {
-      ScriptHeader::Shell => {}
-      ScriptHeader::Other => continue,
+    let shell = first.strip_prefix("#!").and_then(|header| {
+      header
+        .split_once("/sh")
+        .or_else(|| header.split_once("bash"))
+    });
+
+    match shell {
+      Some(_) => {}
+      None => continue,
     }
 
     shell_parses(&path, &live)?;
@@ -863,12 +744,13 @@ fn every_shell_script_parses() -> Result<(), Failure> {
 fn check_root(root: PathBuf) -> Result<(), Failure> {
   let scripts = written_in(&root.join("crates"), &["sh"])?;
 
-  for path in scripts.into_iter().reject(|path| {
-    !path
-      .parent()
-      .is_some_and(|directory| directory.ends_with("src/scripts"))
-  }) {
-    shell_parses(&path, &path.display().to_string())?;
+  for path in scripts {
+    match path.parent() {
+      Some(directory) if directory.ends_with("src/scripts") => {
+        shell_parses(&path, &path.display().to_string())?;
+      }
+      Some(_) | None => {}
+    }
   }
 
   Ok(())
@@ -923,20 +805,51 @@ fn every_json_file_parses() -> Result<(), Failure> {
 #[test]
 fn something_answers_when_a_password_is_asked_for() -> Result<(), Failure> {
   let held = manifest()?;
-  let services = section(&held, Section::Services)?;
+  let services = names(&held, Section::Services)?;
 
-  assert!(services.iter().any(|name| name == "console-polkit.service"));
+  assert!(services.contains("console-polkit.service"));
 
   let said = read("files/etc/systemd/user/console-polkit.service")?;
-  let Ok(starts) = named_by(&said);
+  let Ok(starts) = Unit(&said).commands();
 
   assert!(
-    starts.iter().any(|at| at.contains("polkit")),
+    starts.join("\n").contains("polkit"),
     "the polkit service starts {starts:?}"
   );
-  assert!(said.lines().any(|line| line == "SystemCallFilter=mincore"));
+  let lines: BTreeSet<_> = said.lines().collect();
+  assert!(lines.contains("SystemCallFilter=mincore"));
 
   Ok(())
+}
+
+fn process_name(line: &str) -> Result<Option<&str>, Never> {
+  match line.strip_prefix('#') {
+    Some(_) => return Ok(None),
+    None => {}
+  }
+
+  match line.find("pkill").or_else(|| line.find("pgrep")) {
+    Some(_) => {}
+    None => return Ok(None),
+  }
+
+  let words: Vec<&str> = line.split_whitespace().collect();
+
+  match words.contains(&"-f") {
+    true => Ok(None),
+    false => Ok(words.windows(2).find_map(|pair| match pair {
+      ["-x", name] => Some(*name),
+      _ => None,
+    })),
+  }
+}
+
+#[test]
+fn the_kernel_name_limit_only_applies_to_exact_process_name_matches() {
+  assert_eq!(process_name("pkill -x example"), Ok(Some("example")));
+  assert_eq!(process_name("pgrep -f -x /usr/bin/example"), Ok(None));
+  assert_eq!(process_name("# pkill -x example"), Ok(None));
+  assert_eq!(process_name("other -x example"), Ok(None));
 }
 
 #[test]
@@ -952,25 +865,14 @@ fn nothing_matches_a_process_by_a_name_the_kernel_cannot_hold() -> Result<(), Fa
       Ok(held) => held,
       Err(_not_text_this_can_read) => continue,
     };
-    let asking = held
-      .lines()
-      .map(str::trim)
-      .reject(|line| line.starts_with('#'))
-      .reject(|line| !["pkill", "pgrep"].iter().any(|name| line.contains(name)));
 
-    'lines: for line in asking {
-      let words: Vec<&str> = line.split_whitespace().collect();
+    'lines: for line in held.lines().map(str::trim) {
+      let Ok(probe) = process_name(line);
 
-      match TestCommand::from((words.contains(&"-x"), words.contains(&"-f")) == (true, false)) {
-        TestCommand::ExecutableProbe => {}
-        TestCommand::Other => continue 'lines,
-      }
-
-      let pattern = words
-        .iter()
-        .skip_while(|word| **word != "-x")
-        .nth(1)
-        .map_or("", |word| *word);
+      let pattern = match probe {
+        Some(pattern) => pattern,
+        None => continue 'lines,
+      };
       let Ok(long) = fitted::<_, u32>(pattern.len());
 
       assert!(
@@ -993,15 +895,16 @@ fn the_keyboard_the_desktop_asks_is_one_the_manifest_installs() -> Result<(), Fa
     console_input_controller::mode::KEYBOARD
   );
   let held = manifest()?;
-  let files = section(&held, Section::Files)?;
+  let mut programs = names(&held, Section::Files)?;
   let built = section(&held, Section::Build)?;
-  let carried = files.iter().any(|path| path == &installed);
-  let made = built
-    .iter()
-    .any(|name| installed == format!("/usr/local/bin/{name}"));
+  programs.extend(
+    built
+      .into_iter()
+      .map(|name| format!("/usr/local/bin/{name}")),
+  );
 
   assert!(
-    [carried, made].contains(&true),
+    programs.contains(&installed),
     "the manifest neither carries nor builds {installed}, so the toggle asks a program \
          no one has"
   );
@@ -1014,7 +917,7 @@ fn the_compositors_file_binds_nothing() -> Result<(), Failure> {
   let lua = read("files/home/@user@/.config/console/hypr/hyprland.lua")?;
   let bound: Vec<&str> = lua
     .lines()
-    .reject(|line| !line.contains("hl.bind("))
+    .flat_map(|line| line.find("hl.bind(").map(|_| line))
     .collect();
 
   assert!(
@@ -1038,7 +941,8 @@ fn reloading_the_compositor_restores_saved_display_settings() -> Result<(), Fail
   let Ok(scale) = InternalProgram::Scale.path();
   let restore = format!("hl.exec_cmd(\"{scale} apply\")");
 
-  assert!(callback.lines().any(|line| line.trim() == restore));
+  let instructions: BTreeSet<&str> = callback.lines().map(str::trim).collect();
+  assert!(instructions.contains(restore.as_str()));
   Ok(())
 }
 
@@ -1064,31 +968,26 @@ fn waking_the_display_does_not_require_a_backlight() -> Result<(), Failure> {
     .split_once("\nfn ")
     .map_or(wake, |(handler, _)| handler);
   assert!(
-    wake_body.contains("Brightness::Undim => panel_on(&mut services.compositor)"),
+    wake_body.contains("Brightness::Manual(Manual::Undim) => panel_on(&mut services.compositor)"),
     "undim must send the wake command to the compositor"
   );
 
   let unit = read("files/etc/systemd/user/console-idle.service")?;
+  let directives: BTreeSet<&str> = unit.lines().collect();
   assert!(
     said.contains("console_compositor::DisplayPower::On.set().run(compositor)"),
     "undim does not use the shared command for putting the panel on"
   );
   assert!(
-    unit
-      .lines()
-      .any(|line| line == "ExecStartPre=-/usr/local/bin/console-compositor display-on"),
+    directives.contains("ExecStartPre=-/usr/local/bin/console-compositor display-on"),
     "the idle unit no longer puts the screen on through the compositor adapter"
   );
   assert!(
-    unit
-      .lines()
-      .any(|line| line == "ExecStopPost=-/usr/local/bin/console-brightness undim"),
+    directives.contains("ExecStopPost=-/usr/local/bin/console-brightness undim"),
     "the idle unit no longer restores display power and brightness when it stops"
   );
   assert!(
-    unit
-      .lines()
-      .any(|line| line == "ExecStart=/usr/local/bin/lock-screen idle"),
+    directives.contains("ExecStart=/usr/local/bin/lock-screen idle"),
     "the idle unit no longer starts Console's idle daemon"
   );
 
@@ -1102,31 +1001,53 @@ fn written_in(at: &Path, endings: &[&str]) -> Result<Vec<PathBuf>, Failure> {
   Ok(
     every
       .into_iter()
-      .reject(|path| {
-        !path
-          .extension()
-          .and_then(|ending| ending.to_str())
-          .is_some_and(|ending| endings_2.contains(ending))
+      .flat_map(|path| {
+        let extension = path.extension().and_then(|kind| kind.to_str())?;
+        let _ = endings_2.get(extension)?;
+        Some(path)
       })
       .collect(),
   )
 }
 
-fn keys_in(asked: &str) -> Result<Vec<String>, Never> {
+fn keys_in(asked: &str) -> Result<Vec<&str>, Never> {
   Ok(
     asked
       .split('=')
       .rev()
       .skip(1)
       .map(|before| {
-        before
-          .trim_end()
-          .rsplit(|letter: char| !matches!(letter, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'))
-          .next()
-          .map_or(String::new(), str::to_owned)
+        let end = before.trim_end();
+        end
+          .char_indices()
+          .rev()
+          .find_map(|(at, letter)| match letter {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '_' => None,
+            separator => end.get(at..).and_then(|tail| tail.strip_prefix(separator)),
+          })
+          .map_or(end, |name| name)
       })
       .collect(),
   )
+}
+
+fn dispatch_table(dispatch: &str) -> Result<Option<(&str, &str)>, Never> {
+  let (named, table) = match dispatch.split_once('(') {
+    Some(parts) => parts,
+    None => return Ok(None),
+  };
+
+  for letter in named.chars() {
+    match letter {
+      'a'..='z' | '.' | '_' => {}
+      _ => return Ok(None),
+    }
+  }
+
+  Ok(table.strip_prefix('{').map(|_| {
+    let asked = table.split_once(')').map_or(table, |(asked, _)| asked);
+    (named, asked)
+  }))
 }
 
 #[test]
@@ -1162,36 +1083,24 @@ fn every_key_a_dispatch_hands_the_compositor_is_one_it_reads() -> Result<(), Fai
     };
 
     'dispatches: for dispatch in said.split("hl.dsp.").skip(1) {
-      let (named, table) = match dispatch.split_once('(') {
-        Some(split) => split,
+      let Ok(parsed) = dispatch_table(dispatch);
+      let (named, asked) = match parsed {
+        Some(table) => table,
         None => continue 'dispatches,
       };
 
-      let valid = named
-        .chars()
-        .all(|letter| matches!(letter, 'a'..='z' | '.' | '_'));
-
-      match Dispatch::from((valid, table.starts_with('{')) == (true, true)) {
-        Dispatch::Table => {}
-        Dispatch::Other => continue 'dispatches,
-      }
-
-      let asked = table.split_once(')').map_or(table, |(asked, _)| asked);
       let Ok(keys) = keys_in(asked);
 
-      for key in keys {
-        let known = match (named, key.as_str()) {
-          ("send_key_state", "mods" | "key" | "state") => true,
-          (_, field) => READ.contains(&field),
-        };
-
-        match LinterKey::from(known) {
-          LinterKey::Known => {}
-          LinterKey::Unknown => unread.push(format!(
-            "{}: {key} in hl.dsp.{named}({asked})",
-            path.display()
-          )),
+      'keys: for key in keys {
+        match (named, key) {
+          ("send_key_state", "mods" | "key" | "state") => continue 'keys,
+          _ => {}
         }
+
+        unread.extend(
+          (!READ.contains(&key))
+            .then(|| format!("{}: {key} in hl.dsp.{named}({asked})", path.display())),
+        );
       }
     }
   }
@@ -1209,59 +1118,16 @@ fn every_key_a_dispatch_hands_the_compositor_is_one_it_reads() -> Result<(), Fai
 }
 
 fn crate_manifests() -> Result<Vec<(String, PathBuf)>, Failure> {
-  let crates = crate_tables()?;
+  let crates = cargo_manifests()?;
   let mut holds = Vec::new();
 
-  for (at, held) in crates {
-    let Ok(bins) = crate_manifests_for_crates(&held);
-
-    for one in bins {
-      crate_manifests_for_bins(&mut holds, &at, &one)?;
+  for (_, cargo) in crates {
+    for binary in cargo.bin.into_iter().flatten() {
+      holds.extend(binary.source.map(|source| (binary.name, source)));
     }
   }
 
   Ok(holds)
-}
-
-fn crate_manifests_for_crates(
-  held: &toml::map::Map<String, toml::Value>,
-) -> Result<Vec<toml::Value>, Never> {
-  Ok(match held.get("bin").and_then(toml::Value::as_array) {
-    Some(bins) => bins.clone(),
-    None => Vec::new(),
-  })
-}
-
-fn crate_manifests_for_bins(
-  holds: &mut Vec<(String, PathBuf)>,
-  at: &Path,
-  one: &toml::Value,
-) -> Result<(), Failure> {
-  let name = one.get("name").and_then(toml::Value::as_str);
-  let path = one.get("path").and_then(toml::Value::as_str);
-
-  match (name, path) {
-    (Some(name_2), Some(path_2)) => {
-      let source = reading::beneath(at, path_2)?;
-
-      holds.push((name_2.to_owned(), source));
-    }
-    (Some(_) | None, None) | (None, Some(_)) => {}
-  }
-
-  Ok(())
-}
-
-fn identifier(from: &str) -> Result<String, Never> {
-  Ok(
-    from
-      .chars()
-      .take_while(|one| match one {
-        '_' => true,
-        other => other.is_alphanumeric(),
-      })
-      .collect(),
-  )
 }
 
 fn modules(held: &str) -> Result<BTreeSet<(String, String)>, Never> {
@@ -1270,16 +1136,13 @@ fn modules(held: &str) -> Result<BTreeSet<(String, String)>, Never> {
       .match_indices("console_")
       .flat_map(|(at, _)| {
         let rest = held.get(at..)?;
-        let Ok(whole) = identifier(rest);
+        let Ok(whole) = Identifier::Rust.read(rest);
         let after = rest.get(whole.len()..)?;
         let after_2 = after.strip_prefix("::")?;
-        let Ok(module) = identifier(after_2);
+        let Ok(module) = Identifier::Rust.read(after_2);
 
-        module
-          .chars()
-          .next()
-          .is_some_and(|first| !first.is_uppercase())
-          .then(|| (whole.replace('_', "-"), module))
+        let first = module.chars().next()?;
+        (!first.is_uppercase()).then(|| (whole.replace('_', "-"), module))
       })
       .collect(),
   )
@@ -1366,18 +1229,17 @@ fn read_theirs(whose: &str) -> Result<Vec<PathBuf>, Failure> {
   let every = every(("etc/systemd/user", ".conf"))?;
   let theirs: Vec<PathBuf> = every
     .into_iter()
-    .reject(|path| {
-      let over = path
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(std::ffi::OsStr::to_str);
+    .flat_map(|path| {
+      let parent = path.parent()?;
+      let file = parent.file_name()?;
+      let name = file.to_str()?;
+      let stem = name.strip_suffix(".service.d")?;
+      let suffix = whose.strip_prefix(stem)?;
 
-      !over
-        .and_then(|name| name.strip_suffix(".service.d"))
-        .is_some_and(|stem| match stem.strip_suffix('-') {
-          Some(_prefix) => whose.starts_with(stem),
-          None => stem == whose,
-        })
+      match (stem.strip_suffix('-'), suffix) {
+        (Some(_), _) | (None, "") => Some(path),
+        (None, _) => None,
+      }
     })
     .collect();
   Ok(theirs)
@@ -1402,13 +1264,12 @@ fn still_seccomp(unit: &Path) -> Result<BTreeSet<String>, Failure> {
         None => continue 'lines,
       };
 
-      match LinterRule::from(FORCES.contains(&key)) {
-        LinterRule::Enforced => {
+      match FORCES.contains(&key) {
+        true => {
           let Ok(how) = bound(value);
-
           standing.insert(key.to_owned(), how);
         }
-        LinterRule::Other => {}
+        false => {}
       }
     }
   }
@@ -1416,8 +1277,10 @@ fn still_seccomp(unit: &Path) -> Result<BTreeSet<String>, Failure> {
   Ok(
     standing
       .into_iter()
-      .reject(|(_, how)| *how != Bound::Seccomp)
-      .map(|(key, _)| key)
+      .flat_map(|(key, how)| match how {
+        Bound::Seccomp => Some(key),
+        Bound::Free => None,
+      })
       .collect(),
   )
 }
@@ -1435,8 +1298,7 @@ fn crossing() -> Result<BTreeSet<String>, Failure> {
 
   let crossing: BTreeSet<String> = reached
     .iter()
-    .reject(|(_, near)| !near.contains("console_session_cachyos::"))
-    .map(|(name, _)| name.clone())
+    .flat_map(|(name, near)| near.find("console_session_cachyos::").map(|_| name.clone()))
     .collect();
 
   assert!(
@@ -1457,12 +1319,13 @@ fn extend_crossing_paths(
   let mut crosses = crossing.clone();
 
   for (name, near) in reached {
-    for far in crossing {
-      match Dependency::from(near.contains(far.as_str())) {
-        Dependency::Present => {
+    'dependencies: for far in crossing {
+      match near.find(far.as_str()) {
+        Some(_) => {
           crosses.insert(name.clone());
+          break 'dependencies;
         }
-        Dependency::Absent => {}
+        None => {}
       }
     }
   }
@@ -1480,15 +1343,15 @@ fn every_unit_that_can_cross_to_game_mode_may_still_become_root() -> Result<(), 
     let held = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read_text(&unit),
     )?;
-    let Ok(started) = named_by(&held);
+    let Ok(started) = Unit(&held).commands();
     let starts: BTreeSet<String> = started
       .into_iter()
       .flat_map(|path| path.rsplit_once('/').map(|(_, name)| name.to_string()))
       .collect();
 
-    match DependencyOverlap::from(starts.is_disjoint(&crosses)) {
-      DependencyOverlap::Disjoint => continue,
-      DependencyOverlap::Overlapping => {}
+    match starts.intersection(&crosses).next() {
+      None => continue,
+      Some(_) => {}
     }
 
     let (named, standing) = prepare_named(&unit)?;

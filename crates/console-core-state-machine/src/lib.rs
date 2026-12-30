@@ -1,5 +1,7 @@
-//! A machine: a state, one request handled, the next state, and what the world
-//! has to be asked to do, said as values on a queue whoever drives it owns.
+//! A machine handles one request at a time and describes the work for its driver.
+//! [`SingleEffectMachine`] returns the next state and zero or one effect inline.
+//! [`MultiEffectMachine`] returns the next state and offers zero or more effects
+//! to the driver's [`EffectCollector`] in order. Count effects per transition.
 //!
 //! The words are effect's, from `@effect/experimental/Machine`: a machine is
 //! `initialize`d from its input and, when it was saved, from the state it had
@@ -7,7 +9,7 @@
 //! and read back is a `SerializableMachine`; an `Actor` is one running on a
 //! thread of its own, and that is `console-actor`. What is not effect's is
 //! that nothing here performs anything. A handler in effect forks the work it
-//! wants; a handler here offers an `Effect` to a `Queue`, and whatever drives the
+//! wants; a handler here describes the work as values, and whatever drives the
 //! machine carries it out. That is what lets a recorded run replay on a laptop
 //! with no compositor and reach the state the device reached, and it is the
 //! split `console-program-contract` was already written on.
@@ -16,7 +18,10 @@
 //! Every effect names the services its driver needs through
 //! [`EffectDependencies`]. A transition can report the union of those services
 //! before the driver carries it out.
-//! Disable default features to use [`SingleEffectMachine`] without a heap.
+//! Disable default features to use either machine trait without a heap.
+//! [`bounded::Transitions`] commits copyable state and ordered effects together
+//! in a fixed-capacity queue. Drivers can retry a rejected turn after draining
+//! the queue or replenishing effect credits.
 //! Use [`SingleEffectMachine::run_effects`] when each effect has an immediate
 //! reply. Pass a transition from initialization or from handling a request,
 //! a maximum effect count, and an interpreter with its context. The
@@ -55,7 +60,8 @@
 //! works without an allocator. Use [`distinct::Distinct`] to detect changes,
 //! [`batch::Batch`] to merge them until a flush, and [`single_flight::SingleFlight`]
 //! to ignore submissions while busy. [`join::Join`] combines independent replies
-//! in either order. See the crate README for examples and callers.
+//! in either order. [`process::Process`] tracks one interruptible launch.
+//! See the crate README for examples and callers.
 //!
 //! The `state-machines.md` note in Orbit is the rest of the argument.
 
@@ -73,6 +79,7 @@ use alloc::{collections::BTreeSet, vec, vec::Vec};
 pub mod admission;
 pub mod assignment;
 pub mod batch;
+pub mod bounded;
 pub mod checkpoint;
 pub mod confirmed;
 pub mod control;
@@ -91,8 +98,8 @@ pub mod latest;
 pub mod observation;
 pub mod pausable;
 pub mod portable;
+pub mod process;
 pub mod prompt;
-#[cfg(feature = "alloc")]
 pub mod refresh;
 pub mod registration;
 #[cfg(feature = "alloc")]
@@ -111,7 +118,7 @@ pub use dependency::{EffectDependencies, Service};
 #[cfg(feature = "alloc")]
 pub use interleavings::{ExplorationError, interleavings};
 #[cfg(feature = "alloc")]
-pub use schema::{Decoder, Encoder, ParseError, Serializable};
+pub use schema::{Decoder, Encoder, ParseError, RecoveryRecord, Serializable};
 pub use single::{RestorableMachine, SingleEffectMachine, SingleTransition};
 #[cfg(feature = "alloc")]
 pub use snapshot::{SerializableMachine, Version, restore, snapshot};
@@ -196,8 +203,79 @@ macro_rules! message_groups {
   (@field [$life:lifetime] $ty:ty) => { &$life $ty };
 }
 
-#[cfg(feature = "alloc")]
-pub trait Machine {
+#[doc = "The driver supplies a destination for one or more turns. A closure taking"]
+#[doc = "an effect works without an allocator. With `alloc`, `Queue` stores the effects."]
+#[doc = ""]
+#[doc = "Accept each effect in order. Collect or inspect the values here and leave"]
+#[doc = "execution to the driver after the transition. Offers are infallible, so a"]
+#[doc = "bounded collector must have room for the turn or handle overflow itself."]
+#[doc = r"
+The driver can change collectors between requests. A refresh with a pending
+follow-up emits at most two effects on completion.
+
+```
+use console_core_state_machine::{EffectCollector, MultiEffectMachine, Never, Service};
+use console_core_state_machine::refresh::{Effect, Policy, Publish, Refresh, Request};
+
+struct Batch<'a> {
+    slots: core::slice::IterMut<'a, Option<Effect<u8>>>,
+    overflow: Option<Effect<u8>>,
+}
+
+impl EffectCollector<Effect<u8>> for Batch<'_> {
+    fn offer(&mut self, effect: Effect<u8>) -> Result<(), Never> {
+        match self.slots.next() {
+            Some(slot) => *slot = Some(effect),
+            None => self.overflow = Some(effect),
+        }
+        Ok(())
+    }
+}
+
+type Reader = Refresh<u8>;
+let policy = Policy {
+    publish: Publish::Each,
+    reading: &[Service::FileSystem],
+    publishing: &[],
+};
+let mut check = |effect| assert_eq!(effect, Effect::Read(policy.reading));
+let Ok(idle) = Reader::initialize(&policy, None, &mut check);
+let Ok(reading) = Reader::handle(idle, Request::Refresh, &mut check);
+let Ok(pending) = Reader::handle(reading, Request::Refresh, &mut check);
+
+let mut work = [None, None];
+let mut batch = Batch { slots: work.iter_mut(), overflow: None };
+let Ok(next) = Reader::handle(pending, Request::Completed(7), &mut batch);
+assert_eq!(batch.overflow, None);
+assert_eq!(work, [Some(Effect::Publish(&[], 7)), Some(Effect::Read(policy.reading))]);
+assert_eq!(next, reading);
+```
+"]
+pub trait EffectCollector<E> {
+  #[doc = "Uses no services."]
+  fn offer(&mut self, effect: E) -> Result<(), Never>;
+
+  #[doc = "Uses no services."]
+  fn offer_all(&mut self, effects: impl IntoIterator<Item = E>) -> Result<(), Never> {
+    for effect in effects {
+      let Ok(()) = self.offer(effect);
+    }
+
+    Ok(())
+  }
+}
+
+impl<E, F: FnMut(E)> EffectCollector<E> for F {
+  fn offer(&mut self, effect: E) -> Result<(), Never> {
+    self(effect);
+    Ok(())
+  }
+}
+
+#[doc = "Initialization and each request send zero or more effects to a supplied collector."]
+#[doc = "With `alloc`, `initial_transition` and `transition` collect them in an owned vector."]
+#[doc = "Use [`Queued`] to adapt a [`SingleEffectMachine`] to this interface."]
+pub trait MultiEffectMachine {
   type Input;
   type State;
   type Request;
@@ -207,16 +285,17 @@ pub trait Machine {
   fn initialize(
     input: &Self::Input,
     previous: Option<Self::State>,
-    effects: &mut Queue<Self::Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Self::State, Never>;
 
   #[doc = "Uses no services."]
   fn handle(
     state: Self::State,
     request: Self::Request,
-    effects: &mut Queue<Self::Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Self::State, Never>;
 
+  #[cfg(feature = "alloc")]
   #[doc = "Uses no services."]
   fn initial_transition(
     input: &Self::Input,
@@ -229,6 +308,7 @@ pub trait Machine {
     Ok(Transition { state, effects })
   }
 
+  #[cfg(feature = "alloc")]
   #[doc = "Uses no services."]
   fn transition(
     state: Self::State,
@@ -242,6 +322,45 @@ pub trait Machine {
       state: next,
       effects,
     })
+  }
+}
+
+#[doc = "Adapt a single-effect machine to a host that requires [`MultiEffectMachine`]."]
+#[doc = "Forward the child's optional effect to the collector supplied by the host."]
+pub struct Queued<M>(core::marker::PhantomData<fn() -> M>);
+
+#[doc = "Owner = The queue adapter forwards ownership to its single-effect machine and collector."]
+#[doc = "Lifetime = 1 delegated transition per call"]
+#[doc = "Cost = 1 collected effect at most per transition"]
+#[doc = "Failure = The underlying machine determines refusal and the collector owns admission."]
+#[doc = "Recovery = Forward previous state to the underlying initializer."]
+#[doc = "Late events = The wrapped machine validates each request against its own pending state."]
+#[doc = "Authorize Initialize by wrapped machine owner -> Effect"]
+#[doc = "Authorize Request by wrapped machine driver -> Effect"]
+impl<M: SingleEffectMachine> MultiEffectMachine for Queued<M> {
+  type Input = M::Input;
+  type State = M::State;
+  type Request = M::Request;
+  type Effect = M::Effect;
+
+  fn initialize(
+    input: &Self::Input,
+    previous: Option<Self::State>,
+    effects: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<Self::State, Never> {
+    let Ok(turn) = M::initialize(input, previous);
+    let Ok(()) = effects.offer_all(turn.effect);
+    Ok(turn.state)
+  }
+
+  fn handle(
+    state: Self::State,
+    request: Self::Request,
+    effects: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<Self::State, Never> {
+    let Ok(turn) = M::handle(state, request);
+    let Ok(()) = effects.offer_all(turn.effect);
+    Ok(turn.state)
   }
 }
 
@@ -274,7 +393,7 @@ impl<S, E> Transition<S, E> {
     Ok(self)
   }
 
-  pub fn offered(self, to: &mut Queue<E>) -> Result<S, Never> {
+  pub fn offered(self, to: &mut impl EffectCollector<E>) -> Result<S, Never> {
     let Transition { state, effects } = self;
     let Ok(()) = to.offer_all(effects);
 
@@ -302,6 +421,17 @@ impl<S, E: EffectDependencies> Transition<S, E> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Queue<T> {
   items: Vec<T>,
+}
+
+#[cfg(feature = "alloc")]
+impl<T> EffectCollector<T> for Queue<T> {
+  fn offer(&mut self, item: T) -> Result<(), Never> {
+    Queue::offer(self, item)
+  }
+
+  fn offer_all(&mut self, items: impl IntoIterator<Item = T>) -> Result<(), Never> {
+    Queue::offer_all(self, items)
+  }
 }
 
 #[cfg(feature = "alloc")]

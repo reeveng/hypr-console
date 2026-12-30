@@ -61,40 +61,58 @@ impl Weather {
   }
 
   pub fn of_code(code: u32) -> Result<Self, Never> {
-    Ok(match code {
-      0 => Weather::Clear,
-      1..=3 => Weather::Cloud,
-      45 | 48 => Weather::Fog,
-      51..=67 | 80..=82 => Weather::Rain,
-      71..=77 | 85 | 86 => Weather::Snow,
-      95..=99 => Weather::Storm,
-      _ => Weather::Cloud,
-    })
+    let Ok((weather, _)) = condition(code);
+    Ok(weather)
   }
 }
 
 pub fn label(code: u32) -> Result<Option<&'static str>, Never> {
-  Ok(Some(match code {
-    0 => "Clear",
-    1 => "Mostly Clear",
-    2 => "Partly Cloudy",
-    3 => "Cloudy",
-    45 | 48 => "Foggy",
-    51..=55 => "Drizzle",
-    56 | 57 => "Freezing Drizzle",
-    61 | 63 => "Rain",
-    65 => "Heavy Rain",
-    66 | 67 => "Freezing Rain",
-    71 | 73 => "Snow",
-    75 => "Heavy Snow",
-    77 => "Flurries",
-    80 | 81 => "Showers",
-    82 => "Heavy Showers",
-    85 | 86 => "Snow Showers",
-    95 => "Thunderstorms",
-    96 | 99 => "Hail",
-    _ => return Ok(None),
-  }))
+  let Ok((_, label)) = condition(code);
+  Ok(label)
+}
+
+const CONDITIONS: &[(core::ops::RangeInclusive<u32>, Weather, Option<&str>)] = &[
+  (0..=0, Weather::Clear, Some("Clear")),
+  (1..=1, Weather::Cloud, Some("Mostly Clear")),
+  (2..=2, Weather::Cloud, Some("Partly Cloudy")),
+  (3..=3, Weather::Cloud, Some("Cloudy")),
+  (45..=45, Weather::Fog, Some("Foggy")),
+  (48..=48, Weather::Fog, Some("Foggy")),
+  (51..=55, Weather::Rain, Some("Drizzle")),
+  (56..=57, Weather::Rain, Some("Freezing Drizzle")),
+  (58..=60, Weather::Rain, None),
+  (61..=61, Weather::Rain, Some("Rain")),
+  (62..=62, Weather::Rain, None),
+  (63..=63, Weather::Rain, Some("Rain")),
+  (64..=64, Weather::Rain, None),
+  (65..=65, Weather::Rain, Some("Heavy Rain")),
+  (66..=67, Weather::Rain, Some("Freezing Rain")),
+  (71..=71, Weather::Snow, Some("Snow")),
+  (72..=72, Weather::Snow, None),
+  (73..=73, Weather::Snow, Some("Snow")),
+  (74..=74, Weather::Snow, None),
+  (75..=75, Weather::Snow, Some("Heavy Snow")),
+  (76..=76, Weather::Snow, None),
+  (77..=77, Weather::Snow, Some("Flurries")),
+  (80..=81, Weather::Rain, Some("Showers")),
+  (82..=82, Weather::Rain, Some("Heavy Showers")),
+  (85..=86, Weather::Snow, Some("Snow Showers")),
+  (95..=95, Weather::Storm, Some("Thunderstorms")),
+  (96..=96, Weather::Storm, Some("Hail")),
+  (97..=98, Weather::Storm, None),
+  (99..=99, Weather::Storm, Some("Hail")),
+];
+
+fn condition(code: u32) -> Result<(Weather, Option<&'static str>), Never> {
+  Ok(
+    match CONDITIONS
+      .iter()
+      .find(|(range, _, _)| range.contains(&code))
+    {
+      Some((_, weather, label)) => (*weather, *label),
+      None => (Weather::Cloud, None),
+    },
+  )
 }
 
 pub const SERVICE: &str = "https://api.open-meteo.com/v1/forecast";
@@ -374,5 +392,9 @@ mod tests {
     assert_eq!(label(2), Ok(Some("Partly Cloudy")));
     assert_eq!(label(65), Ok(Some("Heavy Rain")));
     assert_eq!(label(4), Ok(None));
+    assert_eq!(Weather::of_code(62), Ok(Weather::Rain));
+    assert_eq!(label(62), Ok(None));
+    assert_eq!(Weather::of_code(98), Ok(Weather::Storm));
+    assert_eq!(label(98), Ok(None));
   }
 }

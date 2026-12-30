@@ -88,6 +88,28 @@ let
       };
     };
   };
+  # Hyprland needs newer wl_compositor and wl_seat versions than the
+  # headless Weston server provides. Only the disposable guest's compositor
+  # needs the virtual GPU and input devices. The serial VM has no active VT.
+  guestSeat = service: {
+    imports = [ desktopModule ];
+    hardware.graphics.enable = true;
+    users.groups.seat = {};
+    users.users.console-test.extraGroups = [ "seat" ];
+    systemd.services.seatd = {
+      environment.SEATD_VTBOUND = "0";
+      serviceConfig.ExecStart = "${pkgs.seatd.bin}/bin/seatd -g seat";
+    };
+    systemd.services.${service} = {
+      requires = [ "seatd.service" ];
+      after = [ "seatd.service" ];
+      environment = {
+        LIBGL_ALWAYS_SOFTWARE = "1";
+        LIBSEAT_BACKEND = "seatd";
+      };
+    };
+  };
+  directDesktop = guestSeat "console-test";
   waylandModule = let
     runtime = "/run/console-test-hyprland";
     config = pkgs.writeText "console-test-hyprland.lua" ''
@@ -106,20 +128,18 @@ let
       exit 1
     '';
   in {
-    imports = [ desktopModule ];
+    imports = [ (guestSeat "console-test-hyprland") ];
     systemd.services.console-test = {
       requires = [ "console-test-hyprland.service" ];
       after = [ "console-test-hyprland.service" ];
       environment.WAYLAND_DISPLAY = lib.mkForce "${runtime}/display";
     };
     systemd.services.console-test-hyprland = {
-      requires = [ "weston.service" "user@1000.service" ];
-      after = [ "weston.service" "user@1000.service" ];
+      requires = [ "user@1000.service" ];
+      after = [ "user@1000.service" ];
       environment = {
         XDG_RUNTIME_DIR = runtime;
-        WAYLAND_DISPLAY = "/run/console-test-wayland/wayland-console";
         DBUS_SESSION_BUS_ADDRESS = "unix:path=/run/user/1000/bus";
-        LIBGL_ALWAYS_SOFTWARE = "1";
       };
       serviceConfig = {
         User = "console-test";
@@ -180,29 +200,10 @@ in
   };
   architecture = rustVM { name = "architecture"; };
   vocabulary = rustVM { name = "vocabulary"; };
-  e2e-desktop = rustVM { name = "e2e-desktop"; wayland = true; module = desktopModule; };
+  e2e-desktop = rustVM { name = "e2e-desktop"; module = directDesktop; };
   e2e-panels = rustVM {
     name = "e2e-panels";
-    module = {
-      imports = [ desktopModule ];
-      hardware.graphics.enable = true;
-      # The nested compositor needs wl_compositor v6. Give it the guest GPU
-      # and input devices directly without binding the serial VM to a VT.
-      users.groups.seat = {};
-      users.users.console-test.extraGroups = [ "seat" ];
-      systemd.services.seatd = {
-        environment.SEATD_VTBOUND = "0";
-        serviceConfig.ExecStart = "${pkgs.seatd.bin}/bin/seatd -g seat";
-      };
-      systemd.services.console-test = {
-        requires = [ "seatd.service" ];
-        after = [ "seatd.service" ];
-        environment = {
-          LIBGL_ALWAYS_SOFTWARE = "1";
-          LIBSEAT_BACKEND = "seatd";
-        };
-      };
-    };
+    module = directDesktop;
     arguments = lib.optional (panelFilter != "") (pkgs.writeText "console-panel-test-filter" panelFilter);
   };
   e2e-live = rustVM {
@@ -217,7 +218,7 @@ in
       };
     };
   };
-  e2e-wayland = rustVM { name = "e2e-wayland"; wayland = true; module = waylandModule; };
+  e2e-wayland = rustVM { name = "e2e-wayland"; module = waylandModule; };
   e2e-media = rustVM { name = "e2e-media"; module = mediaModule; };
   browser = browserCheck "webkit";
   browser-chromium = browserCheck "chromium";

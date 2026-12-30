@@ -1,33 +1,45 @@
 //! Bounded polling host. During the first attempt the driver stalls after
 //! publishing a transmit descriptor. Only the independent timer advances.
 
-use super::protocol::{self, Attempt, Command, Datagram, Phase, Resource, Response};
-use super::{Error, MAC, device::Adapter, dhcp, resolver, ring::Watchdog};
+use super::local_network::{self, Attempt, Response};
+use super::supervision::PollBudget;
+use super::{Error, device::Adapter};
 use crate::timer::{self, LocalInterruptTimer};
-use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_arithmetic::{OutsideRange, checked_in};
 use console_core_effect::{Cause, portable::Effect};
-use console_core_iteration::reject::*;
-use console_core_networking::interface::{
-  Configuration, Interface, SocketHandle, SocketSet, SocketStorage,
-};
-use console_core_networking::socket::user_datagram_protocol::{
-  PacketBuffer, PacketMetadata, ReceiveError, Socket,
-};
 use console_core_networking::time::Instant;
-use console_core_networking::wire::{
-  EthernetAddress, HardwareAddress, InternetAddress, InternetEndpoint, InternetSubnet,
-};
 use console_core_never::Never;
-use console_network_service::{
-  ApplicationWork, Host, Observation, ServiceError, Wait, WakeSignals, serve,
-};
+use console_core_state_machine::SingleEffectMachine;
+use console_kernel::paravirtual_devices::network::watchdog::{Sample, Stalled, Watchdog};
+use console_network_service::frames::Frames;
+use console_network_service::{Host, Link, Observation, ServiceError, Wait, WakeSignals};
 
-struct Network {
+impl From<local_network::Error> for Error {
+  fn from(error: local_network::Error) -> Self {
+    match error {
+      local_network::Error::Frame => Self::Frame,
+      local_network::Error::Socket => Self::Socket,
+    }
+  }
+}
+
+#[derive(Clone, Copy)]
+enum Completions {
+  Poll,
+  StallOnTransmit,
+}
+
+struct Owner {
   base: u64,
-  attempt: Attempt,
-  phase: Option<Phase>,
-  socket: SocketHandle,
-  started: u64,
+  generation: u64,
+  completions: Completions,
+}
+
+struct Ethernet {
+  adapter: Adapter,
+  frames: Frames,
+  completions: Completions,
+  budget: PollBudget,
   watchdog: Watchdog,
 }
 
@@ -36,178 +48,44 @@ fn clock() -> Result<u64, Never> {
   LocalInterruptTimer::run(timer::ticks())
 }
 
-impl Host for Network {
-  type NetworkDevice = Adapter;
+impl Host for Owner {
+  type Link = Ethernet;
   type Error = Error;
 
-  fn open_device(&mut self) -> Result<Adapter, Error> {
-    Adapter::open(self.base)
+  fn open_device(&mut self) -> Result<Ethernet, Error> {
+    let Ok(started) = clock();
+    let Ok(budget) = PollBudget::new(started);
+    let Ok(frames) = Frames::new(self.generation);
+    let adapter = Adapter::open(self.base)?;
+    Ok(Ethernet {
+      adapter,
+      frames,
+      completions: self.completions,
+      budget,
+      watchdog: Watchdog::default(),
+    })
   }
 
-  fn close_device(device: Adapter) -> Result<(), Error> {
-    device.close()
-  }
-
-  fn wait(
-    &mut self,
-    device: &mut Adapter,
-    signals: &WakeSignals,
-    plan: Wait,
-  ) -> Result<Observation, Error> {
-    let Ok(outstanding) = device.transmitting();
-
-    match (self.phase, outstanding) {
-      (Some(Phase::Answer(_)), None) => Ok(Observation::Shutdown),
-      (Some(Phase::Answer(_)), Some(_))
-      | (
-        Some(Phase::Waiting(_) | Phase::Leasing(..) | Phase::Resolving(..) | Phase::Fetching(_))
-        | None,
-        _,
-      ) => self.wait_for_progress(device, signals, plan, outstanding),
-    }
-  }
-
-  fn process_application_work(
-    &mut self,
-    interface: &mut Interface,
-    sockets: &mut SocketSet<'_>,
-  ) -> Result<ApplicationWork, Error> {
-    let socket = sockets
-      .get_mut::<Socket<'_>>(self.socket)
-      .map_err(|_| Error::Socket)?;
-    let mut transport = Transport { interface, socket };
-    let next = protocol::poll(self.attempt, self.phase).run(&mut transport)?;
-    self.phase = Some(next);
-    Ok(ApplicationWork::Drained)
+  fn close_device(link: Ethernet) -> Result<(), Error> {
+    link.adapter.close()
   }
 }
 
-fn receive<'a>(socket: &'a mut Socket<'_>) -> Result<Option<Datagram<'a>>, Error> {
-  let (bytes, source) = match socket.receive() {
-    Ok(packet) => packet,
-    Err(ReceiveError::Exhausted) => return Ok(None),
-    Err(ReceiveError::Truncated) => return Err(Error::Frame),
-  };
+impl Link for Ethernet {
+  type Frames = Frames;
+  type Error = Error;
 
-  match source.endpoint.addr {
-    InternetAddress::InternetProtocolVersion4(address) => Ok(Some(Datagram {
-      address: address.octets(),
-      port: source.endpoint.port,
-      bytes,
-    })),
-    InternetAddress::InternetProtocolVersion6(_) => Ok(None),
-  }
-}
-
-struct Transport<'a, 'buffers> {
-  interface: &'a mut Interface,
-  socket: &'a mut Socket<'buffers>,
-}
-
-impl protocol::Socket for Transport<'_, '_> {
-  fn receive(&mut self) -> Result<Option<Datagram<'_>>, Error> {
-    receive(self.socket)
+  fn frames(&mut self) -> &mut Frames {
+    &mut self.frames
   }
 
-  fn send(&mut self, command: Command) -> Result<(), Error> {
-    match command {
-      Command::Discover(attempt) => {
-        let Ok(transaction) = attempt.transaction();
-        send_discovery(self.interface, self.socket, transaction)
-      }
-      Command::Lease(port) => {
-        let transaction = u32::from(port).to_be_bytes();
-        let Ok(packet) = dhcp::request(transaction, protocol::CLIENT);
-        self.transmit([255; 4], 67, &packet)
-      }
-      Command::Resolve(port) => self.resolve(port),
-      Command::Fetch(resource) => self.fetch(resource),
-      Command::Acknowledge(port) => self.transmit(resolver::SERVER, port, &[0, 4, 0, 1]),
-    }
-  }
-}
+  fn wait(&mut self, signals: &WakeSignals, plan: Wait) -> Result<Observation, Error> {
+    self.adapter.submit(&mut self.frames)?;
 
-impl Transport<'_, '_> {
-  fn transmit(&mut self, address: [u8; 4], port: u16, bytes: &[u8]) -> Result<(), Error> {
-    let Ok(peer) = InternetAddress::v4(address);
-    let Ok(destination) = InternetEndpoint::new(peer, port);
-    self
-      .socket
-      .send_slice(bytes, destination)
-      .map_err(|_| Error::Socket)
-  }
-
-  fn resolve(&mut self, port: u16) -> Result<(), Error> {
-    let Ok(()) = self.socket.close();
-    self.socket.bind(port).map_err(|_| Error::Socket)?;
-    let Ok(question) = resolver::query(port);
-    self.transmit(resolver::SERVER, 53, &question)
-  }
-
-  fn fetch(&mut self, resource: Resource) -> Result<(), Error> {
-    let Ok(()) = crate::input::line(format_args!("Resolved console.test"));
-    let query: &[u8] = match resource {
-      Resource::Token => b"\x00\x01fresh.bin\x00octet\x00",
-      Resource::First => b"\x00\x01demo.001\x00octet\x00",
-      Resource::Last => b"\x00\x01demo.002\x00octet\x00",
-    };
-    self.transmit(resolver::SERVER, 69, query)
-  }
-}
-
-fn elapsed_millis(elapsed: u64) -> Result<u32, Error> {
-  let delta = u32::try_from(elapsed).map_err(|_| Error::Timeout)?;
-  (delta < 1024).then_some(()).ok_or(Error::Timeout)?;
-  Ok(delta)
-}
-
-impl Network {
-  fn observe_completion(
-    &mut self,
-    device: &mut Adapter,
-    signals: &WakeSignals,
-    outstanding: Option<u16>,
-    tick: u64,
-  ) -> Result<(), Error> {
-    let completion = match (self.attempt, outstanding) {
-      (Attempt::Stall, Some(_)) => None,
-      (Attempt::Stall, None) | (Attempt::Replace | Attempt::Fetch(..), _) => device.poll()?,
-    };
-    let Ok(in_flight) = device.transmitting();
-    self
-      .watchdog
-      .observe(in_flight, tick)
-      .map_err(|_| Error::Stalled)?;
-    let _notified = completion.map(|()| signals.device_ready());
-    Ok(())
-  }
-
-  fn sample_device(
-    &mut self,
-    device: &mut Adapter,
-    signals: &WakeSignals,
-    outstanding: Option<u16>,
-  ) -> Result<Instant, Error> {
-    let Ok(tick) = clock();
-    let elapsed = tick.within_limits_subtract(self.started);
-    let delta = elapsed_millis(elapsed)?;
-    let Ok(now) = Instant::from_millis(delta);
-    self.observe_completion(device, signals, outstanding, tick)?;
-    Ok(now)
-  }
-
-  fn wait_for_progress(
-    &mut self,
-    device: &mut Adapter,
-    signals: &WakeSignals,
-    plan: Wait,
-    outstanding: Option<u16>,
-  ) -> Result<Observation, Error> {
     for _ in 0..2_000_000 {
-      let now = self.sample_device(device, signals, outstanding)?;
-
+      let Ok(outstanding) = self.adapter.transmitting();
+      let now = self.sample_device(signals, outstanding)?;
       let Ok(pending) = signals.pending();
-
       let Ok(wake) = ready(plan, pending, now);
 
       match wake {
@@ -218,42 +96,76 @@ impl Network {
 
     Err(Error::Timeout)
   }
+
+  fn drain(&mut self) -> Result<(), Error> {
+    self.adapter.submit(&mut self.frames)?;
+    let signals = WakeSignals::default();
+
+    for _ in 0..2_000_000 {
+      let Ok(pending) = self.adapter.transmitting();
+
+      match pending {
+        None => return Ok(()),
+        Some(index) => {
+          let _now = self.sample_device(&signals, Some(index))?;
+          core::hint::spin_loop();
+        }
+      }
+    }
+
+    Err(Error::Timeout)
+  }
+}
+
+impl Ethernet {
+  fn observe_completion(
+    &mut self,
+    signals: &WakeSignals,
+    tick: u64,
+    outstanding: Option<u16>,
+  ) -> Result<(), Error> {
+    let completion = match (self.completions, outstanding) {
+      (Completions::StallOnTransmit, Some(_)) => None,
+      (Completions::StallOnTransmit, None) | (Completions::Poll, None | Some(_)) => {
+        self.adapter.poll(&mut self.frames)?
+      }
+    };
+    let Ok(pending) = self.adapter.transmitting();
+    let Ok(stall) = self.watchdog.observe(Sample { pending, tick });
+
+    match stall {
+      Some(Stalled) => return Err(Error::Stalled),
+      None => {}
+    }
+
+    let _notified = completion.map(|()| signals.device_ready());
+    Ok(())
+  }
+
+  fn sample_device(
+    &mut self,
+    signals: &WakeSignals,
+    outstanding: Option<u16>,
+  ) -> Result<Instant, Error> {
+    let Ok(tick) = clock();
+    let delta = self.budget.sample(tick)?;
+    let Ok(now) = Instant::from_millis(delta);
+    self.observe_completion(signals, tick, outstanding)?;
+    Ok(now)
+  }
 }
 
 fn ready(plan: Wait, pending: Option<()>, now: Instant) -> Result<Option<Observation>, Never> {
   Ok(match (plan, pending) {
-    (Wait::Continue, _) | (_, Some(())) => Some(Observation::Ready(now)),
-    (Wait::Until(deadline), None) => deadline
-      .reject(|due| now < *due)
-      .map(|_| Observation::Ready(now)),
+    (Wait::Continue, None | Some(())) | (Wait::Until(_), Some(())) => {
+      Some(Observation::Ready(now))
+    }
+    (Wait::Until(None), None) => None,
+    (Wait::Until(Some(due)), None) => match checked_in(now, due..) {
+      Ok(at) => Some(Observation::Ready(at)),
+      Err(OutsideRange(_)) => None,
+    },
   })
-}
-
-fn send_discovery(
-  interface: &mut Interface,
-  socket: &mut Socket<'_>,
-  transaction: [u8; 4],
-) -> Result<(), Error> {
-  configure(interface)?;
-  let Ok(broadcast) = InternetAddress::v4([255; 4]);
-  let Ok(destination) = InternetEndpoint::new(broadcast, 67);
-  let Ok(discovery) = dhcp::discover(transaction);
-  socket
-    .send_slice(&discovery, destination)
-    .map_err(|_| Error::Socket)?;
-  Ok(())
-}
-
-fn configure(interface: &mut Interface) -> Result<(), Error> {
-  let Ok(local) = InternetAddress::v4(protocol::CLIENT);
-  let Ok(subnet) = InternetSubnet::new(local, 24);
-  let result = core::cell::Cell::new(Err(Error::Socket));
-  interface
-    .update_internet_addresses(|addresses| {
-      result.set(addresses.try_push(subnet).map_err(|_| Error::Socket));
-    })
-    .map_err(|_| Error::Socket)?;
-  result.into_inner()
 }
 
 pub(super) fn exchange(base: u64, attempt: Attempt) -> Result<[u8; 4], Error> {
@@ -265,43 +177,103 @@ pub(super) fn exchange(base: u64, attempt: Attempt) -> Result<[u8; 4], Error> {
   }
 }
 
-pub(super) fn download(base: u64, attempt: Attempt) -> Result<Response, Error> {
-  let mut rx = [0; 1536];
-  let mut tx = [0; 300];
-  let mut incoming = [PacketMetadata::EMPTY];
-  let mut outgoing = [PacketMetadata::EMPTY];
-  let Ok(read) = PacketBuffer::new(&mut incoming, &mut rx);
-  let Ok(write) = PacketBuffer::new(&mut outgoing, &mut tx);
-  let Ok(mut udp) = Socket::new(read, write);
-  udp.bind(68_u16).map_err(|_| Error::Socket)?;
-  let mut storage = [SocketStorage::EMPTY];
-  let Ok(mut sockets) = SocketSet::new(&mut storage);
-  let socket = sockets.try_add(udp).map_err(|_| Error::Socket)?;
-  let Ok(started) = clock();
-  let host = Network {
-    base,
-    attempt,
-    phase: None,
-    socket,
-    started,
-    watchdog: Watchdog::default(),
-  };
-  serve_clients(sockets, host)
+#[cfg(all(feature = "native-session", feature = "native-network"))]
+#[must_use = "drain and retire the session with close, including after a failed transfer"]
+pub(crate) struct Session(Ethernet);
+
+#[cfg(all(feature = "native-session", feature = "native-network"))]
+impl Session {
+  #[doc = "The session supervisor supplies the active scheduling timer and a fresh request number. This link keeps its own DMA arena and a single polling budget."]
+  pub(crate) fn open(request: u64) -> Result<Self, Error> {
+    let generation = core::num::NonZeroU64::new(request).ok_or(Error::Frame)?;
+    let base = crate::amd_vi::reserve(super::device::PAIR).map_err(|_| Error::Allocation)?;
+    let mut owner = Owner {
+      base,
+      generation: generation.get(),
+      completions: Completions::Poll,
+    };
+    owner.open_device().map(Self)
+  }
+
+  pub(crate) fn send(&mut self, frame: &[u8; 60]) -> Result<(), Error> {
+    use console_core_networking::device::{Device, TransmitToken};
+
+    let token = self.0.frames.transmit(Instant::ZERO).ok_or(Error::Frame)?;
+    token.consume(60, |output| {
+      let target = <&mut [u8; 60]>::try_from(output).map_err(|_| Error::Frame)?;
+      *target = *frame;
+      Ok::<(), Error>(())
+    })?;
+    self.0.adapter.submit(&mut self.0.frames)
+  }
+
+  #[doc = "Only the first 60 bytes cross the session boundary. The guest verifies the frame and advertised protocol lengths. Transmit completions alone do not satisfy a receive."]
+  pub(crate) fn receive(&mut self, output: &mut [u8; 60]) -> Result<u64, Error> {
+    use console_core_networking::device::{Device, ReceiveToken};
+
+    output.fill(0);
+
+    for _ in 0..16 {
+      let signals = WakeSignals::default();
+      let observed = self.0.wait(&signals, Wait::Until(None))?;
+      let now = match observed {
+        Observation::Ready(now) => now,
+        Observation::Shutdown => return Err(Error::Scope),
+      };
+      let incoming = match self.0.frames.receive(now) {
+        Some((received, _)) => received,
+        None => continue,
+      };
+
+      return incoming.consume(|bytes| {
+        for (target, source) in output.iter_mut().zip(bytes) {
+          *target = *source;
+        }
+
+        u64::try_from(output.len().min(bytes.len())).map_err(|_| Error::Frame)
+      });
+    }
+
+    Err(Error::Timeout)
+  }
+
+  pub(crate) fn close(mut self) -> Result<(), Error> {
+    let drained = self.0.drain();
+    let closed = Owner::close_device(self.0);
+
+    match (drained, closed) {
+      (Ok(()), Ok(())) => Ok(()),
+      (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+      (Err(_transmission), Err(_reset)) => Err(Error::Scope),
+    }
+  }
 }
 
-fn serve_clients(sockets: SocketSet<'_>, mut host: Network) -> Result<Response, Error> {
-  let Ok(configuration) = Configuration::new(HardwareAddress::Ethernet(EthernetAddress(MAC)));
-  let signals = WakeSignals::default();
+pub(super) fn download(base: u64, attempt: Attempt) -> Result<Response, Error> {
+  let (completions, generation) = match attempt {
+    Attempt::Stall => (Completions::StallOnTransmit, 1),
+    Attempt::Replace => (Completions::Poll, 2),
+    Attempt::Fetch(port, _) => (Completions::Poll, u64::from(port)),
+  };
+  let mut owner = Owner {
+    base,
+    generation,
+    completions,
+  };
 
-  match serve(&signals, configuration, sockets).run(&mut host) {
-    Ok(()) => match host.phase {
-      Some(Phase::Answer(response)) => Ok(response),
-      Some(
-        Phase::Waiting(_) | Phase::Leasing(..) | Phase::Resolving(..) | Phase::Fetching(_),
-      )
-      | None => Err(Error::Timeout),
-    },
+  match local_network::download(attempt).run(&mut owner) {
+    Ok(answer) => {
+      match attempt {
+        Attempt::Fetch(..) => {
+          let Ok(()) = crate::input::line(format_args!("Resolved console.test"));
+        }
+        Attempt::Stall | Attempt::Replace => {}
+      }
+
+      Ok(answer)
+    }
     Err(Cause::Fail(ServiceError::Host(error))) => Err(error),
+    Err(Cause::Fail(ServiceError::Protocol(error))) => Err(Error::from(error)),
     Err(_) => Err(Error::Scope),
   }
 }

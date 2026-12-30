@@ -33,7 +33,7 @@ impl Tablet {
 
     for function in all {
       let Ok(id) = function.requester();
-      let Ok(owner) = super::Owner::emulated(id.0);
+      let Ok(owner) = crate::generation::CONTROLLERS.owner(id.0);
 
       match (owner, id.0 == active) {
         (super::Owner::Tablet, false) => return Self::attach(function),

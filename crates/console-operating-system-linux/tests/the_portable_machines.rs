@@ -161,15 +161,15 @@ fn staggered_decodes(
     },
     Continuation { state: 0, event: 2 },
   ];
-  let running = Runtime::with_test_clock(clock.clone())
+  let running = Runtime::from(clock.clone())
     .start(layer.provide(machine.run(lanes, budget)), ())?;
   clock.wait_for_sleepers(2, WAIT)?;
-  clock.adjust(TICK);
+  let Ok(()) = clock.adjust(TICK);
   assert_eq!(replies.recv_timeout(WAIT), Ok(1));
   assert_eq!(early_decode.recv_timeout(WAIT), Ok(0xff0000));
   assert_eq!(replies.try_recv(), Err(mpsc::TryRecvError::Empty));
   on_first_reply();
-  clock.adjust(TICK);
+  let Ok(()) = clock.adjust(TICK);
   assert_eq!(replies.recv_timeout(WAIT), Ok(2));
 
   match running.wait() {
@@ -304,11 +304,11 @@ fn bounded_concurrency_preserves_result_order_and_resumes_after_host_io() -> io:
     concurrent_effects: TWO,
   };
   let clock = TestClock::default();
-  let running = Runtime::with_test_clock(clock.clone())
+  let running = Runtime::from(clock.clone())
     .start(Compute::cpu_layer().provide(machine.run(input, budget)), ())?;
   clock.wait_for_sleepers(2, WAIT)?;
   assert_eq!(calls.try_iter().count(), 0);
-  clock.adjust(TICK);
+  let Ok(()) = clock.adjust(TICK);
   assert!(matches!(running.wait(), Exit::Success(values) if values == [12, 20]));
   assert_eq!(calls.try_iter().count(), 2);
   Ok(())
@@ -382,7 +382,7 @@ fn cancellation_cannot_commit_a_transition_returned_late() -> io::Result<()> {
   };
   let running = Runtime::default().start(layer.provide(machine.run(input, budget)), ())?;
   started.recv_timeout(WAIT).map_err(io::Error::other)?;
-  running.interrupt();
+  let Ok(()) = running.interrupt();
   release.try_send(()).map_err(io::Error::other)?;
   assert!(matches!(running.wait(), Exit::Failure(Cause::Interrupt)));
   assert_eq!(calls.try_iter().count(), 0);
@@ -542,13 +542,13 @@ fn workflow(
     concurrent_effects: NonZeroU32::MIN,
   };
   let clock = TestClock::default();
-  let running = Runtime::with_test_clock(clock.clone()).start(
+  let running = Runtime::from(clock.clone()).start(
     layer.provide(machine.run(vec![Continuation { state: 0, event: 0 }], budget)),
     (),
   )?;
   clock.wait_for_sleepers(1, WAIT)?;
   assert_eq!(publication.try_recv(), Err(mpsc::TryRecvError::Empty));
-  clock.adjust(TICK);
+  let Ok(()) = clock.adjust(TICK);
   let values = match running.wait() {
     Exit::Success(values) => values,
     Exit::Failure(fault) => return Err(io::Error::other(format!("{fault:?}"))),

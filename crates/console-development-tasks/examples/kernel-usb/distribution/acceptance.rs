@@ -57,6 +57,7 @@ pub(super) const MARKERS: &[(&str, &[&str])] = &[
       "P0-01 verified rotated framebuffer for 12+34 = 4.6e1",
       "Rejected damaged invalid display",
       "Rejected damaged invalid workspace",
+      "Rejected damaged installation prefix",
     ],
   ),
   (
@@ -133,7 +134,7 @@ impl Suite {
 
   fn confirm(self, log: &str, elapsed: Duration) -> Result<()> {
     match self.0 {
-      "installed" => (log.matches("Rejected damaged ").count() == 12)
+      "installed" => (log.matches("Rejected damaged ").count() == 13)
         .then_some(())
         .ok_or_else(|| Failure::from("incomplete damage checks")),
       "awake" | "long-run" => self.timed(log, elapsed),

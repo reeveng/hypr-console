@@ -103,7 +103,18 @@ fn view_box(svg: &str) -> Result<&str, Error> {
 }
 
 fn parse_length(text: &str) -> Result<f64, Error> {
-  text.parse::<f64>().map_err(|_invalid| Error::Incomplete)
+  text
+    .parse::<console_core_finite_numbers::FiniteF64>()
+    .map(f64::from)
+    .map_err(|_invalid| Error::Incomplete)
+}
+
+#[test]
+fn view_box_dimensions_reject_nonfinite_lengths() {
+  for view in ["0 0 NaN 16", "0 0 42 inf", "0 0 1e999 10"] {
+    let svg = format!(r#"<svg viewBox="{view}"/>"#);
+    assert!(matches!(dimensions(&svg), Err(Error::Incomplete)));
+  }
 }
 
 fn dimensions(svg: &str) -> Result<[f64; 2], Error> {

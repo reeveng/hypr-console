@@ -36,7 +36,9 @@ use console_boot_entries::{CONFIG, Snapshot, TakenBy};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, Transition,
+};
 use console_core_walking::{Ring, Step, where_it_is};
 use console_core_words::Words;
 use console_program_contract::{Answer, Command, Effect, Event, Exit, ExitStatus};
@@ -153,7 +155,23 @@ impl EffectDependencies for Screen {
   }
 }
 
-impl Machine for Recovery {
+#[doc = "Owner = the recovery menu owns the pending action"]
+#[doc = "Lifetime = 1 turn per menu event"]
+#[doc = "Cost = 1 active command at a time"]
+#[doc = "Failure = display the failure and allow another selection"]
+#[doc = "Recovery = return to menu navigation on failure"]
+#[doc = "Late events = ignore presses while a command runs"]
+#[doc = "Authorize Initialize by runtime -> none"]
+#[doc = "Authorize Chosen by runtime -> none"]
+#[doc = "Authorize Custom by menu operator -> Custom, Run"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Opened by runtime -> Custom"]
+#[doc = "Authorize Replied by command runner -> Custom, Stop"]
+#[doc = "Authorize Stopping by runtime -> none"]
+#[doc = "Authorize Tick by runtime -> none"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Forbid Fork, Interrupt, Notify, Print, Prompt, Spawn, Stream, Subscribe, Unsubscribe, Write"]
+impl MultiEffectMachine for Recovery {
   type Input = ();
   type State = Menu;
   type Request = Event<ButtonPress>;
@@ -162,7 +180,7 @@ impl Machine for Recovery {
   fn initialize(
     _input: &(),
     _previous: Option<Menu>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Menu, Never> {
     let Ok(opening) = initial();
 
@@ -172,15 +190,13 @@ impl Machine for Recovery {
   fn handle(
     state: Menu,
     event: Event<ButtonPress>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Menu, Never> {
     let Ok(decided) = decide(&state, &event);
 
     decided.offered(effects)
   }
 }
-
-type Effects = Queue<Effect<Screen>>;
 
 type Turn = Transition<Menu, Effect<Screen>>;
 

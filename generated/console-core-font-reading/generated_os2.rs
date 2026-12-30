@@ -959,7 +959,7 @@ impl<'a> Os2<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Os2::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Os2::MIN_SIZE;
 
 impl Default for Os2<'_> {
     fn default() -> Self {

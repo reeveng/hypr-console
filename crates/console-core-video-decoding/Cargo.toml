@@ -35,6 +35,7 @@ console-core-video-decoding-vp9.workspace = true
 console-core-video-planes = { workspace = true, optional = true }
 
 [dev-dependencies]
+console-concurrency.workspace = true
 console-core-pixel-buffers.workspace = true
 
 [lints]

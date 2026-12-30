@@ -6,7 +6,6 @@ use super::unix::Exit;
 use crate::Effect;
 use crate::unix_stream::LocalSocket;
 use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_iteration::reject::*;
 use console_core_time::{Duration, DurationArithmetic};
 use console_operating_system_files_local::transactions::remove_if_same_entry;
 use std::cmp::Ordering;
@@ -107,7 +106,7 @@ impl StopSocket {
   fn bind_local(path: &Path) -> io::Result<Self> {
     let parent = path
       .parent()
-      .reject(|directory| !directory.is_absolute())
+      .and_then(|directory| directory.is_absolute().then_some(directory))
       .ok_or(io::ErrorKind::InvalidInput)?;
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let directory = private_directory(parent)?;

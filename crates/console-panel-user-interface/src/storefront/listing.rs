@@ -58,13 +58,12 @@ pub struct Catalogue<'a, A> {
 }
 
 #[must_use]
-pub fn catalogue<'a, A: Copy + PartialEq, Row>(
+pub fn catalogue<'a, A: Copy + PartialEq>(
   view: &Catalogue<'_, A>,
   room: Size<u32>,
   colors: Wearing,
   interaction: Interaction<A>,
-  rows: impl IntoIterator<Item = Row>,
-  describe: impl Fn(Row) -> Entry<'a, A>,
+  rows: impl IntoIterator<Item = Entry<'a, A>>,
 ) -> Result<Frame<A>, Never> {
   let Ok(root) = window(room);
   let Ok(mut components) = Components::new(root, colors, interaction);
@@ -72,7 +71,7 @@ pub fn catalogue<'a, A: Copy + PartialEq, Row>(
   let Ok(headed) = components.results_status(content, view.status);
   let Ok(with_notices) = components.results_notices(headed, view);
   let Ok(cards) = components.introduction(with_notices, &view.introduction);
-  let Ok((bottom, entries)) = components.entries(cards, viewport, rows, describe);
+  let Ok((bottom, entries)) = components.entries(cards, viewport, rows);
   let Ok(()) = components.scrollbar(
     root,
     viewport,
@@ -145,7 +144,6 @@ impl<A: Copy + PartialEq> Components<A> {
   }
 
   fn search(&mut self, area: Area, search: &Search<'_, A>) -> Result<Option<Part>, Never> {
-    let focused = self.canvas.interaction.focus == Some(search.edit);
     let Ok(text) = search.field.text();
     let empty = text.is_empty();
     let Ok(draft) = field::Draft::from_field(search.field, search.preedit);
@@ -153,10 +151,7 @@ impl<A: Copy + PartialEq> Components<A> {
       "" => field::Content::Placeholder(search.placeholder),
       written => field::Content::Value(written),
     };
-    let editing = match focused.then_some(draft.editing) {
-      Some(active) => active,
-      None => field::Editing::Inactive,
-    };
+    let Ok(editing) = self.search_editing(search.edit, draft.editing);
     let clear = (!empty).then_some(search.clear);
     let button_width = match clear.map(|_| area.size.width.min(58)) {
       Some(width) => width,
@@ -170,6 +165,25 @@ impl<A: Copy + PartialEq> Components<A> {
       editing,
     }
     .paint(&mut self.canvas.frame.shapes, &self.colors);
+    let Ok(()) = self.search_targets(area, button_width, search.edit, clear);
+    Ok(cursor)
+  }
+
+  fn search_editing(&self, edit: A, editing: field::Editing) -> Result<field::Editing, Never> {
+    let focused = self.canvas.interaction.focus == Some(edit);
+    Ok(match focused.then_some(editing) {
+      Some(active) => active,
+      None => field::Editing::Inactive,
+    })
+  }
+
+  fn search_targets(
+    &mut self,
+    area: Area,
+    button_width: i32,
+    edit_action: A,
+    clear: Option<A>,
+  ) -> Result<(), Never> {
     let Ok(right) = area.right();
     let button = Area {
       origin: Point {
@@ -184,7 +198,7 @@ impl<A: Copy + PartialEq> Components<A> {
 
     match clear {
       None => {
-        let Ok(()) = self.canvas.hit(area, search.edit);
+        let Ok(()) = self.canvas.hit(area, edit_action);
       }
       Some(clear_action) => {
         let edit = Area {
@@ -194,12 +208,12 @@ impl<A: Copy + PartialEq> Components<A> {
           },
           ..area
         };
-        let Ok(()) = self.canvas.hit(edit, search.edit);
+        let Ok(()) = self.canvas.hit(edit, edit_action);
         let Ok(()) = self.icon_button(button, marks::SHUT, clear_action);
       }
     }
 
-    Ok(cursor)
+    Ok(())
   }
 
   fn icon_button(&mut self, area: Area, icon: &str, action: A) -> Result<(), Never> {
@@ -255,9 +269,11 @@ impl<A: Copy + PartialEq> Components<A> {
     let Ok(()) = self.text(
       title,
       notice.message.title,
-      15,
-      Face::Medium,
-      colors.text,
+      super::TextPaint {
+        height: 15,
+        face: Face::Medium,
+        ink: colors.text,
+      },
       Lines(1),
     );
 
@@ -270,7 +286,16 @@ impl<A: Copy + PartialEq> Components<A> {
           },
           size: Size { width, height: 20 },
         };
-        let Ok(()) = self.text(row, detail, 12, Face::Body, colors.soft, Lines(1));
+        let Ok(()) = self.text(
+          row,
+          detail,
+          super::TextPaint {
+            height: 12,
+            face: Face::Body,
+            ink: colors.soft,
+          },
+          Lines(1),
+        );
       }
       None => {}
     }
@@ -324,7 +349,16 @@ impl<A: Copy + PartialEq> Components<A> {
       text => {
         let mut line = area;
         line.size.height = 28;
-        let Ok(()) = self.text(line, text, 14, Face::Body, self.colors.soft, Lines(1));
+        let Ok(()) = self.text(
+          line,
+          text,
+          super::TextPaint {
+            height: 14,
+            face: Face::Body,
+            ink: self.colors.soft,
+          },
+          Lines(1),
+        );
         area.origin.y = area.origin.y.within_limits_add(line.size.height);
       }
     }
@@ -357,9 +391,11 @@ impl<A: Copy + PartialEq> Components<A> {
         let Ok(()) = self.text(
           title,
           message.title,
-          15,
-          Face::Medium,
-          colors.text,
+          super::TextPaint {
+            height: 15,
+            face: Face::Medium,
+            ink: colors.text,
+          },
           Lines(1),
         );
 
@@ -375,7 +411,16 @@ impl<A: Copy + PartialEq> Components<A> {
                 height: 22,
               },
             };
-            let Ok(()) = self.text(row, detail, 13, Face::Body, colors.soft, Lines(1));
+            let Ok(()) = self.text(
+              row,
+              detail,
+              super::TextPaint {
+                height: 13,
+                face: Face::Body,
+                ink: colors.soft,
+              },
+              Lines(1),
+            );
           }
           None => {}
         }
@@ -442,9 +487,11 @@ impl<A: Copy + PartialEq> Components<A> {
     let Ok(()) = self.text(
       title,
       message.title,
-      17,
-      Face::Medium,
-      colors.text,
+      super::TextPaint {
+        height: 17,
+        face: Face::Medium,
+        ink: colors.text,
+      },
       Lines(1),
     );
 
@@ -457,7 +504,16 @@ impl<A: Copy + PartialEq> Components<A> {
           },
           size: Size { width, height: 22 },
         };
-        let Ok(()) = self.text(row, detail, 14, Face::Body, colors.soft, Lines(1));
+        let Ok(()) = self.text(
+          row,
+          detail,
+          super::TextPaint {
+            height: 14,
+            face: Face::Body,
+            ink: colors.soft,
+          },
+          Lines(1),
+        );
       }
       None => {}
     }
@@ -485,18 +541,16 @@ impl<A: Copy + PartialEq> Components<A> {
     Ok(area)
   }
 
-  fn entries<'a, Row>(
+  fn entries<'a>(
     &mut self,
     mut area: Area,
     viewport: Area,
-    rows: impl IntoIterator<Item = Row>,
-    describe: impl Fn(Row) -> Entry<'a, A>,
+    rows: impl IntoIterator<Item = Entry<'a, A>>,
   ) -> Result<(i32, Vec<(A, Area)>), Never> {
     area.size.height = strip::HEIGHT;
     let mut entries = Vec::new();
 
-    for row in rows {
-      let entry = describe(row);
+    for entry in rows {
       entries.push((entry.action, area));
       let Ok(visible) = area.inside(viewport);
 
@@ -555,7 +609,16 @@ impl<A: Copy + PartialEq> Components<A> {
         height: area.size.height,
       },
     };
-    let Ok(()) = self.text(mark, entry.indicator, 19, Face::Body, row.ink, Lines(1));
+    let Ok(()) = self.text(
+      mark,
+      entry.indicator,
+      super::TextPaint {
+        height: 19,
+        face: Face::Body,
+        ink: row.ink,
+      },
+      Lines(1),
+    );
     self.canvas.hit(area, entry.action)
   }
 

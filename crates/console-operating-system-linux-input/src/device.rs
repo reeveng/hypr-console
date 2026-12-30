@@ -73,7 +73,13 @@ impl Device {
       .parent()
       .zip(path.file_name())
       .reject(|(parent, name)| {
-        *parent != Path::new(INPUT) || !name.as_encoded_bytes().starts_with(NODE)
+        !matches!(
+          (
+            *parent == Path::new(INPUT),
+            name.as_encoded_bytes().starts_with(NODE)
+          ),
+          (true, true)
+        )
       })
       .map(|(_, name)| name)
       .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;

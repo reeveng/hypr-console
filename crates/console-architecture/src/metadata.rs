@@ -46,6 +46,10 @@ impl ConsoleMetadata {
   pub fn service_limits(&self) -> serde_json::Result<String> {
     serde_json::to_string(&[&self.host_services, &self.test_host_services])
   }
+
+  pub fn production_services(&self) -> serde_json::Result<String> {
+    serde_json::to_string(&self.host_services)
+  }
 }
 
 #[cfg(test)]
@@ -62,6 +66,8 @@ mod tests {
       }}),
     )?;
     assert!(contract.portable);
+    let production = contract.production_services()?;
+    assert_eq!(production, "[]");
     let limits = contract.service_limits()?;
     assert_eq!(limits, r#"[[],["Clock"]]"#);
 

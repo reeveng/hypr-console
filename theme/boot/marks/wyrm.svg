@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="-4 -4 320 320" fill="currentColor">
+  <title>Wyrm</title>
+  <style>
+    .wyrm-head { fill: #ff613b }
+    .wyrm-orb { fill: #ffcd56 }
+    .wyrm-tail { fill: #f8eaca }
+  </style>
+  <path class="wyrm-head" fill-rule="evenodd" d="M37 84L92 63L111 38L148 42L127 9L175 32Q216 27 236 4Q235 32 200 53L250 40L217 78C269 138 226 196 172 217Q188 178 174 145L161 159Q159 117 132 109L85 113L69 133L65 114L41 117Z
+      M101 81Q143 100 161 60Z"/>
+  <circle class="wyrm-orb" cx="109" cy="170" r="37"/>
+  <path class="wyrm-tail" d="M258 64C356 166 270 310 144 302C55 296 -17 207 24 118C24 183 89 245 137 241L115 218L162 237Q244 219 265 159L243 179Q270 140 258 64Z"/>
+</svg>

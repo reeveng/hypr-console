@@ -185,6 +185,18 @@ struct Cue<'a> {
   preview_target: Option<&'a str>,
 }
 
+#[doc = "Owner = audio cue driver"]
+#[doc = "Lifetime = 1 child through reap"]
+#[doc = "Cost = 1 process operation per turn"]
+#[doc = "Failure = Keep the write error through reap"]
+#[doc = "Recovery = Start a new cue after cleanup"]
+#[doc = "Late events = Only the matching phase advances the child"]
+#[doc = "Authorize Initialize by cue caller -> Custom"]
+#[doc = "Authorize InvalidEffect by driver -> none"]
+#[doc = "Authorize Reaped by child owner -> none"]
+#[doc = "Authorize Started by process service -> Custom"]
+#[doc = "Authorize Written by audio writer -> Custom"]
+#[doc = "Forbid Fork, Interrupt, Notify, Print, Prompt, Run, Spawn, Stop, Stream, Subscribe, Unsubscribe, Write"]
 impl<'a> SingleEffectMachine for Cue<'a> {
   type Input = Self;
   type State = Phase<'a>;

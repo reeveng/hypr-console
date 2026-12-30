@@ -42,4 +42,6 @@ pub mod operating_system;
 pub mod units;
 
 #[cfg(feature = "map")]
-pub use map::{Architecture, FACTS, MAP, PAGE, UNITS, Unread};
+pub use map::{Architecture, MAP, PAGE, UNITS, Unread};
+
+pub const FACTS: &str = "docs/architecture/facts.jsonl";

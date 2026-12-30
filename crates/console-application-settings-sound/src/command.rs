@@ -11,6 +11,7 @@ use console_core_arithmetic::Percent;
 use console_core_controls::Switch;
 use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
+use console_core_schema::Codec;
 use console_core_words::Words;
 use console_sound_effects::SoundEffects;
 
@@ -344,10 +345,9 @@ fn parsed_switch(said: &str) -> Result<Switch, Reason> {
 }
 
 fn parsed_effects(said: &str) -> Result<SoundEffects, Reason> {
-  match said {
-    "on" => Ok(SoundEffects::On),
-    "off" => Ok(SoundEffects::Off),
-    _unknown => Operand("on or off").invalid(said),
+  match SoundEffects::SWITCH.decode(said) {
+    Ok(value) => Ok(value),
+    Err(_unknown) => Operand("on or off").invalid(said),
   }
 }
 
@@ -737,7 +737,7 @@ fn set_switch(key: &str, next: Switch) -> io::Result<Vec<String>> {
 fn get_effects() -> io::Result<Vec<String>> {
   let Ok(effects) = console_sound_effects::LocalDefaults::run(SoundEffects::current());
 
-  let Ok(word) = effects_word(effects);
+  let Ok(word) = effects.key();
 
   Ok(vec![word.to_string()])
 }
@@ -762,16 +762,19 @@ fn switch_word(switch: Switch) -> Result<&'static str, Never> {
   })
 }
 
-fn effects_word(effects: SoundEffects) -> Result<&'static str, Never> {
-  Ok(match effects {
-    SoundEffects::On => "on",
-    SoundEffects::Off => "off",
-  })
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn sound_effects_accept_exact_schema_values() {
+    for entry in SoundEffects::SCHEMA_VARIANTS {
+      assert_eq!(parsed_effects(entry.encoded), Ok(entry.value));
+    }
+
+    assert!(matches!(parsed_effects("yes"), Err(_invalid_setting)));
+    assert!(matches!(parsed_effects(" on "), Err(_invalid_setting)));
+  }
 
   #[test]
   fn every_volume_target_checks_the_requested_percentage() {

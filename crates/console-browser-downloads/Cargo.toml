@@ -9,8 +9,7 @@ license.workspace = true
 host-services = ["FileSystem"]
 
 [dependencies]
-console-core-iteration.workspace = true
-console-core-computer-concepts.workspace = true
+console-core-schema.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-filesystem-contract = { path = "../console-core-filesystem-contract" }
 console-core-bounded-reads.workspace = true

@@ -20,12 +20,16 @@ use crate::slicedec::{PicState, RowFlush, SliceDecoder};
 use crate::transform::LevelScale;
 use crate::{ColorInfo, DecodeQuality, Picture};
 use console_core_application_programming_interface_compatibility::NativeSize;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+#[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
+use console_core_parallel_execution::{Serial, Workers};
+use console_core_synchronization::nonpoison::{try_guard, unpoison};
 use console_core_video_decoding_bitstream::{
   BitReader, annexb_nals, length_prefixed_nals, unescape_rbsp,
 };
@@ -143,10 +147,7 @@ impl Shared {
     &self,
     update: impl FnOnce(&mut DecodeStats) -> T,
   ) -> core::result::Result<T, Never> {
-    let mut stats = match self.stats.lock() {
-      Ok(stats) => stats,
-      Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut stats = unpoison(self.stats.lock());
     Ok(update(&mut stats))
   }
 
@@ -158,10 +159,7 @@ impl Shared {
     )
   )]
   fn error_slot(&self) -> core::result::Result<std::sync::MutexGuard<'_, Option<Error>>, Never> {
-    Ok(match self.error.lock() {
-      Ok(slot) => slot,
-      Err(poisoned) => poisoned.into_inner(),
-    })
+    Ok(unpoison(self.error.lock()))
   }
 
   fn remember_error(&self, error: Error) -> core::result::Result<(), Never> {
@@ -177,21 +175,15 @@ impl Shared {
 
   fn reuse_picture(&self, frame: &Frame) -> core::result::Result<Option<PicState>, Never> {
     let Ok(rows) = frame.mb_h();
-    let picture = match self.pool.try_lock() {
-      Ok(mut pool) => pool.pop(),
-      Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner().pop(),
-      Err(std::sync::TryLockError::WouldBlock) => None,
-    };
+    let picture = try_guard(self.pool.try_lock()).and_then(|mut pool| pool.pop());
     Ok(picture.reject(|picture_2| (&picture_2.mb_w, &picture_2.mb_h) != (&frame.mb_w, &rows)))
   }
 
   fn recycle_picture(&self, picture: PicState) -> core::result::Result<(), Never> {
-    let guard = match self.pool.try_lock() {
-      Ok(pool) => pool,
-      Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-      Err(std::sync::TryLockError::WouldBlock) => return Ok(()),
+    let mut pool = match try_guard(self.pool.try_lock()) {
+      Some(guard) => guard,
+      None => return Ok(()),
     };
-    let mut pool = guard;
 
     match pool.len().cmp(&4) {
       ::core::cmp::Ordering::Less => {
@@ -465,49 +457,21 @@ fn count_weighted(
   Ok(())
 }
 
-pub fn default_threads() -> core::result::Result<
-  ::console_core_application_programming_interface_compatibility::NativeSize,
-  console_core_never::Never,
-> {
-  Ok({
-    #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-    {
-      match std::thread::available_parallelism() {
-        Ok(available) => available.get().min(16),
-        Err(_parallelism_unknown) => 1,
-      }
-    }
-
-    #[cfg(not(all(feature = "threads", not(target_arch = "wasm32"))))]
-    {
-      1
-    }
-  })
-}
-
 impl Decoder {
-  pub fn new() -> core::result::Result<Self, console_core_never::Never> {
-    let Ok(decoder) = Self::with_threads(match default_threads() {
-      ::core::result::Result::Ok(checked_value) => checked_value,
-    });
-
-    Ok(decoder)
+  pub fn new() -> core::result::Result<Self, Never> {
+    Self::with_workers(&Serial)
   }
 
-  pub fn with_threads(
-    threads: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> core::result::Result<Self, console_core_never::Never> {
+  pub fn with_workers(workers: &impl Workers) -> core::result::Result<Self, Never> {
     let Ok(()) = crate::cavlc::init_tables();
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-    let Ok(pool) = {
-      let Ok(width) = console_core_number_conversion::fitted(threads);
-      console_concurrency::FifoPool::for_threads("h264", width)
-    };
-    let Ok(requested) = fixed_index(threads);
-    #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-    let worker_count = pool.as_ref().map_or(1_u64, |_| requested);
+    let Ok((pool, width)) = console_concurrency::FifoPool::with_workers("h264", workers);
     #[cfg(not(all(feature = "threads", not(target_arch = "wasm32"))))]
-    let worker_count = 1;
+    let width = {
+      let _unused = workers;
+      1_u32
+    };
+    let worker_count = u64::from(width);
     Ok(Decoder {
       spss: vec![None; 32],
       ppss: vec![None; 256],
@@ -527,10 +491,24 @@ impl Decoder {
       #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
       pool,
       in_flight: VecDeque::new(),
-      max_in_flight: requested.max(1).within_limits_add(2),
+      max_in_flight: worker_count.within_limits_add(2),
       threads: worker_count,
       draft: DecodeQuality::Full,
     })
+  }
+
+  pub fn close(self, workers: &impl Workers) -> core::result::Result<(), Never> {
+    #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+    match self.pool {
+      Some(pool) => {
+        let _joined = pool.close(workers);
+      }
+      None => {}
+    }
+
+    #[cfg(not(all(feature = "threads", not(target_arch = "wasm32"))))]
+    let _unused = workers;
+    Ok(())
   }
 
   pub fn threads(
@@ -1369,10 +1347,10 @@ fn run_job(
     let Ok(()) = count_picture(stats, &completed.mbs, quality);
   });
 
-  run_completed(shared, completed, error)
+  recycle_decoded_picture(shared, completed, error)
 }
 
-fn run_completed(
+fn recycle_decoded_picture(
   shared: &Shared,
   completed: PicState,
   error: Option<Error>,

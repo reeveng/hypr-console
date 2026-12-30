@@ -207,12 +207,12 @@ pub fn layouts(walk: &[&'static Alphabet]) -> Result<String, Never> {
 }
 
 pub fn at(walk: &[&'static Alphabet], alphabet: &Alphabet) -> Result<u32, Never> {
-  Ok(
-    match (0..).zip(walk).find(|(_, kept)| kept.key == alphabet.key) {
-      Some((at, _)) => at,
-      None => THE_FIRST_ONE,
-    },
-  )
+  let Ok(position) = console_input_alphabets::position(walk, alphabet.key);
+
+  match position {
+    Some(at) => console_core_number_conversion::fitted(at),
+    None => Ok(THE_FIRST_ONE),
+  }
 }
 
 const THE_FIRST_ONE: u32 = 0;

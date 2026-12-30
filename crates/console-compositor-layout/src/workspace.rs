@@ -10,6 +10,8 @@ use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use core::cmp::Ordering;
 
+mod aligned;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tile {
   pub window: u64,
@@ -57,6 +59,7 @@ pub fn inset_tile(tile: Rectangle<i32>, inset: u8) -> Result<Rectangle<i32>, Nev
 #[derive(Debug, Clone, Copy)]
 pub enum BranchChange {
   ResizeWindow { x: i32, y: i32 },
+  ResizeAligned { axis: SplitAxis, pixels: i32 },
   Swap,
   Resize(RatioChange),
   Toggle,
@@ -79,6 +82,20 @@ struct Branch {
 }
 
 impl Branch {
+  fn next(pending: &mut Option<Self>) -> Result<Self, Never> {
+    pending.take().map_or_else(Self::equal, Ok)
+  }
+
+  fn orient(&mut self, side: crate::workspaces::Direction) -> Result<(), Never> {
+    use crate::workspaces::Direction;
+    self.split.axis = match side {
+      Direction::Left | Direction::Right => SplitAxis::LeftRight,
+      Direction::Up | Direction::Down => SplitAxis::TopBottom,
+    };
+    self.axis = Axis::Fixed;
+    Ok(())
+  }
+
   fn equal() -> Result<Self, Never> {
     let Ok(split) = Split::equal(SplitAxis::LeftRight);
     Ok(Self {
@@ -101,7 +118,9 @@ impl Branch {
 
   fn change(&mut self, command: BranchChange, area: Rectangle<f64>) -> Result<(), Never> {
     match command {
-      BranchChange::ResizeWindow { .. } | BranchChange::Swap => {}
+      BranchChange::ResizeWindow { .. }
+      | BranchChange::ResizeAligned { .. }
+      | BranchChange::Swap => {}
       BranchChange::Resize(ratio) => {
         let Ok(next) = self.split.resized(ratio);
         self.split = next;
@@ -130,6 +149,58 @@ enum Node {
 enum Side {
   First,
   Second,
+}
+
+struct Resize {
+  window: u64,
+  axis: SplitAxis,
+  pixels: i32,
+}
+
+impl Resize {
+  fn extent(&self, axis: SplitAxis, size: Size<f64>) -> Result<Option<f64>, Never> {
+    Ok(match (axis, self.axis) {
+      (SplitAxis::LeftRight, SplitAxis::LeftRight) => Some(size.width),
+      (SplitAxis::TopBottom, SplitAxis::TopBottom) => Some(size.height),
+      (SplitAxis::LeftRight, SplitAxis::TopBottom)
+      | (SplitAxis::TopBottom, SplitAxis::LeftRight) => None,
+    })
+  }
+
+  fn descend<'tree>(
+    &self,
+    node: &'tree mut Node,
+    room: Rectangle<f64>,
+    pending: &mut Vec<(&'tree mut Node, Rectangle<f64>)>,
+  ) -> Result<Option<(&'tree mut Branch, f64, f64)>, LayoutError> {
+    let (branch, first, second) = match node {
+      Node::Window(_) => return Ok(None),
+      Node::Split {
+        branch,
+        first,
+        second,
+      } => (branch, first, second),
+    };
+    let Ok(split) = branch.resolved(room.size);
+    let tiles = split.tiles(room)?;
+    let first_window = {
+      let Ok(mut windows) = first.windows();
+
+      windows.find(|id| *id == self.window)
+    };
+    let signed = match first_window.cmp(&Some(self.window)) {
+      Ordering::Equal => {
+        pending.push((first.as_mut(), tiles.first));
+        f64::from(self.pixels)
+      }
+      Ordering::Less | Ordering::Greater => {
+        pending.push((second.as_mut(), tiles.second));
+        -f64::from(self.pixels)
+      }
+    };
+    let Ok(extent) = self.extent(split.axis, room.size);
+    Ok(extent.map(|length| (branch, signed, length)))
+  }
 }
 
 struct Walk<Pending, Visit> {
@@ -203,12 +274,18 @@ impl Node {
     Ok(rightmost.flatten().next())
   }
 
+  fn insertion_anchor(&self, window: u64, focused: Option<u64>) -> Result<Option<u64>, Never> {
+    let Ok(mut windows) = self.windows();
+
+    match windows.find(|id| *id == window) {
+      Some(_present) => Ok(None),
+      None => self.anchor(focused),
+    }
+  }
+
   fn insert_at(&mut self, anchor: u64, next: Self, branch: Branch) -> Result<(), Never> {
     let Ok(nodes) = walk(self, |node, pending| match node {
-      Self::Window(id) => match anchor.cmp(id) {
-        Ordering::Equal => Some(node),
-        Ordering::Less | Ordering::Greater => None,
-      },
+      Self::Window(id) => (*id == anchor).then_some(node),
       Self::Split { first, second, .. } => {
         pending.extend([second.as_mut(), first.as_mut()]);
 
@@ -271,20 +348,18 @@ impl Node {
       }
     });
 
-    match nodes.flatten().next() {
-      Some((parent, removed)) => {
-        let sibling = match parent {
-          Self::Window(_) => return Ok(()),
-          Self::Split { first, second, .. } => match removed {
-            Side::First => second,
-            Side::Second => first,
-          },
-        };
-        *parent = core::mem::replace(sibling.as_mut(), Self::Window(window));
-      }
-      None => {}
-    }
+    nodes.flatten().next().map_or(Ok(()), |(parent, removed)| {
+      parent.promote_sibling(window, removed)
+    })
+  }
 
+  fn promote_sibling(&mut self, window: u64, removed: Side) -> Result<(), Never> {
+    let sibling = match (&mut *self, removed) {
+      (Self::Window(_), _) => return Ok(()),
+      (Self::Split { second, .. }, Side::First) => second,
+      (Self::Split { first, .. }, Side::Second) => first,
+    };
+    *self = core::mem::replace(sibling.as_mut(), Self::Window(window));
     Ok(())
   }
 
@@ -344,49 +419,14 @@ impl Node {
       _ => {}
     }
 
-    let Ok(path) = walk(
-      (self, area),
-      |(node, room), pending| -> Result<_, LayoutError> {
-        let (branch, first, second) = match node {
-          Self::Window(_) => return Ok(None),
-          Self::Split {
-            branch,
-            first,
-            second,
-          } => (branch, first, second),
-        };
-        let Ok(split) = branch.resolved(room.size);
-        let tiles = split.tiles(room)?;
-        let first_window = {
-          let Ok(mut windows) = first.windows();
-
-          windows.find(|id| *id == window)
-        };
-        let signed = match first_window.cmp(&Some(window)) {
-          Ordering::Equal => {
-            pending.push((first.as_mut(), tiles.first));
-
-            f64::from(pixels)
-          }
-          Ordering::Less | Ordering::Greater => {
-            pending.push((second.as_mut(), tiles.second));
-
-            -f64::from(pixels)
-          }
-        };
-
-        match (split.axis, axis) {
-          (SplitAxis::LeftRight, SplitAxis::LeftRight) => {
-            Ok(Some((branch, signed, room.size.width)))
-          }
-          (SplitAxis::TopBottom, SplitAxis::TopBottom) => {
-            Ok(Some((branch, signed, room.size.height)))
-          }
-          (SplitAxis::LeftRight, SplitAxis::TopBottom)
-          | (SplitAxis::TopBottom, SplitAxis::LeftRight) => Ok(None),
-        }
-      },
-    );
+    let resize = Resize {
+      window,
+      axis,
+      pixels,
+    };
+    let Ok(path) = walk((self, area), |(node, room), pending| {
+      resize.descend(node, room, pending)
+    });
     let mut nearest = None;
 
     for step in path {
@@ -424,47 +464,28 @@ impl Node {
     area: Rectangle<f64>,
   ) -> Result<(), LayoutError> {
     match change {
+      BranchChange::ResizeAligned { axis, pixels } => {
+        self.resize_aligned(window, area, axis, pixels)
+      }
       BranchChange::ResizeWindow { x, y } => {
         self.resize_axis(window, area, SplitAxis::LeftRight, x)?;
-        return self.resize_axis(window, area, SplitAxis::TopBottom, y);
+        self.resize_axis(window, area, SplitAxis::TopBottom, y)
       }
-      BranchChange::Resize(_) | BranchChange::Swap | BranchChange::Toggle => {}
+      BranchChange::Resize(_) | BranchChange::Swap | BranchChange::Toggle => {
+        self.adjust_parent(window, change, area)
+      }
     }
+  }
 
+  fn adjust_parent(
+    &mut self,
+    window: u64,
+    change: BranchChange,
+    area: Rectangle<f64>,
+  ) -> Result<(), LayoutError> {
     let Ok(nodes) = walk((self, area), |(node, room), pending| {
       let Ok(side) = node.parent_side(window);
-
-      match node {
-        Self::Window(_) => Ok(None),
-        Self::Split {
-          branch,
-          first,
-          second,
-        } => match side {
-          Some(containing_side) => {
-            match change {
-              BranchChange::Swap => core::mem::swap(first, second),
-              BranchChange::ResizeWindow { .. }
-              | BranchChange::Resize(_)
-              | BranchChange::Toggle => {
-                let Ok(()) = branch.change(change, room);
-              }
-            }
-
-            Ok(Some(containing_side))
-          }
-          None => {
-            let Ok(split) = branch.resolved(room.size);
-            let divided = split.tiles(room)?;
-            pending.extend([
-              (second.as_mut(), divided.second),
-              (first.as_mut(), divided.first),
-            ]);
-
-            Ok(None)
-          }
-        },
-      }
+      node.visit_parent(side, change, room, pending)
     });
 
     for node in nodes {
@@ -474,6 +495,48 @@ impl Node {
         Some(_containing_side) => return Ok(()),
         None => {}
       }
+    }
+
+    Ok(())
+  }
+
+  fn visit_parent<'tree>(
+    &'tree mut self,
+    side: Option<Side>,
+    change: BranchChange,
+    room: Rectangle<f64>,
+    pending: &mut Vec<(&'tree mut Node, Rectangle<f64>)>,
+  ) -> Result<Option<Side>, LayoutError> {
+    match (self, side) {
+      (Self::Window(_), _) => Ok(None),
+      (parent, Some(containing_side)) => {
+        let Ok(()) = parent.apply_change(change, room);
+        Ok(Some(containing_side))
+      }
+      (
+        Self::Split {
+          branch,
+          first,
+          second,
+        },
+        None,
+      ) => {
+        let Ok(split) = branch.resolved(room.size);
+        let divided = split.tiles(room)?;
+        pending.extend([
+          (second.as_mut(), divided.second),
+          (first.as_mut(), divided.first),
+        ]);
+        Ok(None)
+      }
+    }
+  }
+
+  fn apply_change(&mut self, change: BranchChange, room: Rectangle<f64>) -> Result<(), Never> {
+    match (self, change) {
+      (Self::Split { first, second, .. }, BranchChange::Swap) => core::mem::swap(first, second),
+      (Self::Split { branch, .. }, command) => return branch.change(command, room),
+      (Self::Window(_), _) => {}
     }
 
     Ok(())
@@ -520,42 +583,26 @@ impl Workspace {
       }
       Some(tree) => tree,
     };
-    let existing = {
-      let Ok(mut windows) = root.windows();
+    let Ok(target) = root.insertion_anchor(window, focused);
 
-      windows.find(|id| *id == window)
-    };
-
-    match existing {
-      Some(_present) => return Ok(()),
-      None => {}
-    }
-
-    let Ok(anchor) = root.anchor(focused);
-
-    match anchor {
-      Some(window_to_split) => {
-        let branch = match self.pending.take() {
-          Some(configured) => configured,
-          None => {
-            let Ok(equal) = Branch::equal();
-            equal
-          }
-        };
-
-        match self.preselected.take() {
-          Some(side) => self.insert_beside(
-            Beside {
-              window,
-              anchor: window_to_split,
-              side,
-            },
-            branch,
-          ),
-          None => root.insert_at(window_to_split, Node::Window(window), branch),
-        }
+    match (target, self.preselected) {
+      (None, _) => Ok(()),
+      (Some(anchor), Some(side)) => {
+        let Ok(branch) = Branch::next(&mut self.pending);
+        self.preselected = None;
+        self.insert_beside(
+          Beside {
+            window,
+            anchor,
+            side,
+          },
+          branch,
+        )
       }
-      None => Ok(()),
+      (Some(anchor), None) => {
+        let Ok(branch) = Branch::next(&mut self.pending);
+        root.insert_at(anchor, Node::Window(window), branch)
+      }
     }
   }
 
@@ -602,12 +649,7 @@ impl Workspace {
         return Ok(());
       }
     };
-    let axis = match side {
-      Direction::Left | Direction::Right => SplitAxis::LeftRight,
-      Direction::Up | Direction::Down => SplitAxis::TopBottom,
-    };
-    branch.split.axis = axis;
-    branch.axis = Axis::Fixed;
+    let Ok(()) = branch.orient(side);
     let Ok(()) = tree.insert_at(anchor, Node::Window(window), branch);
 
     match side {
@@ -616,7 +658,7 @@ impl Workspace {
     }
   }
 
-  pub(super) fn swap(&mut self, [first, second]: [u64; 2]) -> Result<(), Never> {
+  pub(super) fn swap(&mut self, pair: [u64; 2]) -> Result<(), Never> {
     let root = match self.root.as_mut() {
       Some(root) => root,
       None => return Ok(()),
@@ -635,16 +677,19 @@ impl Workspace {
     });
 
     for leaf in leaves.flatten() {
-      *leaf = match (*leaf).cmp(&first) {
-        Ordering::Equal => second,
-        Ordering::Less | Ordering::Greater => match (*leaf).cmp(&second) {
-          Ordering::Equal => first,
-          Ordering::Less | Ordering::Greater => *leaf,
-        },
-      };
+      let Ok(replacement) = Self::swapped(*leaf, pair);
+      *leaf = replacement;
     }
 
     Ok(())
+  }
+
+  fn swapped(window: u64, [first, second]: [u64; 2]) -> Result<u64, Never> {
+    Ok(match (window == first, window == second) {
+      (true, _) => second,
+      (false, true) => first,
+      (false, false) => window,
+    })
   }
 
   pub fn remove(&mut self, window: u64) -> Result<(), Never> {

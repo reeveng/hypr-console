@@ -39,7 +39,7 @@ use console_core_internal_programs::InternalProgram;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_places::{APPLICATION, Base};
-use console_core_state_machine::{Machine, Queue, Transition};
+use console_core_state_machine::{EffectCollector, MultiEffectMachine, Transition};
 use console_program_contract::{Choice, Command, Effect, Event, Exit, ExitStatus, Prompt};
 use console_session::reaching;
 
@@ -200,7 +200,23 @@ impl Migration {
 
 pub struct Migrate;
 
-impl Machine for Migrate {
+#[doc = "Owner = the migration owns its target and pending file changes"]
+#[doc = "Lifetime = 1 turn per migration event"]
+#[doc = "Cost = 1 command per response"]
+#[doc = "Failure = stop on refusal or migration failure"]
+#[doc = "Recovery = inspect both sides again before migrating"]
+#[doc = "Late events = ignore replies outside the pending step"]
+#[doc = "Authorize Initialize by runtime -> none"]
+#[doc = "Authorize Chosen by operator -> Run, Stop"]
+#[doc = "Authorize Custom by runtime -> none"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Opened by migration driver -> Run, Stop"]
+#[doc = "Authorize Replied by command runner -> Run, Print, Stream, Prompt, Stop"]
+#[doc = "Authorize Stopping by runtime -> none"]
+#[doc = "Authorize Tick by runtime -> none"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Forbid Custom, Fork, Interrupt, Notify, Spawn, Subscribe, Unsubscribe, Write"]
+impl MultiEffectMachine for Migrate {
   type Input = Migration;
   type State = Migrating;
   type Request = Event<console_core_never::Never>;
@@ -209,7 +225,7 @@ impl Machine for Migrate {
   fn initialize(
     migration: &Migration,
     _previous: Option<Migrating>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Migrating, Never> {
     let Ok(opening) = initial(migration);
 
@@ -219,15 +235,13 @@ impl Machine for Migrate {
   fn handle(
     state: Migrating,
     event: Event<console_core_never::Never>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Migrating, Never> {
     let Ok(decided) = decide(&state, &event);
 
     decided.offered(effects)
   }
 }
-
-type Effects = Queue<Effect<console_core_never::Never>>;
 
 fn initial(
   migration: &Migration,
@@ -1069,11 +1083,13 @@ struct HomeEntry<'a>(&'a std::path::Path);
 impl<'a> HomeEntry<'a> {
   fn relative(text: &'a str) -> Result<Option<Self>, Never> {
     use std::path::{Component, Path};
-    let entry = Path::new(text);
-    let normal = !text.is_empty()
-      && entry
-        .components()
-        .all(|part| matches!(part, Component::Normal(_)));
+    let entry = match text {
+      "" => return Ok(None),
+      name => Path::new(name),
+    };
+    let normal = entry
+      .components()
+      .all(|part| matches!(part, Component::Normal(_)));
     Ok(bool::then_some(normal, Self(entry)))
   }
 }
@@ -1548,7 +1564,11 @@ mod tests {
 
     for word in &words {
       assert!(
-        !word.contains("rm -rf") && !word.split_whitespace().any(|part| part == "rm"),
+        !word.contains("rm -rf"),
+        "the migration deleted something: {word}"
+      );
+      assert!(
+        !word.split_whitespace().any(|part| part == "rm"),
         "the migration deleted something: {word}"
       );
     }

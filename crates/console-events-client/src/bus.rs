@@ -1,19 +1,8 @@
-//! What `busctl monitor` prints, read once.
-//!
-//! Two watches take their words from a bus monitor -- the bell and the player
-//! -- and both decide the same way, on the interface a message is on and the
-//! member it names. Everything else the monitor prints is the message being
-//! spelled out underneath: a type, a sender, a body in braces, a blank line.
-//!
-//! The pool relays a line and never reads one, and that is still true. This is
-//! the reading offered to whoever asked, kept in the crate that runs the
-//! program, because the alternative is the shape of someone else's output
-//! spelled once per subscriber and drifting the day one of them is wrong about
-//! it. What the fields *mean* is still the subscriber's: a member that matters
-//! to the bell means nothing to the player.
-//!
-//! A line that carries only one of the two is not a message being announced,
-//! and neither is a line that carries neither, so both come back as nothing.
+//! Typed observations over the bounded event relay. Older hosts publish
+//! busctl headers, which can request recovery but never supply current state.
+
+mod observation;
+pub use observation::*;
 
 use console_core_never::Never;
 
@@ -47,6 +36,10 @@ fn after<'a>(line: &'a str, key: Key<'_>) -> Result<Option<&'a str>, Never> {
 
   Ok(said.split_whitespace().next())
 }
+
+pub const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+
+pub const APPLICATION: &str = "console.Notifications";
 
 #[cfg(test)]
 mod tests {
@@ -93,7 +86,3 @@ mod tests {
     assert_eq!(said, None);
   }
 }
-
-pub const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
-
-pub const APPLICATION: &str = "console.Notifications";

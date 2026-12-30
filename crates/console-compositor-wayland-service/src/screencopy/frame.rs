@@ -73,6 +73,16 @@ impl EffectDependencies for Effect {
 }
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = screencopy frame owner"]
+#[doc = "Lifetime = 1 admitted copy through presentation"]
+#[doc = "Cost = 1 queue or protocol action per turn"]
+#[doc = "Failure = Notify the client when admission or presentation fails"]
+#[doc = "Recovery = Create a fresh frame after failure"]
+#[doc = "Late events = Only pending work accepts a presentation"]
+#[doc = "Authorize Initialize by compositor -> none"]
+#[doc = "Authorize Admitted by copy queue -> Notify"]
+#[doc = "Authorize Copy by frame client -> Queue, Notify"]
+#[doc = "Authorize Presented by output driver -> Notify"]
 impl SingleEffectMachine for Frame {
   type Input = ();
   type State = State;

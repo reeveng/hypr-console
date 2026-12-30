@@ -4,13 +4,13 @@
 
 use crate::{Point, Transform};
 use crate::{StrictNormalized, StrictNum};
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::Equality;
+use console_core_curve_geometry::bezier;
 use console_core_never::Never;
 use console_core_number_conversion::{index, nearest_f32_from_f64};
 use core::cmp::Ordering;
 use core::num::FpCategory;
-use kurbo::bezier;
 
 use crate::f32x2_t::f32x2;
 use crate::floating_point::FLOAT_PI;
@@ -32,12 +32,12 @@ pub struct QuadCoeff {
 impl QuadCoeff {
   pub fn from_points(points: &[Point; 3]) -> Result<Self, Never> {
     let Ok(lanes) = vectors(*points);
-    let [a, b, c] = bezier::quadratic_coefficients(lanes);
+    let Ok([a, b, c]) = bezier::quadratic_coefficients(lanes);
     Ok(Self { a, b, c })
   }
 
   pub fn eval(&self, t: f32x2) -> Result<f32x2, Never> {
-    Ok(bezier::evaluate(self.a, [self.b, self.c], t))
+    bezier::evaluate(self.a, [self.b, self.c], t)
   }
 }
 
@@ -53,12 +53,12 @@ impl CubicCoeff {
   pub fn from_points(points: &[Point; 4]) -> Result<Self, Never> {
     let Ok(three) = f32x2::splat(3.0);
     let Ok(lanes) = vectors(*points);
-    let [a, b, c, d] = bezier::cubic_coefficients(lanes, three);
+    let Ok([a, b, c, d]) = bezier::cubic_coefficients(lanes, three);
     Ok(Self { a, b, c, d })
   }
 
   pub fn eval(&self, t: f32x2) -> Result<f32x2, Never> {
-    Ok(bezier::evaluate(self.a, [self.b, self.c, self.d], t))
+    bezier::evaluate(self.a, [self.b, self.c, self.d], t)
   }
 }
 
@@ -80,7 +80,8 @@ pub fn chop_quad_at(
   };
   let Ok(parameter) = t.get();
   let Ok(parameter_2) = f32x2::splat(parameter);
-  let split = bezier::split_quadratic(points, |left, right| left + (right - left) * parameter_2);
+  let Ok(split) =
+    bezier::split_quadratic(points, |left, right| left + (right - left) * parameter_2);
   let Ok(converted) = path_points(split);
   *dst = converted;
 
@@ -143,55 +144,35 @@ pub(crate) fn quadratic_roots(
   let [left, right, _] = roots;
 
   match quadratic.classify() {
-    core::num::FpCategory::Zero => {
-      let Ok(linear_root) = divide_within_unit_interval(Quotient {
+    FpCategory::Zero => {
+      let Ok(root) = divide_within_unit_interval(Quotient {
         numerator: -constant,
         denominator: linear,
       });
-      *left = match linear_root {
-        Some(linear_root_2) => linear_root_2,
-        None => return Ok(0),
-      };
-      return Ok(1);
+      store_roots(left, right, [root, None])
     }
-    core::num::FpCategory::Nan
-    | core::num::FpCategory::Infinite
-    | core::num::FpCategory::Subnormal
-    | core::num::FpCategory::Normal => {}
+    FpCategory::Nan | FpCategory::Infinite | FpCategory::Subnormal | FpCategory::Normal => {
+      let Ok(candidates) = quadratic_candidates([quadratic, linear, constant]);
+      store_roots(left, right, candidates)
+    }
   }
+}
 
+fn quadratic_candidates(
+  [quadratic, linear, constant]: [f32; 3],
+) -> Result<[Option<NormalizedF32Exclusive>; 2], Never> {
   let discriminant =
     f64::from(linear) * f64::from(linear) - 4.0 * f64::from(quadratic) * f64::from(constant);
+  let Ok(root) = nearest_f32_from_f64(discriminant.sqrt());
 
-  match ::core::cmp::PartialOrd::partial_cmp(
-    &::core::convert::identity(discriminant),
-    &::core::convert::identity(0.0),
-  ) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Less) => return Ok(0),
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-    | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
-    | ::core::option::Option::None => {}
+  match root.classify() {
+    FpCategory::Nan | FpCategory::Infinite => return Ok([None; 2]),
+    FpCategory::Normal | FpCategory::Subnormal | FpCategory::Zero => {}
   }
 
-  let Ok(root_discriminant) = nearest_f32_from_f64(discriminant.sqrt());
-
-  match (root_discriminant).classify() {
-    ::core::num::FpCategory::Normal
-    | ::core::num::FpCategory::Subnormal
-    | ::core::num::FpCategory::Zero => {}
-    ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => return Ok(0),
-  }
-
-  let q = match ::core::cmp::PartialOrd::partial_cmp(
-    &::core::convert::identity(linear),
-    &::core::convert::identity(0.0),
-  ) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
-      -(linear - root_discriminant) / 2.0
-    }
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-    | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
-    | ::core::option::Option::None => -(linear + root_discriminant) / 2.0,
+  let q = match linear.partial_cmp(&0.0) {
+    Some(Ordering::Less) => -(linear - root) / 2.0,
+    Some(Ordering::Equal | Ordering::Greater) | None => -(linear + root) / 2.0,
   };
   let Ok(first) = divide_within_unit_interval(Quotient {
     numerator: q,
@@ -201,19 +182,22 @@ pub(crate) fn quadratic_roots(
     numerator: constant,
     denominator: q,
   });
+  Ok([first, second])
+}
 
-  Ok(match (first, second) {
-    (Some(first_2), Some(second_2)) => {
-      let Ok(selected_first_parameter) =
-        quadratic_roots_first_parameter(left, right, first_2, second_2);
-      selected_first_parameter
-    }
+fn store_roots(
+  left: &mut NormalizedF32Exclusive,
+  right: &mut NormalizedF32Exclusive,
+  [first, second]: [Option<NormalizedF32Exclusive>; 2],
+) -> Result<u8, Never> {
+  match (first, second) {
+    (Some(a), Some(b)) => quadratic_roots_first_parameter(left, right, a, b),
     (Some(root), None) | (None, Some(root)) => {
       *left = root;
-      1
+      Ok(1)
     }
-    (None, None) => 0,
-  })
+    (None, None) => Ok(0),
+  }
 }
 
 fn quadratic_roots_first_parameter(
@@ -263,7 +247,7 @@ pub fn chop_cubic_at2(
   let Ok(parameter) = t.get();
   let Ok(parameter_2) = f32x2::splat(parameter);
   let Ok(lanes) = vectors(*src);
-  let split = bezier::split_cubic(lanes, |left, right| left + (right - left) * parameter_2);
+  let Ok(split) = bezier::split_cubic(lanes, |left, right| left + (right - left) * parameter_2);
   let Ok(converted) = path_points(split);
   *output = converted;
 
@@ -273,7 +257,7 @@ pub fn chop_cubic_at2(
 pub(crate) fn find_quad_extrema(
   points: [f32; 3],
 ) -> Result<Option<NormalizedF32Exclusive>, Never> {
-  let [numerator, denominator] = bezier::quadratic_extremum(points);
+  let Ok([numerator, denominator]) = bezier::quadratic_extremum(points);
   divide_within_unit_interval(Quotient {
     numerator,
     denominator,
@@ -355,48 +339,18 @@ fn path_points<const N: usize>(vectors: [f32x2; N]) -> Result<[Point; N], Never>
 }
 
 pub(crate) fn find_quad_max_curvature(src: &[Point; 3]) -> Result<NormalizedF32, Never> {
-  let [mut numer, mut denom] =
+  let Ok([numer, denom]) =
     bezier::quadratic_speed_extremum(src.map(|point| point.x), src.map(|point| point.y));
+  let (numerator, denominator) = match denom.partial_cmp(&0.0) {
+    Some(Ordering::Less) => (-numer, -denom),
+    Some(Ordering::Equal | Ordering::Greater) | None => (numer, denom),
+  };
 
-  match ::core::cmp::PartialOrd::partial_cmp(
-    &::core::convert::identity(denom),
-    &::core::convert::identity(0.0),
-  ) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
-      numer = -numer;
-      denom = -denom;
-    }
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-    | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
-    | ::core::option::Option::None => {}
-  }
-
-  match ::core::cmp::PartialOrd::partial_cmp(
-    &::core::convert::identity(numer),
-    &::core::convert::identity(0.0),
-  ) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Less)
-    | ::core::option::Option::Some(::core::cmp::Ordering::Equal) => {
-      return Ok(NormalizedF32::ZERO);
-    }
-    ::core::option::Option::Some(::core::cmp::Ordering::Greater)
-    | ::core::option::Option::None => {}
-  }
-
-  match ::core::cmp::PartialOrd::partial_cmp(
-    &::core::convert::identity(numer),
-    &::core::convert::identity(denom),
-  ) {
-    ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-    | ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
-      return Ok(NormalizedF32::ONE);
-    }
-    ::core::option::Option::Some(::core::cmp::Ordering::Less) | ::core::option::Option::None => {}
-  }
-
-  let t = numer / denom;
-
-  Ok(NormalizedF32::new_clamped(t))
+  Ok(match (numerator <= 0.0, numerator >= denominator) {
+    (true, _) => NormalizedF32::ZERO,
+    (false, true) => NormalizedF32::ONE,
+    (false, false) => NormalizedF32::new_clamped(numerator / denominator),
+  })
 }
 
 pub(crate) fn eval_quad_at(src: &[Point; 3], t: NormalizedF32) -> Result<Point, Never> {
@@ -423,7 +377,8 @@ pub(crate) fn eval_quad_tangent_at(src: &[Point; 3], tol: NormalizedF32) -> Resu
 
   let Ok(parameter) = f32x2::splat(tol.get());
   let Ok(lanes) = vectors(*src);
-  Point::from_f32x2(bezier::quadratic_tangent(lanes, parameter))
+  let Ok(tangent) = bezier::quadratic_tangent(lanes, parameter);
+  Point::from_f32x2(tangent)
 }
 
 pub fn find_cubic_max_curvature<'a>(
@@ -431,9 +386,10 @@ pub fn find_cubic_max_curvature<'a>(
   t_values: &'a mut [NormalizedF32; 3],
 ) -> Result<&'a [NormalizedF32], Never> {
   let [start, first, second, end] = *src;
-  let mut horizontal =
+  let Ok(mut horizontal) =
     bezier::cubic_speed_extrema_coefficients([start.x, first.x, second.x, end.x]);
-  let vertical = bezier::cubic_speed_extrema_coefficients([start.y, first.y, second.y, end.y]);
+  let Ok(vertical) =
+    bezier::cubic_speed_extrema_coefficients([start.y, first.y, second.y, end.y]);
 
   for (coefficient, extra) in horizontal.iter_mut().zip(vertical) {
     *coefficient += extra;
@@ -505,32 +461,37 @@ fn solve_cubic_poly(
     ::core::option::Option::Some(::core::cmp::Ordering::Equal)
     | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
     | ::core::option::Option::None => {
-      let mut root = (r.abs() + r2_minus_q3.sqrt()).powf(0.3333333);
-
-      match ::core::cmp::PartialOrd::partial_cmp(
-        &::core::convert::identity(r),
-        &::core::convert::identity(0.0),
-      ) {
-        ::core::option::Option::Some(::core::cmp::Ordering::Greater) => root = -root,
-        ::core::option::Option::Some(::core::cmp::Ordering::Less)
-        | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-        | ::core::option::Option::None => {}
-      }
-
-      match root.classify() {
-        core::num::FpCategory::Zero => {}
-        core::num::FpCategory::Nan
-        | core::num::FpCategory::Infinite
-        | core::num::FpCategory::Subnormal
-        | core::num::FpCategory::Normal => root += q / root,
-      }
-
+      let Ok(root) = single_cubic_root([q, r, r2_minus_q3]);
       let [first, ..] = t_values;
       *first = NormalizedF32::new_clamped(root - adiv3);
 
       Ok(1)
     }
   }
+}
+
+fn single_cubic_root([q, r, r2_minus_q3]: [f32; 3]) -> Result<f32, Never> {
+  let mut root = (r.abs() + r2_minus_q3.sqrt()).powf(0.3333333);
+
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &::core::convert::identity(r),
+    &::core::convert::identity(0.0),
+  ) {
+    ::core::option::Option::Some(::core::cmp::Ordering::Greater) => root = -root,
+    ::core::option::Option::Some(::core::cmp::Ordering::Less)
+    | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+    | ::core::option::Option::None => {}
+  }
+
+  match root.classify() {
+    core::num::FpCategory::Zero => {}
+    core::num::FpCategory::Nan
+    | core::num::FpCategory::Infinite
+    | core::num::FpCategory::Subnormal
+    | core::num::FpCategory::Normal => root += q / root,
+  }
+
+  Ok(root)
 }
 
 fn sort_array3([first, second, third]: &mut [NormalizedF32; 3]) -> Result<(), Never> {
@@ -617,14 +578,15 @@ fn eval_cubic_derivative(src: &[Point; 4], t: NormalizedF32) -> Result<Point, Ne
   let Ok(parameter) = f32x2::splat(t.get());
   let Ok(three) = f32x2::splat(3.0);
   let Ok(lanes) = vectors(*src);
-  Point::from_f32x2(bezier::scaled_cubic_tangent(lanes, parameter, three))
+  let Ok(tangent) = bezier::scaled_cubic_tangent(lanes, parameter, three);
+  Point::from_f32x2(tangent)
 }
 
 pub(crate) fn find_cubic_extrema(
   points: [f32; 4],
   t_values: &mut [NormalizedF32Exclusive; 3],
 ) -> Result<u8, Never> {
-  let [quadratic, linear, constant] = bezier::cubic_derivative_coefficients(points, 2.0, 3.0);
+  let Ok([quadratic, linear, constant]) = bezier::cubic_derivative_coefficients(points, 2.0, 3.0);
   quadratic_roots(
     QuadraticPolynomial {
       quadratic,
@@ -639,7 +601,7 @@ pub(crate) fn find_cubic_inflections<'a>(
   src: &[Point; 4],
   t_values: &'a mut [NormalizedF32Exclusive; 3],
 ) -> Result<&'a [NormalizedF32Exclusive], Never> {
-  let [quadratic, linear, constant] = bezier::cubic_inflection_coefficients(
+  let Ok([quadratic, linear, constant]) = bezier::cubic_inflection_coefficients(
     src.map(|point| point.x),
     src.map(|point| point.y),
     2.0,
@@ -832,8 +794,6 @@ pub(crate) struct Conic {
 
 impl Conic {
   fn approximation_depth(&self) -> Result<Option<u8>, Never> {
-    const MAX_ERROR_IN_PATH_UNITS: f32 = 0.25;
-
     for point in self.points {
       let Ok(finite) = point.is_finite();
 
@@ -843,10 +803,15 @@ impl Conic {
       }
     }
 
-    let mut error = bezier::rational_quadratic_error(
+    self.subdivision_depth().map(Some)
+  }
+
+  fn subdivision_depth(&self) -> Result<u8, Never> {
+    const MAX_ERROR_IN_PATH_UNITS: f32 = 0.25;
+    let Ok(mut error) = bezier::rational_quadratic_error(
       self.points.map(|point| point.x),
       self.points.map(|point| point.y),
-      self.weight.0,
+      bezier::Weight(self.weight.0),
     );
     let mut depth = 0_u8;
 
@@ -865,7 +830,7 @@ impl Conic {
       }
     }
 
-    Ok(Some(depth.max(1)))
+    Ok(depth.max(1))
   }
 
   fn approximate(&self, depth: u8, points: &mut [Point; 33]) -> Result<u8, Never> {
@@ -893,26 +858,29 @@ impl Conic {
 
     match finite {
       crate::IsFiniteAnswer::No => {
-        for [off_curve, end] in pairs.iter_mut().take(length) {
-          *off_curve = original_control;
-          *end = original_control;
-        }
-
-        let Ok(last) = index(u64::from(count.within_limits_subtract(1)));
-
-        {
-          match pairs.get_mut(last) {
-            Some([_, end]) => {
-              *end = original_end;
-            }
-            ::core::option::Option::None => {}
-          };
-        }
+        let Ok(()) = Self::fallback_pairs(pairs, count, [original_control, original_end]);
       }
       crate::IsFiniteAnswer::Yes => {}
     }
 
     Ok(count)
+  }
+
+  fn fallback_pairs(
+    pairs: &mut [[Point; 2]],
+    count: u8,
+    [control, end]: [Point; 2],
+  ) -> Result<(), Never> {
+    let Ok(length) = index(u64::from(count));
+    let mut fallback = pairs.iter_mut().take(length);
+
+    match fallback.next_back() {
+      Some(last) => *last = [control, end],
+      None => {}
+    }
+
+    fallback.for_each(|pair| *pair = [control; 2]);
+    Ok(())
   }
 
   fn approximate_conics(&self, depth: u8) -> Result<([Conic; 16], u8), Never> {
@@ -946,45 +914,49 @@ impl Conic {
       crate::BetweenAnswer::No => return Ok((left, right)),
     }
 
-    let [_, before, left_end] = &mut left.points;
-    let [right_start, after, _] = &mut right.points;
-    let Ok(midpoint_order) = between([start.y, left_end.y, end.y]);
-
-    match midpoint_order {
-      crate::BetweenAnswer::No => {
-        let closer_y = match ::core::cmp::PartialOrd::partial_cmp(
-          &::core::convert::identity((left_end.y - start.y).abs()),
-          &::core::convert::identity((left_end.y - end.y).abs()),
-        ) {
-          ::core::option::Option::Some(::core::cmp::Ordering::Less) => start.y,
-          ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-          | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
-          | ::core::option::Option::None => end.y,
-        };
-        left_end.y = closer_y;
-        right_start.y = closer_y;
-      }
-      crate::BetweenAnswer::Yes => {}
-    }
-
-    let Ok(left_order) = between([start.y, before.y, left_end.y]);
-    let Ok(right_order) = between([right_start.y, after.y, end.y]);
-
-    match left_order {
-      crate::BetweenAnswer::No => {
-        before.y = start.y;
-      }
-      crate::BetweenAnswer::Yes => {}
-    }
-
-    match right_order {
-      crate::BetweenAnswer::No => {
-        after.y = end.y;
-      }
-      crate::BetweenAnswer::Yes => {}
-    }
-
+    let Ok(()) = Self::align_midpoint([start, end], &mut left, &mut right);
+    let Ok(()) = left.align_control(start);
+    let Ok(()) = right.align_control(end);
     Ok((left, right))
+  }
+
+  fn align_midpoint(
+    [start, end]: [Point; 2],
+    left: &mut Self,
+    right: &mut Self,
+  ) -> Result<(), Never> {
+    let [_, _, left_end] = &mut left.points;
+    let [right_start, ..] = &mut right.points;
+    let Ok(order) = between([start.y, left_end.y, end.y]);
+
+    match order {
+      crate::BetweenAnswer::Yes => {}
+      crate::BetweenAnswer::No => {
+        let nearer = match (left_end.y - start.y)
+          .abs()
+          .partial_cmp(&(left_end.y - end.y).abs())
+        {
+          Some(Ordering::Less) => start.y,
+          Some(Ordering::Equal | Ordering::Greater) | None => end.y,
+        };
+        left_end.y = nearer;
+        right_start.y = nearer;
+      }
+    }
+
+    Ok(())
+  }
+
+  fn align_control(&mut self, fallback: Point) -> Result<(), Never> {
+    let [start, control, end] = &mut self.points;
+    let Ok(order) = between([start.y, control.y, end.y]);
+
+    match order {
+      crate::BetweenAnswer::No => control.y = fallback.y,
+      crate::BetweenAnswer::Yes => {}
+    }
+
+    Ok(())
   }
 
   fn chop(&self) -> Result<(Conic, Conic), Never> {
@@ -995,20 +967,22 @@ impl Conic {
     let Ok(ww) = f32x2::splat(weight);
     let Ok(half) = f32x2::splat(0.5);
     let Ok(lanes) = vectors(self.points);
-    let [left, middle, right] = bezier::rational_quadratic_half(lanes, ww, scale, half);
+    let Ok([left, middle, right]) = bezier::rational_quadratic_half(lanes, ww, scale, half);
     let Ok(mut midpoint) = Point::from_f32x2(middle);
     let Ok(finite) = midpoint.is_finite();
 
     match finite {
       crate::IsFiniteAnswer::No => {
-        let Ok(x) = nearest_f32_from_f64(bezier::rational_quadratic_midpoint(
+        let Ok(midpoint_x) = bezier::rational_quadratic_midpoint(
           self.points.map(|point| point.x),
-          weight,
-        ));
-        let Ok(y) = nearest_f32_from_f64(bezier::rational_quadratic_midpoint(
+          bezier::Weight(weight),
+        );
+        let Ok(x) = nearest_f32_from_f64(midpoint_x);
+        let Ok(midpoint_y) = bezier::rational_quadratic_midpoint(
           self.points.map(|point| point.y),
-          weight,
-        ));
+          bezier::Weight(weight),
+        );
+        let Ok(y) = nearest_f32_from_f64(midpoint_y);
         midpoint = Point { x, y };
       }
       crate::IsFiniteAnswer::Yes => {}
@@ -1147,15 +1121,12 @@ impl Conic {
 }
 
 fn arc_quadrant(Point { x, y }: Point) -> Result<u8, Never> {
-  use core::num::FpCategory::Zero;
-  Ok(match (x.classify(), y.classify(), x < 0.0, y < 0.0) {
-    (_, Zero, _, _) => 2,
-    (Zero, _, _, false) => 1,
-    (Zero, _, _, true) => 3,
-    (_, _, false, false) => 0,
-    (_, _, true, false) => 1,
+  Ok(match (y.classify(), x.classify(), x < 0.0, y < 0.0) {
+    (FpCategory::Zero, _, _, _) => 2,
+    (_, FpCategory::Zero, _, true) | (_, _, false, true) => 3,
+    (_, FpCategory::Zero, _, false) | (_, _, true, false) => 1,
     (_, _, true, true) => 2,
-    (_, _, false, true) => 3,
+    (_, _, false, false) => 0,
   })
 }
 

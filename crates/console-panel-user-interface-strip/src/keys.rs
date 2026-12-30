@@ -12,14 +12,10 @@
 //! by pushing the one in front of them out of the way. So a swipe across a row
 //! *is* that row's level, and nothing else has to be taught to it.
 //!
-//! A key is a keysym and not a toolkit's name for one. This module said it had
-//! never heard of GTK and then spelled every key it reads as `gdk::Key`, which
-//! is the same number under a name only one drawing library says. What the
-//! compositor hands a surface of our own is the keysym itself, so that is what
-//! is matched on here and the panel still on GTK converts at its own edge.
+//! The input configuration service resolves shortcuts. This state machine
+//! owns pending counts, tab sequences and the current focus policy.
 
-use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsMultiply};
-use console_core_computer_concepts::Equality;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -27,14 +23,12 @@ use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
 use console_draw_surface::{Keysym, PhysicalKeyPress};
-use console_input_event_devices::KeyCode;
+use console_input_configuration::bindings::{Chord, Focus};
+pub use console_input_configuration::{application, bindings, panel};
+use panel::Command;
 
-fn more(key: Keysym) -> Result<Meaning, Never> {
-  Ok(match key {
-    Keysym::F18 | Keysym::XF86Launch9 => Meaning::More,
-    _ => Meaning::None,
-  })
-}
+#[cfg(test)]
+use console_input_event_devices::KeyCode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Meaning {
@@ -63,16 +57,41 @@ pub enum Navigation {
   AfterG(Option<u32>),
 }
 
+#[cfg(test)]
 const SHIFT: u32 = 1;
 
-#[doc = "Recognize Shift+H and Shift+L by physical key position."]
 pub fn tab_shortcut(press: PhysicalKeyPress) -> Result<Option<TabMotion>, Never> {
-  let Ok(physical) = fitted::<u32, u16>(press.code);
+  let Ok(command) = panel::DEFAULTS.command(
+    Chord {
+      code: press.code,
+      depressed: press.depressed_modifiers,
+    },
+    press.translated.key,
+    Focus::Navigation,
+  );
+  tab_motion(command)
+}
 
-  Ok(match (press.depressed_modifiers, KeyCode(physical)) {
-    (SHIFT, KeyCode::KEY_H) => Some(TabMotion::Previous(1)),
-    (SHIFT, KeyCode::KEY_L) => Some(TabMotion::Next),
-    _ => None,
+pub fn tab_motion(command: Command) -> Result<Option<TabMotion>, Never> {
+  Ok(match command {
+    Command::PreviousTab => Some(TabMotion::Previous(1)),
+    Command::NextTab => Some(TabMotion::Next),
+    Command::Cancel
+    | Command::Back
+    | Command::Activate
+    | Command::More
+    | Command::Up
+    | Command::Down
+    | Command::Left
+    | Command::Right
+    | Command::PageUp
+    | Command::PageDown
+    | Command::Prefix
+    | Command::Forward
+    | Command::Backward
+    | Command::Shift
+    | Command::Count(_)
+    | Command::Other => None,
   })
 }
 
@@ -83,7 +102,57 @@ pub enum NavigationInput {
     key: PhysicalKeyPress,
     driving: Driving,
   },
+  Resolved {
+    command: Command,
+    key: Keysym,
+    driving: Driving,
+  },
   Cancel,
+}
+
+impl NavigationInput {
+  pub fn for_surface(
+    keys: Option<&panel::Keys>,
+    press: PhysicalKeyPress,
+    driving: Driving,
+  ) -> Result<Self, Never> {
+    match keys {
+      Some(configured) => Self::configured(configured, press, driving),
+      None => Self::configured(&panel::DEFAULTS, press, driving),
+    }
+  }
+
+  pub fn configured(
+    keys: &panel::Keys,
+    press: PhysicalKeyPress,
+    driving: Driving,
+  ) -> Result<Self, Never> {
+    let Ok(command) = Self::resolve(keys, press, driving);
+    Ok(Self::Resolved {
+      command,
+      key: press.translated.key,
+      driving,
+    })
+  }
+
+  fn resolve(
+    keys: &panel::Keys,
+    press: PhysicalKeyPress,
+    driving: Driving,
+  ) -> Result<Command, Never> {
+    let focus = match driving {
+      Driving::Panel => Focus::Navigation,
+      Driving::Question | Driving::Search | Driving::Sure => Focus::Text,
+    };
+    keys.command(
+      Chord {
+        code: press.code,
+        depressed: press.depressed_modifiers,
+      },
+      press.translated.key,
+      focus,
+    )
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +167,16 @@ impl EffectDependencies for NavigationEffect {
   }
 }
 
+#[doc = "Owner = Panel navigation"]
+#[doc = "Lifetime = 1 focused panel"]
+#[doc = "Cost = 1 navigation effect per input"]
+#[doc = "Failure = Unrecognized sequences discard the prefix and apply the ordinary key."]
+#[doc = "Recovery = Cancellation and text focus reset any pending count."]
+#[doc = "Late events = Only the current panel consumes a pending count or tab prefix."]
+#[doc = "Authorize Initialize by panel host -> none"]
+#[doc = "Authorize Press by keyboard dispatcher -> Apply, Tab"]
+#[doc = "Authorize Resolved by keyboard dispatcher -> Apply, Tab"]
+#[doc = "Authorize Cancel by focus owner -> none"]
 impl SingleEffectMachine for NavigationKeys {
   type Input = ();
   type State = Navigation;
@@ -120,7 +199,16 @@ impl SingleEffectMachine for NavigationKeys {
   ) -> Result<SingleTransition<Navigation, NavigationEffect>, Never> {
     let effect = match request {
       NavigationInput::Press { key, driving } => {
-        let Ok(meaning) = state.press(key, driving);
+        let Ok(command) = NavigationInput::resolve(&panel::DEFAULTS, key, driving);
+        let Ok(meaning) = state.press(command, key.translated.key, driving);
+        meaning
+      }
+      NavigationInput::Resolved {
+        command,
+        key,
+        driving,
+      } => {
+        let Ok(meaning) = state.press(command, key, driving);
         meaning
       }
       NavigationInput::Cancel => {
@@ -136,124 +224,86 @@ impl SingleEffectMachine for NavigationKeys {
 impl Navigation {
   fn press(
     &mut self,
-    press: PhysicalKeyPress,
+    command: Command,
+    key: Keysym,
     driving: Driving,
   ) -> Result<Option<NavigationEffect>, Never> {
     let pending = std::mem::take(self);
-    let Ok(fallback) = meaning(press.translated.key, driving);
-    let ordinary = Some(NavigationEffect::Apply(fallback));
+    let Ok(fallback) = for_command(command, key, driving);
+    let ordinary = NavigationEffect::Apply(fallback);
 
-    match driving {
-      Driving::Panel => {}
-      Driving::Question | Driving::Sure | Driving::Search => {
-        return Ok(ordinary);
-      }
+    match (driving, pending) {
+      (Driving::Question | Driving::Sure | Driving::Search, _) => Ok(Some(ordinary)),
+      (Driving::Panel, Self::AfterG(count)) => self.after_prefix(count, command, ordinary),
+      (Driving::Panel, Self::Ready) => self.panel(None, command, ordinary),
+      (Driving::Panel, Self::Count(count)) => self.panel(Some(count), command, ordinary),
     }
+  }
 
-    let Ok(physical) = fitted::<u32, u16>(press.code);
-    let code = KeyCode(physical);
-
-    Ok(match (pending, press.depressed_modifiers, code) {
-      (Self::AfterG(count), 0, KeyCode::KEY_T) => Some(NavigationEffect::Tab(
-        count.map_or(TabMotion::Next, |number| TabMotion::Number(number)),
+  fn after_prefix(
+    &mut self,
+    count: Option<u32>,
+    command: Command,
+    ordinary: NavigationEffect,
+  ) -> Result<Option<NavigationEffect>, Never> {
+    Ok(match command {
+      Command::Forward => Some(NavigationEffect::Tab(
+        count.map_or(TabMotion::Next, TabMotion::Number),
       )),
-      (Self::AfterG(count), SHIFT, KeyCode::KEY_T) => {
-        Some(NavigationEffect::Tab(TabMotion::Previous({
-          let Ok(selected) = Self::press_for_key_t(count);
-          selected
-        })))
-      }
-      (Self::AfterG(count), _, KeyCode::KEY_LEFTSHIFT | KeyCode::KEY_RIGHTSHIFT) => {
+      Command::Backward => Some(NavigationEffect::Tab(TabMotion::Previous(
+        count.map_or(1, |value| value),
+      ))),
+      Command::Shift => {
         *self = Self::AfterG(count);
         None
       }
-      (Self::AfterG(_), _, _) => ordinary,
-      (Self::Ready | Self::Count(_), 0, KeyCode::KEY_G) => {
-        let Ok(()) = self.press_for_key_g(pending);
+      Command::Cancel
+      | Command::Back
+      | Command::Activate
+      | Command::More
+      | Command::Up
+      | Command::Down
+      | Command::Left
+      | Command::Right
+      | Command::PageUp
+      | Command::PageDown
+      | Command::Prefix
+      | Command::PreviousTab
+      | Command::NextTab
+      | Command::Count(_)
+      | Command::Other => Some(ordinary),
+    })
+  }
+
+  fn panel(
+    &mut self,
+    count: Option<u32>,
+    command: Command,
+    ordinary: NavigationEffect,
+  ) -> Result<Option<NavigationEffect>, Never> {
+    Ok(match (count, command, ordinary) {
+      (_, Command::Prefix, _) => {
+        *self = Self::AfterG(count);
         None
       }
-      (_, 0, KeyCode::KEY_J | KeyCode::KEY_K) => {
-        let Ok(step) = Self::press_repeat(pending, code);
-        Some(NavigationEffect::Apply(Meaning::Step(step)))
+      (None, Command::Count(0), _) => Some(ordinary),
+      (_, Command::Count(digit), _) => {
+        let tens = count.map_or(0, |previous| previous.within_limits_multiply(10));
+        *self = Self::Count(tens.within_limits_add(digit));
+        None
       }
-      (_, 0, KeyCode::KEY_H) => Some(NavigationEffect::Apply(Meaning::Nudge(-1))),
-      (_, 0, KeyCode::KEY_L) => Some(NavigationEffect::Apply(Meaning::Nudge(1))),
-      (_, 0, _) => {
-        let Ok(selected_entered) = self.press_entered(pending, ordinary, code);
-        selected_entered
+      (Some(repeat), _, NavigationEffect::Apply(Meaning::Step(delta))) => {
+        let Ok(step) = fitted::<u32, i32>(repeat);
+        Some(NavigationEffect::Apply(Meaning::Step(
+          delta.within_limits_multiply(step),
+        )))
       }
-      (_, _, _) => {
-        let Ok(motion) = tab_shortcut(press);
-        motion.map(NavigationEffect::Tab).or(ordinary)
-      }
-    })
-  }
-
-  fn press_for_key_t(count: Option<u32>) -> Result<u32, Never> {
-    Ok(match count {
-      Some(previous) => previous,
-      None => 1,
-    })
-  }
-
-  fn press_entered(
-    &mut self,
-    pending: Navigation,
-    ordinary: Option<NavigationEffect>,
-    code: KeyCode,
-  ) -> Result<Option<NavigationEffect>, Never> {
-    Ok({
-      let Ok(entered) = digit(code);
-
-      match (pending, entered) {
-        (Self::Ready, Some(0) | None) | (Self::Count(_), None) | (Self::AfterG(_), _) => ordinary,
-        (Self::Ready, Some(digit)) => {
-          *self = Self::Count(digit);
-          None
-        }
-        (Self::Count(count), Some(digit)) => {
-          *self = Self::Count(count.within_limits_multiply(10).within_limits_add(digit));
-          None
-        }
+      _ => {
+        let Ok(motion) = tab_motion(command);
+        Some(motion.map_or(ordinary, NavigationEffect::Tab))
       }
     })
   }
-
-  fn press_for_key_g(&mut self, pending: Navigation) -> Result<(), Never> {
-    *self = Self::AfterG(match pending {
-      Self::Count(count) => Some(count),
-      Self::Ready | Self::AfterG(_) => None,
-    });
-    Ok(())
-  }
-
-  fn press_repeat(pending: Navigation, code: KeyCode) -> Result<i32, Never> {
-    let repeat = match pending {
-      Self::Count(count) => count,
-      Self::Ready | Self::AfterG(_) => 1,
-    };
-    let Ok(count) = fitted::<u32, i32>(repeat);
-    Ok(match Equality::from(code == KeyCode::KEY_J) {
-      Equality::Equal => count,
-      Equality::Unequal => count.within_limits_reverse_sign(),
-    })
-  }
-}
-
-fn digit(code: KeyCode) -> Result<Option<u32>, Never> {
-  Ok(match code {
-    KeyCode::KEY_0 => Some(0),
-    KeyCode::KEY_1 => Some(1),
-    KeyCode::KEY_2 => Some(2),
-    KeyCode::KEY_3 => Some(3),
-    KeyCode::KEY_4 => Some(4),
-    KeyCode::KEY_5 => Some(5),
-    KeyCode::KEY_6 => Some(6),
-    KeyCode::KEY_7 => Some(7),
-    KeyCode::KEY_8 => Some(8),
-    KeyCode::KEY_9 => Some(9),
-    _ => None,
-  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -274,7 +324,10 @@ pub enum Sweep {
 const MEANT_IT: f64 = 120.0;
 
 pub fn swept(by: Point<f64>) -> Result<Sweep, Never> {
-  let sideways = by.x.abs() > by.y.abs() && by.x.abs() >= MEANT_IT;
+  let sideways = matches!(
+    (by.x.abs() > by.y.abs(), by.x.abs() >= MEANT_IT),
+    (true, true)
+  );
 
   Ok(match (sideways, by.x < 0.0) {
     (false, _) => Sweep::None,
@@ -294,55 +347,46 @@ impl Sweep {
 }
 
 pub fn meaning(key: Keysym, driving: Driving) -> Result<Meaning, Never> {
-  match driving {
-    Driving::Panel => driven(key),
-    Driving::Question => meaning_for_question(key),
-    Driving::Search => sought(key),
-    Driving::Sure => meaning_for_sure(key),
-  }
+  let Ok(command) = panel::symbol(key);
+  for_command(command, key, driving)
 }
 
-fn meaning_for_question(key: Keysym) -> Result<Meaning, Never> {
-  Ok(match key {
-    Keysym::Escape => Meaning::Abandon,
-    _ => return more(key),
+fn for_command(command: Command, key: Keysym, driving: Driving) -> Result<Meaning, Never> {
+  use Driving::*;
+
+  Ok(match (command, driving) {
+    (Command::Cancel, _) | (Command::Back, Sure) => Meaning::Abandon,
+    (Command::More, Panel | Search | Question) => Meaning::More,
+    (Command::Back, Panel) => Meaning::Close,
+    (Command::Activate, _) => return activate(key, driving),
+    _ => return movement(command, driving),
   })
 }
 
-fn meaning_for_sure(key: Keysym) -> Result<Meaning, Never> {
-  Ok(match key {
-    Keysym::BackSpace | Keysym::Escape => Meaning::Abandon,
-    Keysym::KP_Enter | Keysym::Return | Keysym::space => Meaning::Choose,
-    Keysym::Left => Meaning::Nudge(-1),
-    Keysym::Right => Meaning::Nudge(1),
+fn activate(key: Keysym, driving: Driving) -> Result<Meaning, Never> {
+  Ok(match (driving, key) {
+    (Driving::Question | Driving::Search, Keysym::space) => Meaning::None,
+    (Driving::Panel | Driving::Sure | Driving::Search | Driving::Question, _) => Meaning::Choose,
+  })
+}
+
+fn movement(command: Command, driving: Driving) -> Result<Meaning, Never> {
+  use Driving::*;
+
+  Ok(match (command, driving) {
+    (Command::Down, Panel | Search) => Meaning::Step(1),
+    (Command::Up, Panel | Search) => Meaning::Step(-1),
+    (Command::Left, Panel | Sure) => Meaning::Nudge(-1),
+    (Command::Right, Panel | Sure) => Meaning::Nudge(1),
+    _ => return page_step(command, driving),
+  })
+}
+
+fn page_step(command: Command, driving: Driving) -> Result<Meaning, Never> {
+  Ok(match (command, driving) {
+    (Command::PageDown, Driving::Panel | Driving::Search) => Meaning::Tab(1),
+    (Command::PageUp, Driving::Panel | Driving::Search) => Meaning::Tab(-1),
     _ => Meaning::None,
-  })
-}
-
-fn sought(key: Keysym) -> Result<Meaning, Never> {
-  Ok(match key {
-    Keysym::Escape => Meaning::Abandon,
-    Keysym::KP_Enter | Keysym::Return => Meaning::Choose,
-    Keysym::Down => Meaning::Step(1),
-    Keysym::Up => Meaning::Step(-1),
-    Keysym::Page_Down => Meaning::Tab(1),
-    Keysym::Page_Up => Meaning::Tab(-1),
-    _ => return more(key),
-  })
-}
-
-fn driven(key: Keysym) -> Result<Meaning, Never> {
-  Ok(match key {
-    Keysym::Escape => Meaning::Abandon,
-    Keysym::BackSpace => Meaning::Close,
-    Keysym::KP_Enter | Keysym::Return | Keysym::space => Meaning::Choose,
-    Keysym::Down => Meaning::Step(1),
-    Keysym::Up => Meaning::Step(-1),
-    Keysym::Left => Meaning::Nudge(-1),
-    Keysym::Right => Meaning::Nudge(1),
-    Keysym::Page_Down => Meaning::Tab(1),
-    Keysym::Page_Up => Meaning::Tab(-1),
-    _ => return more(key),
   })
 }
 
@@ -521,7 +565,45 @@ mod tests {
   }
 
   #[test]
-  fn while_something_is_being_typed_only_back_and_y_are_the_panels() {
+  fn a_prompt_uses_the_configured_activation_instead_of_checking_return_again()
+  -> Result<(), Box<dyn std::error::Error>> {
+    use console_core_state_machine::portable::Effect;
+    let tasks = bindings::Tasks::read(
+      r#"[jobs]
+      "app.test.panel-activate" = "keyboard: ctrl + q"
+    "#,
+    )?;
+    let Ok(mut registry) = application::Registry::new("test", tasks);
+    let Ok(keys) = panel::configured().run(&mut registry);
+
+    for (code, symbol, modifiers, expected) in [
+      (KeyCode::KEY_ENTER, Keysym::Return, 0, Meaning::None),
+      (
+        KeyCode::KEY_Q,
+        Keysym::a,
+        console_draw_surface::KeyPress::CONTROL,
+        Meaning::Choose,
+      ),
+    ] {
+      let Ok(press) = key(code, symbol, modifiers);
+      let Ok(input) = NavigationInput::configured(&keys, press, Driving::Question);
+      let Ok(turn) = NavigationKeys::handle(Navigation::Ready, input);
+      assert_eq!(turn.effect, Some(NavigationEffect::Apply(expected)));
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn text_prompts_reserve_space_for_typing_and_submit_on_enter() {
+    assert_eq!(
+      meaning(Keysym::Return, Driving::Question),
+      Ok(Meaning::Choose)
+    );
+    assert_eq!(
+      meaning(Keysym::KP_Enter, Driving::Question),
+      Ok(Meaning::Choose)
+    );
     assert_eq!(
       meaning(Keysym::Escape, Driving::Question),
       Ok(Meaning::Abandon)
@@ -532,7 +614,6 @@ mod tests {
       Keysym::Down,
       Keysym::Left,
       Keysym::Page_Up,
-      Keysym::Return,
       Keysym::space,
     ] {
       assert_eq!(meaning(key, Driving::Question), Ok(Meaning::None));
@@ -572,6 +653,10 @@ mod tests {
     assert_eq!(
       meaning(Keysym::Page_Down, Driving::Search),
       Ok(Meaning::Tab(1))
+    );
+    assert_eq!(
+      meaning(Keysym::Page_Up, Driving::Search),
+      Ok(Meaning::Tab(-1))
     );
     assert_eq!(
       meaning(Keysym::Return, Driving::Search),
@@ -664,4 +749,21 @@ mod tests {
     assert_eq!(meaning(Keysym::a, Driving::Panel), Ok(Meaning::None));
     assert_eq!(meaning(Keysym::F1, Driving::Panel), Ok(Meaning::None));
   }
+}
+
+pub fn for_application(name: &str) -> Result<panel::Keys, Never> {
+  with_registry(name, panel::configured())
+}
+
+pub fn with_registry<Value>(
+  name: &str,
+  configure: impl console_core_atomic_writes::Effect<Value, Never, application::Registry>,
+) -> Result<Value, Never> {
+  use console_core_atomic_writes::{Effect, LocalFiles};
+  use console_core_places::LocalPlaces;
+  let mut services = (LocalPlaces, LocalFiles);
+  let Ok(mut registry) = application::Registry::open(name).run(&mut services);
+  let Ok(keys) = configure.run(&mut registry);
+  let Ok(()) = registry.publish().run(&mut services);
+  Ok(keys)
 }

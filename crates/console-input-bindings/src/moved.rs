@@ -19,17 +19,16 @@
 //! answer undid the last. Taking one away is its own act, and a button is still
 //! only ever one job's: given to a second, it leaves the first.
 
-use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 use console_core_never::Never;
+use console_core_schema::{At, Codec, Equivalence, Identity, List, Map, Schema, Text};
 
 use crate::Unbound;
-use crate::bound::{Binding, Input, Played};
-use crate::keys;
+use crate::bound::{Binding, Played, Shortcut};
 
 pub const NAMED: &str = "buttons.toml";
 
@@ -71,36 +70,95 @@ enum OneOrMany {
   Any(Vec<String>),
 }
 
-impl OneOrMany {
-  fn every(self) -> Result<Vec<String>, Never> {
-    Ok(match self {
-      OneOrMany::One(said) => vec![said],
-      OneOrMany::Any(said) => said,
-    })
+impl Written {
+  fn entries(self) -> Result<BTreeMap<String, Vec<String>>, Never> {
+    Ok(
+      self
+        .jobs
+        .into_iter()
+        .map(|(job, entry)| {
+          let chords = match entry {
+            OneOrMany::One(chord) => vec![chord],
+            OneOrMany::Any(chords) => chords,
+          };
+          (job, chords)
+        })
+        .collect(),
+    )
+  }
+}
+
+impl From<At<String, At<u64, Unbound>>> for Unbound {
+  fn from(fault: At<String, At<u64, Unbound>>) -> Self {
+    Self::UnderAJob(fault.at, Box::new(fault.error.error))
+  }
+}
+
+#[doc = "The jobs table accepts a single chord or a list per job. Missing jobs inherit defaults."]
+pub struct Shortcuts;
+
+impl Schema for Shortcuts {
+  type Value = Tasks;
+  type Encoded = str;
+  type Description = Map<List<Shortcut>>;
+  type Error = Unbound;
+  type Requirements = ();
+
+  fn describe(&self) -> Result<Self::Description, Never> {
+    Ok(Map(List(Shortcut)))
+  }
+
+  fn check(&self, tasks: &Tasks) -> Result<(), Unbound> {
+    let Ok(bindings) = self.describe();
+    bindings.check(&tasks.moved).map_err(Unbound::from)
+  }
+
+  fn equivalence_of_valid(&self, left: &Tasks, right: &Tasks) -> Result<Equivalence, Never> {
+    use std::cmp::Ordering;
+
+    match left.moved.len().cmp(&right.moved.len()) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => return Ok(Equivalence::Different),
+    }
+
+    let Ok(Map(List(chord))) = self.describe();
+
+    for (job, assigned) in &left.moved {
+      let other = match right.moved.get(job) {
+        Some(other) => other,
+        None => return Ok(Equivalence::Different),
+      };
+
+      match chord.equivalence_of_valid_sequence(assigned, other) {
+        Ok(Equivalence::Equal) => {}
+        Ok(Equivalence::Different) => return Ok(Equivalence::Different),
+      }
+    }
+
+    Ok(Equivalence::Equal)
+  }
+
+  fn read(&self, said: &str, context: &mut ()) -> Result<Tasks, Unbound> {
+    let written: Written = toml::from_str(said).map_err(Unbound::Untabled)?;
+    let Ok(entries) = written.entries();
+    let Ok(bindings) = self.describe();
+    let moved = bindings.read(&entries, context).map_err(Unbound::from)?;
+    Ok(Tasks { moved })
+  }
+
+  fn write(&self, tasks: &Tasks, context: &mut ()) -> Result<String, Unbound> {
+    let Ok(bindings) = self.describe();
+    let entries = bindings
+      .write(&tasks.moved, context)
+      .map_err(Unbound::from)?;
+    let Ok(text) = document(entries);
+    Ok(text)
   }
 }
 
 impl Tasks {
   pub fn read(said: &str) -> Result<Self, Unbound> {
-    let written: Written = toml::from_str(said).map_err(Unbound::Untabled)?;
-    let mut moved: BTreeMap<String, Vec<Binding>> = BTreeMap::new();
-
-    for (job, said_2) in written.jobs {
-      let mut bound = Vec::new();
-
-      let Ok(every) = said_2.every();
-
-      for one in every {
-        let binding = Binding::read(&one)
-          .map_err(|fault| Unbound::UnderAJob(job.clone(), Box::new(fault)))?;
-
-        bound.push(binding);
-      }
-
-      moved.insert(job, bound);
-    }
-
-    Ok(Tasks { moved })
+    Shortcuts.decode(said)
   }
 
   pub fn none() -> Result<Self, Never> {
@@ -124,7 +182,7 @@ impl Tasks {
     job: &str,
     onto: &Binding,
   ) -> Result<Moved, Never> {
-    let Ok(already) = held_by(every.get(job).map_or(&[], Vec::as_slice), onto);
+    let Ok(already) = matching_binding(every.get(job).map_or(&[], Vec::as_slice), onto);
     let Ok(taken) = taken_from(every, job, onto);
 
     for lost in &taken {
@@ -152,9 +210,14 @@ impl Tasks {
     Ok(())
   }
 
-  pub fn serialize(&self) -> Result<String, Never> {
-    let mut said = String::from(
-      "# What each thing this desktop does is bound to, on this machine.\n\
+  pub fn serialize(&self) -> Result<String, Unbound> {
+    Shortcuts.encode(self)
+  }
+}
+
+fn document(entries: BTreeMap<String, Vec<String>>) -> Result<String, Never> {
+  let mut said = String::from(
+    "# What each thing this desktop does is bound to, on this machine.\n\
              #\n\
              # The left is the job. The right is the input, what is held, and the one\n\
              # thing pressed: `pad: l2 + dpad-up` is the d-pad pressed up with the left\n\
@@ -166,50 +229,58 @@ impl Tasks {
              # puts it, which is what `console-buttons` lists and what the setup screen\n\
              # shows. Written by the setup screen; the controller daemon reads it.\n\
              \n[jobs]\n",
-    );
+  );
 
-    for (job, bound) in &self.moved {
-      let Ok(named) = toml_key(job);
-      let each: Vec<String> = bound.iter().map(Binding::to_string).collect();
+  for (job, each) in entries {
+    let Ok(named) = toml_key(&job);
 
-      match each.as_slice() {
-        [one] => said.push_str(&format!("{named} = \"{one}\"\n")),
-        _ => said.push_str(&format!(
-          "{named} = [{}]\n",
-          each
-            .iter()
-            .map(|one| format!("\"{one}\""))
-            .collect::<Vec<_>>()
-            .join(", ")
-        )),
-      }
+    match each.as_slice() {
+      [one] => said.push_str(&format!("{named} = \"{one}\"\n")),
+      _ => said.push_str(&format!(
+        "{named} = [{}]\n",
+        each
+          .iter()
+          .map(|one| format!("\"{one}\""))
+          .collect::<Vec<_>>()
+          .join(", ")
+      )),
     }
-
-    Ok(said)
   }
+
+  Ok(said)
 }
 
 fn quote_char(character: char, quoted: &mut String) -> Result<(), Never> {
-  Ok(match character {
+  match character {
     '"' => quoted.push_str("\\\""),
     '\\' => quoted.push_str("\\\\"),
     '\u{0000}'..='\u{001f}' | '\u{007f}' => {
       quoted.push_str(&format!("\\u{:04X}", u32::from(character)));
     }
     letter => quoted.push(letter),
-  })
-}
-
-fn toml_key(key: &str) -> Result<String, Never> {
-  let bare = key
-    .bytes()
-    .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_'));
-
-  match (bare && !key.is_empty()).then(|| key.to_owned()) {
-    Some(unquoted) => return Ok(unquoted),
-    None => {}
   }
 
+  Ok(())
+}
+
+struct NeedsQuotes;
+
+const BARE_KEY: Text<NeedsQuotes> = Text(|key| match key.len() {
+  0 => Err(NeedsQuotes),
+  1.. => key.bytes().try_for_each(|byte| match byte {
+    b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' => Ok(()),
+    _ => Err(NeedsQuotes),
+  }),
+});
+
+fn toml_key(key: &str) -> Result<String, Never> {
+  match BARE_KEY.validate_str(key) {
+    Ok(unquoted) => Ok(unquoted.to_owned()),
+    Err(NeedsQuotes) => quoted_key(key),
+  }
+}
+
+fn quoted_key(key: &str) -> Result<String, Never> {
   let mut quoted = String::from("\"");
 
   for character in key.chars() {
@@ -221,64 +292,18 @@ fn toml_key(key: &str) -> Result<String, Never> {
   Ok(quoted)
 }
 
-#[derive(PartialEq, Eq)]
-enum BindingMatch {
-  Same,
-  Different,
-}
-
-impl From<bool> for BindingMatch {
-  fn from(same: bool) -> Self {
-    match same {
-      true => Self::Same,
-      false => Self::Different,
-    }
-  }
-}
-
-fn same_keys(left: &Binding, right: &Binding) -> Result<BindingMatch, Never> {
-  let Ok(left_mask) = keys::mask(&left.held);
-  let Ok(right_mask) = keys::mask(&right.held);
-
-  Ok(match BindingMatch::from(left.pressed == right.pressed) {
-    BindingMatch::Same => match BindingMatch::from(left.held == right.held) {
-      BindingMatch::Same => BindingMatch::Same,
-      BindingMatch::Different => {
-        let Ok(binding_match) = same_keys_left_mask(left_mask, right_mask);
-        binding_match
-      }
-    },
-    BindingMatch::Different => BindingMatch::Different,
-  })
-}
-
-fn same_keys_left_mask(
-  left_mask: Option<u64>,
-  right_mask: Option<u64>,
-) -> Result<BindingMatch, Never> {
-  Ok(match BindingMatch::from(left_mask.is_some()) {
-    BindingMatch::Same => BindingMatch::from(left_mask == right_mask),
-    BindingMatch::Different => BindingMatch::Different,
-  })
-}
-
-fn same_binding(left: &Binding, right: &Binding) -> Result<BindingMatch, Never> {
-  match (left.on, right.on) {
-    (Input::Keyboard, Input::Keyboard) => same_keys(left, right),
-    (Input::Pad, Input::Pad) => Ok(BindingMatch::from(left == right)),
-    (Input::Pad, Input::Keyboard) | (Input::Keyboard, Input::Pad) => Ok(BindingMatch::Different),
-  }
-}
-
-fn held_by(bound: &[Binding], onto: &Binding) -> Result<BindingMatch, Never> {
-  for one in bound {
-    match same_binding(onto, one) {
-      Ok(BindingMatch::Same) => return Ok(BindingMatch::Same),
-      Ok(BindingMatch::Different) => {}
-    }
-  }
-
-  Ok(BindingMatch::Different)
+fn matching_binding<'a>(
+  bound: &'a [Binding],
+  onto: &Binding,
+) -> Result<Option<&'a Binding>, Never> {
+  Ok(
+    bound
+      .iter()
+      .find_map(|one| match Shortcut.equivalence_of_valid(onto, one) {
+        Ok(Equivalence::Equal) => Some(one),
+        Ok(Equivalence::Different) => None,
+      }),
+  )
 }
 
 fn taken_from(
@@ -289,62 +314,61 @@ fn taken_from(
   let mut taken: Vec<String> = Vec::new();
 
   for (named, bound) in every {
-    match named.as_str().cmp(job) {
-      std::cmp::Ordering::Equal => {}
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => match held_by(bound, onto) {
-        Ok(BindingMatch::Same) => taken.push(named.clone()),
-        Ok(BindingMatch::Different) => {}
-      },
+    match Identity::<&str>::SCHEMA.equivalent(&named.as_str(), &job) {
+      Ok(Equivalence::Equal) => continue,
+      Ok(Equivalence::Different) => {}
     }
+
+    let Ok(found) = matching_binding(bound, onto);
+    taken.extend(found.map(|_| named.clone()));
   }
 
   Ok(taken)
 }
 
-fn ours_after(existing: Option<&Vec<Binding>>, onto: &Binding) -> Result<Vec<Binding>, Never> {
-  let mut ours: Vec<Binding> = match existing {
-    Some(bound) => bound
-      .iter()
-      .reject(|one| !match same_binding(onto, one) {
-        Ok(BindingMatch::Same) => false,
-        Ok(BindingMatch::Different) => {
-          let Ok(played) = one.played();
+fn other_bindings<'a>(
+  bound: Option<&'a Vec<Binding>>,
+  excluded: &'a Binding,
+) -> Result<impl Iterator<Item = &'a Binding>, Never> {
+  Ok(bound.into_iter().flatten().flat_map(move |one| {
+    match Shortcut.equivalence_of_valid(excluded, one) {
+      Ok(Equivalence::Equal) => None,
+      Ok(Equivalence::Different) => Some(one),
+    }
+  }))
+}
 
-          played == Played::ByAPress
-        }
-      })
-      .cloned()
-      .collect(),
-    None => Vec::new(),
-  };
+fn ours_after(existing: Option<&Vec<Binding>>, onto: &Binding) -> Result<Vec<Binding>, Never> {
+  let Ok(others) = other_bindings(existing, onto);
+  let mut ours = Vec::new();
+
+  for one in others {
+    match one.played() {
+      Ok(Played::ByNothing) => {}
+      Ok(Played::ByAPress) => ours.push(one.clone()),
+    }
+  }
 
   ours.push(onto.clone());
-  ours.sort();
+  ours.sort_by(|left, right| {
+    let Ok(order) = Identity::<Binding>::SCHEMA.order_of_valid(left, right);
+    order
+  });
 
   Ok(ours)
 }
 
-fn moved_result(taken: &[String], already: BindingMatch) -> Result<Moved, Never> {
+fn moved_result(taken: &[String], already: Option<&Binding>) -> Result<Moved, Never> {
   Ok(match (taken.first(), already) {
     (Some(previous), _) => Moved::TookFrom(previous.clone()),
-    (None, BindingMatch::Same) => Moved::Already,
-    (None, BindingMatch::Different) => Moved::Onto,
+    (None, Some(_)) => Moved::Already,
+    (None, None) => Moved::Onto,
   })
 }
 
 fn without(bound: Option<&Vec<Binding>>, off: &Binding) -> Result<Vec<Binding>, Never> {
-  let left: Vec<Binding> = match bound {
-    Some(bound_2) => bound_2
-      .iter()
-      .reject(|one| {
-        let Ok(same) = same_binding(off, one);
-
-        same != BindingMatch::Different
-      })
-      .cloned()
-      .collect(),
-    None => Vec::new(),
-  };
+  let Ok(others) = other_bindings(bound, off);
+  let left: Vec<Binding> = others.cloned().collect();
 
   match left.len() {
     0 => {
@@ -359,7 +383,122 @@ fn without(bound: Option<&Vec<Binding>>, off: &Binding) -> Result<Vec<Binding>, 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::Input;
+  use std::cmp::Ordering;
   use std::error::Error;
+
+  #[test]
+  fn shortcut_schema_keeps_unbound_jobs_and_rejects_malformed_typed_chords() -> Result<(), Unbound>
+  {
+    let saved = "[jobs]\n'foo.bar' = ''\nmenu = ['keyboard: super + i', 'x']";
+    let mut jobs = Shortcuts.decode(saved)?;
+    assert!(matches!(
+      console_core_schema::laws::round_trip(&Shortcuts, &jobs),
+      Ok(())
+    ));
+    assert!(matches!(
+      console_core_schema::laws::idempotent(&Shortcuts, saved),
+      Ok(())
+    ));
+    let Ok(invalid) = Binding::pad("not-a-button");
+    jobs.moved.insert("invalid".to_owned(), vec![invalid]);
+    assert!(matches!(jobs.serialize(), Err(Unbound::UnderAJob(job, _)) if job == "invalid"));
+    Ok(())
+  }
+
+  #[test]
+  fn inherited_empty_and_explicitly_unbound_jobs_stay_distinct() -> Result<(), Unbound> {
+    let jobs = Tasks::read("[jobs]\nempty = []\n'un.bound' = ''\nlegacy = 'a'")?;
+    let encoded = jobs.serialize()?;
+    let saved = Shortcuts.decode(&encoded)?;
+    assert_eq!(saved.bound("inherited"), Ok(None));
+    assert_eq!(saved.bound("empty"), Ok(Some([].as_slice())));
+    let Ok(unbound) = Binding::unbound();
+    assert_eq!(saved.bound("un.bound"), Ok(Some([unbound].as_slice())));
+    assert_eq!(jobs, saved);
+    Ok(())
+  }
+
+  #[test]
+  fn bare_job_keys_keep_only_the_allowed_ascii_spelling() {
+    assert_eq!(toml_key("key-0_F"), Ok(String::from("key-0_F")));
+    assert_eq!(toml_key(""), Ok(String::from("\"\"")));
+    assert_eq!(toml_key("foo.bar"), Ok(String::from("\"foo.bar\"")));
+  }
+
+  #[test]
+  fn the_table_uses_the_same_chord_equivalence_as_the_editor() -> Result<(), Unbound> {
+    let saved = Shortcuts.decode("[jobs]\nmenu = 'keyboard: super + shift + i'")?;
+    let reordered = Shortcuts.decode("[jobs]\nmenu = ['keyboard: shift + super + i']")?;
+    let missing = Shortcuts.decode("[jobs]\nmenu = []")?;
+    let different_job = Shortcuts.decode("[jobs]\nopen = 'keyboard: super + shift + i'")?;
+    let same = Shortcuts.equivalent(&saved, &reordered)?;
+    let removed = Shortcuts.equivalent(&saved, &missing)?;
+    let moved = Shortcuts.equivalent(&saved, &different_job)?;
+    assert_eq!(same, Equivalence::Equal);
+    assert_eq!(removed, Equivalence::Different);
+    assert_eq!(moved, Equivalence::Different);
+    Ok(())
+  }
+
+  #[test]
+  fn modifier_order_is_irrelevant_to_schema_comparison() -> Result<(), Unbound> {
+    let left = Shortcut.decode("keyboard: shift + super + i")?;
+    let right = Shortcut.decode("keyboard: super + shift + i")?;
+    let other = Shortcut.decode("keyboard: shift + i")?;
+    let reordered = Shortcut.equivalent(&left, &right)?;
+    let missing_modifier = Shortcut.equivalent(&left, &other)?;
+    let reordered_order = Shortcut.compare(&left, &right)?;
+    let missing_order = Shortcut.compare(&left, &other)?;
+    assert_eq!(reordered_order, Ordering::Equal);
+    assert_ne!(missing_order, Ordering::Equal);
+    assert_eq!(reordered, Equivalence::Equal);
+    assert_eq!(missing_modifier, Equivalence::Different);
+    assert!(matches!(
+      Shortcut.decode("pad:"),
+      Err(Unbound::NotOnThisMachine(_))
+    ));
+    Ok(())
+  }
+
+  #[test]
+  fn pad_button_order_and_the_pressed_key_still_distinguish_chords() -> Result<(), Unbound> {
+    let left = Shortcut.decode("pad: l2 + r2 + a")?;
+    let right = Shortcut.decode("pad: r2 + l2 + a")?;
+    let first = Shortcut.decode("keyboard: shift + i")?;
+    let second = Shortcut.decode("keyboard: shift + m")?;
+
+    for (one, other) in [(&left, &right), (&first, &second), (&left, &first)] {
+      let relation = Shortcut.equivalent(one, other)?;
+      let forward = Shortcut.compare(one, other)?;
+      let backward = Shortcut.compare(other, one)?;
+      assert_eq!(relation, Equivalence::Different);
+      assert_ne!(forward, Ordering::Equal);
+      assert_eq!(forward, backward.reverse());
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn editing_unchecked_chords_keeps_unknown_modifiers_distinct() {
+    let Ok(first) = Binding::chord(Input::Keyboard, &["unknown"], "i");
+    let Ok(second) = Binding::chord(Input::Keyboard, &["another"], "i");
+    let every = BTreeMap::from([("menu".to_string(), vec![first.clone(), second.clone()])]);
+    let mut jobs = Tasks::default();
+
+    assert!(matches!(
+      Shortcut.equivalent(&first, &first),
+      Err(Unbound::AKey(_))
+    ));
+    assert!(matches!(
+      Shortcut.compare(&first, &second),
+      Err(Unbound::AKey(_))
+    ));
+    assert_eq!(jobs.add(&every, "menu", &first), Ok(Moved::Already));
+    let Ok(()) = jobs.remove(&every, "menu", &first);
+    assert_eq!(jobs.bound("menu"), Ok(Some([second].as_slice())));
+  }
 
   #[test]
   fn the_file_holds_one_answer_or_several() -> Result<(), Box<dyn Error>> {
@@ -411,7 +550,7 @@ mod tests {
   fn what_is_written_reads_back_the_same() -> Result<(), Box<dyn Error>> {
     let said = "[jobs]\nkeyboard = [\"x\", \"keyboard\"]\nmenu = \"\"\nscreenshot = \"keyboard: ctrl + shift + p\"\n";
     let jobs = Tasks::read(said)?;
-    let Ok(written) = jobs.serialize();
+    let written = jobs.serialize()?;
     let again = Tasks::read(&written)?;
 
     assert_eq!(jobs, again);
@@ -479,7 +618,11 @@ mod tests {
     let Ok(screenshot) = jobs.bound("screenshot");
     let Ok(menu) = jobs.bound("menu");
 
-    assert!(screenshot.is_some_and(|bound| bound.contains(&onto)));
+    let found = screenshot.and_then(|bound| {
+      let Ok(matched) = matching_binding(bound, &onto);
+      matched
+    });
+    assert_eq!(found, Some(&onto));
     assert_eq!(
       menu.and_then(|bound| bound.first()).map(|one| one.played()),
       Some(Ok(Played::ByNothing))

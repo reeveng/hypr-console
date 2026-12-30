@@ -1,7 +1,9 @@
 //! A job owns its receiver. Join it before starting another so replies cannot cross between searches.
 
 use super::{Discovery, SEARCHES, Search};
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service,
+};
 
 #[derive(Default)]
 pub(super) enum State<Job> {
@@ -33,13 +35,27 @@ impl<Job> EffectDependencies for Work<Job> {
   }
 }
 
-impl<Job> Machine for State<Job> {
+#[doc = "Owner = the home screen owns the discovery worker"]
+#[doc = "Lifetime = 1 turn per search event"]
+#[doc = "Cost = 1 worker and one pending refresh"]
+#[doc = "Failure = return to idle on start failure"]
+#[doc = "Recovery = coalesce refreshes until the active search ends"]
+#[doc = "Late events = join only a worker held by the running state"]
+#[doc = "Authorize Initialize by home screen -> Start"]
+#[doc = "Authorize Refresh by search controller -> Start"]
+#[doc = "Authorize Result by active worker -> Join, Start"]
+#[doc = "Authorize Started by worker launcher -> none"]
+impl<Job> MultiEffectMachine for State<Job> {
   type State = Self;
   type Request = Request<Job>;
   type Effect = Work<Job>;
   type Input = ();
 
-  fn initialize(_: &(), _: Option<Self>, effects: &mut Queue<Work<Job>>) -> Result<Self, Never> {
+  fn initialize(
+    _: &(),
+    _: Option<Self>,
+    effects: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<Self, Never> {
     effects.offer(Work::Start(&SEARCHES))?;
     Ok(Self::Starting)
   }
@@ -47,7 +63,7 @@ impl<Job> Machine for State<Job> {
   fn handle(
     state: Self,
     request: Request<Job>,
-    effects: &mut Queue<Work<Job>>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Self, Never> {
     match state {
       Self::Starting => handle_starting(request),
@@ -70,7 +86,7 @@ fn handle_starting<Job>(request: Request<Job>) -> Result<State<Job>, Never> {
 
 fn handle_idle<Job>(
   request: Request<Job>,
-  effects: &mut Queue<Work<Job>>,
+  effects: &mut impl EffectCollector<Work<Job>>,
 ) -> Result<State<Job>, Never> {
   match request {
     Request::Refresh => {
@@ -87,7 +103,7 @@ fn handle_idle<Job>(
 fn handle_running<Job>(
   job: Job,
   request: Request<Job>,
-  effects: &mut Queue<Work<Job>>,
+  effects: &mut impl EffectCollector<Work<Job>>,
 ) -> Result<State<Job>, Never> {
   match request {
     Request::Refresh => Ok(State::RefreshNeeded(job)),
@@ -103,7 +119,7 @@ fn handle_running<Job>(
 fn handle_refresh<Job>(
   job: Job,
   request: Request<Job>,
-  effects: &mut Queue<Work<Job>>,
+  effects: &mut impl EffectCollector<Work<Job>>,
 ) -> Result<State<Job>, Never> {
   match request {
     Request::Refresh => Ok(State::RefreshNeeded(job)),

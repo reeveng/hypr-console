@@ -20,6 +20,7 @@ console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-parallel-execution.workspace = true
 console-core-state-machine.workspace = true
+console-core-schema = { workspace = true, features = ["snapshots"] }
 
 [dev-dependencies]
 console-core-iteration.workspace = true

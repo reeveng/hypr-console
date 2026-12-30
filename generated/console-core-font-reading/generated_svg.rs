@@ -77,13 +77,11 @@ impl<'a> Svg<'a> {
 
     pub fn _reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.svg_document_list_offset_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u16>(previous.end)
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Svg::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Svg::MIN_SIZE;
 
 impl Default for Svg<'_> {
     fn default() -> Self {
@@ -187,9 +185,7 @@ impl<'a> SVGDocumentList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    SVGDocumentList::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - SVGDocumentList::MIN_SIZE;
 
 impl Default for SVGDocumentList<'_> {
     fn default() -> Self {
@@ -241,12 +237,12 @@ pub struct SVGDocumentRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<SVGDocumentRecord>() == 12);
-  assert!(core::mem::align_of::<SVGDocumentRecord>() == 1);
-  assert!(core::mem::offset_of!(SVGDocumentRecord, start_glyph_id) == 0);
-  assert!(core::mem::offset_of!(SVGDocumentRecord, end_glyph_id) == 2);
-  assert!(core::mem::offset_of!(SVGDocumentRecord, svg_doc_offset) == 4);
-  assert!(core::mem::offset_of!(SVGDocumentRecord, svg_doc_length) == 8);
+  let _: [(); 12] = [(); core::mem::size_of::<SVGDocumentRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<SVGDocumentRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(SVGDocumentRecord, start_glyph_id)];
+  let _: [(); 2] = [(); core::mem::offset_of!(SVGDocumentRecord, end_glyph_id)];
+  let _: [(); 4] = [(); core::mem::offset_of!(SVGDocumentRecord, svg_doc_offset)];
+  let _: [(); 8] = [(); core::mem::offset_of!(SVGDocumentRecord, svg_doc_length)];
 };
 
 impl SVGDocumentRecord {

@@ -1,6 +1,7 @@
 //! Builds native user programs and embeds Calculator when given a system directory.
 
 use console_core_arithmetic::WithinLimitsAdd;
+mod native_target;
 mod renderer;
 
 use std::env;
@@ -8,7 +9,8 @@ use std::io::{self, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use console_program_lifetime::Effect;
-use renderer::{BuildTools, LocalBuildTools, ProgramSource};
+use native_target::NativeTarget;
+use renderer::{BuildTools, Compiler, LocalBuildTools, ProgramSource};
 
 const PAGE_BYTES: u64 = 4096;
 
@@ -122,47 +124,67 @@ fn write_artifact<'artifact, Dependency: BuildTools>(
   move |tools: &mut Dependency| tools.write(at, bytes)
 }
 
-fn write_program(
-  output: &Path,
-  rustc: &std::ffi::OsStr,
-  source: ProgramSource,
-) -> io::Result<()> {
-  let binary = match source {
-    ProgramSource::Renderer => output.join("native-renderer.bin"),
-    #[cfg(feature = "native-task-scheduling")]
-    ProgramSource::Storage => output.join("native-storage.bin"),
-  };
-  let image = LocalBuildTools::run(renderer::build(output, rustc, source))?;
-  let program = renderer::program(&image)?;
+fn write_program(compiler: Compiler<'_>, source: ProgramSource) -> io::Result<()> {
+  let binary = source.image.with_extension("bin");
+  let image = LocalBuildTools::run(renderer::build(compiler, source))?;
+  let program = renderer::program(&image, compiler.target)?;
   LocalBuildTools::run(write_artifact(&binary, program))
 }
 
 fn embed_programs(
   output: &Path,
-  target: &str,
+  triple: &str,
   compiler: Option<&std::ffi::OsStr>,
 ) -> io::Result<()> {
-  match target {
-    "uefi" => {
-      let rustc = compiler.ok_or_else(|| io::Error::other("missing RUSTC"))?;
-      compile_programs(output, rustc)
-    }
-    _hosted => Ok(()),
-  }
+  let target = NativeTarget::select(triple)?;
+  let rustc = compiler.ok_or_else(|| io::Error::other("missing RUSTC"))?;
+  compile_programs(output, Compiler { rustc, target })
 }
 
-fn compile_programs(output: &Path, rustc: &std::ffi::OsStr) -> io::Result<()> {
+fn compile_programs(output: &Path, compiler: Compiler<'_>) -> io::Result<()> {
   println!("cargo:rerun-if-changed=native-browser");
   println!("cargo:rerun-if-changed=../console-core-arithmetic/src/operations.rs");
-  write_program(output, rustc, ProgramSource::Renderer)?;
+  println!("cargo:rerun-if-changed=native-storage");
+  println!(
+    "cargo:rerun-if-changed=../console-operating-system-consoleos-interprocess-communication/src/system_call/wire.rs"
+  );
+  println!(
+    "cargo:rerun-if-changed=../console-operating-system-consoleos-interprocess-communication/src/block/driver/wire.rs"
+  );
+  println!(
+    "cargo:rerun-if-changed=../console-operating-system-consoleos/src/publication/format.rs"
+  );
+  println!("cargo:rerun-if-changed=../console-core-checksums/src/fnv1a.rs");
 
-  #[cfg(feature = "native-task-scheduling")]
-  {
-    println!("cargo:rerun-if-changed=native-storage");
-    println!(
-      "cargo:rerun-if-changed=../console-kernel/src/interprocess_communication/system_call/wire.rs"
-    );
-    write_program(output, rustc, ProgramSource::Storage)?;
+  let programs = [
+    ProgramSource {
+      file: "native-browser/renderer.rs",
+      image: output.join("native-renderer.efi"),
+    },
+    ProgramSource {
+      file: "native-storage/service.rs",
+      image: output.join("native-storage.efi"),
+    },
+    ProgramSource {
+      file: "native-storage/block_driver.rs",
+      image: output.join("native-block-driver.efi"),
+    },
+    ProgramSource {
+      file: "native-storage/filesystem.rs",
+      image: output.join("native-filesystem.efi"),
+    },
+    ProgramSource {
+      file: "native-storage/network.rs",
+      image: output.join("native-network.efi"),
+    },
+    ProgramSource {
+      file: "native-storage/link.rs",
+      image: output.join("native-link.efi"),
+    },
+  ];
+
+  for source in programs {
+    write_program(compiler, source)?;
   }
 
   Ok(())
@@ -180,12 +202,17 @@ fn main() -> io::Result<()> {
   println!("cargo:rustc-check-cfg=cfg(console_generation)");
 
   let target = env::var("CARGO_CFG_TARGET_OS").map_err(io::Error::other)?;
+  let triple = env::var("TARGET").map_err(io::Error::other)?;
   let compiler = env::var_os("RUSTC");
   let system = env::var_os("CONSOLE_SYSTEM");
   let output_directory =
     env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("missing OUT_DIR"))?;
   let output = PathBuf::from(output_directory);
-  embed_programs(&output, &target, compiler.as_deref())?;
+
+  match target.as_str() {
+    "uefi" => embed_programs(&output, &triple, compiler.as_deref())?,
+    _host => {}
+  }
 
   match system {
     Some(path) => embed_calculator(&output, Path::new(&path)),

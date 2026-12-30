@@ -1,0 +1,51 @@
+warning: completion lacks a usable operation identity
+  --> $DIR/main.rs:5:5
+   |
+LL |     Completed(Result<u32, ()>),
+   |     ^^^^^^^^^
+   |
+   = help: carry a fresh generation or Tagged reply and consume the matching pending slot before applying effects or refunding it
+   = note: `#[warn(explicit116_no_unscoped_completion)]` on by default
+
+warning: completion lacks a usable operation identity
+  --> $DIR/main.rs:6:5
+   |
+LL |     WorkerFinished { value: u32 },
+   |     ^^^^^^^^^^^^^^
+   |
+   = help: carry a fresh generation or Tagged reply and consume the matching pending slot before applying effects or refunding it
+
+warning: completion lacks a usable operation identity
+  --> $DIR/main.rs:14:8
+   |
+LL |     fn complete(&mut self, value: u32) { self.result = value; }
+   |        ^^^^^^^^
+   |
+   = help: carry a fresh generation or Tagged reply and consume the matching pending slot before applying effects or refunding it
+
+warning: completion lacks a usable operation identity
+  --> $DIR/main.rs:15:8
+   |
+LL |     fn apply_reply(&mut self, _generation: u64, value: u32) { self.result = value; }
+   |        ^^^^^^^^^^^
+   |
+   = help: carry a fresh generation or Tagged reply and consume the matching pending slot before applying effects or refunding it
+
+warning: completion lacks a usable operation identity
+  --> $DIR/main.rs:16:8
+   |
+LL |     fn handle_reply(&mut self, reply: Tagged<u32>) { self.result = reply.value; }
+   |        ^^^^^^^^^^^^
+   |
+   = help: carry a fresh generation or Tagged reply and consume the matching pending slot before applying effects or refunding it
+
+warning: completion lacks a usable operation identity
+  --> $DIR/main.rs:19:13
+   |
+LL |             Request::Reply { generation: _, value } => self.result = value,
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: carry a fresh generation or Tagged reply and consume the matching pending slot before applying effects or refunding it
+
+warning: 6 warnings emitted
+

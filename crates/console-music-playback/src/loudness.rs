@@ -80,12 +80,10 @@ impl Measurement {
 
   fn valid(self) -> Result<Option<Self>, Never> {
     Ok(
-      (self.lufs.0.is_finite()
-        && (self.peak_dbtp.0.is_finite()
-          || <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(
-            &self.peak_dbtp.0,
-            &f64::NEG_INFINITY,
-          ) == ::core::option::Option::Some(::core::cmp::Ordering::Equal)))
+      (matches!(
+        (self.lufs.0.is_finite(), self.peak_dbtp.0 < f64::INFINITY),
+        (true, true)
+      ))
       .then_some(self),
     )
   }
@@ -581,14 +579,14 @@ impl Report {
 
     match piece.last() {
       Some(b'\n') => {
-        self.complete()?;
+        self.parse_pending_line()?;
         Ok(())
       }
       Some(_) | None => Ok(()),
     }
   }
 
-  fn complete(&mut self) -> io::Result<()> {
+  fn parse_pending_line(&mut self) -> io::Result<()> {
     let Ok(moment) = momentary_after(&self.line);
 
     match moment {
@@ -657,7 +655,7 @@ fn read_report(
   pipes: &mut impl PipeService,
 ) -> io::Result<Report> {
   let mut report = read_pipe(pipe, wanted, Report::default(), Report::take, pipes)?;
-  report.complete()?;
+  report.parse_pending_line()?;
 
   Ok(report)
 }

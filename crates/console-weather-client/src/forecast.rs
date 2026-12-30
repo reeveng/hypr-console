@@ -79,14 +79,21 @@ pub struct KilometersPerHour(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LocalTime(pub i64);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, console_core_words::Words)]
 pub enum Weekday {
+  #[words(name = "Sunday")]
   Sunday,
+  #[words(name = "Monday")]
   Monday,
+  #[words(name = "Tuesday")]
   Tuesday,
+  #[words(name = "Wednesday")]
   Wednesday,
+  #[words(name = "Thursday")]
   Thursday,
+  #[words(name = "Friday")]
   Friday,
+  #[words(name = "Saturday")]
   Saturday,
 }
 
@@ -168,28 +175,12 @@ impl LocalTime {
   pub fn weekday(self) -> Result<Weekday, Never> {
     let Ok(day) = self.day();
 
-    Ok(match day.within_limits_add(4).rem_euclid(7) {
-      0 => Weekday::Sunday,
-      1 => Weekday::Monday,
-      2 => Weekday::Tuesday,
-      3 => Weekday::Wednesday,
-      4 => Weekday::Thursday,
-      5 => Weekday::Friday,
-      _ => Weekday::Saturday,
-    })
-  }
-}
+    let Ok(offset) = fitted::<_, u32>(day.within_limits_add(4).rem_euclid(7));
+    let Ok(index) = console_core_number_conversion::index(offset);
 
-impl Weekday {
-  pub fn name(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Weekday::Sunday => "Sunday",
-      Weekday::Monday => "Monday",
-      Weekday::Tuesday => "Tuesday",
-      Weekday::Wednesday => "Wednesday",
-      Weekday::Thursday => "Thursday",
-      Weekday::Friday => "Friday",
-      Weekday::Saturday => "Saturday",
+    Ok(match Weekday::VARIANTS.get(index) {
+      Some(weekday) => *weekday,
+      None => Weekday::Saturday,
     })
   }
 }
@@ -270,17 +261,10 @@ pub fn refresh<Places: Locations, ForecastService: Service + Cache, Location>(
   move |(places, service, location): &mut (Places, ForecastService, Location)| {
     let Ok(path) = cache_path().run(places);
     let keep = path.as_deref();
-    let Ok(cached) = cached_at(keep, service);
+    let Ok(fresh) = fresh_forecast(keep, service, now);
 
-    match cached {
-      Some(kept) => {
-        let Ok(freshness) = kept.freshness(now);
-
-        match freshness {
-          Freshness::Fresh => return Ok(kept),
-          Freshness::Stale => {}
-        }
-      }
+    match fresh {
+      Some(kept) => return Ok(kept),
       None => {}
     }
 
@@ -297,6 +281,22 @@ pub fn refresh<Places: Locations, ForecastService: Service + Cache, Location>(
   }
 }
 
+fn fresh_forecast(
+  at: Option<&Path>,
+  service: &mut impl Cache,
+  now: Unix,
+) -> Result<Option<Forecast>, Never> {
+  let Ok(cached) = cached_at(at, service);
+  Ok(cached.and_then(|kept| {
+    let Ok(freshness) = kept.freshness(now);
+
+    match freshness {
+      Freshness::Fresh => Some(kept),
+      Freshness::Stale => None,
+    }
+  }))
+}
+
 #[must_use = "run this effect to discard the cached forecast"]
 pub fn forget_cache<Places: Locations, ForecastCache: Cache>()
 -> impl Effect<(), Never, (Places, ForecastCache)> {
@@ -308,18 +308,22 @@ pub fn forget_cache<Places: Locations, ForecastCache: Cache>()
       None => return Ok(()),
     };
 
-    match cache.forget(&path) {
-      Ok(()) => {}
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        Ordering::Equal => {}
-        Ordering::Less | Ordering::Greater => {
-          console_core_logging::warn!("console-weather: {}: {fault}", path.display());
-        }
-      },
-    }
-
-    Ok(())
+    remove_forecast(&path, cache)
   }
+}
+
+fn remove_forecast(path: &Path, cache: &mut impl Cache) -> Result<(), Never> {
+  match cache.forget(path) {
+    Ok(()) => {}
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => {
+        console_core_logging::warn!("console-weather: {}: {fault}", path.display());
+      }
+    },
+  }
+
+  Ok(())
 }
 
 pub fn request_url(at: &Coordinates) -> Result<String, Never> {
@@ -351,26 +355,27 @@ pub fn fetch<ServiceProvider: Service + Cache>(
   }
 }
 
+fn write_forecast(at: &Path, reply: &str) -> std::io::Result<()> {
+  match at.parent() {
+    Some(folder) => {
+      LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+        folder,
+      ))?;
+    }
+    None => {}
+  }
+
+  LocalFiles::run(console_core_atomic_writes::whole(at, reply.as_bytes()))
+    .map_err(std::io::Error::other)
+}
+
 impl Cache for Local {
   fn load(&mut self, at: &Path) -> Result<Stored, Never> {
     LocalFiles::run(console_core_atomic_writes::read(at))
   }
 
   fn store(&mut self, at: &Path, reply: &str) -> Result<(), Never> {
-    let made = match at.parent() {
-      Some(folder) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-        folder,
-      )),
-      None => Ok(()),
-    };
-
-    let written = match made {
-      Ok(()) => LocalFiles::run(console_core_atomic_writes::whole(at, reply.as_bytes()))
-        .map_err(|fault| fault.to_string()),
-      Err(fault) => Err(fault.to_string()),
-    };
-
-    match written {
+    match write_forecast(at, reply) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::warn!("console-weather: the forecast could not be kept: {fault}")

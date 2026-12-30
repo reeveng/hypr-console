@@ -1499,7 +1499,7 @@ mod tests {
         )
         .unwrap();
         receipt.paint_evidence = paint_context.plan.finish();
-        let document = roxmltree::Document::parse(&svg).unwrap();
+        let document = crate::xml_dom::Document::parse(&svg).unwrap();
         let label = document
             .descendants()
             .find(|node| node.has_tag_name("text"))

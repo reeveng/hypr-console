@@ -149,7 +149,7 @@ impl<'a> Gsub<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Gsub::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Gsub::MIN_SIZE;
 
 impl Default for Gsub<'_> {
     fn default() -> Self {
@@ -513,9 +513,7 @@ impl<'a> SingleSubstFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    SingleSubstFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - SingleSubstFormat1::MIN_SIZE;
 
 impl Default for SingleSubstFormat1<'_> {
     fn default() -> Self {
@@ -796,9 +794,7 @@ impl<'a> MultipleSubstFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    MultipleSubstFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MultipleSubstFormat1::MIN_SIZE;
 
 impl Default for MultipleSubstFormat1<'_> {
     fn default() -> Self {
@@ -905,7 +901,7 @@ impl<'a> Sequence<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Sequence::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Sequence::MIN_SIZE;
 
 impl Default for Sequence<'_> {
     fn default() -> Self {
@@ -1052,9 +1048,7 @@ impl<'a> AlternateSubstFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    AlternateSubstFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - AlternateSubstFormat1::MIN_SIZE;
 
 impl Default for AlternateSubstFormat1<'_> {
     fn default() -> Self {
@@ -1161,7 +1155,7 @@ impl<'a> AlternateSet<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(AlternateSet::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - AlternateSet::MIN_SIZE;
 
 impl Default for AlternateSet<'_> {
     fn default() -> Self {
@@ -1308,9 +1302,7 @@ impl<'a> LigatureSubstFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    LigatureSubstFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - LigatureSubstFormat1::MIN_SIZE;
 
 impl Default for LigatureSubstFormat1<'_> {
     fn default() -> Self {
@@ -1423,7 +1415,7 @@ impl<'a> LigatureSet<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(LigatureSet::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - LigatureSet::MIN_SIZE;
 
 impl Default for LigatureSet<'_> {
     fn default() -> Self {
@@ -1541,7 +1533,7 @@ impl<'a> Ligature<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Ligature::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Ligature::MIN_SIZE;
 
 impl Default for Ligature<'_> {
     fn default() -> Self {
@@ -1684,9 +1676,7 @@ impl<'a, T> ExtensionSubstFormat1<'a, T> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ExtensionSubstFormat1::<()>::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ExtensionSubstFormat1::<()>::MIN_SIZE;
 
 impl<T> Default for ExtensionSubstFormat1<'_, T> {
     fn default() -> Self {
@@ -2006,9 +1996,7 @@ impl<'a> ReverseChainSingleSubstFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ReverseChainSingleSubstFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ReverseChainSingleSubstFormat1::MIN_SIZE;
 
 impl Default for ReverseChainSingleSubstFormat1<'_> {
     fn default() -> Self {

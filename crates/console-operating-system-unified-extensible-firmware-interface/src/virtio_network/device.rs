@@ -4,16 +4,18 @@
 //! Every available slot refers to descriptor zero. The CPU writes sentinels
 //! to retired rings and frames only after the hardware reset is verified.
 
-use super::ring::{CAPACITY, Direction, HEADER, Invalid, MTU, Ring, SIZE};
 use super::{Error, Frame};
 use crate::pci::{self, Function, LocalConfiguration, Master, Scope};
 use crate::virtio::{Dma, LocalDeviceAccess, Ports, Register};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_iteration::reject::*;
-use console_core_networking::device::{Device, DeviceCapabilities, ReceiveToken, TransmitToken};
-use console_core_networking::time::Instant;
 use console_core_never::Never;
 use console_core_number_conversion::index;
+use console_core_state_machine::SingleEffectMachine;
+use console_kernel::paravirtual_devices::network::{
+  CAPACITY, Direction, HEADER, Invalid, Request, Ring, SIZE, Work,
+};
+use console_network_service::frames::{Frames, Ticket};
 use core::sync::atomic::{Ordering, fence};
 
 const PAGE: u64 = 4096;
@@ -33,7 +35,6 @@ impl From<Invalid> for Error {
 
 struct Queue {
   memory: Dma,
-  direction: Direction,
   ring: Ring,
 }
 
@@ -61,20 +62,24 @@ impl Queue {
     let Ok(()) = LocalDeviceAccess::run(memory.write(12, flags));
     fence(Ordering::SeqCst);
     let Ok(()) = LocalDeviceAccess::run(ports.write(Register::QUEUE_PAGE, page));
+    let Ok(start) = Ring::initialize(&direction, None);
     Ok(Self {
       memory,
-      direction,
-      ring: Ring::default(),
+      ring: start.state,
     })
   }
 
   fn post(&mut self, ports: &Ports, length: u32) -> Result<(), Error> {
-    let next = self.ring.post()?;
+    let Ok(work) = self.ring.observe(Request::Post);
+    let (direction, next) = match work {
+      Some(Work::Publish { direction, index }) => (direction, index),
+      Some(Work::Release { .. }) | None => return Err(Error::Completion),
+    };
     let Ok(()) = LocalDeviceAccess::run(self.memory.write(8, length));
     fence(Ordering::SeqCst);
     let Ok(()) = LocalDeviceAccess::run(self.memory.write(AVAILABLE.within_limits_add(2), next));
     fence(Ordering::SeqCst);
-    let Ok(number) = self.direction.number();
+    let Ok(number) = direction.number();
     let Ok(()) = LocalDeviceAccess::run(ports.write(Register::QUEUE_NOTIFY, number));
     Ok(())
   }
@@ -83,8 +88,8 @@ impl Queue {
     let Ok(produced) =
       LocalDeviceAccess::run(self.memory.read::<u16, _>(USED.within_limits_add(2)));
     let available = self.ring.entry(produced)?;
-    let slot = match available {
-      Some(slot) => u64::from(slot),
+    let (slot, operation) = match available {
+      Some(entry) => (u64::from(entry.value), entry.id),
       None => return Ok(None),
     };
     fence(Ordering::SeqCst);
@@ -94,10 +99,16 @@ impl Queue {
     let Ok(head) = LocalDeviceAccess::run(self.memory.read::<u32, _>(entry));
     let Ok(length) =
       LocalDeviceAccess::run(self.memory.read::<u32, _>(entry.within_limits_add(4)));
-    self
-      .ring
-      .complete(self.direction, produced, (head, length))?;
-    Ok(Some(length))
+    let Ok(work) = self.ring.observe(Request::Completed {
+      operation,
+      head,
+      length,
+    });
+
+    match work {
+      Some(Work::Release { length: validated }) => Ok(Some(validated)),
+      Some(Work::Publish { .. }) | None => Err(Error::Completion),
+    }
   }
 }
 
@@ -106,8 +117,7 @@ pub(super) struct Adapter {
   ports: Ports,
   receive: Queue,
   transmit: Queue,
-  incoming: Option<Incoming>,
-  fault: Option<Error>,
+  ticket: Option<Ticket>,
 }
 
 fn select() -> Result<Function, Error> {
@@ -171,23 +181,59 @@ impl Adapter {
     self.transmit.ring.pending()
   }
 
-  pub(super) fn poll(&mut self) -> Result<Option<()>, Error> {
-    match self.fault.take() {
-      Some(error) => return Err(error),
+  #[doc = "The adapter owns every DMA address, descriptor number and VirtIO header."]
+  pub(super) fn submit(&mut self, frames: &mut Frames) -> Result<(), Error> {
+    let Ok(receiving) = self.receive.ring.pending();
+    let Ok(space) = frames.receive_space();
+
+    match (receiving, space) {
+      (None, Some(())) => self.receive.post(&self.ports, CAPACITY)?,
+      (Some(_), _) | (None, None) => {}
+    }
+
+    let submission = frames.submit().map_err(|_| Error::Frame)?;
+    let (ticket, payload) = match submission {
+      Some(payload) => payload,
+      None => return Ok(()),
+    };
+    let length = u32::try_from(payload.len()).map_err(|_| Error::Frame)?;
+    let size = length.checked_add(HEADER).ok_or(Error::Frame)?;
+    let Ok(start) = index(HEADER);
+    let Ok(end) = index(size);
+    let mut frame = EMPTY;
+    let bytes = frame.get_mut(start..end).ok_or(Error::Frame)?;
+
+    for (byte, source) in bytes.iter_mut().zip(payload) {
+      *byte = *source;
+    }
+
+    let Ok(()) = LocalDeviceAccess::run(self.transmit.memory.write(BUFFER, frame));
+    self.transmit.post(&self.ports, size)?;
+    self.ticket = Some(ticket);
+    Ok(())
+  }
+
+  pub(super) fn poll(&mut self, frames: &mut Frames) -> Result<Option<()>, Error> {
+    let sent = self.transmit.poll()?;
+
+    match sent {
+      Some(0) => {
+        let ticket = self.ticket.take().ok_or(Error::Completion)?;
+        frames.complete(ticket).map_err(|_| Error::Completion)?;
+      }
+      Some(_) => return Err(Error::Completion),
       None => {}
     }
 
-    self.poll_queues()
-  }
-
-  fn poll_queues(&mut self) -> Result<Option<()>, Error> {
-    let sent = self.transmit.poll()?;
     let received = self.receive.poll()?;
 
     match received {
       Some(length) => {
         let Ok(frame) = LocalDeviceAccess::run(self.receive.memory.read::<Frame, _>(BUFFER));
-        self.incoming = Some(Incoming { frame, length });
+        let Ok(start) = index(HEADER);
+        let Ok(end) = index(length);
+        let bytes = frame.get(start..end).ok_or(Error::Frame)?;
+        frames.deliver(bytes).map_err(|_| Error::Frame)?;
         Ok(Some(()))
       }
       None => Ok(sent.map(|_| ())),
@@ -236,8 +282,7 @@ fn post_receive_buffer(
     ports,
     receive,
     transmit,
-    incoming: None,
-    fault: None,
+    ticket: None,
   })
 }
 
@@ -246,78 +291,6 @@ fn install(rx: u64, ports: &Ports) -> Result<(Queue, Queue), Error> {
   let receive = Queue::install(rx, Direction::Receive, ports)?;
   let transmit = Queue::install(tx, Direction::Transmit, ports)?;
   Ok((receive, transmit))
-}
-
-pub(super) struct Incoming {
-  frame: Frame,
-  length: u32,
-}
-
-impl ReceiveToken for Incoming {
-  fn consume<T, F: FnOnce(&[u8]) -> T>(self, read: F) -> T {
-    let Ok(end) = index(self.length);
-
-    match self.frame.get(10..end) {
-      Some(bytes) => read(bytes),
-      None => read(&[]),
-    }
-  }
-}
-
-pub(super) struct Outgoing<'a>(&'a mut Adapter);
-
-impl TransmitToken for Outgoing<'_> {
-  fn consume<T, F: FnOnce(&mut [u8]) -> T>(self, length: u32, write: F) -> T {
-    let mut frame = EMPTY;
-    let size = length.within_limits_add(HEADER);
-    let Ok(end) = index(size);
-    let output = match frame.get_mut(10..end) {
-      Some(bytes) => write(bytes),
-      None => {
-        self.0.fault = Some(Error::Frame);
-        return write(&mut []);
-      }
-    };
-    let Ok(()) = LocalDeviceAccess::run(self.0.transmit.memory.write(BUFFER, frame));
-    self.0.fault = match self.0.transmit.post(&self.0.ports, size) {
-      Ok(()) => None,
-      Err(error) => Some(error),
-    };
-    output
-  }
-}
-
-impl Device for Adapter {
-  type ReceiveToken<'a> = Incoming;
-  type TransmitToken<'a> = Outgoing<'a>;
-
-  fn receive(&mut self, _: Instant) -> Option<(Incoming, Outgoing<'_>)> {
-    let Ok(pending) = self.transmitting();
-
-    pending.is_none().then_some(())?;
-    let packet = self.incoming.take()?;
-
-    match self.receive.post(&self.ports, CAPACITY) {
-      Ok(()) => Some((packet, Outgoing(self))),
-      Err(error) => {
-        self.fault = Some(error);
-        None
-      }
-    }
-  }
-
-  fn transmit(&mut self, _: Instant) -> Option<Outgoing<'_>> {
-    let Ok(pending) = self.transmitting();
-
-    pending.is_none().then_some(Outgoing(self))
-  }
-
-  fn capabilities(&self) -> DeviceCapabilities {
-    let mut capabilities = DeviceCapabilities::default();
-    capabilities.max_transmission_unit = MTU;
-    capabilities.max_burst_size = Some(1);
-    capabilities
-  }
 }
 
 const RETIRED: u32 = 0x5a5a_5a5a;

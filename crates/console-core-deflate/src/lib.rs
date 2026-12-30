@@ -3,7 +3,8 @@
 //! ZIP entries, PNG images, and embedded glyph bitmaps use the same compression
 //! format. The encoder and decoder live here independently of those containers.
 //! Raw RFC 1951 streams use [`deflate`] and [`inflate`]; [`zlib`] adds RFC 1950
-//! headers and verifies the Adler-32 checksum. Every decode has an output limit.
+//! headers and verifies the Adler-32 checksum. [`gzip`] reads RFC 1952 members.
+//! Every decode has an output limit.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -11,6 +12,7 @@
 extern crate alloc;
 
 mod deflate;
+pub mod gzip;
 mod inflate;
 pub mod zlib;
 

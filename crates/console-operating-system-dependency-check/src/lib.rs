@@ -13,33 +13,31 @@ use console_core_external_programs::{
   EVERY, Effect, Installed, LocalPrograms, Origin, Program, Programs, provide,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, console_core_words::Words)]
 enum Profile {
+  #[words(
+    name = "desktop",
+    about = "Arch/CachyOS desktop programs, device files, and runtime data (default)"
+  )]
   Desktop,
+  #[words(
+    name = "handheld",
+    about = "CachyOS Steam and Gamescope session switching, and boot helpers"
+  )]
   Handheld,
+  #[words(
+    name = "development",
+    about = "build and test tools, native library metadata, and QEMU firmware"
+  )]
   Development,
+  #[words(
+    name = "optional",
+    about = "OBS, Nix, fingerprint service registration, and WPE WebKit libraries"
+  )]
   Optional,
 }
 
 impl Profile {
-  fn name(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Desktop => "desktop",
-      Self::Handheld => "handheld",
-      Self::Development => "development",
-      Self::Optional => "optional",
-    })
-  }
-
-  fn about(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Desktop => "Arch/CachyOS desktop programs, device files, and runtime data (default)",
-      Self::Handheld => "CachyOS Steam and Gamescope session switching, and boot helpers",
-      Self::Development => "build and test tools, native library metadata, and QEMU firmware",
-      Self::Optional => "OBS, Nix, fingerprint service registration, and WPE WebKit libraries",
-    })
-  }
-
   fn of(origin: Origin) -> Result<Self, Never> {
     Ok(match origin {
       Origin::Package(_) | Origin::Arch => Self::Desktop,
@@ -241,12 +239,10 @@ fn inspect(
         programs,
       ),
       Some(name) => {
-        let selected = PROFILES
-          .iter()
-          .find(|&&(candidate, _)| candidate.name() == Ok(name));
+        let Ok(selected) = Profile::from_name(name);
 
         match selected {
-          Some(&(profile, _)) => profiles(invocation, mode, [profile], output, programs),
+          Some(profile) => profiles(invocation, mode, [profile], output, programs),
           None => usage_error(invocation, errors),
         }
       }

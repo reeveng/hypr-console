@@ -15,7 +15,6 @@ path = "src/main.rs"
 [dependencies]
 console-core-arithmetic.workspace = true
 console-program-contract.workspace = true
-console-core-computer-concepts.workspace = true
 console-concurrency.workspace = true
 console-core-time.workspace = true
 console-notifications-client.workspace = true
@@ -28,6 +27,7 @@ console-core-logging = { workspace = true, features = ["std"] }
 console-core-number-conversion.workspace = true
 console-core-operation-slots.workspace = true
 console-core-places.workspace = true
+console-core-schema.workspace = true
 console-core-state-machine.workspace = true
 console-applications.workspace = true
 console-operating-system.workspace = true

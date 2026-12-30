@@ -12,7 +12,7 @@
 //! Renormalising shifts a byte in for each eight bits the range has fallen below the top,
 //! which is at most four times for any range that is not zero; the loop says that bound.
 
-use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use std::cmp::Ordering;
 
 use console_core_computer_concepts::Bit;
@@ -374,8 +374,9 @@ impl<'a> RangeDecoder<'a> {
     Ok(bits.wrapping_sub(length))
   }
 
-  pub(crate) fn storage(&self) -> Result<u32, Never> {
-    Ok(self.storage)
+  #[doc = "Widen before converting the remaining frame bytes to bits, including after a hybrid frame shrinks."]
+  pub(crate) fn storage_bits(&self) -> Result<i64, Never> {
+    Ok(i64::from(self.storage).within_limits_multiply(i64::from(SYMBOL_BITS)))
   }
 
   pub(crate) fn shrink_storage(&mut self, by: u32) -> Result<(), Never> {

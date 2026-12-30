@@ -16,11 +16,10 @@
 //! arriving under a different name is the fault it prevents.
 
 use console_core_internal_programs::InternalProgram;
-use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
+use console_core_operation_slots::{InsertError, LatestOperation};
+use console_core_state_machine::{EffectCollector, MultiEffectMachine, Transition};
 use console_program_contract::background_job::{Action, Media, Pausable, Work};
-use console_program_contract::{Effect, Event};
 
 use crate::getting::Have;
 use crate::looking::{Found, Looked};
@@ -42,10 +41,21 @@ pub enum Destination {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tab {
   pub typed: String,
-  pub asking: Option<Search>,
+  pub(crate) search: LatestOperation<Search>,
   pub result: Option<Looked>,
   pub onto: Destination,
-  sequence: u64,
+}
+
+impl Tab {
+  pub fn asking(&self) -> Result<Option<&Search>, Never> {
+    let Ok(pending) = self.search.pending();
+    Ok(pending)
+  }
+
+  fn cancellation(&self, tab: u32) -> Result<Option<DownloadsEffect>, Never> {
+    let Ok(pending) = self.asking();
+    Ok(pending.map(|query| DownloadsEffect::Cancel { tab, id: query.id }))
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -96,60 +106,50 @@ impl Standing {
   }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DownloadsEvent {
-  Typed {
-    tab: u32,
-    word: String,
-  },
-  LookFor {
-    tab: u32,
-    kind: Kind,
-  },
-  Landed {
-    tab: u32,
-    id: SearchId,
-    result: Result<Looked, SearchFailure>,
-  },
-  Offered {
-    tab: u32,
-    found: Found,
-    from: u32,
-  },
-  Chose {
-    tab: u32,
-    kind: Kind,
-    found: Found,
-    have: Have,
-    into: String,
-  },
-  Back {
-    tab: u32,
-  },
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum DownloadsEvent => enum Input<'a> {
+    Query<'a> {
+      Typed {tab: u32, word: String},
+      LookFor {tab: u32, kind: Kind},
+      Landed {tab: u32, id: SearchId, result: Result<Looked, SearchFailure>},
+    },
+    Browse<'a> {
+      Offered {tab: u32, found: Found, from: u32},
+      Chose {tab: u32, kind: Kind, found: Found, have: Have, into: String},
+      Back {tab: u32},
+    },
+  }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DownloadsEffect {
-  Replace(u32),
-  Refresh,
-  Notify(String),
-  ForgetTyping,
-  Search { tab: u32, kind: Kind, query: Search },
-  Cancel { tab: u32, id: SearchId },
-  Retain(Looked),
-  Background(Action),
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum DownloadsEffect => pub(crate) enum Output<'a> {
+    Feedback<'a> {
+      Replace(row: u32),
+      Refresh,
+      Notify(message: String),
+      ForgetTyping,
+    },
+    SearchWork<'a> {
+      Search {tab: u32, kind: Kind, query: Search},
+      Cancel {tab: u32, id: SearchId},
+      Retain(result: Looked),
+    },
+    Transfer<'a> {
+      Background(action: Action),
+    },
+  }
 }
 
-impl EffectDependencies for DownloadsEffect {
-  fn services(&self) -> Result<&'static [Service], Never> {
-    Ok(match self {
-      Self::Notify(_) => &[Service::Notifications],
-      Self::Replace(_) | Self::Refresh | Self::ForgetTyping => &[Service::Panels],
-      Self::Search { .. } => &[Service::Process, Service::Panels],
-      Self::Cancel { .. } => &[Service::Process],
-      Self::Retain(_) => &[Service::FileSystem],
-      Self::Background(action) => return action.services(),
-    })
+console_core_state_machine::effect_services! {
+  DownloadsEffect {
+    Self::Notify(_) => [Notifications],
+    Self::Replace(_) | Self::Refresh | Self::ForgetTyping => [Panels],
+    Self::Search { .. } => [Process, Panels],
+    Self::Cancel { .. } => [Process],
+    Self::Retain(_) => [FileSystem],
+    Self::Background(_) => [FileSystem, Process],
   }
 }
 
@@ -176,26 +176,39 @@ pub enum Closes {
 
 pub struct Downloads;
 
-impl Machine for Downloads {
+#[doc = "Owner = Downloads card"]
+#[doc = "Lifetime = 1 card session"]
+#[doc = "Cost = 1 active search per tab"]
+#[doc = "Failure = A failed current search records its message for the tab."]
+#[doc = "Recovery = Retry with a fresh identifier or clear the search."]
+#[doc = "Late events = A completion can retain results only after consuming the matching tab and search identifier."]
+#[doc = "Authorize Initialize by card -> none"]
+#[doc = "Authorize Typed by search editor -> Replace"]
+#[doc = "Authorize LookFor by search control -> Refresh, Cancel, Search, Notify"]
+#[doc = "Authorize Landed by search worker -> Refresh, Retain"]
+#[doc = "Authorize Offered by result row -> Replace"]
+#[doc = "Authorize Chose by download control -> Notify, Background, Replace"]
+#[doc = "Authorize Back by tab navigation -> Cancel, ForgetTyping, Replace"]
+impl MultiEffectMachine for Downloads {
   type Input = ();
   type State = Standing;
-  type Request = Event<DownloadsEvent>;
-  type Effect = Effect<DownloadsEffect>;
+  type Request = DownloadsEvent;
+  type Effect = DownloadsEffect;
 
   fn initialize(
     _input: &(),
     _previous: Option<Standing>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Standing, Never> {
-    let Ok(opening) = initial();
+    let Ok(opening) = Transition::without_effects(Standing::default());
 
     opening.offered(effects)
   }
 
   fn handle(
     state: Standing,
-    event: Event<DownloadsEvent>,
-    effects: &mut Effects,
+    event: DownloadsEvent,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Standing, Never> {
     let Ok(decided) = decide(&state, &event);
 
@@ -203,40 +216,21 @@ impl Machine for Downloads {
   }
 }
 
-type Effects = Queue<Effect<DownloadsEffect>>;
-
-fn initial() -> Result<Transition<Standing, Effect<DownloadsEffect>>, Never> {
-  let Ok(opening) = Transition::without_effects(Standing::default());
-
-  Ok(opening)
-}
-
 fn decide(
   state: &Standing,
-  event: &Event<DownloadsEvent>,
-) -> Result<Transition<Standing, Effect<DownloadsEffect>>, Never> {
-  let Ok(turn) = turning(state, event);
-
-  Ok(turn)
+  event: &DownloadsEvent,
+) -> Result<Transition<Standing, DownloadsEffect>, Never> {
+  match Input::from(event) {
+    Input::Query(query) => search(state, query),
+    Input::Browse(selection) => browse(state, selection),
+  }
 }
 
-fn turning(
-  state: &Standing,
-  event: &Event<DownloadsEvent>,
-) -> Result<Transition<Standing, Effect<DownloadsEffect>>, Never> {
-  let heard = match event {
-    Event::Custom(heard) => heard,
-    Event::Opened
-    | Event::Modified(_)
-    | Event::Tick(_, _)
-    | Event::Replied(_)
-    | Event::Written(_)
-    | Event::Chosen(_)
-    | Event::Stopping => return Transition::without_effects(state.clone()),
-  };
+type Turn = Transition<Standing, DownloadsEffect>;
 
-  match heard {
-    DownloadsEvent::Typed { tab, word } => {
+fn search(state: &Standing, query: Query<'_>) -> Result<Turn, Never> {
+  match query {
+    Query::Typed { tab, word } => {
       let Ok(held) = state.at(*tab);
 
       match held.typed.cmp(word) {
@@ -250,45 +244,42 @@ fn turning(
             },
           );
 
-          Transition::new(with, vec![Effect::Custom(DownloadsEffect::Replace(0))])
+          Transition::new(with, vec![DownloadsEffect::Replace(0)])
         }
       }
     }
 
-    DownloadsEvent::LookFor { tab, kind } => turning_with_kind(state, tab, kind),
+    Query::LookFor { tab, kind } => turning_with_kind(state, tab, kind),
 
-    DownloadsEvent::Landed { tab, id, result } => {
-      let Ok(held) = state.at(*tab);
+    Query::Landed { tab, id, result } => landed(state, *tab, *id, result),
+  }
+}
 
-      let query = {
-        let optional_query = held.asking.as_ref().reject(|query| query.id != *id);
+fn landed(
+  state: &Standing,
+  tab: u32,
+  id: SearchId,
+  result: &Result<Looked, SearchFailure>,
+) -> Result<Turn, Never> {
+  let Ok(mut held) = state.at(tab);
+  let Ok(pending) = held.search.take(id.0);
+  let query = match pending {
+    Some(query) => query,
+    None => return Transition::without_effects(state.clone()),
+  };
+  let Ok((looked, keep)) = turning_for_landed(result, &query);
+  held.result = Some(looked);
+  let Ok(with) = state.with(tab, held);
 
-        match optional_query {
-          Some(matched_query) => matched_query,
-          ::core::option::Option::None => return Transition::without_effects(state.clone()),
-        }
-      };
+  Transition::new(
+    with,
+    keep.into_iter().chain([DownloadsEffect::Refresh]).collect(),
+  )
+}
 
-      let Ok((looked, keep)) = turning_for_landed(result, query);
-      let Ok(with) = state.with(
-        *tab,
-        Tab {
-          asking: None,
-          result: Some(looked),
-          ..held
-        },
-      );
-
-      Transition::new(
-        with,
-        keep
-          .into_iter()
-          .chain([Effect::Custom(DownloadsEffect::Refresh)])
-          .collect(),
-      )
-    }
-
-    DownloadsEvent::Offered { tab, found, from } => {
+fn browse(state: &Standing, selection: Browse<'_>) -> Result<Turn, Never> {
+  match selection {
+    Browse::Offered { tab, found, from } => {
       let Ok(held) = state.at(*tab);
       let onto = Destination::Ways {
         found: found.clone(),
@@ -296,13 +287,10 @@ fn turning(
       };
       let Ok(with) = state.with(*tab, Tab { onto, ..held });
 
-      Transition::new(
-        with,
-        vec![Effect::Custom(DownloadsEffect::Replace(WAYS_START))],
-      )
+      Transition::new(with, vec![DownloadsEffect::Replace(WAYS_START)])
     }
 
-    DownloadsEvent::Chose {
+    Browse::Chose {
       tab,
       kind,
       found,
@@ -323,14 +311,14 @@ fn turning(
             },
           );
 
-          effects.push(Effect::Custom(DownloadsEffect::Replace(from)));
+          effects.push(DownloadsEffect::Replace(from));
 
           Transition::new(with, effects)
         }
       }
     }
 
-    DownloadsEvent::Back { tab } => back(state, *tab),
+    Browse::Back { tab } => back(state, *tab),
   }
 }
 
@@ -338,52 +326,45 @@ fn turning_with_kind(
   state: &Standing,
   tab: &u32,
   kind: &Kind,
-) -> Result<Transition<Standing, Effect<DownloadsEffect>>, Never> {
-  let Ok(held) = state.at(*tab);
-  let word = held.typed.trim();
-  let sequence = match (word, held.sequence.checked_add(1)) {
-    ("", _) | (_, None) => return Transition::without_effects(state.clone()),
-    (_, Some(sequence)) => sequence,
+) -> Result<Transition<Standing, DownloadsEffect>, Never> {
+  let Ok(mut held) = state.at(*tab);
+  let word = match held.typed.trim() {
+    "" => return Transition::without_effects(state.clone()),
+    word => word,
   };
-  let query = Search {
+  let Ok(cancel) = held.cancellation(*tab);
+  let mut effects = vec![DownloadsEffect::Refresh];
+  effects.extend(cancel);
+  let query = |sequence| Search {
     id: SearchId(sequence),
     word: word.to_string(),
   };
-  let cancel = held.asking.as_ref().map(|prior| {
-    Effect::Custom(DownloadsEffect::Cancel {
+
+  match held.search.begin_with(query) {
+    Ok(sequence) => effects.push(DownloadsEffect::Search {
       tab: *tab,
-      id: prior.id,
-    })
-  });
-  let Ok(with) = state.with(
-    *tab,
-    Tab {
-      asking: Some(query.clone()),
-      sequence,
-      ..held
-    },
-  );
-  Transition::new(
-    with,
-    std::iter::once(Effect::Custom(DownloadsEffect::Refresh))
-      .chain(cancel)
-      .chain([Effect::Custom(DownloadsEffect::Search {
-        tab: *tab,
-        kind: *kind,
-        query,
-      })])
-      .collect(),
-  )
+      kind: *kind,
+      query: query(sequence),
+    }),
+    Err(InsertError::Exhausted | InsertError::Occupied) => {
+      effects.push(DownloadsEffect::Notify(
+        "Could not start another search".to_owned(),
+      ));
+    }
+  }
+
+  let Ok(with) = state.with(*tab, held);
+  Transition::new(with, effects)
 }
 
 fn turning_for_landed(
   result: &core::result::Result<Looked, SearchFailure>,
   query: &Search,
-) -> Result<(Looked, Option<Effect<DownloadsEffect>>), Never> {
+) -> Result<(Looked, Option<DownloadsEffect>), Never> {
   Ok(match result {
     Ok(looked) => (
       looked.clone(),
-      Some(Effect::Custom(DownloadsEffect::Retain(looked.clone()))),
+      Some(DownloadsEffect::Retain(looked.clone())),
     ),
     Err(fault) => (
       Looked {
@@ -409,7 +390,7 @@ fn fetching(
   found: &Found,
   have: Have,
   into: &str,
-) -> Result<Vec<Effect<DownloadsEffect>>, Never> {
+) -> Result<Vec<DownloadsEffect>, Never> {
   let Ok(media) = media(kind);
   let getting = Action::Pausable(Pausable::Schedule(Work::Download(
     console_program_contract::background_job::DownloadJob::Media {
@@ -421,32 +402,23 @@ fn fetching(
 
   Ok(match (kind, have) {
     (Kind::Book, Have::It) => vec![
-      Effect::Custom(DownloadsEffect::Notify(format!(
-        "Downloading {} again to {into}",
-        found.title
-      ))),
-      Effect::Custom(DownloadsEffect::Background(getting)),
+      DownloadsEffect::Notify(format!("Downloading {} again to {into}", found.title)),
+      DownloadsEffect::Background(getting),
     ],
     (Kind::Sound | Kind::Film, Have::It) => {
-      vec![Effect::Custom(DownloadsEffect::Notify(format!(
+      vec![DownloadsEffect::Notify(format!(
         "{} is already in {into}",
         found.title
-      )))]
+      ))]
     }
     (Kind::Sound | Kind::Film | Kind::Book, Have::Not) => vec![
-      Effect::Custom(DownloadsEffect::Notify(format!(
-        "Downloading {} to {into}",
-        found.title
-      ))),
-      Effect::Custom(DownloadsEffect::Background(getting)),
+      DownloadsEffect::Notify(format!("Downloading {} to {into}", found.title)),
+      DownloadsEffect::Background(getting),
     ],
   })
 }
 
-fn back(
-  state: &Standing,
-  tab: u32,
-) -> Result<Transition<Standing, Effect<DownloadsEffect>>, Never> {
+fn back(state: &Standing, tab: u32) -> Result<Transition<Standing, DownloadsEffect>, Never> {
   let Ok(held) = state.at(tab);
 
   match (&held.onto, held.typed.trim().is_empty()) {
@@ -460,25 +432,20 @@ fn back(
         },
       );
 
-      Transition::new(with, vec![Effect::Custom(DownloadsEffect::Replace(from_2))])
+      Transition::new(with, vec![DownloadsEffect::Replace(from_2)])
     }
 
     (Destination::List, false) => {
-      let Ok(with) = state.with(
-        tab,
-        Tab {
-          typed: String::new(),
-          ..held.clone()
-        },
-      );
-
-      Transition::new(
-        with,
-        vec![
-          Effect::Custom(DownloadsEffect::ForgetTyping),
-          Effect::Custom(DownloadsEffect::Replace(LINE)),
-        ],
-      )
+      let mut cleared = held;
+      cleared.typed.clear();
+      let Ok(cancel) = cleared.cancellation(tab);
+      let Ok(()) = cleared.search.cancel();
+      let mut effects = Vec::new();
+      effects.extend(cancel);
+      effects.push(DownloadsEffect::ForgetTyping);
+      effects.push(DownloadsEffect::Replace(LINE));
+      let Ok(with) = state.with(tab, cleared);
+      Transition::new(with, effects)
     }
 
     (Destination::List, true) => Transition::without_effects(state.clone()),
@@ -519,10 +486,8 @@ mod tests {
 
   fn said(
     heard: &[DownloadsEvent],
-  ) -> Result<Trace<Standing, Event<DownloadsEvent>, Effect<DownloadsEffect>>, Never> {
-    let events: Vec<Event<DownloadsEvent>> = heard.iter().cloned().map(Event::Custom).collect();
-
-    run::<Downloads>(&(), &events)
+  ) -> Result<Trace<Standing, DownloadsEvent, DownloadsEffect>, Never> {
+    run::<Downloads>(&(), heard)
   }
 
   fn typed(tab: u32, word: &str) -> Result<DownloadsEvent, Never> {
@@ -550,7 +515,7 @@ mod tests {
     let Ok(after) = said(&[song.clone(), song]);
     let Ok(second) = after.on(1);
 
-    assert_eq!(second.map(<[Effect<DownloadsEffect>]>::len), Some(0));
+    assert_eq!(second.map(<[DownloadsEffect]>::len), Some(0));
   }
 
   #[test]
@@ -570,12 +535,12 @@ mod tests {
       word: "a song".to_string(),
     };
 
-    assert_eq!(audio.asking, Some(query.clone()));
-    assert!(effects.contains(&Effect::Custom(DownloadsEffect::Search {
+    assert_eq!(audio.asking(), Ok(Some(&query)));
+    assert!(effects.contains(&DownloadsEffect::Search {
       tab: AUDIO,
       kind: Kind::Sound,
       query,
-    })));
+    }));
 
     Ok(())
   }
@@ -593,9 +558,9 @@ mod tests {
 
     assert_eq!(
       after.effects(),
-      Ok(vec![Effect::Custom(DownloadsEffect::Notify(
+      Ok(vec![DownloadsEffect::Notify(
         "A Song is already in Music".to_string()
-      ))])
+      )])
     );
   }
 
@@ -620,10 +585,8 @@ mod tests {
     assert_eq!(
       after.effects(),
       Ok(vec![
-        Effect::Custom(DownloadsEffect::Notify(
-          "Downloading A Song again to Books".to_string()
-        )),
-        Effect::Custom(DownloadsEffect::Background(get)),
+        DownloadsEffect::Notify("Downloading A Song again to Books".to_string()),
+        DownloadsEffect::Background(get),
       ])
     );
   }
@@ -649,10 +612,8 @@ mod tests {
     assert_eq!(
       after.effects(),
       Ok(vec![
-        Effect::Custom(DownloadsEffect::Notify(
-          "Downloading A Song to Music".to_string()
-        )),
-        Effect::Custom(DownloadsEffect::Background(get)),
+        DownloadsEffect::Notify("Downloading A Song to Music".to_string()),
+        DownloadsEffect::Background(get),
       ])
     );
   }
@@ -678,10 +639,7 @@ mod tests {
     let Ok(effects) = after.effects();
 
     assert_eq!(video.onto, Destination::List);
-    assert_eq!(
-      effects.last(),
-      Some(&Effect::Custom(DownloadsEffect::Replace(4)))
-    );
+    assert_eq!(effects.last(), Some(&DownloadsEffect::Replace(4)));
   }
 
   #[test]

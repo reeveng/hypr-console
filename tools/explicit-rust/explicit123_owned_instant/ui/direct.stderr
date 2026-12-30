@@ -1,0 +1,24 @@
+warning: name the instant through the clock that supplies it
+  --> $DIR/direct.rs:5:9
+   |
+LL | pub use std::time::Instant as Stamp;
+   |         ^^^^^^^^^^^^^^^^^^ help: use the hosted clock's instant: `::console_waiting::clock::Instant`
+   |
+   = note: `#[warn(explicit123_owned_instant)]` on by default
+
+warning: name the instant through the clock that supplies it
+  --> $DIR/direct.rs:7:50
+   |
+LL |     let _: Option<::std::time::Instant> = None::<Stamp>;
+   |                                                  ^^^^^
+   |
+   = help: use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_waiting::clock::Instant` for the hosted clock
+
+warning: name the instant through the clock that supplies it
+  --> $DIR/direct.rs:7:19
+   |
+LL |     let _: Option<::std::time::Instant> = None::<Stamp>;
+   |                   ^^^^^^^^^^^^^^^^^^^^ help: use the hosted clock's instant: `::console_waiting::clock::Instant`
+
+warning: 3 warnings emitted
+

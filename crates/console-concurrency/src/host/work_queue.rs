@@ -1,9 +1,8 @@
 //! A bounded FIFO serviced by a fixed set of owned workers.
 
 use std::num::NonZeroU32;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{TrySendError, sync_channel};
+use std::sync::{Arc, OnceLock};
 
 use super::inbox::Inbox;
 use super::lifecycle::{Lifecycle, Running};
@@ -30,22 +29,10 @@ pub struct WorkQueue<Job> {
 struct Shared<Job> {
   receive: Inbox<Job>,
   perform: Box<dyn Fn(Job) + Send + Sync>,
-  discard: AtomicBool,
+  cancellation: OnceLock<DiscardQueued>,
 }
 
-enum Disposition {
-  Perform,
-  Discard,
-}
-
-impl From<bool> for Disposition {
-  fn from(discard: bool) -> Self {
-    match discard {
-      true => Self::Discard,
-      false => Self::Perform,
-    }
-  }
-}
+struct DiscardQueued;
 
 impl<Job: Send + 'static> WorkQueue<Job> {
   #[cfg_attr(
@@ -68,15 +55,16 @@ impl<Job: Send + 'static> WorkQueue<Job> {
       let shared = Arc::new(Shared {
         receive: Inbox::new(receive),
         perform: Box::new(perform),
-        discard: AtomicBool::new(false),
+        cancellation: OnceLock::new(),
       });
-      let pool = Running::acquire(host, submit, name, width.get(), || {
+      let acquisition = Running::acquire(submit, name, width.get(), || {
         let inbox = Arc::clone(&shared);
         move || match inbox.serve() {
           Ok(()) => {}
           Err(Endless) => drop(inbox),
         }
-      })?;
+      });
+      let pool = acquisition.run(host)?;
       Ok(Self {
         lifecycle: Lifecycle::Running(pool),
         shared,
@@ -92,7 +80,7 @@ impl<Job: Send + 'static> WorkQueue<Job> {
 impl<Job> WorkQueue<Job> {
   #[doc = "Discard queued jobs and release active workers to finish without waiting."]
   pub fn stop_in_background(mut self) -> Result<(), Never> {
-    self.shared.discard.store(true, Ordering::SeqCst);
+    let DiscardQueued = self.shared.cancellation.get_or_init(|| DiscardQueued);
     let Ok(detached) = self.lifecycle.stop();
     drop(detached);
 
@@ -118,9 +106,9 @@ impl<Job> Shared<Job> {
         Err(std::sync::mpsc::RecvError) => return Ok(Step::Halt(())),
       };
 
-      match Disposition::from(self.discard.load(Ordering::SeqCst)) {
-        Disposition::Discard => drop(job),
-        Disposition::Perform => (self.perform)(job),
+      match self.cancellation.get() {
+        Some(DiscardQueued) => drop(job),
+        None => (self.perform)(job),
       }
 
       Ok(Step::Again(()))
@@ -148,7 +136,6 @@ mod tests {
   use super::*;
   use crate::HostWorkers;
   use console_core_arithmetic::WithinLimitsAdd;
-  use console_core_iteration::reject::*;
   use console_core_time::Duration;
   use std::sync::mpsc::{Receiver, SyncSender};
 
@@ -172,9 +159,11 @@ mod tests {
       }
 
       fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
-        match self.fail_at.as_ref().reject(|at| **at != name) {
-          Some(failed) => Err(io::Error::other(failed.clone())),
-          None => HostWorkers::default().start(name, work),
+        match self.fail_at.as_deref().map(|at| at.cmp(&name)) {
+          Some(std::cmp::Ordering::Equal) => Err(io::Error::other(name)),
+          Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater) | None => {
+            HostWorkers::default().start(name, work)
+          }
         }
       }
 
@@ -218,20 +207,17 @@ mod tests {
     Ok(())
   }
 
-  #[test]
-  fn stopping_in_background_discards_queued_work_after_the_active_job()
-  -> Result<(), Box<dyn std::error::Error>> {
-    #[derive(Debug)]
-    enum Task {
-      Hold(Receiver<()>),
-      Report(SyncSender<()>),
-    }
+  #[derive(Debug)]
+  enum Task {
+    Hold(Receiver<()>),
+    Report(SyncSender<()>),
+  }
 
-    let (release, blocked) = sync_channel(0);
-    let (report, active) = sync_channel(0);
-    let (work_ran, observed) = sync_channel(1);
-    let timeout = Duration::from_secs(2);
-    let queue = HostWorkers::run(WorkQueue::start(
+  fn discard_queue(
+    report: SyncSender<()>,
+    timeout: Duration,
+  ) -> std::io::Result<WorkQueue<Task>> {
+    HostWorkers::run(WorkQueue::start(
       "discard test",
       NonZeroU32::MIN,
       NonZeroU32::MIN,
@@ -244,8 +230,17 @@ mod tests {
           let _reported = ran.send(());
         }
       },
-    ))?;
+    ))
+  }
 
+  #[test]
+  fn stopping_in_background_discards_queued_work_after_the_active_job()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let (release, blocked) = sync_channel(0);
+    let (report, active) = sync_channel(0);
+    let (work_ran, observed) = sync_channel(1);
+    let timeout = Duration::from_secs(2);
+    let queue = discard_queue(report, timeout)?;
     queue.try_submit(Task::Hold(blocked))?;
     active.recv_timeout(timeout)?;
     queue.try_submit(Task::Report(work_ran))?;
@@ -258,16 +253,17 @@ mod tests {
     Ok(())
   }
 
-  #[test]
-  fn an_active_worker_can_queue_one_job_and_returns_excess_work()
-  -> Result<(), Box<dyn std::error::Error>> {
-    let (release, blocked) = sync_channel::<()>(0);
-    let (report, completed) = sync_channel::<u32>(2);
+  type NumberedJob = (u32, Option<Receiver<()>>);
+
+  fn occupied_queue(
+    report: SyncSender<u32>,
+    blocked: Receiver<()>,
+  ) -> Result<WorkQueue<NumberedJob>, Box<dyn std::error::Error>> {
     let queue = HostWorkers::run(WorkQueue::start(
       "bounded test",
       NonZeroU32::MIN,
       NonZeroU32::MIN,
-      move |(number, gate): (u32, Option<Receiver<()>>)| {
+      move |(number, gate): NumberedJob| {
         let _reported = report.send(number);
 
         match gate {
@@ -280,6 +276,15 @@ mod tests {
     ))?;
 
     queue.try_submit((1, Some(blocked)))?;
+    Ok(queue)
+  }
+
+  #[test]
+  fn an_active_worker_can_queue_one_job_and_returns_excess_work()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let (release, blocked) = sync_channel::<()>(0);
+    let (report, completed) = sync_channel::<u32>(2);
+    let queue = occupied_queue(report, blocked)?;
     let first = completed.recv_timeout(Duration::from_secs(2))?;
     assert_eq!(first, 1);
     queue.try_submit((2, None))?;

@@ -15,11 +15,13 @@
 extern crate std;
 
 mod clicks;
+mod edge;
 #[cfg(feature = "std")]
 mod fingers;
 mod gesture;
 
 pub use clicks::{Click, ClickMotion, ClickRecognizer, ClickThresholds};
+pub use edge::{EdgeAction, EdgeSwipe};
 #[cfg(feature = "std")]
 pub use fingers::{Fingers, Touch};
 
@@ -78,6 +80,15 @@ impl<T: Copy + PartialEq> Hover<T> {
   }
 }
 
+#[doc = "Owner = Hovered surface"]
+#[doc = "Lifetime = 1 surface hover tracker"]
+#[doc = "Cost = 1 target comparison and at most one repaint per observation"]
+#[doc = "Failure = Missing targets clear hover."]
+#[doc = "Recovery = Observe the next hit test to restore hover."]
+#[doc = "Late events = Events are ordered by the surface. Repeating the current target does nothing."]
+#[doc = "Authorize Initialize by surface -> none"]
+#[doc = "Authorize None by surface hit test -> RepaintHover"]
+#[doc = "Authorize Some by surface hit test -> RepaintHover"]
 impl<T: PartialEq> SingleEffectMachine for Hover<T> {
   type Input = ();
   type State = Self;

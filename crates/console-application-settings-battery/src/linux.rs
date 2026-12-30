@@ -10,6 +10,7 @@ use console_core_atomic_writes::Effect;
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
+use console_core_schema::Codec;
 use console_lock_screen::LocalPreferences;
 use console_lock_screen::{
   LockScreen,
@@ -26,24 +27,20 @@ const POWER_MODE: &str = "power mode";
 
 impl PowerSettings for Linux {
   fn profile(reading: Reading) -> Result<(Freshness, Option<Profile>), Never> {
-    let profile = |name: &str| {
-      Profile::ALL
-        .into_iter()
-        .find(|mode| mode.written() == Ok(name))
-    };
-
     reading.snapshot(
       "power mode",
       || {
         let name = LocalObservations::run(query(Program::Powerprofilesctl, &["get"]))?;
-        let current = profile(&name).ok_or(std::io::ErrorKind::InvalidData)?;
+        let current = Profile::SCHEMA
+          .decode(&name)
+          .map_err(|_| std::io::ErrorKind::InvalidData)?;
         let Ok(()) = LocalObservations::run(keep(POWER_MODE, name.as_bytes()));
 
         Ok(Some(current))
       },
       || {
         let Ok(name) = LocalObservations::run(last(POWER_MODE));
-        Ok(profile(&name))
+        Profile::known(&name)
       },
     )
   }
@@ -84,16 +81,12 @@ impl PowerSettings for Linux {
     crate::adaptive_sleep::rows(source)
   }
 
-  fn delay(action: idle::Action, profile: idle::Profile) -> Result<Delay, Never> {
-    LocalPreferences::run(action.delay(profile))
+  fn timing() -> Result<console_defaults::Profile, Never> {
+    LocalPreferences::run(console_defaults::snapshot())
   }
 
   fn set_delay(action: idle::Action, profile: idle::Profile, delay: Delay) -> Result<(), Never> {
     LocalPreferences::run(action.choose(profile, delay))
-  }
-
-  fn on_suspend() -> Result<LockScreen, Never> {
-    LocalPreferences::run(idle::on_suspend())
   }
 
   fn set_suspend(chosen: LockScreen) -> Result<(), Never> {

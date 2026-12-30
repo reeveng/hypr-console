@@ -10,7 +10,7 @@
 //! that goes red for a reason that is not the feature.
 //!
 //! So the loop that asks is written once, here, and everything that waits
-//! calls it. That is the same argument `console-core-reconnect` makes about
+//! calls it. That is the same argument `console-core-effect-reconnect` makes about
 //! backoff: how long a handheld waits before it wakes to ask again is one
 //! decision, and twenty copies of it is twenty answers waiting to disagree.
 //!
@@ -59,8 +59,29 @@ mod polling;
 pub use console_core_schedules::Schedule;
 
 use clock::Clock;
+use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
+use console_core_state_machine::SingleEffectMachine;
 pub use console_core_state_machine::portable::Effect;
+
+fn drive<M: SingleEffectMachine, C: Clock, Subject>(
+  input: &M::Input,
+  clock: &mut C,
+  handed: &mut Subject,
+  perform: impl Fn(&mut C, &mut Subject, M::Effect) -> M::Request,
+) -> Result<M::State, Endless> {
+  let Ok(started) = M::initialize(input, None);
+  iterate((started, clock, handed), |(turn, timer, subject)| {
+    let effect = match turn.effect {
+      Some(effect) => effect,
+      None => return Ok(Step::Halt(turn.state)),
+    };
+    let observation = perform(timer, subject, effect);
+    let Ok(next) = M::handle(turn.state, observation);
+
+    Ok(Step::Again((next, timer, subject)))
+  })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ready {

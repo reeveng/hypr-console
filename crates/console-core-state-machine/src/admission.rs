@@ -105,6 +105,19 @@ impl<T> EffectDependencies for Action<T> {
   }
 }
 
+#[doc = "Owner = Inbox retains the fixed admission queue and the worker owns the active attempt."]
+#[doc = "Lifetime = 1 attempt from resume until completion, stop acknowledgement or process loss"]
+#[doc = "Cost = 1 queue scan and at most one worker command per event, bounded by N entries"]
+#[doc = "Failure = Full and conflicting admissions preserve existing records."]
+#[doc = "Recovery = Restoration retains queued work and reports an interrupted attempt without replay."]
+#[doc = "Late events = Only the matching operation in the expected activity can finish or stop."]
+#[doc = "Authorize Initialize by inbox owner -> none"]
+#[doc = "Authorize Admit by producer -> none"]
+#[doc = "Authorize Wake by notifier -> none"]
+#[doc = "Authorize Resume by scheduler -> Run"]
+#[doc = "Authorize Interrupt by scheduler -> Stop"]
+#[doc = "Authorize Finished by running worker -> none"]
+#[doc = "Authorize Stopped by stopping worker -> none"]
 impl<T: Copy + Eq, const N: usize> SingleEffectMachine for Inbox<T, N> {
   type Input = ();
   type State = State<T, N>;

@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use console_application_settings::power::{FLAG, Request};
 use console_compositor::LocalCompositor;
-use console_core_atomic_writes::{Effect, LocalFiles};
+use console_core_atomic_writes::Effect;
 use console_core_never::Never;
 use console_core_places::LocalPlaces;
 use console_panel_user_interface::card::{Panel, opened};
@@ -73,11 +73,8 @@ fn window_placement(words: &[String]) -> Result<Option<ExitCode>, Never> {
   Ok(match words {
     [action] => match action.as_str() {
       console_application_settings::TOGGLE_WINDOW_PLACEMENT => {
-        let Ok(status) = console_application_settings::toggle_window_placement().run(&mut (
-          LocalPlaces,
-          LocalFiles,
-          LocalCompositor::default(),
-        ));
+        let Ok(status) = console_application_settings::toggle_window_placement()
+          .run(&mut (LocalPlaces, LocalCompositor::default()));
 
         Some(status)
       }

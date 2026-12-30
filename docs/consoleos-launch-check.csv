@@ -1,0 +1,505 @@
+trial,round,transition,elapsed_ms,final_capture_ms,outcome
+A,1,Calculator,153.975,25.685,miss
+A,1,Home,117.299,37.847,miss
+A,1,Editor,208.737,48.144,miss
+A,1,Write review,71.246,49.927,miss
+A,1,Deny write,61.146,39.950,miss
+A,1,Reader,165.740,43.934,miss
+A,1,Read review,49.651,29.694,pass
+A,1,Deny read,68.558,50.418,miss
+A,1,Read review,64.664,46.903,miss
+A,1,Read queued,38.939,21.380,pass
+A,1,Revoke read,64.885,47.219,miss
+A,1,Home,57.112,36.005,miss
+A,1,Calculator,66.926,18.748,miss
+A,1,Home,74.380,16.521,miss
+A,1,Editor,107.219,31.371,miss
+A,1,Reader,186.630,51.430,miss
+A,1,Home,180.751,94.230,miss
+A,1,Browser,141.588,42.754,miss
+A,1,Home,112.679,50.802,miss
+A,1,Browser,95.366,37.557,miss
+A,1,Home,91.670,24.924,miss
+A,1,Audio,97.133,44.957,miss
+A,1,Home,78.113,24.452,miss
+A,1,Text size,162.556,36.083,miss
+A,1,Intensity,164.650,32.782,miss
+A,1,Text size,156.474,25.509,miss
+A,1,Intensity,188.770,35.650,miss
+A,1,Files,58.587,39.524,miss
+A,1,Calendar,105.172,43.353,miss
+A,1,Packages,76.949,27.811,miss
+A,1,Controls,46.720,26.736,pass
+A,1,Editor,93.715,63.750,miss
+A,1,Controls,46.558,27.544,pass
+A,1,Select keyboard,106.420,39.536,miss
+A,1,Keyboard,109.187,43.014,miss
+A,1,Editor,149.128,39.926,miss
+A,1,Controls,61.651,45.022,miss
+A,1,Select keyboard,92.396,38.907,miss
+A,1,Select move,68.850,50.530,miss
+A,1,Move,116.552,51.729,miss
+A,1,Editor,174.536,37.183,miss
+A,1,Controls,66.467,46.036,miss
+A,1,Select keyboard,104.288,35.322,miss
+A,1,Select move,96.488,28.341,miss
+A,1,Select game,137.872,45.814,miss
+A,1,Game Mode,77.553,58.804,miss
+A,1,Editor,165.701,57.844,miss
+A,1,Home,135.347,45.205,miss
+A,1,Network,171.802,42.836,miss
+A,1,Home,115.948,50.861,miss
+A,1,Sound,173.424,65.924,miss
+A,1,Home,93.095,30.665,miss
+A,1,Power,129.707,22.538,miss
+A,1,Home,99.699,20.009,miss
+A,1,Clock,119.617,39.479,miss
+A,1,Home,132.164,40.364,miss
+A,2,Calculator,94.136,48.329,miss
+A,2,Home,80.046,23.875,miss
+A,2,Editor,89.962,43.206,miss
+A,2,Write review,49.997,30.654,pass
+A,2,Deny write,45.803,28.493,pass
+A,2,Reader,77.654,23.231,miss
+A,2,Read review,62.528,45.858,miss
+A,2,Deny read,86.608,65.659,miss
+A,2,Read review,60.748,42.108,miss
+A,2,Read queued,102.217,85.245,miss
+A,2,Revoke read,62.887,43.208,miss
+A,2,Home,122.163,23.737,miss
+A,2,Calculator,141.958,41.199,miss
+A,2,Home,140.199,45.305,miss
+A,2,Editor,142.800,37.384,miss
+A,2,Reader,137.667,19.923,miss
+A,2,Home,50.776,30.600,miss
+A,2,Browser,110.272,23.789,miss
+A,2,Home,70.478,23.529,miss
+A,2,Browser,74.539,28.755,miss
+A,2,Home,79.498,27.110,miss
+A,2,Audio,69.313,19.849,miss
+A,2,Home,62.233,45.352,miss
+A,2,Text size,154.523,21.261,miss
+A,2,Intensity,123.545,35.126,miss
+A,2,Text size,106.937,39.196,miss
+A,2,Intensity,111.200,33.805,miss
+A,2,Files,122.262,65.779,miss
+A,2,Calendar,86.533,69.723,miss
+A,2,Packages,92.582,35.115,miss
+A,2,Controls,67.271,49.520,miss
+A,2,Editor,158.057,45.373,miss
+A,2,Controls,39.660,23.541,pass
+A,2,Select keyboard,67.168,24.648,miss
+A,2,Keyboard,44.566,24.946,pass
+A,2,Editor,74.221,19.800,miss
+A,2,Controls,76.876,29.179,miss
+A,2,Select keyboard,71.969,29.898,miss
+A,2,Select move,83.318,29.084,miss
+A,2,Move,43.985,24.598,pass
+A,2,Editor,83.904,28.961,miss
+A,2,Controls,115.135,22.042,miss
+A,2,Select keyboard,98.853,26.907,miss
+A,2,Select move,122.149,23.047,miss
+A,2,Select game,114.127,34.598,miss
+A,2,Game Mode,39.779,23.534,pass
+A,2,Editor,122.345,28.030,miss
+A,2,Home,60.873,44.651,miss
+A,2,Network,79.472,28.126,miss
+A,2,Home,128.068,48.379,miss
+A,2,Sound,115.686,31.568,miss
+A,2,Home,81.038,25.319,miss
+A,2,Power,119.810,37.838,miss
+A,2,Home,153.840,41.148,miss
+A,2,Clock,147.339,39.624,miss
+A,2,Home,76.153,24.002,miss
+A,3,Calculator,143.205,39.422,miss
+A,3,Home,120.949,40.069,miss
+A,3,Editor,131.726,38.878,miss
+A,3,Write review,65.621,49.611,miss
+A,3,Deny write,42.553,24.102,pass
+A,3,Reader,134.221,44.093,miss
+A,3,Read review,42.940,24.449,pass
+A,3,Deny read,77.244,60.017,miss
+A,3,Read review,79.034,60.785,miss
+A,3,Read queued,71.779,53.431,miss
+A,3,Revoke read,50.353,32.428,miss
+A,3,Home,59.031,40.077,miss
+A,3,Calculator,142.172,24.194,miss
+A,3,Home,45.448,28.380,pass
+A,3,Editor,107.121,24.201,miss
+A,3,Reader,132.198,31.167,miss
+A,3,Home,101.945,41.573,miss
+A,3,Browser,108.076,23.107,miss
+A,3,Home,71.343,24.760,miss
+A,3,Browser,47.045,27.157,pass
+A,3,Home,111.465,24.365,miss
+A,3,Audio,99.163,41.783,miss
+A,3,Home,60.250,40.517,miss
+A,3,Text size,152.133,42.930,miss
+A,3,Intensity,90.568,22.835,miss
+A,3,Text size,160.763,23.829,miss
+A,3,Intensity,157.530,40.830,miss
+A,3,Files,106.124,43.910,miss
+A,3,Calendar,70.501,54.467,miss
+A,3,Packages,130.792,45.837,miss
+A,3,Controls,44.476,25.739,pass
+A,3,Editor,81.744,28.053,miss
+A,3,Controls,76.484,28.867,miss
+A,3,Select keyboard,84.420,27.314,miss
+A,3,Keyboard,54.858,37.375,miss
+A,3,Editor,81.091,29.120,miss
+A,3,Controls,45.196,28.627,pass
+A,3,Select keyboard,109.385,43.728,miss
+A,3,Select move,120.505,36.938,miss
+A,3,Move,62.475,45.025,miss
+A,3,Editor,143.725,25.156,miss
+A,3,Controls,41.024,22.373,pass
+A,3,Select keyboard,97.423,20.631,miss
+A,3,Select move,101.305,44.101,miss
+A,3,Select game,82.483,20.050,miss
+A,3,Game Mode,51.769,32.752,miss
+A,3,Editor,150.752,50.861,miss
+A,3,Home,97.789,24.875,miss
+A,3,Network,72.451,19.608,miss
+A,3,Home,133.203,41.778,miss
+A,3,Sound,137.250,55.288,miss
+A,3,Home,133.881,36.066,miss
+A,3,Power,115.476,29.683,miss
+A,3,Home,77.295,21.366,miss
+A,3,Clock,140.332,52.371,miss
+A,3,Home,115.610,30.042,miss
+B,1,Calculator,26.534,9.414,pass
+B,1,Home,24.312,7.269,pass
+B,1,Editor,24.882,7.795,pass
+B,1,Write review,29.521,10.613,pass
+B,1,Deny write,28.225,10.433,pass
+B,1,Reader,25.633,8.490,pass
+B,1,Read review,25.125,7.557,pass
+B,1,Deny read,30.514,12.553,pass
+B,1,Read review,29.253,11.909,pass
+B,1,Read queued,29.017,11.308,pass
+B,1,Revoke read,25.381,7.719,pass
+B,1,Home,29.736,11.077,pass
+B,1,Calculator,26.801,7.779,pass
+B,1,Home,31.971,13.576,pass
+B,1,Editor,26.845,8.725,pass
+B,1,Reader,27.665,9.851,pass
+B,1,Home,27.514,10.008,pass
+B,1,Browser,29.318,11.997,pass
+B,1,Home,25.917,8.354,pass
+B,1,Browser,25.925,8.106,pass
+B,1,Home,25.080,8.006,pass
+B,1,Audio,25.119,7.747,pass
+B,1,Home,24.521,7.548,pass
+B,1,Text size,72.682,7.048,miss
+B,1,Intensity,25.091,7.055,pass
+B,1,Text size,29.368,10.683,pass
+B,1,Intensity,25.455,6.823,pass
+B,1,Files,24.573,6.829,pass
+B,1,Calendar,29.799,12.729,pass
+B,1,Packages,28.187,10.632,pass
+B,1,Controls,29.759,12.413,pass
+B,1,Editor,24.165,7.167,pass
+B,1,Controls,24.423,7.374,pass
+B,1,Select keyboard,24.397,7.438,pass
+B,1,Keyboard,24.672,7.694,pass
+B,1,Editor,23.442,6.506,pass
+B,1,Controls,24.923,7.885,pass
+B,1,Select keyboard,24.945,7.518,pass
+B,1,Select move,23.842,6.949,pass
+B,1,Move,24.787,7.799,pass
+B,1,Editor,29.361,12.101,pass
+B,1,Controls,28.721,11.381,pass
+B,1,Select keyboard,26.731,9.544,pass
+B,1,Select move,29.427,12.080,pass
+B,1,Select game,28.889,11.689,pass
+B,1,Game Mode,29.604,12.267,pass
+B,1,Editor,25.643,8.038,pass
+B,1,Home,28.289,11.222,pass
+B,1,Network,26.577,8.655,pass
+B,1,Home,29.473,11.558,pass
+B,1,Sound,29.460,11.604,pass
+B,1,Home,24.632,6.898,pass
+B,1,Power,24.356,6.622,pass
+B,1,Home,25.828,7.934,pass
+B,1,Clock,30.201,12.065,pass
+B,1,Home,26.643,7.804,pass
+B,2,Calculator,23.905,6.828,pass
+B,2,Home,24.642,7.709,pass
+B,2,Editor,24.519,7.556,pass
+B,2,Write review,25.415,7.646,pass
+B,2,Deny write,25.286,6.780,pass
+B,2,Reader,26.636,8.717,pass
+B,2,Read review,28.158,10.451,pass
+B,2,Deny read,28.512,10.817,pass
+B,2,Read review,29.259,11.718,pass
+B,2,Read queued,28.753,11.072,pass
+B,2,Revoke read,31.724,12.865,pass
+B,2,Home,30.252,11.319,pass
+B,2,Calculator,29.808,11.464,pass
+B,2,Home,29.132,10.150,pass
+B,2,Editor,30.175,12.087,pass
+B,2,Reader,27.027,8.013,pass
+B,2,Home,25.985,8.632,pass
+B,2,Browser,28.414,11.377,pass
+B,2,Home,27.918,10.809,pass
+B,2,Browser,29.252,11.213,pass
+B,2,Home,25.719,7.762,pass
+B,2,Audio,24.402,7.422,pass
+B,2,Home,27.284,10.101,pass
+B,2,Text size,73.322,9.887,miss
+B,2,Intensity,25.975,8.169,pass
+B,2,Text size,26.421,8.621,pass
+B,2,Intensity,24.688,6.819,pass
+B,2,Files,24.415,6.725,pass
+B,2,Calendar,24.250,7.016,pass
+B,2,Packages,25.571,8.679,pass
+B,2,Controls,29.122,12.105,pass
+B,2,Editor,24.508,7.237,pass
+B,2,Controls,24.503,7.415,pass
+B,2,Select keyboard,27.755,10.863,pass
+B,2,Keyboard,24.961,7.397,pass
+B,2,Editor,28.268,11.358,pass
+B,2,Controls,29.201,11.893,pass
+B,2,Select keyboard,29.144,11.849,pass
+B,2,Select move,28.933,11.993,pass
+B,2,Move,25.547,8.185,pass
+B,2,Editor,28.209,11.185,pass
+B,2,Controls,27.715,9.905,pass
+B,2,Select keyboard,25.065,7.572,pass
+B,2,Select move,24.513,7.364,pass
+B,2,Select game,32.454,14.899,pass
+B,2,Game Mode,26.970,9.481,pass
+B,2,Editor,26.726,9.431,pass
+B,2,Home,28.373,11.420,pass
+B,2,Network,25.164,7.540,pass
+B,2,Home,27.163,9.287,pass
+B,2,Sound,26.623,8.683,pass
+B,2,Home,25.206,7.400,pass
+B,2,Power,25.658,7.948,pass
+B,2,Home,25.015,7.421,pass
+B,2,Clock,27.218,9.267,pass
+B,2,Home,29.338,11.227,pass
+B,3,Calculator,25.216,7.931,pass
+B,3,Home,26.465,8.838,pass
+B,3,Editor,24.572,7.513,pass
+B,3,Write review,27.754,9.768,pass
+B,3,Deny write,30.104,12.003,pass
+B,3,Reader,42.096,7.771,pass
+B,3,Read review,24.267,6.721,pass
+B,3,Deny read,25.686,8.052,pass
+B,3,Read review,26.106,8.769,pass
+B,3,Read queued,26.339,8.129,pass
+B,3,Revoke read,31.418,12.478,pass
+B,3,Home,25.708,7.746,pass
+B,3,Calculator,25.828,8.075,pass
+B,3,Home,27.772,10.145,pass
+B,3,Editor,25.126,6.891,pass
+B,3,Reader,26.169,8.338,pass
+B,3,Home,24.689,7.357,pass
+B,3,Browser,25.441,8.507,pass
+B,3,Home,23.483,6.400,pass
+B,3,Browser,24.392,7.121,pass
+B,3,Home,25.580,7.796,pass
+B,3,Audio,22.287,5.234,pass
+B,3,Home,24.272,7.253,pass
+B,3,Text size,72.054,7.392,miss
+B,3,Intensity,24.779,6.316,pass
+B,3,Text size,25.536,7.304,pass
+B,3,Intensity,23.747,5.958,pass
+B,3,Files,25.746,7.171,pass
+B,3,Calendar,24.203,7.092,pass
+B,3,Packages,22.907,5.929,pass
+B,3,Controls,24.230,7.256,pass
+B,3,Editor,24.312,7.460,pass
+B,3,Controls,23.345,6.352,pass
+B,3,Select keyboard,61.381,16.575,miss
+B,3,Keyboard,23.630,6.208,pass
+B,3,Editor,24.674,7.665,pass
+B,3,Controls,24.008,6.917,pass
+B,3,Select keyboard,24.420,7.477,pass
+B,3,Select move,22.558,5.615,pass
+B,3,Move,25.964,9.171,pass
+B,3,Editor,24.219,7.290,pass
+B,3,Controls,23.123,6.149,pass
+B,3,Select keyboard,25.064,7.562,pass
+B,3,Select move,23.710,6.735,pass
+B,3,Select game,23.394,6.398,pass
+B,3,Game Mode,25.560,8.250,pass
+B,3,Editor,25.944,8.851,pass
+B,3,Home,29.845,12.424,pass
+B,3,Network,25.542,7.740,pass
+B,3,Home,30.829,11.765,pass
+B,3,Sound,26.602,7.771,pass
+B,3,Home,29.472,11.436,pass
+B,3,Power,27.107,7.832,pass
+B,3,Home,30.182,12.188,pass
+B,3,Clock,30.403,12.075,pass
+B,3,Home,30.965,12.152,pass
+C,1,Calculator,23.382,6.549,pass
+C,1,Home,22.697,5.741,pass
+C,1,Editor,22.950,5.889,pass
+C,1,Write review,24.755,6.788,pass
+C,1,Deny write,23.714,5.614,pass
+C,1,Reader,22.505,5.410,pass
+C,1,Read review,24.028,6.436,pass
+C,1,Deny read,23.677,6.265,pass
+C,1,Read review,26.623,9.015,pass
+C,1,Read queued,23.432,5.758,pass
+C,1,Revoke read,24.977,6.831,pass
+C,1,Home,24.351,6.400,pass
+C,1,Calculator,24.488,6.594,pass
+C,1,Home,25.866,7.928,pass
+C,1,Editor,24.040,6.285,pass
+C,1,Reader,25.143,7.132,pass
+C,1,Home,24.442,7.566,pass
+C,1,Browser,22.729,5.954,pass
+C,1,Home,24.247,7.067,pass
+C,1,Browser,24.450,7.097,pass
+C,1,Home,23.595,6.396,pass
+C,1,Audio,22.766,6.001,pass
+C,1,Home,22.979,5.967,pass
+C,1,Text size,23.283,5.599,pass
+C,1,Intensity,25.405,6.590,pass
+C,1,Text size,26.459,8.326,pass
+C,1,Intensity,24.334,6.334,pass
+C,1,Files,24.068,6.238,pass
+C,1,Calendar,24.183,7.186,pass
+C,1,Packages,24.060,7.251,pass
+C,1,Controls,24.527,7.563,pass
+C,1,Editor,22.908,5.937,pass
+C,1,Controls,25.292,8.325,pass
+C,1,Select keyboard,23.726,6.764,pass
+C,1,Keyboard,23.484,6.548,pass
+C,1,Editor,22.933,5.997,pass
+C,1,Controls,22.618,5.596,pass
+C,1,Select keyboard,23.761,6.623,pass
+C,1,Select move,24.304,7.460,pass
+C,1,Move,24.477,7.557,pass
+C,1,Editor,22.910,5.621,pass
+C,1,Controls,25.004,7.953,pass
+C,1,Select keyboard,24.334,7.332,pass
+C,1,Select move,22.755,5.870,pass
+C,1,Select game,24.168,6.900,pass
+C,1,Game Mode,23.357,6.047,pass
+C,1,Editor,23.952,6.939,pass
+C,1,Home,23.335,6.093,pass
+C,1,Network,24.392,6.729,pass
+C,1,Home,24.765,7.094,pass
+C,1,Sound,24.415,6.975,pass
+C,1,Home,23.652,5.129,pass
+C,1,Power,24.136,5.862,pass
+C,1,Home,25.019,6.742,pass
+C,1,Clock,24.255,6.311,pass
+C,1,Home,24.636,6.700,pass
+C,2,Calculator,22.969,6.005,pass
+C,2,Home,23.924,7.087,pass
+C,2,Editor,23.258,6.223,pass
+C,2,Write review,23.559,6.151,pass
+C,2,Deny write,26.029,7.664,pass
+C,2,Reader,23.394,6.442,pass
+C,2,Read review,23.777,6.098,pass
+C,2,Deny read,24.678,6.610,pass
+C,2,Read review,24.669,7.219,pass
+C,2,Read queued,23.553,5.764,pass
+C,2,Revoke read,23.873,6.035,pass
+C,2,Home,23.164,5.519,pass
+C,2,Calculator,24.383,6.582,pass
+C,2,Home,23.878,5.896,pass
+C,2,Editor,24.245,6.571,pass
+C,2,Reader,24.348,6.850,pass
+C,2,Home,23.881,6.428,pass
+C,2,Browser,22.876,5.810,pass
+C,2,Home,25.312,7.985,pass
+C,2,Browser,23.986,6.297,pass
+C,2,Home,30.798,13.225,pass
+C,2,Audio,30.210,12.574,pass
+C,2,Home,32.653,14.549,pass
+C,2,Text size,32.880,13.898,pass
+C,2,Intensity,37.870,18.087,pass
+C,2,Text size,36.243,16.550,pass
+C,2,Intensity,34.729,15.508,pass
+C,2,Files,34.346,15.277,pass
+C,2,Calendar,32.282,14.147,pass
+C,2,Packages,28.369,10.390,pass
+C,2,Controls,33.614,15.561,pass
+C,2,Editor,32.961,14.905,pass
+C,2,Controls,32.525,14.620,pass
+C,2,Select keyboard,31.531,13.255,pass
+C,2,Keyboard,26.514,9.378,pass
+C,2,Editor,25.492,8.205,pass
+C,2,Controls,24.008,6.887,pass
+C,2,Select keyboard,23.236,6.174,pass
+C,2,Select move,25.783,8.444,pass
+C,2,Move,23.518,6.486,pass
+C,2,Editor,24.282,7.209,pass
+C,2,Controls,24.987,7.536,pass
+C,2,Select keyboard,24.930,7.689,pass
+C,2,Select move,23.860,6.906,pass
+C,2,Select game,23.474,6.438,pass
+C,2,Game Mode,25.490,8.297,pass
+C,2,Editor,25.941,8.355,pass
+C,2,Home,25.103,7.833,pass
+C,2,Network,25.223,7.362,pass
+C,2,Home,25.892,7.918,pass
+C,2,Sound,24.342,6.002,pass
+C,2,Home,23.825,6.045,pass
+C,2,Power,25.007,7.159,pass
+C,2,Home,26.284,7.872,pass
+C,2,Clock,23.612,5.873,pass
+C,2,Home,25.391,7.505,pass
+C,3,Calculator,23.664,5.933,pass
+C,3,Home,23.480,6.572,pass
+C,3,Editor,24.325,7.357,pass
+C,3,Write review,24.155,6.424,pass
+C,3,Deny write,24.640,6.905,pass
+C,3,Reader,24.104,6.944,pass
+C,3,Read review,24.466,6.839,pass
+C,3,Deny read,25.159,7.509,pass
+C,3,Read review,24.804,7.630,pass
+C,3,Read queued,24.114,6.613,pass
+C,3,Revoke read,24.346,6.378,pass
+C,3,Home,29.775,10.695,pass
+C,3,Calculator,32.773,13.639,pass
+C,3,Home,25.641,7.634,pass
+C,3,Editor,24.922,7.005,pass
+C,3,Reader,27.611,9.712,pass
+C,3,Home,34.372,16.327,pass
+C,3,Browser,32.460,14.495,pass
+C,3,Home,32.590,14.454,pass
+C,3,Browser,32.245,13.240,pass
+C,3,Home,32.735,14.532,pass
+C,3,Audio,32.977,15.034,pass
+C,3,Home,32.712,14.760,pass
+C,3,Text size,28.105,9.705,pass
+C,3,Intensity,26.590,8.279,pass
+C,3,Text size,33.356,13.976,pass
+C,3,Intensity,32.513,13.078,pass
+C,3,Files,31.509,12.199,pass
+C,3,Calendar,27.386,10.103,pass
+C,3,Packages,25.178,7.745,pass
+C,3,Controls,24.966,7.782,pass
+C,3,Editor,25.011,8.039,pass
+C,3,Controls,27.034,9.472,pass
+C,3,Select keyboard,25.143,8.010,pass
+C,3,Keyboard,25.018,7.747,pass
+C,3,Editor,25.394,8.103,pass
+C,3,Controls,28.653,11.226,pass
+C,3,Select keyboard,27.666,10.295,pass
+C,3,Select move,23.149,6.049,pass
+C,3,Move,24.441,7.497,pass
+C,3,Editor,29.584,12.077,pass
+C,3,Controls,30.678,12.447,pass
+C,3,Select keyboard,28.853,11.186,pass
+C,3,Select move,32.901,15.623,pass
+C,3,Select game,27.550,9.885,pass
+C,3,Game Mode,24.959,7.426,pass
+C,3,Editor,23.237,6.384,pass
+C,3,Home,24.841,7.472,pass
+C,3,Network,24.201,6.606,pass
+C,3,Home,24.463,6.577,pass
+C,3,Sound,25.203,7.262,pass
+C,3,Home,24.266,6.422,pass
+C,3,Power,24.586,6.520,pass
+C,3,Home,24.544,6.983,pass
+C,3,Clock,23.459,5.678,pass
+C,3,Home,23.981,6.483,pass

@@ -15,12 +15,12 @@
 
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::Duration;
+use console_waiting::clock::Instant;
 use std::ffi::{CStr, CString, c_char, c_int, c_ulong, c_void};
 use std::fs::Permissions;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use console_core_atomic_writes::{
   Effect, Reader, Ungone, Unwritten, Writer, gone, read_prefix,
@@ -94,27 +94,24 @@ impl Default for PatternAttempts {
   }
 }
 
+#[derive(console_core_words::Words)]
+enum PatternRefusal {
+  #[words(message = "wait 30 seconds after too many pattern attempts")]
+  CoolingDown,
+  #[words(message = "the pattern retry time could not be set")]
+  ClockLimit,
+}
+
 impl PatternAttempts {
   pub fn check(&mut self, letters: &str, hash: &Hash, now: Instant) -> Result<ToGreeter, Never> {
-    use PatternAttemptState::{ClockLimit, CoolingDown, Ready};
+    let failures = match self.0.permitted_at(now) {
+      Ok(failures) => failures,
+      Err(reason) => {
+        let Ok(message) = reason.message();
 
-    let failures = match self.0 {
-      Ready { failures } => failures,
-      CoolingDown { retry_at } => match now.cmp(&retry_at) {
-        std::cmp::Ordering::Less => {
-          return Ok(ToGreeter::Failed(
-            "wait 30 seconds after too many pattern attempts".to_owned(),
-          ));
-        }
-        std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => 0,
-      },
-      ClockLimit => {
-        return Ok(ToGreeter::Failed(
-          "the pattern retry time could not be set".to_owned(),
-        ));
+        return Ok(ToGreeter::Failed(message.to_owned()));
       }
     };
-
     let Ok(matched) = matches(letters, hash);
 
     match matched {
@@ -123,22 +120,40 @@ impl PatternAttempts {
         Ok(ToGreeter::Welcome)
       }
       Matched::No => {
-        let attempted = failures.within_limits_add(1);
-        self.0 = match attempted.cmp(&ATTEMPTS_BEFORE_DELAY) {
-          std::cmp::Ordering::Less => Ready {
-            failures: attempted,
-          },
-          std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {
-            match now.checked_add(RETRY_DELAY) {
-              Some(retry_at) => CoolingDown { retry_at },
-              None => ClockLimit,
-            }
-          }
-        };
-
+        let Ok(next) = PatternAttemptState::failed(failures, now);
+        self.0 = next;
         Ok(ToGreeter::Failed(NOT_THE_PATTERN.to_owned()))
       }
     }
+  }
+}
+
+impl PatternAttemptState {
+  fn permitted_at(self, now: Instant) -> Result<u8, PatternRefusal> {
+    match self {
+      Self::Ready { failures } => Ok(failures),
+      Self::CoolingDown { retry_at } => match now.cmp(&retry_at) {
+        std::cmp::Ordering::Less => Err(PatternRefusal::CoolingDown),
+        std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Ok(0),
+      },
+      Self::ClockLimit => Err(PatternRefusal::ClockLimit),
+    }
+  }
+
+  fn failed(failures: u8, now: Instant) -> Result<Self, Never> {
+    let attempted = failures.within_limits_add(1);
+
+    Ok(match attempted.cmp(&ATTEMPTS_BEFORE_DELAY) {
+      std::cmp::Ordering::Less => Self::Ready {
+        failures: attempted,
+      },
+      std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {
+        match now.checked_add(RETRY_DELAY) {
+          Some(retry_at) => Self::CoolingDown { retry_at },
+          None => Self::ClockLimit,
+        }
+      }
+    })
   }
 }
 
@@ -228,14 +243,18 @@ fn validate_hash(hash: &str) -> Result<(), InvalidHash> {
     (_, _, _, _, _, _) => return Err(InvalidHash),
   };
 
-  let valid = matches!(
-    (&(parameters.len(), salt.len()), digest.len()),
-    ((1.., 1..), 43)
-  ) && [parameters, salt, digest].into_iter().all(|field| {
-    field
-      .bytes()
-      .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'/'))
-  });
+  validate_fields([parameters, salt, digest])
+}
+
+fn validate_fields([parameters, salt, digest]: [&str; 3]) -> Result<(), InvalidHash> {
+  let valid = match (parameters.len(), salt.len(), digest.len()) {
+    (1.., 1.., 43) => [parameters, salt, digest].into_iter().all(|field| {
+      field
+        .bytes()
+        .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'/'))
+    }),
+    _ => false,
+  };
 
   match HashSyntax::from(valid) {
     HashSyntax::Valid => Ok(()),

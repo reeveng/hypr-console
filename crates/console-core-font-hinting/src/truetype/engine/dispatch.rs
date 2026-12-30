@@ -149,12 +149,30 @@ impl<'a> Engine<'a> {
   }
 
   const OPERATIONS: &'a [(Opcode, Operation<'a>); 0x93] = &[
-    (Opcode::SVTCA0, Operation::Variant(Self::set_vectors_to_axis)),
-    (Opcode::SVTCA1, Operation::Variant(Self::set_vectors_to_axis)),
-    (Opcode::SPVTCA0, Operation::Variant(Self::set_vectors_to_axis)),
-    (Opcode::SPVTCA1, Operation::Variant(Self::set_vectors_to_axis)),
-    (Opcode::SFVTCA0, Operation::Variant(Self::set_vectors_to_axis)),
-    (Opcode::SFVTCA1, Operation::Variant(Self::set_vectors_to_axis)),
+    (
+      Opcode::SVTCA0,
+      Operation::Variant(Self::set_vectors_to_axis),
+    ),
+    (
+      Opcode::SVTCA1,
+      Operation::Variant(Self::set_vectors_to_axis),
+    ),
+    (
+      Opcode::SPVTCA0,
+      Operation::Variant(Self::set_vectors_to_axis),
+    ),
+    (
+      Opcode::SPVTCA1,
+      Operation::Variant(Self::set_vectors_to_axis),
+    ),
+    (
+      Opcode::SFVTCA0,
+      Operation::Variant(Self::set_vectors_to_axis),
+    ),
+    (
+      Opcode::SFVTCA1,
+      Operation::Variant(Self::set_vectors_to_axis),
+    ),
     (Opcode::SPVTL0, Operation::Variant(Self::set_vector_to_line)),
     (Opcode::SPVTL1, Operation::Variant(Self::set_vector_to_line)),
     (Opcode::SFVTL0, Operation::Variant(Self::set_vector_to_line)),

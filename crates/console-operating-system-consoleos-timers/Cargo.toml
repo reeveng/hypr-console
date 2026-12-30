@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-effect.workspace = true
 console-core-time.workspace = true
 console-program-contract = { path = "../console-program-contract", default-features = false }
 

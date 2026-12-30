@@ -10,6 +10,7 @@ name = "console_core_directory_listing"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-state-machine.workspace = true

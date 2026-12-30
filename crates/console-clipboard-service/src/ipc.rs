@@ -21,14 +21,17 @@ use console_clipboard_client::{
 };
 pub(crate) use console_clipboard_client::{MAX_PNG_REQUEST, Reply, Request};
 
-pub trait ClipboardServices {
+pub trait SessionFiles {
   type Places: Locations;
   type Files: FileSystem;
-  type Sockets: Connector + Listeners;
 
   fn places(&mut self) -> &mut Self::Places;
 
   fn files(&mut self) -> &mut Self::Files;
+}
+
+pub trait SessionSockets {
+  type Sockets: Connector + Listeners;
 
   fn sockets(&mut self) -> &mut Self::Sockets;
 }
@@ -40,12 +43,6 @@ pub struct LocalClipboard {
 }
 
 impl LocalClipboard {
-  pub fn run<Value, Failure>(
-    effect: impl Effect<Value, Failure, Self>,
-  ) -> Result<Value, Failure> {
-    effect.provide_with(Self::acquire()).run(&mut ())
-  }
-
   #[must_use = "acquire the local provider when the program runs"]
   pub fn acquire<Failure>() -> impl Effect<Self, Failure, ()> {
     |_: &mut ()| Ok(Self::default())
@@ -62,10 +59,9 @@ impl Default for LocalClipboard {
   }
 }
 
-impl ClipboardServices for LocalClipboard {
+impl SessionFiles for LocalClipboard {
   type Places = LocalPlaces;
   type Files = LocalFiles;
-  type Sockets = LocalSocket;
 
   fn places(&mut self) -> &mut Self::Places {
     &mut self.places
@@ -74,6 +70,10 @@ impl ClipboardServices for LocalClipboard {
   fn files(&mut self) -> &mut Self::Files {
     &mut self.files
   }
+}
+
+impl SessionSockets for LocalClipboard {
+  type Sockets = LocalSocket;
 
   fn sockets(&mut self) -> &mut Self::Sockets {
     &mut self.sockets
@@ -97,7 +97,7 @@ fn capture_path(places: &mut impl Locations) -> io::Result<PathBuf> {
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn capture<Dependency: ClipboardServices>() -> impl Effect<Capture, io::Error, Dependency> {
+pub fn capture<Dependency: SessionFiles>() -> impl Effect<Capture, io::Error, Dependency> {
   |services: &mut Dependency| {
     let flag = capture_path(services.places())?;
 
@@ -112,7 +112,7 @@ pub fn capture<Dependency: ClipboardServices>() -> impl Effect<Capture, io::Erro
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn set_capture<Dependency: ClipboardServices>(
+pub fn set_capture<Dependency: SessionFiles>(
   capture: Capture,
 ) -> impl Effect<(), io::Error, Dependency> {
   move |services: &mut Dependency| {
@@ -121,14 +121,18 @@ pub fn set_capture<Dependency: ClipboardServices>(
 
     match capture {
       Capture::Paused => create_pause_marker(&flag, files),
-      Capture::Recording => match filesystem::remove_file(flag).run(files) {
-        Ok(()) => Ok(()),
-        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-          Ordering::Equal => Ok(()),
-          Ordering::Less | Ordering::Greater => Err(fault),
-        },
-      },
+      Capture::Recording => remove_pause_marker(&flag, files),
     }
+  }
+}
+
+fn remove_pause_marker(flag: &Path, files: &mut impl FileSystem) -> io::Result<()> {
+  match filesystem::remove_file(flag).run(files) {
+    Ok(()) => Ok(()),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => Err(fault),
+    },
   }
 }
 
@@ -156,8 +160,8 @@ fn create_pause_marker(flag: &Path, files: &mut impl FileSystem) -> io::Result<(
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn listen<Dependency: ClipboardServices>() -> impl Effect<UnixListener, io::Error, Dependency>
-{
+pub fn listen<Dependency: SessionFiles + SessionSockets>()
+-> impl Effect<UnixListener, io::Error, Dependency> {
   |services: &mut Dependency| {
     let socket = path(services.places())?;
     let parent = socket
@@ -172,7 +176,10 @@ pub fn listen<Dependency: ClipboardServices>() -> impl Effect<UnixListener, io::
   }
 }
 
-fn bind(socket: &Path, services: &mut impl ClipboardServices) -> io::Result<UnixListener> {
+fn bind(
+  socket: &Path,
+  services: &mut (impl SessionFiles + SessionSockets),
+) -> io::Result<UnixListener> {
   match unix_stream::bind(socket).run(services.sockets()) {
     Ok(listener) => Ok(listener),
     Err(fault) => match fault.kind().cmp(&io::ErrorKind::AddrInUse) {
@@ -185,7 +192,7 @@ fn bind(socket: &Path, services: &mut impl ClipboardServices) -> io::Result<Unix
 fn rebind_stale(
   socket: &Path,
   bind_fault: io::Error,
-  services: &mut impl ClipboardServices,
+  services: &mut (impl SessionFiles + SessionSockets),
 ) -> io::Result<UnixListener> {
   match connect(socket).run(services.sockets()) {
     Ok(_active) => Err(bind_fault),

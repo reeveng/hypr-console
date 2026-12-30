@@ -22,6 +22,8 @@ rustix.workspace = true
 fault-injection = []
 
 [dev-dependencies]
+console-program-lifetime.workspace = true
+console-core-time.workspace = true
 console-core-temporary-directories.workspace = true
 
 [lints]

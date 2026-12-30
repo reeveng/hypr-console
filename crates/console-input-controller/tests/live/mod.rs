@@ -17,7 +17,6 @@
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -87,8 +86,10 @@ fn wait_for(name: &str, since: &BTreeSet<PathBuf>) -> Result<Option<Device>, Nev
     Ok(
       every
         .into_iter()
-        .reject(|device| since.contains(&device.path))
-        .find(|device| device.name.as_deref() == Some(name)),
+        .find_map(|device| match since.get(&device.path) {
+          Some(_) => None,
+          None => (device.name.as_deref() == Some(name)).then_some(device),
+        }),
     )
   }))
 }
@@ -493,11 +494,10 @@ fn read_once(
 ) -> Result<Ready, Never> {
   match console_operating_system::Effect::run(Device::read_events(), out) {
     Ok(arrived) => {
-      every.extend(
-        arrived
-          .into_iter()
-          .reject(|event| event.kind == EventType::SYNCHRONIZATION),
-      );
+      every.extend(arrived.into_iter().flat_map(|event| match event.kind {
+        EventType::SYNCHRONIZATION => None,
+        EventType(_) => Some(event),
+      }));
 
       Ok(Ready::NotYet)
     }
@@ -542,25 +542,33 @@ impl Running {
     console_waiting::clock::LiveClock::run(until(patience, || {
       let Ok(said) = self.said();
 
-      Ok(Ready::from(
-        READS
-          .iter()
-          .all(|name| said.contains(&format!("reading the {name}"))),
-      ))
+      for name in READS {
+        match said.find(&format!("reading the {name}")) {
+          None => return Ok(Ready::NotYet),
+          Some(_) => {}
+        }
+      }
+
+      Ok(Ready::Yes)
     }))
   }
 
   pub fn ran(&self) -> Result<Vec<Vec<String>>, Failure> {
     let Ok(patience) = Schedule::of(PATIENCE);
     let Ok(_) = console_waiting::clock::LiveClock::run(until(patience, || {
-      let answered = [&self.ran_at, &self.asked.at].into_iter().any(|at| {
-        console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::read_text(at),
-        )
-        .is_ok_and(|held| held.contains('\n'))
-      });
+      for at in [&self.ran_at, &self.asked.at] {
+        let held = match LocalFiles::run(filesystem::read_text(at)) {
+          Ok(held) => held,
+          Err(_unavailable) => continue,
+        };
 
-      Ok(Ready::from(answered))
+        match held.split_once('\n') {
+          Some(_) => return Ok(Ready::Yes),
+          None => {}
+        }
+      }
+
+      Ok(Ready::NotYet)
     }));
 
     self.commands()
@@ -585,8 +593,8 @@ impl Running {
     Ok(
       events
         .iter()
-        .reject(|event| (&event.kind, &event.code) != (&kind, &code))
-        .fold(0, |sum, event| sum.within_limits_add(event.value)),
+        .flat_map(|event| ((event.kind, event.code) == (kind, code)).then_some(event.value))
+        .fold(0, |sum, value| sum.within_limits_add(value)),
     )
   }
 
@@ -603,8 +611,10 @@ impl Running {
         .split_inclusive('\n')
         .chain(asked.split_inclusive('\n'))
         .flat_map(|line| line.strip_suffix('\n'))
-        .reject(|line| line.is_empty())
-        .map(|line| line.split('\t').map(str::to_string).collect())
+        .flat_map(|line| match line {
+          "" => None,
+          _command => Some(line.split('\t').map(str::to_string).collect()),
+        })
         .collect(),
     )
   }

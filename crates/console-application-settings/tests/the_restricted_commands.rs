@@ -8,6 +8,7 @@ use std::process::Command;
 use console_core_atomic_writes::filesystem::{self, TemporaryPath};
 use console_core_atomic_writes::{LocalFiles, whole};
 use console_core_external_programs::{LocalPrograms, Programs, command_for};
+use console_core_internal_programs::{LocalInternalPrograms, current_command};
 use console_core_places::{LocalPlaces, Locations};
 use console_core_temporary_directories::{LocalTemporaryDirectories, private};
 use console_operating_system::{
@@ -26,8 +27,7 @@ fn fixture() -> io::Result<TemporaryPath> {
 }
 
 fn isolated(root: &Path) -> io::Result<Command> {
-  let test = std::env::current_exe()?;
-  let Ok(mut child) = command_for(test);
+  let mut child = LocalInternalPrograms::run(current_command())?;
   child
     .env_clear()
     .env("HOME", root)

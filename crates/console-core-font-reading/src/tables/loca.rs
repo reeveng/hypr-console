@@ -11,6 +11,7 @@ use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_font_types::{BigEndian, GlyphId, Tag};
 #[cfg(feature = "experimental_traverse")]
 use console_core_never::Never;
+use console_core_schema::{Identity, Schema};
 
 #[cfg(feature = "experimental_traverse")]
 use crate::traversal;
@@ -27,12 +28,20 @@ pub enum OffsetOrder {
   OutOfOrder,
 }
 
-impl From<bool> for OffsetOrder {
-  fn from(sorted: bool) -> Self {
-    match sorted {
-      true => Self::Nondecreasing,
-      false => Self::OutOfOrder,
+impl OffsetOrder {
+  fn of<T: Ord>(offsets: &[T]) -> Result<Self, console_core_never::Never> {
+    use core::cmp::Ordering;
+
+    for [start, end] in offsets.array_windows() {
+      let Ok(order) = Identity::<&T>::SCHEMA.compare(&start, &end);
+
+      match order {
+        Ordering::Greater => return Ok(Self::OutOfOrder),
+        Ordering::Less | Ordering::Equal => {}
+      }
     }
+
+    Ok(Self::Nondecreasing)
   }
 }
 
@@ -107,16 +116,11 @@ impl<'a> Loca<'a> {
     )
   )]
   pub fn offset_order(&self) -> OffsetOrder {
-    OffsetOrder::from(match self {
-      Loca::Short(data) => data
-        .iter()
-        .zip(data.iter().skip(1))
-        .all(|(start, end)| start <= end),
-      Loca::Long(data) => data
-        .iter()
-        .zip(data.iter().skip(1))
-        .all(|(start, end)| start <= end),
-    })
+    let Ok(order) = match self {
+      Loca::Short(data) => OffsetOrder::of(data),
+      Loca::Long(data) => OffsetOrder::of(data),
+    };
+    order
   }
 
   #[must_use]

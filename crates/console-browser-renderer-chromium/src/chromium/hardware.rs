@@ -139,9 +139,9 @@ impl Pipe {
       Some(Step::Resume) => return Ok(Message::Ignored),
     };
 
-    match (&reply.result, &reply.error) {
-      (Some(_), None) => self.configure_child(session, next, transport)?,
-      _ => console_core_logging::debug!("Chromium child privacy policy failed at {step:?}"),
+    match &reply.body {
+      super::ReplyBody::Result(_) => self.configure_child(session, next, transport)?,
+      super::ReplyBody::Error(_) | super::ReplyBody::Missing => console_core_logging::debug!("Chromium child privacy policy failed at {step:?}"),
     }
 
     Ok(Message::Ignored)

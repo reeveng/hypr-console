@@ -52,6 +52,10 @@ fn a_launched_program_is_in_a_scope_of_its_own() -> Result<(), Failure> {
     }
   }
 
+  check_scope()
+}
+
+fn check_scope() -> Result<(), Failure> {
   let arguments = vec![String::from("sleep"), String::from(HELD)];
   let Ok((_, wrapped)) = LocalSystemd::run(in_a_scope_of_its_own(None, &arguments));
   let (program, rest) = wrapped
@@ -76,18 +80,23 @@ fn a_launched_program_is_in_a_scope_of_its_own() -> Result<(), Failure> {
   let Ok(pid) = child.id();
   let Ok(cgroup) = wait_for_cgroup(pid);
   let _exit = LiveClock::run(child.kill_and_wait(MOVES))?;
+  verify_scope(pid, cgroup)
+}
+
+fn verify_scope(pid: u32, cgroup: Option<String>) -> Result<(), Failure> {
   let observed = cgroup.ok_or(format!(
     "/proc/{pid}/cgroup could not be read, though the program was given {HELD} seconds \
          to be there. Something ended it early, and this test has asked nothing."
   ))?;
 
-  assert_eq!(
-    moved(&observed),
-    Ok(Moved::Yes),
-    "the launched program did not enter its own run-p scope: {observed}"
-  );
+  let Ok(scope) = moved(&observed);
 
-  Ok(())
+  match scope {
+    Moved::Yes => Ok(()),
+    Moved::No => Err(Failure::from(format!(
+      "the launched program did not enter its own run-p scope: {observed}"
+    ))),
+  }
 }
 
 fn moved(cgroup: &str) -> Result<Moved, Never> {

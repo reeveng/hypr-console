@@ -1,8 +1,7 @@
 //! Support Layout Closure
 
 use console_core_font_types::{BigEndian, GlyphId16, Offset16};
-use console_core_integer_sets::{Membership, Overlap};
-use console_core_iteration::reject::*;
+use console_core_integer_sets::{Membership, Overlap, Presence};
 
 use super::{
   ArrayOfOffsets, ChainedClassSequenceRule, ChainedClassSequenceRuleSet, ChainedSequenceContext,
@@ -67,15 +66,16 @@ impl<'a> CollectFeaturesContext<'a> {
       feature_indices_filter: feature_records
         .iter()
         .enumerate()
-        .reject(|(_i, record)| {
+        .flat_map(|(idx, record)| {
           let Ok(feature_tag) = record.feature_tag();
-          let Ok(value_58) = features.contains(feature_tag);
 
-          value_58 != console_core_integer_sets::Presence::Present
-        })
-        .map(|(idx, _)| {
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(idx);
-          migrated_value
+          match features.contains(feature_tag) {
+            Ok(Presence::Present) => {
+              let Ok(index) = console_core_number_conversion::wrapped::<_, u16>(idx);
+              Some(index)
+            }
+            Ok(Presence::Absent) => None,
+          }
         })
         .collect(),
       table_head,
@@ -533,12 +533,14 @@ impl FeatureVariations<'_> {
 
       let Ok(substitutions) = subs.substitutions();
 
-      'over_sub_record_2: for sub_record in substitutions.iter().reject(|sub_rec| {
-        let Ok(feature_index) = sub_rec.feature_index();
-        let Ok(value_66) = feature_indices.contains(feature_index);
+      'over_sub_record_2: for sub_record in substitutions.iter() {
+        let Ok(feature_index) = sub_record.feature_index();
 
-        value_66 != console_core_integer_sets::Presence::Present
-      }) {
+        match feature_indices.contains(feature_index) {
+          Ok(Presence::Present) => {}
+          Ok(Presence::Absent) => continue 'over_sub_record_2,
+        }
+
         let Ok(alternate_feature_offset) = sub_record.alternate_feature_offset();
         let Ok(alternate_feature_nullness) = alternate_feature_offset.nullness();
 
@@ -933,9 +935,11 @@ where
       Err(unreadable_layout_record) => Some(Err(unreadable_layout_record)),
     }) {
       let positioning_subtable = t?;
-      let intersects = positioning_subtable.intersects(glyph_set)?;
+      let overlap = positioning_subtable
+        .intersects(glyph_set)
+        .map(Overlap::from)?;
 
-      match Overlap::from(intersects) {
+      match overlap {
         Overlap::Intersecting => {
           return Ok(true);
         }
@@ -1101,13 +1105,16 @@ impl Format1Rule<'_> {
 
 impl Intersect for &[BigEndian<GlyphId16>] {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
-    Ok(self.iter().all(|g| {
-      let Ok(value_84) = g.get();
+    for glyph in self.iter() {
+      let Ok(id) = glyph.get();
 
-      let Ok(value_74) = glyph_set.contains(GlyphId::from(value_84));
+      match glyph_set.contains(GlyphId::from(id)) {
+        Ok(Presence::Present) => {}
+        Ok(Presence::Absent) => return Ok(false),
+      }
+    }
 
-      value_74 == console_core_integer_sets::Presence::Present
-    }))
+    Ok(true)
   }
 }
 
@@ -1125,9 +1132,9 @@ impl Intersect for Format1Rule<'_> {
         let Ok(lookahead) = table.lookahead_sequence();
 
         for sequence in [backtrack, input, lookahead] {
-          let intersects = sequence.intersects(glyph_set)?;
+          let overlap = sequence.intersects(glyph_set).map(Overlap::from)?;
 
-          match Overlap::from(intersects) {
+          match overlap {
             Overlap::Disjoint => return Ok(false),
             Overlap::Intersecting => {}
           }
@@ -1149,9 +1156,9 @@ impl LookupClosure for Format1Rule<'_> {
     }
 
     let Ok(glyphs) = c.glyphs();
-    let overlaps = self.intersects(glyphs)?;
+    let overlap = self.intersects(glyphs).map(Overlap::from)?;
 
-    match console_core_integer_sets::Overlap::from(overlaps) {
+    match overlap {
       console_core_integer_sets::Overlap::Intersecting => {}
       console_core_integer_sets::Overlap::Disjoint => return Ok(()),
     }
@@ -1363,13 +1370,16 @@ impl ClassSequenceRule<'_> {
   ) -> Result<crate::Overlap, console_core_never::Never> {
     let Ok(input_sequence) = self.input_sequence();
 
-    Ok(crate::Overlap::from(input_sequence.iter().all(|c| {
-      let Ok(value_42) = c.get();
+    for entry in input_sequence {
+      let Ok(class) = entry.get();
 
-      let Ok(value_68) = input_classes.contains(value_42);
+      match input_classes.contains(class) {
+        Ok(Presence::Present) => {}
+        Ok(Presence::Absent) => return Ok(Overlap::Disjoint),
+      }
+    }
 
-      value_68 == console_core_integer_sets::Presence::Present
-    })))
+    Ok(Overlap::Intersecting)
   }
 }
 
@@ -1519,12 +1529,9 @@ impl Intersect for ContextFormat1<'_> {
         let Ok(explicit_value) = self.rule_sets();
         explicit_value
       })
-      .flat_map(|(g, rule_set)| {
-        rule_set.transpose().reject(|_| {
-          let Ok(value_90) = glyph_set.contains(GlyphId::from(g));
-
-          value_90 != console_core_integer_sets::Presence::Present
-        })
+      .flat_map(|(g, rule_set)| match glyph_set.contains(GlyphId::from(g)) {
+        Ok(Presence::Present) => rule_set.transpose(),
+        Ok(Presence::Absent) => None,
       })
     {
       let rule_set_2 = rule_set?;
@@ -1539,9 +1546,9 @@ impl Intersect for ContextFormat1<'_> {
           }
         };
 
-        let intersects = rule_3.intersects(glyph_set)?;
+        let overlap = rule_3.intersects(glyph_set).map(Overlap::from)?;
 
-        match Overlap::from(intersects) {
+        match overlap {
           Overlap::Intersecting => {
             return Ok(true);
           }
@@ -1568,28 +1575,26 @@ impl LookupClosure for ContextFormat1<'_> {
     let intersected_idxes: IntSet<u16> = coverage
       .iter()
       .enumerate()
-      .reject(|&(_, g)| {
-        let Ok(value_91) = glyph_set.contains(GlyphId::from(g));
-
-        value_91 != console_core_integer_sets::Presence::Present
-      })
-      .map(|(idx, _)| {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(idx);
-        migrated_value
-      })
+      .flat_map(
+        |(idx, glyph)| match glyph_set.contains(GlyphId::from(glyph)) {
+          Ok(Presence::Present) => {
+            let Ok(index) = console_core_number_conversion::wrapped::<_, u16>(idx);
+            Some(index)
+          }
+          Ok(Presence::Absent) => None,
+        },
+      )
       .collect();
 
     let Ok(rule_sets) = self.rule_sets();
 
     for rule_set in rule_sets.enumerate().flat_map(|(idx, rule_set)| {
-      rule_set.transpose().reject(|_| {
-        let Ok(value_92) = intersected_idxes.contains({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(idx);
-          migrated_value
-        });
+      let Ok(index) = console_core_number_conversion::wrapped::<_, u16>(idx);
 
-        value_92 != console_core_integer_sets::Presence::Present
-      })
+      match intersected_idxes.contains(index) {
+        Ok(Presence::Present) => rule_set.transpose(),
+        Ok(Presence::Absent) => None,
+      }
     }) {
       match c.lookup_budget() {
         Ok(TraversalBudget::Exhausted) => {
@@ -1871,18 +1876,20 @@ impl LookupClosure for ContextFormat2<'_> {
 
 impl Intersect for ContextFormat3<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
-    self
-      .matches_glyphs(glyph_set)
-      .map(|overlap| overlap == crate::Overlap::Intersecting)
+    let overlap = self.matches_glyphs(glyph_set)?;
+    Ok(match overlap {
+      Overlap::Intersecting => true,
+      Overlap::Disjoint => false,
+    })
   }
 }
 
 impl LookupClosure for ContextFormat3<'_> {
   fn closure_lookups(&self, c: &mut LookupClosureCtx, _arg: u16) -> Result<(), ReadError> {
     let Ok(glyphs) = c.glyphs();
-    let intersects = self.intersects(glyphs)?;
+    let overlap = self.intersects(glyphs).map(Overlap::from)?;
 
-    match Overlap::from(intersects) {
+    match overlap {
       Overlap::Disjoint => {
         return Ok(());
       }

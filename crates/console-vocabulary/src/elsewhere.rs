@@ -43,21 +43,14 @@ impl fmt::Display for Unlisted {
 
 impl std::error::Error for Unlisted {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, console_core_words::Words)]
 pub enum Name {
+  #[words(description = "a crate in this tree")]
   ACrate,
+  #[words(description = "a program this desktop runs")]
   AProgram,
+  #[words(description = "a package this desktop installs")]
   APackage,
-}
-
-impl Name {
-  pub fn description(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Name::ACrate => "a crate in this tree",
-      Name::AProgram => "a program this desktop runs",
-      Name::APackage => "a package this desktop installs",
-    })
-  }
 }
 
 #[derive(Debug, Clone, Default)]

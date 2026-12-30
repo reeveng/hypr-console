@@ -113,6 +113,17 @@ pub fn timeouts<'socket>(
 }
 
 #[must_use = "this effect does nothing until it is run"]
+pub fn duplicate<'socket>() -> impl Effect<UnixDatagram, io::Error, &'socket UnixDatagram> {
+  |socket: &mut &'socket UnixDatagram| socket.try_clone()
+}
+
+#[doc = "Shut down this endpoint including outstanding descriptor copies."]
+#[must_use = "this effect does nothing until it is run"]
+pub fn shutdown<'socket>() -> impl Effect<(), io::Error, &'socket UnixDatagram> {
+  |socket: &mut &'socket UnixDatagram| socket.shutdown(std::net::Shutdown::Both)
+}
+
+#[must_use = "this effect does nothing until it is run"]
 pub fn nonblocking<'socket>() -> impl Effect<(), io::Error, &'socket UnixDatagram> {
   |socket: &mut &'socket UnixDatagram| socket.set_nonblocking(true)
 }

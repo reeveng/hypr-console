@@ -23,16 +23,15 @@ use console_core_external_programs::Program;
 use console_core_geometry::Size;
 use console_core_iteration::Step;
 use console_core_never::Never;
-use console_core_state_machine::{Machine, Transition};
+use console_core_state_machine::{MultiEffectMachine, Transition};
 use console_core_words::Words;
 use console_login_greeter::picture::render;
 use console_login_greeter::session::{press, touch};
 use console_login_window::stored_pattern::{self, PatternStoreError};
 use console_panel_user_interface::ui::painting::{Rendered, painter};
 use console_panel_user_interface::ui::surface::{
-  Anchor, Closed, Keyboard, KeyboardEvent, Margin, Room, Surface, SurfaceError, Under, Wanted,
+  Anchor, Closed, Keyboard, Margin, Room, Surface, SurfaceError, Under, Wanted,
 };
-use console_program_contract::{Effect, Event, Exit};
 
 const WHO: &str = "settings-login-pattern";
 
@@ -198,11 +197,11 @@ fn collect_events(
   drawing: &mut Drawing,
   home: &Path,
 ) -> Result<Flow, LoginPatternError> {
-  let Ok(keys) = surface.keyboard_events();
+  let Ok(keys) = surface.physical_key_presses();
   let Ok(pointer) = surface.pointer_events();
   let Ok(logical) = surface.logical();
-  let pressed = keys.into_iter().flat_map(|KeyboardEvent::Down { key }| {
-    let Ok(press) = press(key);
+  let pressed = keys.into_iter().flat_map(|key| {
+    let Ok(press) = press(key.translated);
 
     press.map(LoginPatternEvent::Pressed)
   });
@@ -239,30 +238,18 @@ fn apply_event(
   event: LoginPatternEvent,
   home: &Path,
 ) -> Result<Flow, LoginPatternError> {
-  let Ok(Transition { state, effects }) =
-    LoginPattern::transition(drawing.clone(), Event::Custom(event));
+  let Ok(Transition { state, effects }) = LoginPattern::transition(drawing.clone(), event);
 
   *drawing = state;
 
   for effect in effects {
     match effect {
-      Effect::Custom(LoginPatternEffect::Save(secret)) => {
+      LoginPatternEffect::Save(secret) => {
         let Ok(letters) = secret.as_str();
 
         save_pattern(letters, home)?;
       }
-      Effect::Stop(Exit::Success | Exit::Failure(_)) => return Ok(Flow::Finished),
-      Effect::Run(_)
-      | Effect::Stream(_)
-      | Effect::Fork(_)
-      | Effect::Interrupt(_)
-      | Effect::Prompt(_)
-      | Effect::Spawn(_)
-      | Effect::Subscribe(_)
-      | Effect::Unsubscribe(_)
-      | Effect::Write(_)
-      | Effect::Notify(_)
-      | Effect::Print(_) => {}
+      LoginPatternEffect::Finish => return Ok(Flow::Finished),
     }
   }
 

@@ -18,8 +18,11 @@ camera = [
   "dep:console-core-internal-programs",
   "dep:console-core-iteration",
   "dep:console-core-logging",
+  "dep:console-core-never",
   "dep:console-core-number-conversion",
+  "dep:console-core-state-machine",
   "dep:console-core-time",
+  "dep:console-core-words",
   "dep:console-operating-system",
   "dep:console-pictures",
   "dep:console-panel-user-interface",
@@ -33,9 +36,12 @@ console-core-geometry.workspace = true
 console-core-internal-programs = { workspace = true, optional = true }
 console-core-iteration = { workspace = true, optional = true }
 console-core-logging = { workspace = true, features = ["std"], optional = true }
+console-core-never = { workspace = true, optional = true }
 console-core-number-conversion = { workspace = true, optional = true }
 console-core-raster-image-decoding = { path = "../console-core-raster-image-decoding", default-features = false }
+console-core-state-machine = { workspace = true, optional = true }
 console-core-time = { workspace = true, optional = true }
+console-core-words = { workspace = true, optional = true }
 console-operating-system = { workspace = true, features = ["camera"], optional = true }
 console-panel-user-interface = { workspace = true, optional = true }
 console-pictures = { workspace = true, optional = true }

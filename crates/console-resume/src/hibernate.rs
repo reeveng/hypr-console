@@ -1,8 +1,10 @@
-//! logind hands the running session to the kernel. No session files are
-//! loaded or written here, even if the request is refused.
+//! Ask participants to protect pending changes before handing the live
+//! session to logind. A refusal leaves the running programs in place.
 
 use console_core_external_programs::{Program, Programs};
 use console_core_never::Never;
+use console_core_time::Duration;
+use console_operating_system::recovery::{self, Reason};
 use console_operating_system_sleep::{Hibernate, LiveSession, Progress};
 use std::io;
 
@@ -19,6 +21,7 @@ impl<Provider: Programs> Hibernate for Logind<Provider> {
   type Error = io::Error;
 
   fn hibernate(&mut self, LiveSession: LiveSession) -> io::Result<Progress> {
+    let Ok(()) = recovery::best_effort(Reason::Hibernate, Duration::from_secs(2));
     let Ok(mut command) = request();
     let reply = self.0.capture(&mut command)?;
 

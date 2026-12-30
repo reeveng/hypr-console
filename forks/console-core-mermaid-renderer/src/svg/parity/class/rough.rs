@@ -1,4 +1,4 @@
-use super::super::roughjs_common::{controlled, ops_to_svg_path_d, parse_hex_color_to_srgba};
+use super::super::roughjs_common::{controlled, ops_to_svg_path_d};
 use super::super::*;
 
 #[must_use]
@@ -42,15 +42,17 @@ pub(super) fn class_rough_hachure_rect_paths(
     work_meter: &crate::resources::OperationWorkMeter,
     randomness: &roughr::core::RoughRandomness,
 ) -> Option<(String, String)> {
+    let Ok(parsed_fill) = roughr::Srgba::from_hex_literal(fill);
     let fill_2 =
-        match parse_hex_color_to_srgba(fill) {
+        match parsed_fill {
             ::core::option::Option::Some(present) => present,
-            ::core::option::Option::None => roughr::Srgba::new(0.0, 0.0, 0.0, 1.0),
+            ::core::option::Option::None => roughr::Srgba::from([0.0, 0.0, 0.0, 1.0]),
         };
+    let Ok(parsed_stroke) = roughr::Srgba::from_hex_literal(stroke);
     let stroke_2 =
-        match parse_hex_color_to_srgba(stroke) {
+        match parsed_stroke {
             ::core::option::Option::Some(present) => present,
-            ::core::option::Option::None => roughr::Srgba::new(0.0, 0.0, 0.0, 1.0),
+            ::core::option::Option::None => roughr::Srgba::from([0.0, 0.0, 0.0, 1.0]),
         };
     let (dash0, dash1) = class_parse_stroke_dash_pair(stroke_dasharray);
     let options = roughr::core::OptionsBuilder::default()
@@ -116,10 +118,11 @@ pub(super) fn class_rough_hand_drawn_line_path(
     work_meter: &crate::resources::OperationWorkMeter,
     randomness: &roughr::core::RoughRandomness,
 ) -> Option<String> {
+    let Ok(parsed_stroke) = roughr::Srgba::from_hex_literal(stroke);
     let stroke_2 =
-        match parse_hex_color_to_srgba(stroke) {
+        match parsed_stroke {
             ::core::option::Option::Some(present) => present,
-            ::core::option::Option::None => roughr::Srgba::new(0.0, 0.0, 0.0, 1.0),
+            ::core::option::Option::None => roughr::Srgba::from([0.0, 0.0, 0.0, 1.0]),
         };
     let (dash0, dash1) = class_parse_stroke_dash_pair(stroke_dasharray);
     let mut options = roughr::core::OptionsBuilder::default()

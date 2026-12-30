@@ -32,6 +32,16 @@ impl EffectDependencies for Work {
 }
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = source connection monitor"]
+#[doc = "Lifetime = 1 connection observation"]
+#[doc = "Cost = 1 refresh per change"]
+#[doc = "Failure = Mark a lost source interrupted"]
+#[doc = "Recovery = Refresh on reconnect or first idle observation"]
+#[doc = "Late events = Repeated loss does not repeat the refresh"]
+#[doc = "Authorize Initialize by source driver -> none"]
+#[doc = "Authorize Connected by transport -> Refresh"]
+#[doc = "Authorize Idle by poller -> Refresh"]
+#[doc = "Authorize Lost by transport -> Refresh"]
 impl SingleEffectMachine for Monitor {
   type State = Self;
   type Input = ();

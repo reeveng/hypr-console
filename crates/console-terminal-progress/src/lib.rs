@@ -50,9 +50,12 @@
 //! asked about, which is what that rule was for, and a stream that is not a
 //! screen still gets a plain line per finished item and no redrawing at all.
 
+mod bar;
+pub use bar::Change;
 use console_core_arithmetic::{Percent, WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_u16};
+use console_core_state_machine::SingleEffectMachine;
 
 use std::io::IsTerminal;
 use std::io::Write;
@@ -230,8 +233,7 @@ fn write_output(out: &mut impl Write, line: std::fmt::Arguments<'_>) -> Result<(
 #[derive(Debug)]
 pub struct Bar {
   watched: Watched,
-  at: u32,
-  many: u32,
+  count: Progress,
   into: Percent,
   doing: String,
   now: String,
@@ -240,82 +242,57 @@ pub struct Bar {
 impl Bar {
   pub fn of(many: u32) -> Result<Self, Never> {
     let Ok(watched) = detect_terminal();
-
-    Ok(Bar {
-      watched,
-      at: 0,
-      many,
-      into: Percent::ZERO,
-      doing: String::new(),
-      now: String::new(),
-    })
+    let Ok(initial) = Self::initialize(&(watched, many), None);
+    Ok(initial.state)
   }
 
   pub fn without_terminal(many: u32) -> Result<Self, Never> {
-    Ok(Bar {
-      watched: Watched::Not,
-      at: 0,
-      many,
-      into: Percent::ZERO,
-      doing: String::new(),
-      now: String::new(),
-    })
+    let Ok(initial) = Self::initialize(&(Watched::Not, many), None);
+    Ok(initial.state)
   }
 
   pub fn many(&mut self, many: u32) -> Result<(), Never> {
-    self.many = many;
-
-    Ok(())
+    self.update(Change::Total(many))
   }
 
   pub fn on(&mut self, doing: &str) -> Result<(), Never> {
-    self.at = self.at.within_limits_add(1);
-    self.into = Percent::ZERO;
-    self.doing = doing.to_string();
-    self.now = String::new();
-
-    self.redraw()
+    self.onto(doing, 0)
   }
 
   pub fn onto(&mut self, doing: &str, into: u16) -> Result<(), Never> {
-    self.at = self.at.within_limits_add(1);
-    let Ok(level) = Percent::clamped(into);
-    self.into = level;
-    self.doing = doing.to_string();
-    self.now = String::new();
-
-    self.redraw()
+    self.update(Change::Start {
+      label: doing.to_owned(),
+      percent: into,
+    })
   }
 
   pub fn set_progress(&mut self, into: u16, now: &str) -> Result<(), Never> {
-    let Ok(level) = Percent::clamped(into);
-    self.into = self.into.max(level);
-    self.now = now.to_string();
-
-    self.redraw()
+    self.update(Change::Advance {
+      percent: into,
+      detail: now.to_owned(),
+    })
   }
 
   pub fn full(&mut self) -> Result<(), Never> {
-    self.into = Percent::FULL;
-    self.now = String::new();
-
-    self.draw(Ending::Stays)
+    self.update(Change::Complete { label: None })
   }
 
   pub fn stays(&mut self, doing: &str) -> Result<(), Never> {
-    self.doing = doing.to_string();
-    self.into = Percent::FULL;
-    self.now = String::new();
+    self.update(Change::Complete {
+      label: Some(doing.to_owned()),
+    })
+  }
 
-    self.draw(Ending::Stays)
+  fn update(&mut self, change: Change) -> Result<(), Never> {
+    let Ok(ending) = Self::apply_to(self, change);
+    self.present(ending)
   }
 
   pub fn say(&self, line: &str) -> Result<(), Never> {
     let Ok(()) = self.wiped();
-
     let Ok(()) = write_output(&mut std::io::stdout().lock(), format_args!("{line}\n"));
-
-    self.redraw()
+    let Ok(ending) = self.redraw();
+    self.present(ending)
   }
 
   pub fn wiped(&self) -> Result<(), Never> {
@@ -325,47 +302,43 @@ impl Bar {
     }
   }
 
+  pub fn caption(&self) -> Result<String, Never> {
+    caption(&self.doing, Now(&self.now))
+  }
+
+  pub fn label(&self) -> Result<&str, Never> {
+    Ok(&self.doing)
+  }
+
   pub fn line(&self) -> Result<String, Never> {
-    let Ok(said) = caption(&self.doing, Now(&self.now));
-
-    progress_line(
-      Progress {
-        done: self.at,
-        many: self.many,
-      },
-      &said,
-      self.into,
-    )
+    let Ok(said) = self.caption();
+    progress_line(self.count, &said, self.into)
   }
 
-  fn redraw(&self) -> Result<(), Never> {
-    match self.watched {
-      Watched::Screen => self.draw(Ending::Again),
-      Watched::Not => Ok(()),
-    }
-  }
+  #[doc = "Write the output requested by a committed bar transition."]
+  pub fn present(&self, pending: Option<Ending>) -> Result<(), Never> {
+    match (self.watched, pending) {
+      (_, None) | (Watched::Not, Some(Ending::Again)) => Ok(()),
+      (Watched::Screen, Some(ending)) => {
+        let Ok(drawn) = self.line();
+        let suffix = match ending {
+          Ending::Stays => "\n",
+          Ending::Again => "",
+        };
 
-  fn draw(&self, ending: Ending) -> Result<(), Never> {
-    let Ok(drawn) = self.line();
-    let mut out = std::io::stderr().lock();
-
-    match (self.watched, ending) {
-      (Watched::Screen, Ending::Stays) => {
-        write_output(&mut out, format_args!("\r{ERASE}{drawn}\n"))
+        write_output(
+          &mut std::io::stderr().lock(),
+          format_args!("\r{ERASE}{drawn}{suffix}"),
+        )
       }
-      (Watched::Screen, Ending::Again) => {
-        write_output(&mut out, format_args!("\r{ERASE}{drawn}"))
+      (Watched::Not, Some(Ending::Stays)) => {
+        let Ok(said) = self.caption();
+        let Ok(counted) = format_count(self.count);
+        write_output(
+          &mut std::io::stderr().lock(),
+          format_args!("  {counted} {said}\n"),
+        )
       }
-      (Watched::Not, Ending::Stays) => {
-        let Ok(said) = caption(&self.doing, Now(&self.now));
-        let Ok(counted) = format_count(Progress {
-          done: self.at,
-          many: self.many,
-        });
-
-        write_output(&mut out, format_args!("  {counted} {said}\n"))
-      }
-      (Watched::Not, Ending::Again) => Ok(()),
     }
   }
 }

@@ -1,0 +1,35 @@
+warning: review manual escaping or decoding with `strip_prefix`
+  --> $DIR/escape_policy.rs:4:13
+   |
+LL |     let _ = text.strip_prefix(FILE);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_file_uniform_resource_locators::path` to percent-decode file path bytes. Validate any authority separately
+   = note: `#[warn(explicit135_owned_escaping)]` on by default
+
+warning: review manual escaping or decoding with `trim_start_matches`
+  --> $DIR/escape_policy.rs:5:13
+   |
+LL |     let _ = str::trim_start_matches(text, "data:");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_uniform_resource_locators::DataUrl::process` to parse a data URL before decoding its payload
+
+warning: review manual escaping or decoding with `replace`
+  --> $DIR/escape_policy.rs:6:13
+   |
+LL |     let _ = text.replace('/'', r"'/''");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_shells::quote` or `quote_word` for the entire POSIX shell word, or pass arguments directly without a shell
+
+warning: review manual escaping or decoding with `replace`
+  --> $DIR/escape_policy.rs:7:13
+   |
+LL |     let _ = text.replace("'", "'/"'/"'");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_shells::quote` or `quote_word` for the entire POSIX shell word, or pass arguments directly without a shell
+
+warning: 4 warnings emitted
+

@@ -14,10 +14,11 @@ sources = ["example_crate/src/decoder.rs"]
 members = { scale = "apply_scale", forward = "apply_scale" }
 ```
 
-The fixer updates declarations, direct calls with literals, local variables
-or const parameters, and exhaustive matches on the parameter or its fully qualified
+The fixer updates declarations, direct calls with literals, and exhaustive
+matches on the parameter or its fully qualified
 `bool::then_some(parameter, ())` conversion. It passes the enum through between
-members. Other parameter uses, external ABIs, function-pointer references,
+members. Computed flags, boolean const parameters, other parameter uses,
+external ABIs, function-pointer references,
 conditional code in a member body and unresolved written references leave the
 family for manual review.
 

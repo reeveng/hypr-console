@@ -143,29 +143,24 @@ fn main() -> ExitCode {
     _ => {}
   }
 
-  let task = match task(&asked) {
-    Ok(task) => task,
+  let Ok(exit) = match task(&asked) {
+    Ok(request) => execute(request),
     Err(refusal) => {
       let Ok(code) = refusal.print();
-
-      return ExitCode::from(code);
+      Ok(ExitCode::from(code))
     }
   };
 
-  match task {
-    Task::Fetch => {
-      let result = ensure_model().and_then(|()| ensure_engine());
-      let Ok(code) = prepared(result);
-      code
-    }
-    Task::Build => {
-      let Ok(code) = prepared(ensure_engine());
-      code
-    }
+  exit
+}
+
+fn execute(request: Task) -> Result<ExitCode, Never> {
+  match request {
+    Task::Fetch => prepared(ensure_model().and_then(|()| ensure_engine())),
+    Task::Build => prepared(ensure_engine()),
     Task::Dictate => {
       let Ok(()) = main_for_dictate();
-
-      ExitCode::SUCCESS
+      Ok(ExitCode::SUCCESS)
     }
   }
 }
@@ -294,29 +289,44 @@ fn recorder_from_note(note: &str) -> io::Result<Option<Recorder>> {
     Some((pid @ 1.., press)) => (pid, press),
     Some((..=0, _)) | None => return Ok(None),
   };
-  let pid_2 = std::num::NonZeroI32::new(pid)
-    .ok_or_else(|| io::Error::other("the recorder has no process ID"))?;
-  use console_operating_system::processes::{observe_exit, when_present};
-  let identified = when_present(observe_exit(pid_2))?;
-  let process = match identified {
-    Some(process) => process,
-    None => return Ok(None),
-  };
+  let process = identify_recorder(pid)?;
 
-  match note.split_whitespace().nth(2) {
-    Some(inode) => {
-      let recorded = inode.parse::<u64>().map_err(io::Error::other)?;
-      let named = descriptor_metadata(&process)?;
-
-      match Equality::from(named.st_ino == recorded) {
-        Equality::Equal => {}
-        Equality::Unequal => return Ok(None),
-      }
-    }
-    None => {}
+  match process {
+    Some(active) => verify_recorder(
+      Recorder {
+        process: active,
+        press,
+      },
+      note.split_whitespace().nth(2),
+    ),
+    None => Ok(None),
   }
+}
 
-  Ok(Some(Recorder { process, press }))
+fn identify_recorder(raw: i32) -> io::Result<Option<OwnedFd>> {
+  use console_operating_system::processes::{observe_exit, when_present};
+  let pid = std::num::NonZeroI32::new(raw)
+    .ok_or_else(|| io::Error::other("the recorder has no process ID"))?;
+  when_present(observe_exit(pid))
+}
+
+fn verify_recorder(recorder: Recorder, inode: Option<&str>) -> io::Result<Option<Recorder>> {
+  let expected = match inode {
+    Some(number) => number,
+    None => return Ok(Some(recorder)),
+  };
+  let identity = expected.parse::<u64>().map_err(io::Error::other)?;
+
+  matching_recorder(recorder, identity)
+}
+
+fn matching_recorder(recorder: Recorder, identity: u64) -> io::Result<Option<Recorder>> {
+  let named = descriptor_metadata(&recorder.process)?;
+
+  Ok(match Equality::from(named.st_ino == identity) {
+    Equality::Equal => Some(recorder),
+    Equality::Unequal => None,
+  })
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -336,14 +346,7 @@ fn listen(note_at: &Path) -> impl Effect<(), io::Error, LocalAudio> {
     match saved {
       Ok(()) => {}
       Err(fault) => {
-        match console_program_lifetime::LocalChildren::run(child.kill()) {
-          Ok(()) => match console_program_lifetime::LocalChildren::run(child.wait()) {
-            Ok(_ended) => {}
-            Err(why) => eprintln!("console-dictate: reaping the unregistered recorder: {why}"),
-          },
-          Err(why) => eprintln!("console-dictate: stopping the unregistered recorder: {why}"),
-        }
-
+        let Ok(()) = stop_unregistered(&mut child);
         return Err(fault);
       }
     }
@@ -355,6 +358,20 @@ fn listen(note_at: &Path) -> impl Effect<(), io::Error, LocalAudio> {
 
     Ok(())
   }
+}
+
+fn stop_unregistered(child: &mut console_program_lifetime::Detached) -> Result<(), Never> {
+  use console_program_lifetime::LocalChildren;
+
+  match LocalChildren::run(child.kill()) {
+    Ok(()) => match LocalChildren::run(child.wait()) {
+      Ok(_ended) => {}
+      Err(why) => eprintln!("console-dictate: reaping the unregistered recorder: {why}"),
+    },
+    Err(why) => eprintln!("console-dictate: stopping the unregistered recorder: {why}"),
+  }
+
+  Ok(())
 }
 
 fn save_recorder(note: Note, at: &Path) -> io::Result<()> {
@@ -374,61 +391,68 @@ fn save_recorder(note: Note, at: &Path) -> io::Result<()> {
 fn perform<'files>(
   task: transcript::Task,
 ) -> impl Effect<Reply, Never, (Recorded, &'files mut LocalFiles)> {
-  move |(recording, files): &mut (Recorded, &'files mut LocalFiles)| {
-    let waiting = &mut recording.waited;
-    Ok(match task {
-      transcript::Task::Prepare => match ensure_model() {
-        Ok(()) => Reply::Ready,
-        Err(why) => {
-          let Ok(()) = report(
-            "model",
-            Failure {
-              summary: "Couldn't download the language",
-              body: &why.to_string(),
-            },
-          );
-          Reply::Failed
-        }
-      },
-      transcript::Task::Transcribe => {
-        let Ok(()) = LocalTiming::run(waiting.mark("model"));
-        let Ok(()) = notify("Transcribing…", UNTIL_IT_CHANGES);
+  move |(recording, files): &mut (Recorded, &'files mut LocalFiles)| match task {
+    transcript::Task::Prepare => prepare_model(),
+    transcript::Task::Transcribe => recording.recognize(*files),
+    transcript::Task::Silence => {
+      let Ok(()) = notify("No speech detected", BRIEFLY);
+      Ok(Reply::Delivered)
+    }
+    transcript::Task::Type(words) => recording.deliver(&words),
+    transcript::Task::Clean => {
+      let Ok(()) = clean_file(&recording.at);
+      Ok(Reply::Cleaned)
+    }
+  }
+}
 
-        match transcribe(&recording.at).run(*files) {
-          Ok(words) => {
-            let Ok(()) = LocalTiming::run(waiting.mark("heard"));
-            Reply::Text(words)
-          }
-          Err(why) => {
-            let Ok(()) = notify("Couldn't understand that", BRIEFLY);
-            let Ok(()) = report(
-              "hearing",
-              Failure {
-                summary: "Couldn't understand that",
-                body: &why.to_string(),
-              },
-            );
-            Reply::Failed
-          }
-        }
+fn prepare_model() -> Result<Reply, Never> {
+  Ok(match ensure_model() {
+    Ok(()) => Reply::Ready,
+    Err(why) => {
+      let Ok(()) = report(
+        "model",
+        Failure {
+          summary: "Couldn't download the language",
+          body: &why.to_string(),
+        },
+      );
+      Reply::Failed
+    }
+  })
+}
+
+impl Recorded {
+  fn recognize(&mut self, files: &mut LocalFiles) -> Result<Reply, Never> {
+    let Ok(()) = LocalTiming::run(self.waited.mark("model"));
+    let Ok(()) = notify("Transcribing…", UNTIL_IT_CHANGES);
+
+    Ok(match transcribe(&self.at).run(files) {
+      Ok(words) => {
+        let Ok(()) = LocalTiming::run(self.waited.mark("heard"));
+        Reply::Text(words)
       }
-      transcript::Task::Silence => {
-        let Ok(()) = notify("No speech detected", BRIEFLY);
-        Reply::Delivered
-      }
-      transcript::Task::Type(words) => {
-        let Ok(letters) = console_core_number_conversion::fitted::<_, u64>(words.chars().count());
-        let Ok(()) = waiting.counted("letters", letters);
-        let Ok(()) = write(&words);
-        let Ok(()) = LocalTiming::run(waiting.mark("typed"));
-        let Ok(()) = notify(&words, BRIEFLY);
-        Reply::Delivered
-      }
-      transcript::Task::Clean => {
-        let Ok(()) = clean_file(&recording.at);
-        Reply::Cleaned
+      Err(why) => {
+        let Ok(()) = notify("Couldn't understand that", BRIEFLY);
+        let Ok(()) = report(
+          "hearing",
+          Failure {
+            summary: "Couldn't understand that",
+            body: &why.to_string(),
+          },
+        );
+        Reply::Failed
       }
     })
+  }
+
+  fn deliver(&mut self, words: &str) -> Result<Reply, Never> {
+    let Ok(letters) = console_core_number_conversion::fitted::<_, u64>(words.chars().count());
+    let Ok(()) = self.waited.counted("letters", letters);
+    let Ok(()) = write(words);
+    let Ok(()) = LocalTiming::run(self.waited.mark("typed"));
+    let Ok(()) = notify(words, BRIEFLY);
+    Ok(Reply::Delivered)
   }
 }
 
@@ -480,45 +504,55 @@ fn transcribe(recorded: &Path) -> impl Effect<String, DictationError, LocalFiles
       VoiceActivity::Speech => {}
     }
 
-    let Ok(engine) = engine();
-    let Ok(model) = model();
-
-    let model_3 = model.ok_or(DictationError::NoModel)?;
-
-    let Ok(language) = languages::current();
-    let Ok(arguments) = whisper_arguments(&engine, &model_3, recorded, &language);
-
-    let (program, rest) = match arguments.split_first() {
-      Some((program, rest)) => (program, rest),
-      None => return Err(DictationError::NoProgram("hear")),
-    };
-
-    let answered = console_program_lifetime::Effect::run(
-      capture_stdout(COMMAND_BUDGET),
-      {
-        let Ok(prepared_command) = console_core_external_programs::command_for(program);
-        prepared_command
-      }
-      .args(rest)
-      .stdin(Stdio::null()),
-    )
-    .map_err(DictationError::Machine)?;
-
-    match answered.status.code() {
-      Some(0) => {}
-      Some(_) | None => {
-        return Err(DictationError::CommandFailed(
-          "whisper-cli",
-          answered.status,
-        ));
-      }
-    }
-
-    let transcript = String::from_utf8(answered.stdout).map_err(DictationError::Transcript)?;
-    let Ok(tidy) = tidy(&transcript);
-
-    Ok(tidy)
+    let arguments = recognition_arguments(recorded)?;
+    recognize_words(&arguments)
   }
+}
+
+fn recognition_arguments(recorded: &Path) -> Result<Vec<OsString>, DictationError> {
+  let Ok(engine) = engine();
+  let Ok(model) = model();
+  let selected = model.ok_or(DictationError::NoModel)?;
+  let Ok(language) = languages::current();
+  let Ok(arguments) = whisper_arguments(&engine, &selected, recorded, &language);
+  Ok(arguments)
+}
+
+fn recognize_words(arguments: &[OsString]) -> Result<String, DictationError> {
+  let (program, rest) = match arguments.split_first() {
+    Some((program, rest)) => (program, rest),
+    None => return Err(DictationError::NoProgram("hear")),
+  };
+
+  let answered = console_program_lifetime::Effect::run(
+    capture_stdout(COMMAND_BUDGET),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      prepared_command
+    }
+    .args(rest)
+    .stdin(Stdio::null()),
+  )
+  .map_err(DictationError::Machine)?;
+
+  decoded_words(answered)
+}
+
+fn decoded_words(answered: std::process::Output) -> Result<String, DictationError> {
+  match answered.status.code() {
+    Some(0) => {}
+    Some(_) | None => {
+      return Err(DictationError::CommandFailed(
+        "whisper-cli",
+        answered.status,
+      ));
+    }
+  }
+
+  let transcript = String::from_utf8(answered.stdout).map_err(DictationError::Transcript)?;
+  let Ok(tidy) = tidy(&transcript);
+
+  Ok(tidy)
 }
 
 fn write(words: &str) -> Result<(), Never> {
@@ -972,8 +1006,8 @@ mod tests {
     let reused = recorder_from_note(&different)?;
     let not_a_process = recorder_from_note("-1 42")?;
 
-    assert!(old.is_some_and(|one| one.press == 42));
-    assert!(current.is_some_and(|one| one.press == 42));
+    assert_eq!(old.map(|one| one.press), Some(42));
+    assert_eq!(current.map(|one| one.press), Some(42));
     assert!(reused.is_none());
     assert!(not_a_process.is_none());
 

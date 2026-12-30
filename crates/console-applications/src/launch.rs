@@ -34,10 +34,7 @@ fn find_in(
   };
 
   for candidate in roots.iter().map(|root| root.join(&filename)) {
-    let found = match filesystem::metadata(&candidate).run(files) {
-      Ok(metadata) => metadata.is_file().then_some(candidate),
-      Err(_candidate_unavailable) => None,
-    };
+    let Ok(found) = desktop_candidate(candidate, files);
 
     match found {
       Some(path) => return Ok(Some(path)),
@@ -46,6 +43,16 @@ fn find_in(
   }
 
   Ok(None)
+}
+
+fn desktop_candidate(
+  candidate: PathBuf,
+  files: &mut impl FileSystem,
+) -> Result<Option<PathBuf>, Never> {
+  Ok(match filesystem::metadata(&candidate).run(files) {
+    Ok(metadata) => metadata.is_file().then_some(candidate),
+    Err(_candidate_unavailable) => None,
+  })
 }
 
 struct DesktopFile<'a>(&'a std::ffi::OsStr);

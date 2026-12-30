@@ -115,6 +115,21 @@ enum ScratchContents {
   Published,
 }
 
+impl ScratchContents {
+  fn load(&self, memory: &Shared) -> io::Result<Vec<u8>> {
+    let mut pixels = memory.allocate_pixels()?;
+
+    match self {
+      Self::Empty => {}
+      Self::Published => {
+        crate::memory::LocalSharedMemory::run(memory.read_pixels_at(&mut pixels, 0))?
+      }
+    }
+
+    Ok(pixels)
+  }
+}
+
 #[derive(Clone, Copy)]
 enum ScratchInput<'a> {
   Blank,
@@ -273,15 +288,7 @@ impl ShmBuffer {
     let pixels = match &mut self.pixels {
       Some(pixels) => pixels,
       empty @ None => {
-        let mut allocated = self.memory.allocate_pixels()?;
-
-        match self.scratch_contents {
-          ScratchContents::Empty => {}
-          ScratchContents::Published => {
-            crate::memory::LocalSharedMemory::run(self.memory.read_pixels_at(&mut allocated, 0))?
-          }
-        }
-
+        let allocated = self.scratch_contents.load(&self.memory)?;
         empty.insert(allocated)
       }
     };

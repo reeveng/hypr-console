@@ -51,7 +51,7 @@ fn crop(original: [u32; 5], window: Bounds<u32>) -> io::Result<[u32; 5]> {
   };
   let Ok(intersection) = scene.intersect(window);
   let Ok(size) = window.size();
-  (intersection == window && size.width != 0 && size.height != 0)
+  ((intersection, size.width.min(size.height) > 0) == (window, true))
     .then_some([size.width, size.height, window.x0, window.y0, layers])
     .ok_or_else(|| io::Error::other("viewport must be nonempty and inside the uploaded scene"))
 }
@@ -80,9 +80,12 @@ impl QueueResources {
     match bytes {
       0 => {}
       1.. => {
-        (width.div_ceil(8) <= columns && height.div_ceil(8) <= rows)
-          .then_some(())
-          .ok_or_else(|| io::Error::other("damage region exceeds Vulkan dispatch limits"))?;
+        (matches!(
+          (width.div_ceil(8) <= columns, height.div_ceil(8) <= rows),
+          (true, true)
+        ))
+        .then_some(())
+        .ok_or_else(|| io::Error::other("damage region exceeds Vulkan dispatch limits"))?;
         (bytes <= u64::from(self.device.limits.max_storage_buffer_range))
           .then_some(())
           .ok_or_else(|| io::Error::other("Vulkan output exceeds the device limit"))?;

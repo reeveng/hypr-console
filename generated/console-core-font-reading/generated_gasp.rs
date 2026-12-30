@@ -88,7 +88,7 @@ impl<'a> Gasp<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Gasp::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Gasp::MIN_SIZE;
 
 impl Default for Gasp<'_> {
     fn default() -> Self {
@@ -139,10 +139,10 @@ pub struct GaspRange {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<GaspRange>() == 4);
-  assert!(core::mem::align_of::<GaspRange>() == 1);
-  assert!(core::mem::offset_of!(GaspRange, range_max_ppem) == 0);
-  assert!(core::mem::offset_of!(GaspRange, range_gasp_behavior) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<GaspRange>()];
+  let _: [(); 1] = [(); core::mem::align_of::<GaspRange>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(GaspRange, range_max_ppem)];
+  let _: [(); 2] = [(); core::mem::offset_of!(GaspRange, range_gasp_behavior)];
 };
 
 impl GaspRange {

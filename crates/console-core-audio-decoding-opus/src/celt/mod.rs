@@ -1277,8 +1277,7 @@ fn tf_decode(
   lm: u32,
   dec: &mut RangeDecoder<'_>,
 ) -> Result<(), Never> {
-  let Ok(storage) = dec.storage();
-  let mut budget = storage.wrapping_mul(8).cast_signed();
+  let Ok(mut frame_bits) = dec.storage_bits();
   let Ok(mut tell) = dec.tell();
   let (first_logp, later_logp, column) = {
     let Ok(u32u32u) = tf_decode_transient(transient);
@@ -1291,9 +1290,10 @@ fn tf_decode(
     Unavailable,
   }
 
-  let selection = match (lm, tell.wrapping_add(logp.cast_signed()).cmp(&budget)) {
+  let first_cost = i64::from(tell).within_limits_add(i64::from(logp));
+  let selection = match (lm, first_cost.cmp(&frame_bits)) {
     (1.., Ordering::Less) => {
-      budget = budget.wrapping_sub(1);
+      frame_bits = frame_bits.within_limits_subtract(1);
 
       SelectionBit::Reserved
     }
@@ -1306,7 +1306,9 @@ fn tf_decode(
   let Ok(count) = index(layout.end.within_limits_subtract(layout.start));
 
   for slot in tf_res.iter_mut().skip(from).take(count) {
-    match tell.wrapping_add(logp.cast_signed()).cmp(&budget) {
+    let cost = i64::from(tell).within_limits_add(i64::from(logp));
+
+    match cost.cmp(&frame_bits) {
       Ordering::Less | Ordering::Equal => {
         let Ok(bit) = dec.bit_logp(logp);
         let Ok(told) = tf_decode_for_slot(dec, &mut current, bit);

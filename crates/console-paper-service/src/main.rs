@@ -12,13 +12,13 @@ use std::os::fd::AsFd;
 use std::os::unix::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_concurrency::{Failed, HostWorkers, Workers};
 use console_core_filesystem_contract::NonblockingFiles;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_core_state_machine::Machine;
+use console_core_state_machine::MultiEffectMachine;
 use console_core_time::{MonotonicClock, monotonic_time};
 use console_operating_system::files::LocalFileDescriptors;
 use console_operating_system::wayland::memory::{LocalSharedMemory, SharedMemory};
@@ -443,10 +443,10 @@ impl<Time: MonotonicClock<Instant = Instant>, Memory: SharedMemory> Desktop<'_, 
 
     match action {
       DisplayEffect::Install(peer, prepared) => self.install_effect(peer, prepared),
+      DisplayEffect::Frame(play::Frame::Present) => self.present_effect(),
+      DisplayEffect::Frame(play::Frame::Advance) => self.advance_effect(),
       DisplayEffect::Clear(color) => self.clear_effect(color),
       DisplayEffect::ReadStatus(peer) => self.status_effect(peer),
-      DisplayEffect::Present => self.present_effect(),
-      DisplayEffect::Advance => self.advance_effect(),
     }
   }
 

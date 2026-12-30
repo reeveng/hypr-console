@@ -4,15 +4,15 @@
 //! Keep a router for the interpreter's lifetime and publish external effects
 //! only after calculation succeeds.
 
-use console_core_iteration::reject::*;
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
+use console_core_time::ElapsedTime;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::num::NonZeroU64;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_core_never::Never;
 use console_core_state_machine::SingleEffectMachine;
@@ -113,7 +113,10 @@ impl RetryDelay {
   fn advance(&mut self, turn: u64, policy: RoutingPolicy) -> Result<(), Never> {
     let limit = policy.max_probe_interval.get();
     let initial = policy.probe_every.get().min(limit);
-    self.interval = self.interval.within_limits_multiply(2).clamp(initial, limit);
+    self.interval = self
+      .interval
+      .within_limits_multiply(2)
+      .clamp(initial, limit);
     self.due = turn.within_limits_add(self.interval);
     Ok(())
   }
@@ -329,7 +332,10 @@ impl History {
       .into_iter()
       .reject(|&backend| {
         let Ok(eligibility) = available.eligibility(backend);
-        backend == preferred || !matches!(eligibility, Eligibility::Ready)
+        !matches!(
+          (backend != preferred, eligibility),
+          (true, Eligibility::Ready)
+        )
       })
       .flat_map(|backend| {
         let Ok(samples) = self.samples.get(backend);
@@ -568,8 +574,8 @@ fn timed<T>(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   const WORK: Workload = Workload {
     effect: "example",

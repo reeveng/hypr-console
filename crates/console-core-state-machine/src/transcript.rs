@@ -14,10 +14,10 @@ use alloc::vec::Vec;
 
 use console_core_never::Never;
 
-use crate::{Machine, Queue};
+use crate::{MultiEffectMachine, Queue};
 
 #[doc = "One decision, before any of its ordered effects have been performed."]
-pub enum Observation<'a, M: Machine> {
+pub enum Observation<'a, M: MultiEffectMachine> {
   Initialized {
     state: &'a M::State,
     effects: &'a [M::Effect],
@@ -32,7 +32,7 @@ pub enum Observation<'a, M: Machine> {
 
 #[doc = "Check initialization and every request, including requests with no effects."]
 #[doc = "Stop at the first rejection. Only verification needs a copy of the old state."]
-pub fn verify<M: Machine<State: Clone, Request: Clone>, Fault>(
+pub fn verify<M: MultiEffectMachine<State: Clone, Request: Clone>, Fault>(
   input: &M::Input,
   requests: &[M::Request],
   mut check: impl FnMut(Observation<'_, M>) -> Result<(), Fault>,
@@ -47,7 +47,7 @@ pub fn verify<M: Machine<State: Clone, Request: Clone>, Fault>(
   Ok(state)
 }
 
-pub(crate) fn checked_start<M: Machine, Fault>(
+pub(crate) fn checked_start<M: MultiEffectMachine, Fault>(
   input: &M::Input,
   mut check: impl FnMut(Observation<'_, M>) -> Result<(), Fault>,
 ) -> Result<M::State, Fault> {
@@ -59,7 +59,7 @@ pub(crate) fn checked_start<M: Machine, Fault>(
   Ok(initial.state)
 }
 
-pub(crate) fn checked_step<M: Machine<State: Clone, Request: Clone>, Fault>(
+pub(crate) fn checked_step<M: MultiEffectMachine<State: Clone, Request: Clone>, Fault>(
   before: &M::State,
   request: &M::Request,
   mut check: impl FnMut(Observation<'_, M>) -> Result<(), Fault>,
@@ -105,10 +105,16 @@ impl<S, R, E: Clone> Trace<S, R, E> {
   }
 }
 
-pub type Transcript<M> =
-  Result<Trace<<M as Machine>::State, <M as Machine>::Request, <M as Machine>::Effect>, Never>;
+pub type Transcript<M> = Result<
+  Trace<
+    <M as MultiEffectMachine>::State,
+    <M as MultiEffectMachine>::Request,
+    <M as MultiEffectMachine>::Effect,
+  >,
+  Never,
+>;
 
-pub fn run<M: Machine<Request: Clone>>(
+pub fn run<M: MultiEffectMachine<Request: Clone>>(
   input: &M::Input,
   requests: &[M::Request],
 ) -> Transcript<M> {
@@ -119,14 +125,14 @@ pub fn run<M: Machine<Request: Clone>>(
   trace::<M>(state, initialized, requests)
 }
 
-pub fn run_from<M: Machine<Request: Clone>>(
+pub fn run_from<M: MultiEffectMachine<Request: Clone>>(
   from: M::State,
   requests: &[M::Request],
 ) -> Transcript<M> {
   trace::<M>(from, Vec::new(), requests)
 }
 
-fn trace<M: Machine<Request: Clone>>(
+fn trace<M: MultiEffectMachine<Request: Clone>>(
   from: M::State,
   initialized: Vec<M::Effect>,
   requests: &[M::Request],

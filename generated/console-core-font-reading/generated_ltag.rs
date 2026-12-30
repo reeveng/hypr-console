@@ -101,7 +101,7 @@ impl<'a> Ltag<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Ltag::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Ltag::MIN_SIZE;
 
 impl Default for Ltag<'_> {
     fn default() -> Self {
@@ -153,10 +153,10 @@ pub struct FTStringRange {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<FTStringRange>() == 4);
-  assert!(core::mem::align_of::<FTStringRange>() == 1);
-  assert!(core::mem::offset_of!(FTStringRange, offset) == 0);
-  assert!(core::mem::offset_of!(FTStringRange, length) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<FTStringRange>()];
+  let _: [(); 1] = [(); core::mem::align_of::<FTStringRange>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(FTStringRange, offset)];
+  let _: [(); 2] = [(); core::mem::offset_of!(FTStringRange, length)];
 };
 
 impl FTStringRange {

@@ -38,8 +38,12 @@ console-repository.workspace = true
 console-waiting.workspace = true
 
 [dev-dependencies]
+console-operating-system-consoleos = { path = "../console-operating-system-consoleos", default-features = false }
+console-defaults.workspace = true
+console-bus.workspace = true
 console-core-places.workspace = true
-sha2.workspace = true
+console-core-checksums.workspace = true
+console-core-deflate.workspace = true
 console-operating-system-descriptors.workspace = true
 console-core-randomness = { workspace = true, features = ["host"] }
 console-core-bitmap-font.workspace = true

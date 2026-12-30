@@ -11,6 +11,8 @@ pub mod battery {
   pub use console_operating_system_consoleos_battery::*;
 }
 
+pub mod block_channel;
+
 pub mod calendar {
   pub use console_operating_system_consoleos_calendar::*;
 }
@@ -35,8 +37,14 @@ pub mod document_handlers {
   pub use console_operating_system_consoleos_document_handlers::*;
 }
 
+pub mod document_transfer;
+
 pub mod events {
   pub use console_operating_system_consoleos_events::*;
+}
+
+pub mod file_versions {
+  pub use console_operating_system_consoleos_file_versions::*;
 }
 
 pub mod file_watching {
@@ -47,12 +55,20 @@ pub mod files {
   pub use console_operating_system_consoleos_files::*;
 }
 
+pub mod filesystem;
+
+#[cfg(feature = "hypertext-transfer")]
 pub mod hypertext_transfer {
   pub use console_operating_system_consoleos_hypertext_transfer::*;
 }
 
 pub mod input {
+  pub use crate::keyboard::{Keyboard, Mapping, character, layout, lookup};
   pub use console_operating_system_consoleos_input::*;
+}
+
+pub mod keyboard {
+  pub use console_operating_system_consoleos_keyboard::*;
 }
 
 pub mod interprocess_communication {
@@ -91,8 +107,14 @@ pub mod processor_budget {
   pub use console_operating_system_consoleos_processor_budget::*;
 }
 
+pub mod publication;
+
 pub mod program_runtime {
   pub use console_operating_system_consoleos_program_runtime::*;
+}
+
+pub mod programs {
+  pub use console_operating_system_consoleos_programs::*;
 }
 
 pub mod real_time_communication {
@@ -105,6 +127,10 @@ pub mod resource_usage {
 
 pub mod screen_capture {
   pub use console_operating_system_consoleos_screen_capture::*;
+}
+
+pub mod software {
+  pub use console_operating_system_consoleos_software::*;
 }
 
 pub mod timers {

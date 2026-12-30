@@ -105,6 +105,13 @@ and lift your finger to apply it. Tap empty space to dismiss Overview.
 Console and Hyprland share these gestures through the `console-compositor`
 placement and relative resize operations.
 
+With the desktop controller running, **Super + Ctrl + H/L** makes the focused
+window narrower or wider. **Super + Ctrl + J/K** makes it taller or shorter.
+Hold **Shift** as well to resize the aligned column or row. For example, in
+a two-by-two grid, focus the upper left window and press **Super + Ctrl +
+Shift + J** to make both upper windows taller. The resize stops at a break
+in the divider. Each press requests 32 logical pixels and holding repeats.
+
 Use a positive number or a selector such as `"name:Research notes"` for a regular
 workspace. Use `"special"` for the unnamed scratchpad or
 `"special:Quick notes"` for a named one. A special workspace opens over the
@@ -353,8 +360,11 @@ cargo run --locked -p console-compositor-wayland-service -- --native /dev/fb0 "$
 ```
 
 The Wayland seat handles keyboards, relative mice, and direct touchscreens. Click a window to focus
-its keyboard. The default keyboard layout is US. Set `XKB_DEFAULT_LAYOUT`
-and optionally `XKB_DEFAULT_VARIANT` before launch to select another layout.
+its keyboard. The physical keyboard starts with the user's saved layout.
+Without a saved choice it uses `XKB_DEFAULT_LAYOUT`, falling back to US.
+`XKB_DEFAULT_VARIANT` applies only when the system layout is selected.
+If the selected layout's XKB data is missing at startup, the seat tries US.
+Applications receive the active keymap and modifier changes from the seat.
 The compositor stops on a VT switch, Ctrl+C, SIGTERM, or the control socket's
 `stop` request. Run the command again when the VT is active to restart it.
 
@@ -497,6 +507,7 @@ operations.
 | `workspace_to_output` | Takes a `workspace` and an `output` ID. Moving a visible workspace exchanges it with the destination workspace. |
 | `place_beside` | Places window `id` next to `anchor` on the requested `side` (`left`, `right`, `up` or `down`). |
 | `resize_window` | Takes relative logical pixel changes `x` and `y` for a tiled or floating window. Supply `id` to resize a specific window without changing focus. Omit it to resize the focused window. |
+| `resize_aligned` | Resizes the focused tile and adjoining splits on the same line. Set `direction` to `left` (narrower), `right` (wider), `up` (shorter) or `down` (taller). |
 | `swap_split`, `move_to_root` | Swap branches of the focused split or promote the focused window to the root split. |
 | `disconnect_window` | Disconnects the Wayland client owning `id`, closing all windows on that connection. |
 | `focus_window` | Takes a window `id` and visits its workspace if necessary |

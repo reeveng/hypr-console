@@ -6,14 +6,14 @@ use super::{
   foreground::{Stop, usage, verify_usage},
 };
 use console_core_state_machine::portable::Effect;
-use console_kernel::programs::Exit;
+use console_operating_system_consoleos::programs::Exit;
 use console_operating_system_consoleos::{
-  files::document::{Documents, Receipt, Revision},
-  process_supervision::pipe::Child,
+  files::document::Revision, process_supervision::pipe::Child,
 };
 use console_program_contract::configuration;
 
-mod draft;
+pub(crate) mod draft;
+use draft::{DocumentReading, DocumentWriting, Submission};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Owner {
@@ -27,11 +27,15 @@ pub(crate) enum Edit<'a> {
   Show,
 }
 
-pub(crate) trait ClientIo: Documents {
+pub(crate) trait ClientIo: DocumentReading + DocumentWriting + StorageReplacement {
   fn edit(&mut self, owner: Owner, action: Edit<'_>) -> Result<[u8; 64], configuration::Error>;
 
   fn finish_save(&mut self) -> Result<(), configuration::Error>;
 
+  fn acknowledge_write(&mut self, number: u64) -> Result<(), configuration::Error>;
+}
+
+pub(crate) trait StorageReplacement {
   fn replace_service(&mut self) -> Result<(), configuration::Error>;
 }
 
@@ -202,7 +206,7 @@ fn field(space: &mut AddressSpace, size: u64) -> Result<[u8; 64], configuration:
     .ok_or(configuration::Error::InvalidData)
 }
 
-impl<T: Documents> ClientIo for Host<'_, T> {
+impl<T: DocumentReading + DocumentWriting> ClientIo for Host<'_, T> {
   fn edit(&mut self, owner: Owner, action: Edit<'_>) -> Result<[u8; 64], configuration::Error> {
     let [a, b, _] = &mut self.memory.desktop;
     let (process, space) = match (owner, self.clients.pending) {
@@ -213,7 +217,17 @@ impl<T: Documents> ClientIo for Host<'_, T> {
     process.edit(self.stack, space, action)
   }
 
+  fn acknowledge_write(&mut self, number: u64) -> Result<(), configuration::Error> {
+    draft::WriteSession::acknowledge(self, number)
+  }
+
   fn finish_save(&mut self) -> Result<(), configuration::Error> {
+    self.release_editor()
+  }
+}
+
+impl<T> Host<'_, T> {
+  fn release_editor(&mut self) -> Result<(), configuration::Error> {
     let number = match self.clients.pending {
       Some(id) => id,
       None => return Ok(()),
@@ -225,14 +239,16 @@ impl<T: Documents> ClientIo for Host<'_, T> {
     self.clients.pending = None;
     Ok(())
   }
+}
 
+impl<T> StorageReplacement for Host<'_, T> {
   fn replace_service(&mut self) -> Result<(), configuration::Error> {
     let [_, _, space] = &mut self.memory.desktop;
     self
       .clients
       .replace(self.stack, space)
       .map_err(|_| configuration::Error::Unavailable)?;
-    self.finish_save()
+    self.release_editor()
   }
 }
 
@@ -254,17 +270,19 @@ impl Process {
   }
 }
 
-impl<T: Documents> Documents for Host<'_, T> {
+impl<T: DocumentReading> DocumentReading for Host<'_, T> {
   fn reopen(&mut self) -> Result<Option<Revision>, configuration::Error> {
     draft::read().run(self)
   }
+}
 
-  fn save(&mut self, edit: Revision) -> Result<Receipt, configuration::Error> {
+impl<T: DocumentWriting> DocumentWriting for Host<'_, T> {
+  fn save(&mut self, edit: Revision) -> Result<Submission, configuration::Error> {
     draft::write(edit).run(self)
   }
 }
 
-impl<T: Documents> draft::Service for Host<'_, T> {
+impl<T: DocumentWriting> draft::WriteSession for Host<'_, T> {
   fn editor(&mut self, number: u64) -> Result<Revision, configuration::Error> {
     let () = self
       .clients
@@ -306,7 +324,7 @@ impl<T: Documents> draft::Service for Host<'_, T> {
     })
   }
 
-  fn publish(&mut self, edit: Revision) -> Result<Receipt, configuration::Error> {
+  fn publish(&mut self, edit: Revision) -> Result<Submission, configuration::Error> {
     self.files.save(edit)
   }
 
@@ -316,7 +334,9 @@ impl<T: Documents> draft::Service for Host<'_, T> {
       .then_some(())
       .ok_or(configuration::Error::DurabilityUnknown)
   }
+}
 
+impl<T: DocumentReading> draft::ReadSession for Host<'_, T> {
   fn request_read(&mut self) -> Result<(), configuration::Error> {
     let response = self.clients.storage.request(self.stack, (2, 0))?;
     (response == (2, 0))

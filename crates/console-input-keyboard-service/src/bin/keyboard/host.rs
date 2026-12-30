@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::os::fd::BorrowedFd;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_concurrency::HostWorkers;
 use console_core_atomic_writes::{LocalFiles, Reader, Writer, filesystem::FileSystem};

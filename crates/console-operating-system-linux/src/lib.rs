@@ -17,6 +17,11 @@ pub mod input {
   pub use console_operating_system_linux_input::*;
 }
 
+#[cfg(feature = "keyboard")]
+pub mod keyboard {
+  pub use console_operating_system_linux_keyboard::*;
+}
+
 pub mod resource_usage {
   pub use console_operating_system_linux_resource_usage::*;
 }
@@ -59,15 +64,8 @@ pub mod file_changes {
   };
 }
 
-pub mod files {
-  pub mod access;
-  pub use console_core_atomic_writes::filesystem::open_nonblocking_lock_file;
-  pub use console_operating_system_linux_files::{
-    Privilege, RequiredAccess, available_bytes, effective_privilege, real_privilege,
-    require_effective_executable, require_real_access,
-  };
-  pub use console_operating_system_unix::{LocalFileDescriptors, RegularFiles, file_paths};
-}
+pub mod files;
+pub mod recovery;
 
 pub mod gio {
   pub use console_operating_system_linux_gio::*;
@@ -143,7 +141,7 @@ pub mod login {
   pub use console_operating_system_linux_login::*;
 }
 
-#[cfg(all(target_os = "linux", feature = "real-time-communication"))]
+#[cfg(feature = "real-time-communication")]
 pub mod real_time_communication {
   pub use console_operating_system_linux_real_time_communication::*;
 }

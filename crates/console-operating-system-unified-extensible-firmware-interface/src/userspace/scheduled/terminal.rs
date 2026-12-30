@@ -7,8 +7,8 @@ use super::{
   children::{self, Pause},
   programs, timer,
 };
-use console_kernel::programs::Exit;
 use console_operating_system_consoleos::process_supervision::pipe::Child;
+use console_operating_system_consoleos::programs::Exit;
 
 mod lifecycle;
 use console_core_state_machine::portable::Effect;
@@ -181,7 +181,13 @@ fn dispatch(task: &mut Task, kernel: &mut Kernel, stack: Address) -> Result<Paus
 }
 
 #[doc = "Run a job without file, input or display grants while the editor waits for its receipt."]
-pub(crate) struct Worker {
+pub(crate) enum Worker {
+  Idle,
+  Running(Job),
+  Quarantined { _unreaped: Job },
+}
+
+pub(crate) struct Job {
   system: Boot,
   child: Child,
   task: Task,
@@ -192,27 +198,63 @@ pub(crate) struct Worker {
 enum Progress {
   New,
   Preempted,
+  Announce,
   Reported,
 }
 
 impl Worker {
   pub(crate) fn turn(
-    active: &mut Option<Self>,
+    &mut self,
     pending: Option<()>,
     memory: &mut Reserved,
     stack: Address,
-  ) -> Result<(), Error> {
-    let worker = match (pending, active.as_mut()) {
-      (None, _) => return Self::stop(active),
-      (Some(()), Some(running)) => running,
-      (Some(()), None) => {
-        let started = Self::start(memory)?;
-        active.insert(started)
+  ) -> Result<Option<()>, Error> {
+    match (pending, &*self) {
+      (None, _) => return self.stop().map(|()| None),
+      (Some(()), Self::Quarantined { .. }) => return Err(Error::Accounting),
+      (Some(()), Self::Running(_)) => {}
+      (Some(()), Self::Idle) => {
+        let started = Job::start(memory)?;
+        *self = Self::Running(started);
       }
+    }
+
+    let worker = match self {
+      Self::Running(job) => job,
+      Self::Idle | Self::Quarantined { .. } => return Err(Error::Accounting),
     };
-    worker.dispatch(stack)
+    worker.dispatch(stack)?;
+
+    match worker.observed {
+      Progress::Announce => {
+        worker.observed = Progress::Reported;
+        Ok(Some(()))
+      }
+      Progress::New | Progress::Preempted | Progress::Reported => Ok(None),
+    }
   }
 
+  pub(crate) fn stop(&mut self) -> Result<(), Error> {
+    let mut job = match core::mem::replace(self, Self::Idle) {
+      Self::Idle => return Ok(()),
+      Self::Running(job) => job,
+      held @ Self::Quarantined { .. } => {
+        *self = held;
+        return Err(Error::Accounting);
+      }
+    };
+
+    match job.reap() {
+      Ok(()) => Ok(()),
+      Err(fault) => {
+        *self = Self::Quarantined { _unreaped: job };
+        Err(fault)
+      }
+    }
+  }
+}
+
+impl Job {
   fn start(memory: &mut Reserved) -> Result<Self, Error> {
     let mut system = boot_kernel()?;
     let baseline = usage(&mut system)?;
@@ -234,7 +276,7 @@ impl Worker {
     let before = self.task.context.registers.rax;
     let Ok(mut controls) = BootstrapProcessor::run(RestrictedExecution::acquire());
     let _timer =
-      timer::LocalInterruptTimer::run(SchedulingTimer::start()).map_err(Error::Timer)?;
+      timer::LocalInterruptTimer::run(SchedulingTimer::background()).map_err(Error::Timer)?;
     let trap = self
       .task
       .context
@@ -265,30 +307,20 @@ impl Worker {
     use core::cmp::Ordering::{Equal, Greater, Less};
 
     match (&self.observed, self.task.context.registers.rax.cmp(&before)) {
-      (_, Less | Equal) | (Progress::Reported, _) => {}
+      (_, Less | Equal) | (Progress::Announce | Progress::Reported, _) => {}
       (Progress::New, Greater) => self.observed = Progress::Preempted,
-      (Progress::Preempted, Greater) => {
-        self.observed = Progress::Reported;
-        let Ok(()) = crate::serial::PrimarySerialPort::run(crate::serial::print(
-          "console-kernel: Worker preempted and resumed while Editor waited",
-        ));
-      }
+      (Progress::Preempted, Greater) => self.observed = Progress::Announce,
     }
 
     Ok(())
   }
 
-  pub(crate) fn stop(active: &mut Option<Self>) -> Result<(), Error> {
-    let mut worker = match active.take() {
-      Some(running) => running,
-      None => return Ok(()),
-    };
-
-    let kernel = &mut worker.system.kernel;
-    worker
+  fn reap(&mut self) -> Result<(), Error> {
+    let kernel = &mut self.system.kernel;
+    self
       .child
-      .finish(kernel, worker.task.process.id, Exit::Cancelled)?;
-    children::join(&mut worker.child, kernel, Exit::Cancelled)?;
-    verify_usage(&mut worker.system, worker.baseline)
+      .finish(kernel, self.task.process.id, Exit::Cancelled)?;
+    children::join(&mut self.child, kernel, Exit::Cancelled)?;
+    verify_usage(&mut self.system, self.baseline)
   }
 }

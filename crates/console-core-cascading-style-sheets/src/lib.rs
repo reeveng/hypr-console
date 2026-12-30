@@ -29,7 +29,6 @@ use alloc::vec::Vec;
 mod selector;
 mod stream;
 
-
 use console_core_logging::{debug, warn};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;

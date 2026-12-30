@@ -62,7 +62,7 @@ const ORDINARY: Stream = Stream {
 };
 
 struct Sheet {
-  catalog: &'static [u8],
+  catalogue: &'static [u8],
   lead_in: u64,
   kind: u8,
   reserved: u16,
@@ -70,7 +70,7 @@ struct Sheet {
 }
 
 const DISC: Sheet = Sheet {
-  catalog: b"1234567890123",
+  catalogue: b"1234567890123",
   lead_in: 88_200,
   kind: COMPACT_DISC,
   reserved: 0,
@@ -137,7 +137,7 @@ where
 fn sheet(sheet: &Sheet) -> Result<Vec<u8>, Never> {
   let mut bytes = Vec::new();
 
-  bytes.extend(sheet.catalog);
+  bytes.extend(sheet.catalogue);
   bytes.resize(128, 0);
   bytes.extend(sheet.lead_in.to_be_bytes());
   bytes.push(sheet.kind);
@@ -182,7 +182,7 @@ fn cues(bytes: &[u8]) -> Result<Vec<Cue>, Error> {
 
 fn one_track(kind: u8, track_read: &Track, point_read: &Point) -> Result<String, Never> {
   let Ok(mut bytes) = sheet(&Sheet {
-    catalog: b"",
+    catalogue: b"",
     lead_in: 0,
     kind,
     reserved: 0,
@@ -582,7 +582,7 @@ fn a_cuesheet_is_read_into_a_cue_for_each_track() -> Result<(), Failure> {
 #[test]
 fn a_cuesheet_that_is_not_a_disc_is_held_to_less() -> Result<(), Failure> {
   let Ok(mut bytes) = sheet(&Sheet {
-    catalog: b"",
+    catalogue: b"",
     lead_in: 0,
     kind: NOT_COMPACT_DISC,
     reserved: 0,
@@ -628,7 +628,7 @@ fn a_cuesheet_that_is_not_a_disc_is_held_to_less() -> Result<(), Failure> {
 #[test]
 fn a_cuesheet_whose_head_is_wrong_is_refused() -> Result<(), Failure> {
   let Ok(unprintable) = sheet(&Sheet {
-    catalog: b"12\x7f",
+    catalogue: b"12\x7f",
     ..DISC
   });
   let Ok(lead_in) = sheet(&Sheet {
@@ -653,7 +653,7 @@ fn a_cuesheet_whose_head_is_wrong_is_refused() -> Result<(), Failure> {
 
   assert_eq!(
     unprintable_said,
-    "malformed stream: flac: cuesheet catalog number contains invalid characters"
+    "malformed stream: flac: cuesheet catalogue number contains invalid characters"
   );
   assert_eq!(
     lead_in_said,

@@ -903,6 +903,16 @@ mod tests {
       Ok(checked.into_iter())
     }
 
+    fn condition_with_format(&self, format: u16) -> Result<Option<Condition<'_>>, ReadError> {
+      use console_core_schema::{Identity, Schema};
+      let mut conditions = self.conditions()?;
+      Ok(conditions.find_map(|condition| {
+        let Ok(actual) = condition.format();
+        let Ok(found) = Identity::<u16>::SCHEMA.when_equivalent(&actual, &format, || condition);
+        found
+      }))
+    }
+
     fn axis_indices_count(&self) -> Result<u64, ReadError> {
       let own_axis_indices_list = self.axis_indices_list()?;
       let axis_indices_list = match own_axis_indices_list {
@@ -945,13 +955,9 @@ mod tests {
 
   fn sfnt_table_range(data: &[u8], tag: [u8; 4]) -> Result<(u64, u64), ReadError> {
     let font = FontRef::new(data)?;
-    let Ok(directory) = font.table_directory();
-    let Ok(records) = directory.table_records();
     let Ok(table_tag) = crate::types::Tag::new(&tag);
-    let record = records
-      .iter()
-      .find(|record| record.tag() == Ok(table_tag))
-      .ok_or(ReadError::TableIsMissing(table_tag))?;
+    let Ok(found) = font.record(table_tag);
+    let record = found.ok_or(ReadError::TableIsMissing(table_tag))?;
     let Ok(start) = record.offset();
     let Ok(length) = record.length();
     Ok((u64::from(start), u64::from(length)))
@@ -1038,12 +1044,8 @@ mod tests {
   ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let table = font.varc()?;
 
-    let mut conditions = table.conditions()?;
-
-    let record = crate::test_support::fixture_value(
-      conditions.find(|condition| condition.format() == Ok(1)),
-      "VARC condition format 1",
-    )?;
+    let found = table.condition_with_format(1)?;
+    let record = crate::test_support::fixture_value(found, "VARC condition format 1")?;
     let condition = match record {
       Condition::Format1AxisRange(condition) => condition,
       Condition::Format2VariableValue(_)
@@ -1082,12 +1084,8 @@ mod tests {
     let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
 
-    let mut conditions = table.conditions()?;
-
-    let record = crate::test_support::fixture_value(
-      conditions.find(|condition| condition.format() == Ok(2)),
-      "VARC condition format 2",
-    )?;
+    let found = table.condition_with_format(2)?;
+    let record = crate::test_support::fixture_value(found, "VARC condition format 2")?;
     read_record(record)
   }
 
@@ -1119,12 +1117,8 @@ mod tests {
     let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
 
-    let mut conditions = table.conditions()?;
-
-    let record = crate::test_support::fixture_value(
-      conditions.find(|condition| condition.format() == Ok(3)),
-      "VARC condition format 3",
-    )?;
+    let found = table.condition_with_format(3)?;
+    let record = crate::test_support::fixture_value(found, "VARC condition format 3")?;
     let formats = read_formats(record)?;
 
     assert_eq!(formats, [1, 2]);
@@ -1165,12 +1159,8 @@ mod tests {
     let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
 
-    let mut conditions = table.conditions()?;
-
-    let record = crate::test_support::fixture_value(
-      conditions.find(|condition| condition.format() == Ok(4)),
-      "VARC condition format 4",
-    )?;
+    let found = table.condition_with_format(4)?;
+    let record = crate::test_support::fixture_value(found, "VARC condition format 4")?;
     read_child_conditions(record)
   }
 
@@ -1214,12 +1204,8 @@ mod tests {
   fn read_font(font: &FontRef<'_>) -> ::core::result::Result<(), crate::test_support::Failure> {
     let table = font.varc()?;
 
-    let mut conditions = table.conditions()?;
-
-    let record = crate::test_support::fixture_value(
-      conditions.find(|condition| condition.format() == Ok(5)),
-      "VARC condition format 5",
-    )?;
+    let found = table.condition_with_format(5)?;
+    let record = crate::test_support::fixture_value(found, "VARC condition format 5")?;
     let condition = match record {
       Condition::Format5Negate(condition) => condition,
       Condition::Format1AxisRange(_)

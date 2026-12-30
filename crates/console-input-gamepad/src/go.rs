@@ -27,13 +27,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use console_core_geometry::Point;
 use console_core_never::Never;
-use console_input_event_devices::{EventType, KeyCode};
+use console_input_event_devices::{EventType, InputEvent, KeyCode};
 use console_waiting::clock::Clock;
 
-use crate::GamepadError;
 use crate::devices::{Devices, Has, Report, Sink, StickDeflection, TriggerTravel};
 use crate::profile::{Kind, Profile, Target};
 use crate::vocabulary::{self, Names};
+use crate::{GamepadError, targets};
 
 const NO_DISTANCE: i32 = 0;
 
@@ -48,15 +48,6 @@ pub const PRESS_SECONDS: f64 = 0.02;
   )
 )]
 pub struct DragSeconds(pub f64);
-
-fn role_of(target_device: &str) -> Result<Option<&'static str>, Never> {
-  Ok(match target_device {
-    "keyboard" => Some("keyboard"),
-    "mouse" => Some("mouse"),
-    "xbox-elite" => Some("pad"),
-    _ => None,
-  })
-}
 
 pub struct LegionGo<S: Sink, C: Clock> {
   profiles: BTreeMap<String, Profile>,
@@ -206,67 +197,38 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
   fn passthrough(&mut self, name: &str, value: i32) -> Result<(), GamepadError> {
     let Ok(profile) = self.profile();
 
-    let Ok(publishes) = profile.publishes("xbox-elite");
+    let Ok(available) = profile.published_role(targets::Target::Pad);
 
-    match publishes {
-      Has::Yes => self.on_the_pad(name, value),
-      Has::No => Ok(()),
+    match available {
+      Some(_) => self.on_the_pad(name, value),
+      None => Ok(()),
     }
   }
 
   fn send(&mut self, target: &Target, value: i32) -> Result<(), GamepadError> {
-    let Ok(needs) = target.kind.needs();
-
-    let Ok(named) = role_of(needs);
-
+    let Ok(device) = target.kind.device();
     let Ok(profile) = self.profile();
+    let Ok(available) = profile.published_role(device);
 
-    let Ok(publishes) = profile.publishes(needs);
-
-    let role = match (named, publishes) {
-      (Some(role), Has::Yes) => role,
-      (Some(_), Has::No) | (None, _) => return Ok(()),
+    let role = match available {
+      Some(role_name) => role_name,
+      None => return Ok(()),
     };
-
     let Ok(has) = self.devices.has(role);
 
-    match target.kind {
-      Kind::GamepadButton => self.send_gamepad_button(target, value, has),
-      Kind::Key | Kind::MouseButton => self.send_role(target, value, role, has),
-      Kind::MouseMotion | Kind::GamepadAxis | Kind::GamepadTrigger => Ok(()),
-    }
-  }
-
-  fn send_gamepad_button(
-    &mut self,
-    target: &Target,
-    value: i32,
-    has: Has,
-  ) -> Result<(), GamepadError> {
-    match has {
-      Has::Yes => self.on_the_pad(&target.name, value),
-      Has::No => Ok(()),
-    }
-  }
-
-  fn send_role(
-    &mut self,
-    target: &Target,
-    value: i32,
-    role: &str,
-    has: Has,
-  ) -> Result<(), GamepadError> {
-    match has {
-      Has::No => Ok(()),
-      Has::Yes => {
+    match (has, target.kind) {
+      (Has::No, _) => Ok(()),
+      (Has::Yes, Kind::GamepadButton) => self.on_the_pad(&target.name, value),
+      (Has::Yes, Kind::Key | Kind::MouseButton) => {
         let code = target.code()?;
-
         self.emit_key(role, code, value)
       }
+      (Has::Yes, Kind::MouseMotion | Kind::GamepadAxis | Kind::GamepadTrigger) => Ok(()),
     }
   }
 
   fn on_the_pad(&mut self, name: &str, value: i32) -> Result<(), GamepadError> {
+    let Ok(role) = targets::Target::Pad.role();
     let Ok(hat) = vocabulary::hat_code(name);
 
     match hat {
@@ -276,9 +238,15 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
           _ => end,
         };
 
-        let Ok(()) = self
-          .devices
-          .emit("pad", EventType::ABSOLUTE, axis.0, at, Report::Now);
+        let Ok(()) = self.devices.emit(
+          role,
+          InputEvent {
+            kind: EventType::ABSOLUTE,
+            code: axis.0,
+            value: at,
+          },
+          Report::Now,
+        );
 
         return Ok(());
       }
@@ -287,24 +255,22 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
 
     let Ok(code) = vocabulary::gamepad_code(name);
 
-    self.on_the_pad_with_code(value, code)
-  }
-
-  fn on_the_pad_with_code(
-    &mut self,
-    value: i32,
-    code: Option<KeyCode>,
-  ) -> Result<(), GamepadError> {
     match code {
-      Some(code_2) => self.emit_key("pad", code_2, value),
+      Some(code_2) => self.emit_key(role, code_2, value),
       None => Ok(()),
     }
   }
 
   fn emit_key(&mut self, role: &str, code: KeyCode, value: i32) -> Result<(), GamepadError> {
-    let Ok(()) = self
-      .devices
-      .emit(role, EventType::KEY, code.0, value, Report::Now);
+    let Ok(()) = self.devices.emit(
+      role,
+      InputEvent {
+        kind: EventType::KEY,
+        code: code.0,
+        value,
+      },
+      Report::Now,
+    );
 
     Ok(())
   }
@@ -318,24 +284,30 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
 
     let Ok(profile) = self.profile();
 
-    let Ok(publishes) = profile.publishes("xbox-elite");
+    let Ok(available) = profile.published_role(targets::Target::Pad);
 
-    match publishes {
-      Has::No => return Ok(()),
-      Has::Yes => {}
-    }
+    let role = match available {
+      Some(role_name) => role_name,
+      None => return Ok(()),
+    };
 
     for (code, amount) in [(codes.0, to.x), (codes.1, to.y)] {
       let at = self
         .devices
-        .absolute("pad", code.0, StickDeflection(amount))?;
+        .absolute(role, code.0, StickDeflection(amount))?;
 
-      let Ok(()) = self
-        .devices
-        .emit("pad", EventType::ABSOLUTE, code.0, at, Report::Later);
+      let Ok(()) = self.devices.emit(
+        role,
+        InputEvent {
+          kind: EventType::ABSOLUTE,
+          code: code.0,
+          value: at,
+        },
+        Report::Later,
+      );
     }
 
-    let Ok(()) = self.devices.syn("pad");
+    let Ok(()) = self.devices.syn(role);
 
     Ok(())
   }
@@ -353,18 +325,24 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
 
     let Ok(profile) = self.profile();
 
-    let Ok(publishes) = profile.publishes("xbox-elite");
+    let Ok(available) = profile.published_role(targets::Target::Pad);
 
-    match publishes {
-      Has::No => return Ok(()),
-      Has::Yes => {}
-    }
+    let role = match available {
+      Some(role_name) => role_name,
+      None => return Ok(()),
+    };
 
-    let at = self.devices.along("pad", code.0, amount)?;
+    let at = self.devices.along(role, code.0, amount)?;
 
-    let Ok(()) = self
-      .devices
-      .emit("pad", EventType::ABSOLUTE, code.0, at, Report::Now);
+    let Ok(()) = self.devices.emit(
+      role,
+      InputEvent {
+        kind: EventType::ABSOLUTE,
+        code: code.0,
+        value: at,
+      },
+      Report::Now,
+    );
 
     Ok(())
   }
@@ -372,9 +350,11 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
   pub fn touch_down(&mut self, at: Point<i32>) -> Result<(), Never> {
     self.devices.emit(
       "touchpad",
-      EventType::KEY,
-      KeyCode::BTN_TOUCH.0,
-      1,
+      InputEvent {
+        kind: EventType::KEY,
+        code: KeyCode::BTN_TOUCH.0,
+        value: 1,
+      },
       Report::Later,
     )?;
 
@@ -388,9 +368,11 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
   pub fn touch_up(&mut self) -> Result<(), Never> {
     self.devices.emit(
       "touchpad",
-      EventType::KEY,
-      KeyCode::BTN_TOUCH.0,
-      0,
+      InputEvent {
+        kind: EventType::KEY,
+        code: KeyCode::BTN_TOUCH.0,
+        value: 0,
+      },
       Report::Now,
     )
   }
@@ -398,9 +380,11 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
   pub fn touch_click(&mut self, value: i32) -> Result<(), Never> {
     self.devices.emit(
       "touchpad",
-      EventType::KEY,
-      KeyCode::BTN_0.0,
-      value,
+      InputEvent {
+        kind: EventType::KEY,
+        code: KeyCode::BTN_0.0,
+        value,
+      },
       Report::Now,
     )
   }
@@ -452,19 +436,33 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
   }
 
   fn touch_at(&mut self, at: Point<i32>) -> Result<(), Never> {
-    self
-      .devices
-      .emit("touchpad", EventType::ABSOLUTE, 0, at.x, Report::Later)?;
+    self.devices.emit(
+      "touchpad",
+      InputEvent {
+        kind: EventType::ABSOLUTE,
+        code: 0,
+        value: at.x,
+      },
+      Report::Later,
+    )?;
 
-    self
-      .devices
-      .emit("touchpad", EventType::ABSOLUTE, 1, at.y, Report::Later)?;
+    self.devices.emit(
+      "touchpad",
+      InputEvent {
+        kind: EventType::ABSOLUTE,
+        code: 1,
+        value: at.y,
+      },
+      Report::Later,
+    )?;
 
     self.devices.syn("touchpad")
   }
 
   pub fn raw(&mut self, role: &str, kind: EventType, code: u16, value: i32) -> Result<(), Never> {
-    self.devices.emit(role, kind, code, value, Report::Now)
+    self
+      .devices
+      .emit(role, InputEvent { kind, code, value }, Report::Now)
   }
 
   pub fn wait(&mut self, gap: Duration) -> Result<(), Never> {

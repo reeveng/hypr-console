@@ -186,7 +186,10 @@ fn painted_row(
   let painted = (&colors.0, &colors.1, &colors.2, &colors.3)
     == (&strip.fill, &strip.fill, &strip.ground, &strip.ground);
 
-  Ok(Ready::from(painted || filled == Ready::Yes))
+  Ok(Ready::from(matches!(
+    (painted, filled),
+    (true, _) | (_, Ready::Yes)
+  )))
 }
 
 #[cfg(test)]

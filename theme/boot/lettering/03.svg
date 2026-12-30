@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="280" viewBox="16 1 990 174">
+  <title>Console OS · Transistor</title>
+  <defs>
+    <path id="o" fill-rule="evenodd" d="M0 93C0 61 19 48 51 48S102 61 102 93S83 138 51 138S0 125 0 93ZM32 95Q32 126 51 126T70 91Q70 60 51 60T32 95Z"/>
+    <path id="s" d="M1 121Q62 134 62 116C62 101 4 107 4 77Q4 38 90 51V64Q33 54 33 70C33 84 92 77 92 108Q92 150 1 135Z"/>
+  </defs>
+  <g transform="translate(69 0) skewX(-23)" fill="#f3f1e7">
+    <path d="M176 14C136 17 64 40 51 87C40 128 79 135 131 103L122 125C63 151 -2 142 6 94C15 36 118 12 176 14Z"/>
+    <use href="#o" x="134"/>
+    <path d="M244 136V58L275 48V63C302 40 343 43 343 78V136H311V82Q311 50 276 77V136Z"/>
+    <use href="#s" x="350"/>
+    <use href="#o" x="447"/>
+    <path d="M558 136V24L591 12V136Z"/>
+    <path fill-rule="evenodd" d="M696 117V131C651 146 600 139 600 95C600 63 627 48 657 48C685 48 703 62 696 88L632 106Q638 134 696 117ZM631 94L668 81Q671 59 656 59Q635 59 631 94Z"/>
+    <path d="M752 144C677 163 334 157 85 154C273 143 630 147 752 144Z"/>
+    <g transform="translate(739 -8) scale(1.09)">
+      <use href="#o"/>
+      <use href="#s" x="107"/>
+    </g>
+  </g>
+</svg>

@@ -765,7 +765,7 @@ fn line_rounding(
   layout: Layout,
   columns: &[Taps],
   down: u32,
-) -> Result<std::iter::Flatten<std::iter::RepeatN<[u32; 2]>>, Never> {
+) -> Result<core::iter::Flatten<core::iter::RepeatN<[u32; 2]>>, Never> {
   let half = 1u32.wrapping_shl(
     WEIGHT_BITS
       .within_limits_multiply(2)

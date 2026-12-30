@@ -8,6 +8,7 @@
 //! for.
 
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_finite_numbers::{FiniteF64, ParseError};
 use console_core_fonts::{Font, Weight};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -49,13 +50,13 @@ fn configured_font(description: &str) -> Result<FontDescription, Never> {
 
 const PIXELS_PER_POINT: f64 = 96.0 / 72.0;
 
-fn font_height(suffix: &str) -> Result<u32, std::num::ParseFloatError> {
+fn font_height(suffix: &str) -> Result<u32, ParseError> {
   let (number, factor) = match suffix.strip_suffix("px") {
     Some(pixels) => (pixels, 1.0),
     None => (suffix, PIXELS_PER_POINT),
   };
-  let value = number.parse::<f64>()?;
-  let Ok(height) = console_core_number_conversion::whole_u32(value * factor);
+  let value = number.parse::<FiniteF64>()?;
+  let Ok(height) = console_core_number_conversion::whole_u32(f64::from(value) * factor);
 
   Ok(height)
 }
@@ -283,12 +284,12 @@ fn language_label(language: Option<&str>) -> Result<&str, Never> {
 }
 
 fn shifted_label(key: &Key, held: u8) -> Result<&str, Never> {
-  let shifted = held & (modifiers::SHIFT | modifiers::CAPS_LOCK) != 0;
-
-  Ok(match (shifted, key.shift.as_bytes()) {
-    (true, [_, ..]) => key.shift,
-    (false, _) | (true, []) => key.label,
-  })
+  Ok(
+    match (held & (modifiers::SHIFT | modifiers::CAPS_LOCK), key.shift) {
+      (0, _) | (_, "") => key.label,
+      (_, shifted) => shifted,
+    },
+  )
 }
 
 fn one(
@@ -335,6 +336,16 @@ mod tests {
   use crate::layout::{find_layout, layout_keys, of};
 
   #[test]
+  fn nonfinite_font_sizes_fall_back_to_the_default_height() {
+    let Ok(default) = configured_font("Noto Sans");
+
+    for description in ["Noto Sans NaN", "Noto Sans infpx", "Noto Sans 1e999"] {
+      let Ok(font) = configured_font(description);
+      assert_eq!(font.font.height, default.font.height);
+    }
+  }
+
+  #[test]
   fn configured_fonts_keep_their_family_size_and_style() {
     let Ok(default) = configured_font("Noto Sans 16");
     let Ok(pixels) = configured_font("Noto Sans Bold Italic 20px");
@@ -371,9 +382,7 @@ mod tests {
       let Ok(Rectangle { origin, size }) = inset(key.bounds, EDGE);
 
       assert!(
-        [size.width, size.height]
-          .into_iter()
-          .all(|dimension| dimension > 0.0),
+        size.width > 0.0 && size.height > 0.0,
         "a key with no face left after its border"
       );
       assert!(origin.x >= 0.0);

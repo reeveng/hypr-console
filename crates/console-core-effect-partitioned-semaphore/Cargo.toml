@@ -1,0 +1,14 @@
+[package]
+name = "console-core-effect-partitioned-semaphore"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-effect-semaphore = { path = "../console-core-effect-semaphore" }
+
+[lints]
+workspace = true

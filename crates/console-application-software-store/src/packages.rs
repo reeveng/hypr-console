@@ -1,6 +1,6 @@
 //! The Software Store catalogue, profile location, and application launch policy.
 
-use console_core_iteration::reject::*;
+use console_core_schema::{Equivalence, Identity, Schema};
 use std::convert::Infallible;
 use std::ffi::OsStr;
 use std::io;
@@ -19,7 +19,9 @@ pub use console_core_places::LocalPlaces;
 use console_core_places::{Base, Locations};
 use console_operating_system::gio::Gio;
 use console_operating_system::program_runtime::commands::check_output;
-use console_package_manager::catalogue::{PackageServices, desktop_fields};
+use console_package_manager::catalogue::{
+  DesktopVisibility, PackageServices, Problem, desktop_fields, listed,
+};
 use console_package_manager::flatpak::Reference;
 use console_package_manager::user::{Activation, Profile, ProfileEntry};
 
@@ -156,6 +158,18 @@ impl Local {
       Source::Nix(_) | Source::Pacman(_) | Source::Aur(_) | Source::Mise { .. } => {}
     }
 
+    let Ok(desktop) = self.desktop_route(programs);
+
+    match desktop {
+      Some(route) => Ok(Some(route)),
+      None => self.terminal_route(programs),
+    }
+  }
+
+  fn desktop_route(
+    &self,
+    programs: &mut impl ApplicationLauncher,
+  ) -> Result<Option<LaunchRoute<'_>>, Infallible> {
     match self.launcher.as_deref() {
       Some(launcher) => {
         let Ok(availability) = service::available().run(&mut programs.desktop_launcher());
@@ -168,6 +182,13 @@ impl Local {
       None => {}
     }
 
+    Ok(None)
+  }
+
+  fn terminal_route(
+    &self,
+    programs: &mut impl ApplicationLauncher,
+  ) -> Result<Option<LaunchRoute<'_>>, Infallible> {
     Ok(match self.executable.as_deref() {
       Some(executable) => {
         let Ok(available) = has(Program::Alacritty).run(programs);
@@ -181,6 +202,39 @@ impl Local {
     })
   }
 
+  fn launch_desktop(
+    &self,
+    launcher: &Path,
+    programs: &mut impl ApplicationLauncher,
+  ) -> io::Result<()> {
+    let mut bins: Vec<_> = self
+      .entry
+      .iter()
+      .flat_map(|entry| &entry.outputs)
+      .map(|path| path.join("bin"))
+      .collect();
+
+    let Ok(configured) = path_entries().run(programs);
+
+    match configured {
+      Some(directories) => bins.extend(directories),
+      None => bins.push(PathBuf::new()),
+    }
+
+    let path = std::env::join_paths(bins).map_err(io::Error::other)?;
+    service::launch(launcher, Some(path.as_os_str())).run(&mut programs.desktop_launcher())
+  }
+
+  fn launch_terminal(
+    executable: &Path,
+    programs: &mut impl ApplicationLauncher,
+  ) -> io::Result<()> {
+    let Ok(mut command) = Program::Alacritty.command();
+    command.args(["--hold", "-e"]).arg(executable);
+    let response = programs.capture(&mut command)?;
+    check_output(response)
+  }
+
   fn launch_with(&self, programs: &mut impl ApplicationLauncher) -> io::Result<()> {
     let Ok(route) = self.launch_route(programs);
 
@@ -190,31 +244,8 @@ impl Local {
 
         programs.start_flatpak(command, self.package.title.clone())
       }
-      Some(LaunchRoute::Desktop(launcher)) => {
-        let mut bins: Vec<_> = self
-          .entry
-          .iter()
-          .flat_map(|entry| &entry.outputs)
-          .map(|path| path.join("bin"))
-          .collect();
-
-        let Ok(configured) = path_entries().run(programs);
-
-        match configured {
-          Some(directories) => bins.extend(directories),
-          None => bins.push(PathBuf::new()),
-        }
-
-        let path = std::env::join_paths(bins).map_err(io::Error::other)?;
-        service::launch(launcher, Some(path.as_os_str())).run(&mut programs.desktop_launcher())
-      }
-      Some(LaunchRoute::Terminal(executable)) => {
-        let Ok(mut command) = Program::Alacritty.command();
-        command.args(["--hold", "-e"]).arg(executable);
-        let response = programs.capture(&mut command)?;
-
-        check_output(response)
-      }
+      Some(LaunchRoute::Desktop(launcher)) => self.launch_desktop(launcher, programs),
+      Some(LaunchRoute::Terminal(executable)) => Self::launch_terminal(executable, programs),
       None => Err(io::Error::other(
         "This package has no app launcher or runnable command.",
       )),
@@ -286,46 +317,58 @@ pub fn has<Dependency: Programs>(
 }
 
 #[must_use]
+fn visible_launcher(path: PathBuf, entry: &str) -> Result<Option<PathBuf>, Infallible> {
+  let Ok(values) = desktop_fields(entry);
+  let Ok(visibility) = listed(&values);
+  Ok(match visibility {
+    DesktopVisibility::ListedApplication => Some(path),
+    DesktopVisibility::HiddenOrUnsupported => None,
+  })
+}
+
 fn desktop(
   outputs: &[PathBuf],
   attribute: &str,
   files: &mut impl FileSystem,
 ) -> core::result::Result<Option<PathBuf>, core::convert::Infallible> {
   let Ok(candidates) = files_in(outputs, OutputDirectory::DesktopEntries, files);
-  let desktop_entries = candidates
-    .into_iter()
-    .reject(|path| path.extension() != Some(OsStr::new("desktop")));
-  let mut launchers = Vec::new();
+  let mut fallback = None;
+  let preferred = [
+    attribute,
+    "libreoffice-startcenter",
+    "com.obsproject.Studio",
+  ];
 
-  for path in desktop_entries {
+  for path in candidates {
+    match path.extension().and_then(OsStr::to_str) {
+      Some("desktop") => {}
+      Some(_) | None => continue,
+    }
+
     let entry = match filesystem::read_text(&path).run(files) {
       Ok(entry) => entry,
       Err(_entry_unreadable) => continue,
     };
-    let Ok(values) = desktop_fields(&entry);
-    let visible = match values.get("Type") {
-      Some(&"Application") => ["Hidden", "NoDisplay", "Terminal"]
-        .iter()
-        .all(|key| values.get(key) != Some(&"true")),
-      Some(_) | None => false,
+    let Ok(launcher) = visible_launcher(path, &entry);
+    let candidate = match launcher {
+      Some(candidate) => candidate,
+      None => continue,
     };
+    let stem = candidate.file_stem().and_then(OsStr::to_str);
+    let selected = stem.and_then(|name| {
+      let Ok(found) = Identity::SCHEMA.first_in(&preferred, &name).run(&mut ());
+      found
+    });
 
-    launchers.extend(visible.then_some(path));
+    match selected {
+      Some(_) => return Ok(Some(candidate)),
+      None => {
+        let _first = fallback.get_or_insert(candidate);
+      }
+    }
   }
 
-  launchers.sort_by_key(|path| {
-    let name = match path.file_stem().and_then(OsStr::to_str) {
-      Some(present) => present,
-      None => "",
-    };
-    ![
-      &attribute,
-      &"libreoffice-startcenter",
-      &"com.obsproject.Studio",
-    ]
-    .contains(&&name)
-  });
-  Ok(launchers.into_iter().next())
+  Ok(fallback)
 }
 
 #[must_use]
@@ -335,7 +378,7 @@ fn binary(
   filesystem: &mut impl FileSystem,
 ) -> core::result::Result<Option<PathBuf>, core::convert::Infallible> {
   let Ok(candidates) = files_in(outputs, OutputDirectory::Executables, filesystem);
-  let mut executables = Vec::new();
+  let mut fallback = None;
 
   for path in candidates {
     let metadata = match filesystem::metadata(&path).run(filesystem) {
@@ -343,16 +386,22 @@ fn binary(
       Err(_file_unavailable) => continue,
     };
 
-    let executable = matches!(
-      (metadata.is_file(), metadata.permissions().mode() & 0o111),
-      (true, 1..)
-    );
-    executables.extend(executable.then_some(path));
+    match (metadata.is_file(), metadata.permissions().mode() & 0o111) {
+      (true, 1..) => {}
+      (false, _) | (_, 0) => continue,
+    }
+
+    let Ok(named) = Identity::SCHEMA.equivalent(&path.file_name(), &Some(OsStr::new(attribute)));
+
+    match named {
+      Equivalence::Equal => return Ok(Some(path)),
+      Equivalence::Different => {
+        let _first = fallback.get_or_insert(path);
+      }
+    }
   }
 
-  executables.sort_by_key(|path| path.file_name() != Some(OsStr::new(attribute)));
-
-  Ok(executables.into_iter().next())
+  Ok(fallback)
 }
 
 enum OutputDirectory {
@@ -368,92 +417,74 @@ fn files_in(
 ) -> core::result::Result<Vec<PathBuf>, core::convert::Infallible> {
   let mut files = Vec::new();
 
-  for output in outputs.iter().reject(|path| !path.is_absolute()) {
+  for output in outputs {
+    match output.strip_prefix("/") {
+      Ok(_) => {}
+      Err(_relative) => continue,
+    }
+
     let directory = match subdirectory {
       OutputDirectory::DesktopEntries => output.join("share/applications"),
       OutputDirectory::Executables => output.join("bin"),
     };
-    let entries = match filesystem::read_directory(&directory).run(filesystem) {
-      Ok(entries) => entries,
-      Err(fault) => {
-        match fault.kind().cmp(&io::ErrorKind::NotFound) {
-          std::cmp::Ordering::Equal => {}
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-            console_core_logging::warn!("could not read {}: {fault}", directory.display());
-          }
-        }
-
-        continue;
-      }
-    };
-
-    for entry in entries {
-      match entry {
-        Ok(file) => files.push(file.path()),
-        Err(fault) => {
-          console_core_logging::warn!(
-            "could not read an entry in {}: {fault}",
-            directory.display()
-          );
-        }
-      }
-    }
+    let Ok(()) = collect_files(&directory, filesystem, &mut files);
   }
 
   files.sort();
   Ok(files)
 }
 
+fn collect_files(
+  directory: &Path,
+  filesystem: &mut impl FileSystem,
+  files: &mut Vec<PathBuf>,
+) -> Result<(), Infallible> {
+  let entries = match filesystem::read_directory(directory).run(filesystem) {
+    Ok(entries) => entries,
+    Err(fault) => return report_directory(directory, fault),
+  };
+
+  for entry in entries {
+    match entry {
+      Ok(file) => files.push(file.path()),
+      Err(fault) => {
+        console_core_logging::warn!(
+          "could not read an entry in {}: {fault}",
+          directory.display()
+        );
+      }
+    }
+  }
+
+  Ok(())
+}
+
+fn report_directory(directory: &Path, fault: io::Error) -> Result<(), Infallible> {
+  match fault.kind().cmp(&io::ErrorKind::NotFound) {
+    std::cmp::Ordering::Equal => {}
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+      console_core_logging::warn!("could not read {}: {fault}", directory.display());
+    }
+  }
+
+  Ok(())
+}
+
 #[must_use]
 pub fn problem(
   fault: &io::Error,
 ) -> core::result::Result<Option<&'static str>, core::convert::Infallible> {
-  let error = fault.to_string();
-  let kind = fault.kind();
-  let access_denied = |diagnostic: &str| {
-    ["Permission denied", "Operation not permitted"]
-      .iter()
-      .any(|message| diagnostic.contains(message))
-  };
-  let daemon = error.lines().find(|line| {
-    ["connect to socket", "daemon-socket/socket"]
-      .iter()
-      .all(|part| line.contains(part))
-  });
-  let daemon_denied = daemon.is_some_and(access_denied);
-  let daemon_missing = daemon.is_some_and(|line| line.contains("No such file or directory"));
-  let download = ["unable to download", "failed to download"]
-    .iter()
-    .any(|message| error.contains(message));
-  let denied = kind == io::ErrorKind::PermissionDenied;
-  let read_only = kind == io::ErrorKind::ReadOnlyFilesystem;
-  let full = kind == io::ErrorKind::StorageFull;
-  let space_message = "The filesystem is out of space.";
-  let read_only_message = "The filesystem the store needs is read-only.";
-  let denied_message = "The store was denied access.";
-
-  let known = [
-    (daemon_denied, "Access to the Nix daemon socket was denied."),
-    (daemon_missing, "The Nix daemon socket is missing."),
-    (daemon.is_some(), "Could not connect to the Nix daemon."),
-    (full, space_message),
-    (error.contains("No space left on device"), space_message),
-    (read_only, read_only_message),
-    (error.contains("Read-only file system"), read_only_message),
-    (download, "Nix could not download the required files."),
-    (denied, denied_message),
-    (access_denied(&error), denied_message),
-    (
-      kind == io::ErrorKind::NotFound,
-      "A required program or file is missing.",
-    ),
-  ];
-
-  Ok(
-    known
-      .into_iter()
-      .find_map(|(matched, detail)| matched.then_some(detail)),
-  )
+  let Ok(cause) = Problem::diagnose(fault);
+  Ok(cause.map(|problem| match problem {
+    Problem::DaemonDenied => "Access to the Nix daemon socket was denied.",
+    Problem::DaemonMissing => "The Nix daemon socket is missing.",
+    Problem::DaemonUnavailable => "Could not connect to the Nix daemon.",
+    Problem::Full => "The filesystem is out of space.",
+    Problem::ReadOnly => "The filesystem the store needs is read-only.",
+    Problem::Download => "Nix could not download the required files.",
+    Problem::Denied => "The store was denied access.",
+    Problem::Missing => "A required program or file is missing.",
+  }))
 }
 
 #[cfg(test)]

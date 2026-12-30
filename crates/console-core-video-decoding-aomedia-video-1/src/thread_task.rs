@@ -1275,7 +1275,7 @@ impl<'a> ProgressBit<'a> {
     })
   }
 
-  fn complete(self) -> Result<(), console_core_never::Never> {
+  fn mark_row_ready(self) -> Result<(), console_core_never::Never> {
     let _previous = self.word.fetch_or(self.mask, Ordering::SeqCst);
     Ok(())
   }
@@ -2064,7 +2064,7 @@ fn observe_completed_row(
           .try_read()
           .ok_or(EINVAL)?;
         let complete = ProgressBit::at(&map, row)?;
-        let Ok(()) = complete.complete();
+        let Ok(()) = complete.mark_row_ready();
       }
 
       let _progress_lock = context.task_thread.lock.lock();
@@ -2084,7 +2084,7 @@ fn observe_completed_row(
   }
 }
 
-fn complete_worker_row<'a>(
+fn publish_row_progress<'a>(
   decoder: &'a Rav1dContext,
   frame: &Rav1dFrameContext,
   task: &Rav1dTask,
@@ -2467,7 +2467,7 @@ enum DeblockRowProgress {
   NoCopy,
 }
 
-fn complete_deblock_columns<'a>(
+fn deblock_worker_columns<'a>(
   decoder: &'a Rav1dContext,
   frame: &Rav1dFrameContext,
   worker: &mut Rav1dTaskContext,
@@ -2560,7 +2560,7 @@ fn filter_worker_deblock_rows(
 
 fn publish_deblock_copy(words: &[AtomicU32], row: i32) -> Rav1dResult<RowCompletion> {
   let current = ProgressBit::at(words, row)?;
-  let Ok(()) = current.complete();
+  let Ok(()) = current.mark_row_ready();
 
   match row {
     0 => Ok(RowCompletion::Complete),
@@ -2572,7 +2572,7 @@ fn publish_deblock_copy(words: &[AtomicU32], row: i32) -> Rav1dResult<RowComplet
   }
 }
 
-fn complete_deblock_rows<'a>(
+fn deblock_worker_rows<'a>(
   decoder: &'a Rav1dContext,
   frame: &Rav1dFrameContext,
   worker: &mut Rav1dTaskContext,
@@ -2630,7 +2630,7 @@ fn complete_deblock_rows<'a>(
   Ok(WorkerTaskTransition::Continue(task))
 }
 
-fn complete_worker_cdef(
+fn filter_worker_cdef(
   decoder: &Rav1dContext,
   frame: &Rav1dFrameContext,
   worker: &mut Rav1dTaskContext,
@@ -3001,17 +3001,17 @@ fn advance_worker_stage<'scheduler>(
       }))
     }
     TaskType::DeblockCols => {
-      let finished = complete_deblock_columns(decoder, frame, worker, task)?;
+      let finished = deblock_worker_columns(decoder, frame, worker, task)?;
       let Ok(next) = after_worker_filter(finished, TaskType::DeblockRows);
       Ok(next)
     }
     TaskType::DeblockRows => {
-      let finished = complete_deblock_rows(decoder, frame, worker, task)?;
+      let finished = deblock_worker_rows(decoder, frame, worker, task)?;
       let Ok(next) = after_worker_filter(finished, TaskType::Cdef);
       Ok(next)
     }
     TaskType::Cdef => {
-      let next = complete_worker_cdef(decoder, frame, worker, &task)?;
+      let next = filter_worker_cdef(decoder, frame, worker, &task)?;
       Ok(WorkerStage::Next { task, stage: next })
     }
     TaskType::SuperResolution => {
@@ -3079,7 +3079,7 @@ fn process_worker_rows<'scheduler>(
 
     match advanced {
       WorkerRow::Next(next) => task = next,
-      WorkerRow::Complete(finished) => return complete_worker_row(decoder, frame, &finished),
+      WorkerRow::Complete(finished) => return publish_row_progress(decoder, frame, &finished),
       WorkerRow::Scheduled(scheduler) => return Ok(scheduler),
     }
   }

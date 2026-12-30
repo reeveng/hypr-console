@@ -13,7 +13,6 @@
 //! it costs.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_iteration::reject::*;
 use std::error::Error;
 
 use console_core_never::Never;
@@ -44,7 +43,7 @@ fn on<'a>(
   let keys_2 = keys.ok_or_else(|| format!("no key called {pressed}"))?;
   let bind = every
     .iter()
-    .find(|bind| bind.keys == keys_2)
+    .find_map(|bind| (bind.keys == keys_2).then_some(bind))
     .ok_or_else(|| format!("nothing is bound to {keys}", keys = keys_2))?;
 
   Ok(bind)
@@ -84,7 +83,7 @@ special-workspace-notes = ["keyboard: super + alt + u", "pad: r2 + y"]
 #[test]
 fn named_workspaces_survive_a_round_trip() -> Result<(), Failure> {
   let tasks = named_tasks()?;
-  let Ok(saved) = tasks.serialize();
+  let saved = tasks.serialize()?;
   let reread = Tasks::read(&saved);
   let persisted = reread?;
   assert_eq!(persisted, tasks);
@@ -159,12 +158,13 @@ fn the_power_key_puts_the_panel_back_and_answers_with_the_screen_locked() -> Res
   let power = on(&every, &[], "power")?;
   let runs = command(power)?;
 
-  assert!(
-    ["console-brightness", "undim"]
-      .into_iter()
-      .all(|needle| runs.contains(needle)),
-    "the power key runs {runs:?}, which is not the program that puts the screen back"
-  );
+  for word in ["console-brightness", "undim"] {
+    assert!(
+      runs.contains(word),
+      "the power command {runs:?} is missing {word}"
+    );
+  }
+
   assert_eq!(
     power.locked,
     LockBehavior::EvenThen,
@@ -344,25 +344,59 @@ fn tile_binds_rest(
 }
 
 #[test]
-fn super_minus_and_plus_dispatch_repeating_horizontal_resizes() -> Result<(), Failure> {
-  let Ok(every) = unmoved();
-  let super_only: &[&str] = &["super"];
-  let super_shift: &[&str] = &["super", "shift"];
+fn window_resizing_defaults_to_super_ctrl_hjkl_only() -> Result<(), Failure> {
+  let Ok(defaults) = Table::ours();
+  let Ok(every) = desired_binds(&defaults);
 
-  for (held, pressed, chord, delta) in [
-    (super_only, "minus", "SUPER+code:20", -32),
-    (super_only, "equal", "SUPER+code:21", 32),
-    (super_shift, "equal", "SUPER+SHIFT+code:21", 32),
+  for (slug, pressed, x, y) in [
+    ("resize-window-left", "h", -32, 0),
+    ("resize-window-down", "j", 0, 32),
+    ("resize-window-up", "k", 0, -32),
+    ("resize-window-right", "l", 32, 0),
   ] {
-    let bind = on(&every, held, pressed)?;
+    let Ok(bindings) = defaults.bindings(slug);
+    assert_eq!(bindings.len(), 1, "{slug}");
+    let bind = on(&every, &["super", "ctrl"], pressed)?;
     let Ok(script) = bind.bind_command();
 
-    assert_eq!(bind.keys, chord);
     assert_eq!(bind.repeats, RepeatMode::WhileHeld);
     assert_eq!(bind.locked, LockBehavior::Unlocked);
     assert!(script.to_string().contains(&format!(
-      "hl.dsp.window.resize({{ x = {delta}, y = 0, relative = true }})"
+      "hl.dsp.window.resize({{ x = {x}, y = {y}, relative = true }})"
     )));
+  }
+
+  Ok(())
+}
+
+#[test]
+fn shift_extends_repeating_resizes_to_aligned_tiles() -> Result<(), Failure> {
+  use console_compositor::{Action, RequestedDirection, ResizeScope, TileChange};
+  let Ok(every) = unmoved();
+
+  for (key, direction) in [
+    ("h", RequestedDirection::Left),
+    ("j", RequestedDirection::Down),
+    ("k", RequestedDirection::Up),
+    ("l", RequestedDirection::Right),
+  ] {
+    let bind = on(&every, &["super", "ctrl", "shift"], key)?;
+    assert_eq!(
+      bind.action,
+      BindingAction::Dispatch(Action::Tile(TileChange::Resize(
+        ResizeScope::Aligned,
+        direction
+      )))
+    );
+    assert_eq!(bind.repeats, RepeatMode::WhileHeld);
+    assert_eq!(bind.locked, LockBehavior::Unlocked);
+    let Ok(script) = bind.bind_command();
+    let Ok((x, y)) = direction.resize_delta();
+    assert!(
+      script
+        .to_string()
+        .contains(&format!("x = {x}, y = {y}, relative = true"))
+    );
   }
 
   Ok(())
@@ -390,11 +424,10 @@ fn no_two_jobs_are_handed_the_same_keys() {
   for bind in &every {
     let before = seen.insert(&bind.keys, &bind.action);
 
-    assert!(
-      before.is_none_or(|runs| runs == &bind.action),
-      "{} is handed over twice, and the compositor keeps whichever arrived last",
-      bind.keys
-    );
+    match before {
+      None => {}
+      Some(previous) => assert_eq!(previous, &bind.action, "{} is handed over twice", bind.keys),
+    }
   }
 }
 
@@ -403,7 +436,9 @@ fn every_key_in_the_table_is_one_the_compositor_can_be_told_about() {
   let mut asked: u32 = 0;
 
   for job in JOBS.iter() {
-    for (_, held, pressed) in job.bound.iter().reject(|(on, _, _)| *on != Input::Keyboard) {
+    let Ok(defaults) = job.defaults_on(Input::Keyboard);
+
+    for (_, held, pressed) in defaults {
       let held_2: Vec<String> = held.iter().map(|word| (*word).to_string()).collect();
 
       assert_ne!(
@@ -436,16 +471,17 @@ fn the_alphabets_step_both_ways_and_shift_is_the_way_back() -> Result<(), Failur
     "the key that steps the alphabets runs {:?}",
     forward_command
   );
-  assert!(
-    [
-      console_input_language::NAMED,
-      console_input_language::BACK.spelling
-    ]
-    .into_iter()
-    .all(|needle| backward_command.contains(needle)),
-    "the other half runs {:?}, which is not the same walk the other way",
-    backward_command
-  );
+
+  for word in [
+    console_input_language::NAMED,
+    console_input_language::BACK.spelling,
+  ] {
+    assert!(
+      backward_command.contains(word),
+      "the backward command {backward_command:?} is missing {word}"
+    );
+  }
+
   assert_ne!(
     forward_command, backward_command,
     "both halves of the walk run the same thing, so a walk of three cannot be undone"

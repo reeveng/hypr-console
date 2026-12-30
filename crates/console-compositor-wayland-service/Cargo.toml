@@ -49,8 +49,7 @@ console-core-screen-orientation.workspace = true
 console-core-state-machine.workspace = true
 console-input-event-devices.workspace = true
 console-input-keymaps.workspace = true
-console-operating-system = { workspace = true, features = ["wayland-server", "wayland-surface", "direct-display", "raw-input"] }
-console-program-contract.workspace = true
+console-operating-system = { workspace = true, features = ["wayland-server", "wayland-surface", "direct-display", "raw-input", "keyboard"] }
 console-program-lifetime.workspace = true
 console-signals = { path = "../console-signals" }
 console-waiting = { workspace = true, optional = true }

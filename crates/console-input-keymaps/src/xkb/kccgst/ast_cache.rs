@@ -501,14 +501,14 @@ fn first_instead(
     }
   }
 
-  let first = (0_u32..).zip(value.maps.iter()).find(|(_, seen)| {
-    matches!(
-      seen.tokens_or_item,
-      TokensOrItem::Tokens(_) | TokensOrItem::Item(_)
-    )
-  });
+  let first = (0_u32..)
+    .zip(value.maps.iter())
+    .find_map(|(at, seen)| match seen.tokens_or_item {
+      TokensOrItem::Tokens(_) | TokensOrItem::Item(_) => Some(at),
+      TokensOrItem::Invalid => None,
+    });
   let at = match first {
-    Some((at, _)) => at,
+    Some(at) => at,
     None => {
       return Ok(None);
     }

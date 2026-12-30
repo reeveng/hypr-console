@@ -49,7 +49,7 @@ std = [
 ]
 unsafe = [
     "std",
-    "dep:flate2",
+    "dep:console-core-deflate",
     "dep:memchr",
     "console-core-joint-photographic-experts-group-2000-files?/simd",
 ]
@@ -70,8 +70,8 @@ workspace = true
 [dependencies.console-core-application-programming-interface-compatibility]
 workspace = true
 
-[dependencies.flate2]
-version = "1"
+[dependencies.console-core-deflate]
+workspace = true
 optional = true
 
 [dependencies.console-core-lempel-ziv-welch]

@@ -45,9 +45,7 @@ pub trait General: 'static {
 
   fn search_sources() -> Result<Vec<Row>, Never>;
 
-  fn placement() -> Result<Option<Row>, Never>;
-
-  fn pointer() -> Result<Vec<Row>, Never>;
+  fn preferences() -> Result<Vec<Row>, Never>;
 
   fn about() -> Result<Vec<Row>, Never>;
 }

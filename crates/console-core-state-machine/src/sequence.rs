@@ -50,6 +50,14 @@ type Turn<S> = SingleTransition<State<S, <S as Stage>::Output>, Issued<S>>;
 
 impl<S: Stage> crate::RestorableMachine for Sequence<S> {}
 
+#[doc = "Owner = The sequence driver owns one issued stage for an immutable operation."]
+#[doc = "Lifetime = 1 operation until a terminal stage or driver teardown"]
+#[doc = "Cost = 1 issued stage at most per completion"]
+#[doc = "Failure = An inconsistent restored identity halts the sequence."]
+#[doc = "Recovery = Resume the pending stage using the original receipt identity."]
+#[doc = "Late events = Only a matching operation and stage can advance."]
+#[doc = "Authorize Initialize by operation owner -> Issued"]
+#[doc = "Authorize Completion by stage provider -> Issued"]
 impl<S: Stage> SingleEffectMachine for Sequence<S> {
   type Input = Issued<S>;
   type State = State<S, S::Output>;

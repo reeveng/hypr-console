@@ -147,6 +147,14 @@ fn step_owner<P>(step: Step<P>) -> Result<P, Never> {
   })
 }
 
+#[doc = "Owner = The driver retains the immutable plan and one outstanding action."]
+#[doc = "Lifetime = 1 transfer through confirmation, refusal or driver teardown"]
+#[doc = "Cost = 1 action per response, with retries bounded by the driver"]
+#[doc = "Failure = Uncertain mutations require inspection and refusal retains the failed step."]
+#[doc = "Recovery = Restore only the same plan and inspect before replaying a pending mutation."]
+#[doc = "Late events = Compare the whole pending action including plan identity before settling."]
+#[doc = "Authorize Initialize by transfer owner -> Apply, Inspect"]
+#[doc = "Authorize Reply by step provider -> Apply, Inspect"]
 impl<P: Plan> SingleEffectMachine for Handoff<P> {
   type Input = P;
   type State = State<P, P::Error>;
@@ -182,21 +190,21 @@ impl<P: Plan> SingleEffectMachine for Handoff<P> {
         state,
         effect: None,
       }),
-      ReplyFit::ThisStep => apply_reply(state, pending, reply),
+      ReplyFit::ThisStep => settle_step(state, pending, reply.outcome),
     }
   }
 }
 
-fn apply_reply<P: Plan>(
+fn settle_step<P: Plan>(
   state: State<P, P::Error>,
   pending: Action<P>,
-  reply: Reply<P, P::Error>,
+  outcome: Outcome<P::Error>,
 ) -> Result<Turn<P>, Never> {
   let step = match pending {
     Action::Apply(step) | Action::Inspect(step) => step,
   };
 
-  match reply.outcome {
+  match outcome {
     Outcome::Refused(error) => Ok(SingleTransition {
       state: State::Refused(step, error),
       effect: None,

@@ -1,7 +1,7 @@
 use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
 use alloc::{vec, vec::Vec};
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_arithmetic::WithinLimitsAdd;
 use core::cmp::Ordering;
 use core::fmt;
 use core::mem::take;
@@ -1289,12 +1289,19 @@ fn _normalize_attribute<'input>(
   let Ok(length) = console_core_number_conversion::fitted::<_, u64>(fragment.len());
   let Ok(source_length) = console_core_number_conversion::fitted::<_, u64>(ctx.doc.text.len());
   let maximum_expansions = u64::from(MAX_ENTITY_REFERENCES).within_limits_add(2);
-  let budget = length
-    .max(1)
-    .within_limits_multiply(source_length.within_limits_add(2))
-    .within_limits_multiply(maximum_expansions);
   let Ok(range) = text.range();
   let stream = Stream::from_substr(ctx.doc.text, range)?;
+  let budget = match source_length
+    .checked_add(2)
+    .and_then(|width| length.max(1).checked_mul(width))
+    .and_then(|steps| steps.checked_mul(maximum_expansions))
+  {
+    Some(limit) => limit,
+    None => {
+      let Ok(position) = stream.gen_text_pos();
+      return Err(Error::EntityReferenceLoop(position));
+    }
+  };
   let mut frames = vec![Frame {
     stream,
     expansion: Expansion::Outer,

@@ -21,6 +21,9 @@ pub enum EventGroup {
   Notifications,
   Units,
   Player,
+  #[doc = "A refresh marker for one key. Values stay in the local defaults store."]
+  Default(String),
+  KeyboardShortcuts,
   #[cfg(feature = "std")]
   Path(PathBuf),
 }

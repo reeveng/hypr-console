@@ -21,7 +21,7 @@ impl<'a> Glyf<'a> {
     basic_table_impls!(impl_the_methods);
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Glyf::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Glyf::MIN_SIZE;
 
 impl Default for Glyf<'_> {
     fn default() -> Self {
@@ -225,7 +225,7 @@ impl<'a> SimpleGlyph<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(SimpleGlyph::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - SimpleGlyph::MIN_SIZE;
 
 impl Default for SimpleGlyph<'_> {
     fn default() -> Self {
@@ -690,7 +690,7 @@ impl<'a> CompositeGlyph<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(CompositeGlyph::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - CompositeGlyph::MIN_SIZE;
 
 impl Default for CompositeGlyph<'_> {
     fn default() -> Self {

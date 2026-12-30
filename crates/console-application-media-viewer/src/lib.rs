@@ -51,10 +51,9 @@
 //!
 //! It was a GStreamer pipeline ending in `gtk4paintablesink`, which handed back
 //! a paintable a picture widget could draw, and it went out with the toolkit.
-//! What plays a film now is [`film`]: two ffmpegs, one for the sound and one
-//! for the frames, the sound's clock deciding when each frame is due, and each
-//! frame handed to `console_panel_user_interface::frames` for the surface to paint into the
-//! picture's own rectangle.
+//! [`film`] opens one movie for its picture, subtitle and sound tracks.
+//! The sound's clock decides when each frame is due. The surface paints it
+//! through `console_panel_user_interface::frames` in the picture's own rectangle.
 //!
 //! `console-panel-user-interface` knows nothing about films either way. It draws the one
 //! picture it is handed, and repaints that rectangle when it is told to.

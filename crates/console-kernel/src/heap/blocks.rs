@@ -163,6 +163,7 @@ fn join_following(
   match end.cmp(&next_address) {
     core::cmp::Ordering::Equal => {
       // SAFETY: next is initialized metadata for the adjacent free block, exclusively held by the heap.
+      // SAFETY REVIEW: owner=heap successor | bounds=one initialized Free header at the verified adjacent address | lifetime=copied before coalescing | synchronization=exclusive free list insertion
       let following = unsafe { *next.as_ref() };
 
       let joined = block
@@ -194,6 +195,7 @@ fn join_previous(
   node: NonNull<Free>,
 ) -> Result<(NonNull<Free>, Free), HeapError> {
   // SAFETY: previous is initialized metadata in the heap's exclusive free list.
+  // SAFETY REVIEW: owner=heap predecessor | bounds=one initialized Free header from the sorted list | lifetime=copied before merge | synchronization=exclusive free list insertion
   let preceding = unsafe { *node.as_ref() };
   let (end, at_address) = preceding_bounds(at, node, preceding)?;
 

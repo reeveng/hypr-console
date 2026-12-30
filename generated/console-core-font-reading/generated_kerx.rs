@@ -92,7 +92,7 @@ impl<'a> Kerx<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Kerx::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Kerx::MIN_SIZE;
 
 impl Default for Kerx<'_> {
     fn default() -> Self {
@@ -229,7 +229,7 @@ impl<'a> Subtable<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Subtable::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Subtable::MIN_SIZE;
 
 impl Default for Subtable<'_> {
     fn default() -> Self {
@@ -376,7 +376,7 @@ impl<'a> Subtable0<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Subtable0::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Subtable0::MIN_SIZE;
 
 impl Default for Subtable0<'_> {
     fn default() -> Self {
@@ -430,11 +430,11 @@ pub struct Subtable0Pair {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<Subtable0Pair>() == 6);
-  assert!(core::mem::align_of::<Subtable0Pair>() == 1);
-  assert!(core::mem::offset_of!(Subtable0Pair, left) == 0);
-  assert!(core::mem::offset_of!(Subtable0Pair, right) == 2);
-  assert!(core::mem::offset_of!(Subtable0Pair, value) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<Subtable0Pair>()];
+  let _: [(); 1] = [(); core::mem::align_of::<Subtable0Pair>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(Subtable0Pair, left)];
+  let _: [(); 2] = [(); core::mem::offset_of!(Subtable0Pair, right)];
+  let _: [(); 4] = [(); core::mem::offset_of!(Subtable0Pair, value)];
 };
 
 impl Subtable0Pair {

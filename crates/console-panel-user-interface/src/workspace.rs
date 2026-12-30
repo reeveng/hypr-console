@@ -7,7 +7,7 @@ use console_core_color::palette::Wearing;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 
-use crate::canvas::{Align, Area, AreaLayout, Canvas, Face, Frame};
+use crate::canvas::{Align, Area, AreaLayout, Canvas, Face, Frame, TextPaint};
 use crate::icons::Icon;
 use crate::strip;
 use crate::ui::shapes::{Edge, Panel, Pixels, Round, Shape};
@@ -166,9 +166,11 @@ pub fn dock_entry<A: Copy + PartialEq>(
   canvas.text(
     badge,
     initials,
-    13,
-    Face::Medium,
-    colors.text,
+    TextPaint {
+      height: 13,
+      face: Face::Medium,
+      ink: colors.text,
+    },
     Align::Center,
   )
 }
@@ -203,7 +205,16 @@ pub fn section<A: Copy + PartialEq>(
     Some(SectionIcon::Symbol(symbol)) => {
       let Ok(glyph) = symbol.glyph();
       let Ok(icon) = cell(area, 10, Width(18));
-      let Ok(()) = canvas.text(icon, glyph, 20, Face::Symbol, ink, Align::Center);
+      let Ok(()) = canvas.text(
+        icon,
+        glyph,
+        TextPaint {
+          height: 20,
+          face: Face::Symbol,
+          ink,
+        },
+        Align::Center,
+      );
     }
     Some(SectionIcon::Picture(pixels)) => {
       const ICON: i32 = 18;
@@ -233,7 +244,16 @@ pub fn section<A: Copy + PartialEq>(
   }
 
   let Ok(label) = cell(area, 34, Width(area.size.width.within_limits_subtract(42)));
-  let Ok(()) = canvas.text(label, entry.title, 13, Face::Medium, ink, Align::Left);
+  let Ok(()) = canvas.text(
+    label,
+    entry.title,
+    TextPaint {
+      height: 13,
+      face: Face::Medium,
+      ink,
+    },
+    Align::Left,
+  );
 
   canvas.hit(area, entry.action)
 }
@@ -304,6 +324,16 @@ pub struct Table<'a> {
   pub columns: &'a [Column<'a>],
 }
 
+pub struct TableRow<'a> {
+  pub values: &'a [&'a str],
+  pub selection: Selection,
+}
+
+struct CellStyle<'a> {
+  colors: &'a Wearing,
+  text_height: u32,
+}
+
 pub const TABLE_HEADER: i32 = 32;
 const COLUMN_GAP: i32 = 10;
 
@@ -326,8 +356,10 @@ impl Table<'_> {
       canvas,
       header,
       self.columns.iter().map(|column| column.heading),
-      colors,
-      12,
+      CellStyle {
+        colors,
+        text_height: 12,
+      },
     )
   }
 
@@ -335,11 +367,10 @@ impl Table<'_> {
     &self,
     canvas: &mut Canvas<A>,
     area: Area,
-    values: &[&str],
-    selection: Selection,
+    row: TableRow<'_>,
     colors: &Wearing,
   ) -> Result<(), Never> {
-    match selection {
+    match row.selection {
       Selection::Current => {
         let Ok(inside) = cell(area, 1, Width(area.size.width.within_limits_subtract(2)));
         let Ok(()) = canvas.panel(inside, colors.fill, 0, None);
@@ -357,7 +388,15 @@ impl Table<'_> {
       Width(area.size.width.within_limits_subtract(2)),
       colors,
     );
-    self.draw_cells(canvas, area, values.iter().copied(), colors, 13)
+    self.draw_cells(
+      canvas,
+      area,
+      row.values.iter().copied(),
+      CellStyle {
+        colors,
+        text_height: 13,
+      },
+    )
   }
 
   fn draw_cells<'a, A: Copy + PartialEq>(
@@ -365,9 +404,12 @@ impl Table<'_> {
     canvas: &mut Canvas<A>,
     area: Area,
     values: impl Iterator<Item = &'a str>,
-    colors: &Wearing,
-    text_height: u32,
+    style: CellStyle<'_>,
   ) -> Result<(), Never> {
+    let CellStyle {
+      colors,
+      text_height,
+    } = style;
     let Ok(count) = console_core_number_conversion::fitted::<_, i32>(self.columns.len());
     let mut remaining = area
       .size
@@ -393,7 +435,16 @@ impl Table<'_> {
       };
       let visible_width = width.clamp(0, end.within_limits_subtract(at).max(0));
       let Ok(place) = cell(area, at, Width(visible_width));
-      let Ok(()) = canvas.text(place, value, text_height, Face::Body, ink, column.align);
+      let Ok(()) = canvas.text(
+        place,
+        value,
+        TextPaint {
+          height: text_height,
+          face: Face::Body,
+          ink,
+        },
+        column.align,
+      );
       at = at.within_limits_add(visible_width.within_limits_add(COLUMN_GAP));
     }
 
@@ -470,7 +521,16 @@ pub fn properties<A: Copy + PartialEq>(
       },
       size: Size { width, height: 22 },
     };
-    let Ok(()) = canvas.text(label, field.label, 12, Face::Body, colors.soft, Align::Left);
+    let Ok(()) = canvas.text(
+      label,
+      field.label,
+      TextPaint {
+        height: 12,
+        face: Face::Body,
+        ink: colors.soft,
+      },
+      Align::Left,
+    );
     let answer = match field.edit {
       Some(action) => {
         let Ok(()) = canvas.panel(value, colors.panel, 6, Some(colors.edge));
@@ -483,9 +543,11 @@ pub fn properties<A: Copy + PartialEq>(
     let Ok(()) = canvas.text(
       answer,
       field.value,
-      13,
-      Face::Body,
-      colors.text,
+      TextPaint {
+        height: 13,
+        face: Face::Body,
+        ink: colors.text,
+      },
       Align::Left,
     );
     y = y.within_limits_add(PROPERTY_HEIGHT);
@@ -546,7 +608,16 @@ pub fn segmented<A: Copy + PartialEq>(
       }
       Selection::Resting => colors.soft,
     };
-    let Ok(()) = canvas.text(at, choice.label, 12, Face::Medium, ink, Align::Center);
+    let Ok(()) = canvas.text(
+      at,
+      choice.label,
+      TextPaint {
+        height: 12,
+        face: Face::Medium,
+        ink,
+      },
+      Align::Center,
+    );
     let Ok(()) = canvas.hit(at, choice.action);
     at.origin.x = at.origin.x.within_limits_add(width);
   }

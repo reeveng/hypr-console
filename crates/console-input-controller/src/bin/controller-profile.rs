@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use console_core_arguments::read_with;
+use console_core_computer_concepts::Membership;
 use console_core_never::Never;
 use console_input_controller::profile::{
   Buzz, COMMAND, Profile, ProfileEffect, ProfileName, Switch,
@@ -93,14 +94,12 @@ fn wrote(mut knob: std::fs::File, written: &str, at: &PathBuf) -> Result<(), Nev
 }
 
 fn report_open(at: &PathBuf, fault: std::io::Error) -> Result<(), Never> {
-  let missing = matches!(
-    fault.kind(),
-    std::io::ErrorKind::NotFound | std::io::ErrorKind::IsADirectory
-  );
+  use std::io::ErrorKind;
+  let absent = [ErrorKind::NotFound, ErrorKind::IsADirectory];
 
-  match Has::from(missing) {
-    Has::Yes => Ok(()),
-    Has::No => {
+  match Membership::from(absent.contains(&fault.kind())) {
+    Membership::Included => Ok(()),
+    Membership::Excluded => {
       eprintln!("controller-profile: {}: {fault}", at.display());
       Ok(())
     }

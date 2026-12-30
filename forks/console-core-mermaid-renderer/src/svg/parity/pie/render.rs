@@ -646,7 +646,7 @@ mod tests {
             None,
         )
         .expect("render sector");
-        let document = roxmltree::Document::parse(&out).expect("one valid sector path");
+        let document = crate::xml_dom::Document::parse(&out).expect("one valid sector path");
         document
             .root_element()
             .attribute("d")

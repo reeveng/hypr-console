@@ -1,0 +1,8 @@
+// run-rustfix
+// edition:2024
+// aux-build:console_waiting.rs
+extern crate console_waiting;
+
+pub use {::console_waiting::clock::Instant as Stamp, std::time::SystemTime};
+
+fn main() {}

@@ -243,19 +243,14 @@ fn edited_from(stem: &OsStr) -> Result<&OsStr, Never> {
   }
 
   let mut pieces = raw.rsplitn(2, |byte| *byte == b' ');
+  let count = pieces
+    .next()
+    .and_then(|bytes| OsStr::from_bytes(bytes).to_str());
+  let original = pieces.next().and_then(|before| before.strip_suffix(marker));
 
-  Ok(match (pieces.next(), pieces.next()) {
-    (Some(count), Some(before)) => {
-      let occurrence = std::str::from_utf8(count).map(str::parse::<u32>);
-
-      match (occurrence, before.strip_suffix(marker)) {
-        (Ok(Ok(_ordinal)), Some(from)) => OsStr::from_bytes(from),
-        (Ok(Ok(_ordinal)), None) => stem,
-        (Ok(Err(_no_ordinal)), _) => stem,
-        (Err(_non_text_suffix), _) => stem,
-      }
-    }
-    (Some(_), None) | (None, _) => stem,
+  Ok(match (count.map(str::parse::<u32>), original) {
+    (Some(Ok(_ordinal)), Some(from)) => OsStr::from_bytes(from),
+    _ => stem,
   })
 }
 
@@ -277,42 +272,78 @@ fn beside<Names, Failure>(
   let Ok(from) = edited_from(stem);
   let Ok(ending) = ending(at, written);
 
-  for count in 1..=u32::MAX {
-    let suffix = match count {
-      1 => format!("{EDITED}.{ending}"),
-      _ => format!("{EDITED} {count}.{ending}"),
-    };
-    let mut filename = from.to_os_string();
-    filename.push(suffix);
-    let candidate = at.with_file_name(filename);
+  let names_for_edit = EditNames { at, from, ending };
 
-    let available = availability(names, &candidate)?;
-
-    match available {
-      NameAvailability::Occupied => {}
-      NameAvailability::Free => return Ok(Some(candidate)),
-    }
-  }
-
-  Ok(None)
+  names_for_edit.first_available(names, availability)
 }
 
-#[derive(Debug)]
-pub enum EditError {
-  Unsupported(PathBuf),
-  Rejected(PathBuf, Format),
-  Unnamed(PathBuf),
-  CheckingName(PathBuf, std::io::Error),
-  Jpeg(PathBuf, JpegError),
-  Png(PathBuf, PngError),
-  Unwritten(Unwritten),
+struct EditNames<'a> {
+  at: &'a Path,
+  from: &'a OsStr,
+  ending: String,
+}
+
+impl EditNames<'_> {
+  fn first_available<Names, Failure>(
+    &self,
+    names: &mut Names,
+    availability: impl Fn(&mut Names, &Path) -> Result<NameAvailability, Failure>,
+  ) -> Result<Option<PathBuf>, Failure> {
+    for count in 1..=u32::MAX {
+      let Ok(candidate) = self.candidate(count);
+      let available = availability(names, &candidate)?;
+
+      match available {
+        NameAvailability::Occupied => {}
+        NameAvailability::Free => return Ok(Some(candidate)),
+      }
+    }
+
+    Ok(None)
+  }
+
+  fn candidate(&self, count: u32) -> Result<PathBuf, Never> {
+    let suffix = match count {
+      1 => format!("{EDITED}.{}", self.ending),
+      _ => format!("{EDITED} {count}.{}", self.ending),
+    };
+    let mut filename = self.from.to_os_string();
+    filename.push(suffix);
+    Ok(self.at.with_file_name(filename))
+  }
+}
+
+console_core_state_machine::message_groups! {
+  #[derive(Debug)]
+  pub enum EditError => pub(crate) enum EditProblem<'a> {
+    DecodeError<'a> {
+      Unsupported(at: PathBuf),
+      Rejected(at: PathBuf, format: Format),
+    },
+    SaveError<'a> {
+      Unnamed(at: PathBuf),
+      CheckingName(at: PathBuf, fault: std::io::Error),
+      Jpeg(into: PathBuf, fault: JpegError),
+      Png(into: PathBuf, fault: PngError),
+      Unwritten(fault: Unwritten),
+    },
+  }
 }
 
 impl std::fmt::Display for EditError {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match EditProblem::from(self) {
+      EditProblem::DecodeError(problem) => problem.fmt(to),
+      EditProblem::SaveError(problem) => problem.fmt(to),
+    }
+  }
+}
+
+impl std::fmt::Display for DecodeError<'_> {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      EditError::Unsupported(at) => write!(to, "{}: no decoder here reads this", at.display()),
-      EditError::Rejected(at, format) => {
+      DecodeError::Unsupported(at) => write!(to, "{}: no decoder here reads this", at.display()),
+      DecodeError::Rejected(at, format) => {
         let Ok(says) = format.says();
 
         write!(
@@ -321,13 +352,20 @@ impl std::fmt::Display for EditError {
           at.display()
         )
       }
-      EditError::Unnamed(at) => write!(to, "{}: no name is left beside it", at.display()),
-      EditError::CheckingName(at, fault) => {
+    }
+  }
+}
+
+impl std::fmt::Display for SaveError<'_> {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      SaveError::Unnamed(at) => write!(to, "{}: no name is left beside it", at.display()),
+      SaveError::CheckingName(at, fault) => {
         write!(to, "{}: checking the edit name: {fault}", at.display())
       }
-      EditError::Jpeg(into, fault) => write!(to, "{}: writing the JPEG: {fault}", into.display()),
-      EditError::Png(into, fault) => write!(to, "{}: writing the PNG: {fault}", into.display()),
-      EditError::Unwritten(fault) => write!(to, "{fault}"),
+      SaveError::Jpeg(into, fault) => write!(to, "{}: writing the JPEG: {fault}", into.display()),
+      SaveError::Png(into, fault) => write!(to, "{}: writing the PNG: {fault}", into.display()),
+      SaveError::Unwritten(fault) => write!(to, "{fault}"),
     }
   }
 }
@@ -409,34 +447,9 @@ fn save_with(
 ) -> Result<PathBuf, EditError> {
   let Ok(read) = console_pictures::full_size(cores, at).run(services.pictures());
 
-  let (format, bitmap) = match read {
-    FullSize::Decoded(format, bitmap) => (format, bitmap),
-    FullSize::Rejected(format) => return Err(EditError::Rejected(at.to_path_buf(), format)),
-    FullSize::Unrecognized => return Err(EditError::Unsupported(at.to_path_buf())),
-  };
-
+  let (format, bitmap) = decoded(at, read)?;
   let Ok(written) = written(format);
-  let named =
-    beside(
-      at,
-      written,
-      services.files(),
-      |files, candidate| match filesystem::link_metadata(candidate).run(files) {
-        Ok(_existing) => Ok(NameAvailability::Occupied),
-        Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-          Ordering::Equal => Ok(NameAvailability::Free),
-          Ordering::Less | Ordering::Greater => {
-            Err(EditError::CheckingName(candidate.to_path_buf(), fault))
-          }
-        },
-      },
-    )?;
-
-  let into = match named {
-    Some(into) => into,
-    None => return Err(EditError::Unnamed(at.to_path_buf())),
-  };
-
+  let into = destination(at, written, services.files())?;
   let Ok(changed) = changed(&bitmap, change);
   let bytes = encoded(&changed, (written, &into))?;
 
@@ -445,6 +458,38 @@ fn save_with(
   recorded.map_err(EditError::Unwritten)?;
 
   Ok(into)
+}
+
+fn decoded(at: &Path, read: FullSize) -> Result<(Format, Bitmap), EditError> {
+  match read {
+    FullSize::Decoded(format, bitmap) => Ok((format, bitmap)),
+    FullSize::Rejected(format) => Err(EditError::Rejected(at.to_path_buf(), format)),
+    FullSize::Unrecognized => Err(EditError::Unsupported(at.to_path_buf())),
+  }
+}
+
+fn destination(
+  at: &Path,
+  written: Written,
+  files: &mut impl FileSystem,
+) -> Result<PathBuf, EditError> {
+  let named = beside(at, written, files, availability)?;
+  named.ok_or_else(|| EditError::Unnamed(at.to_path_buf()))
+}
+
+fn availability(
+  files: &mut impl FileSystem,
+  candidate: &Path,
+) -> Result<NameAvailability, EditError> {
+  match filesystem::link_metadata(candidate).run(files) {
+    Ok(_existing) => Ok(NameAvailability::Occupied),
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      Ordering::Equal => Ok(NameAvailability::Free),
+      Ordering::Less | Ordering::Greater => {
+        Err(EditError::CheckingName(candidate.to_path_buf(), fault))
+      }
+    },
+  }
 }
 
 #[cfg(test)]
@@ -720,6 +765,15 @@ mod tests {
     let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("viewer-editing"),
     )?;
+    let result = check_edits(&folder);
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &folder,
+    ))?;
+
+    result
+  }
+
+  fn original_picture(folder: &Path) -> Result<PathBuf, Box<dyn Error>> {
     let at = folder.join("wide.png");
     let size = Size {
       width: 40,
@@ -732,23 +786,25 @@ mod tests {
 
     LocalFiles::run(console_core_atomic_writes::whole(&at, &png))?;
 
+    Ok(at)
+  }
+
+  fn check_edits(folder: &Path) -> Result<(), Box<dyn Error>> {
+    let at = original_picture(folder)?;
+    check_original_and_copies(folder, &at)
+  }
+
+  fn check_original_and_copies(folder: &Path, at: &Path) -> Result<(), Box<dyn Error>> {
     let before = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&at),
+      console_core_atomic_writes::filesystem::read(at),
     )?;
     let Ok(cores) = console_concurrency::Cores::one();
-    let once = LocalEdits::run(saved(cores, &at, Change::RotateRight))?;
-    let twice = LocalEdits::run(saved(cores, &at, Change::RotateRight))?;
+    let once = LocalEdits::run(saved(cores, at, Change::RotateRight))?;
+    let twice = LocalEdits::run(saved(cores, at, Change::RotateRight))?;
     let after = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&at),
+      console_core_atomic_writes::filesystem::read(at),
     )?;
-    let written = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&once),
-    )?;
-    let turned = console_core_portable_network_graphics_files::measured(&written)?;
-
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &folder,
-    ))?;
+    let turned = edited_size(&once)?;
 
     assert_eq!(
       before, after,
@@ -766,6 +822,15 @@ mod tests {
     );
 
     Ok(())
+  }
+
+  fn edited_size(once: &Path) -> Result<Size<u32>, Box<dyn Error>> {
+    let written = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(once),
+    )?;
+    let turned = console_core_portable_network_graphics_files::measured(&written)?;
+
+    Ok(turned)
   }
 
   #[test]

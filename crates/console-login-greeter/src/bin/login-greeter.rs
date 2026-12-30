@@ -25,7 +25,7 @@ use console_core_color::palette::{ThemeSettings, Wearing, WearingError};
 use console_core_geometry::{Point, Size};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
-use console_core_state_machine::{Machine, Transition};
+use console_core_state_machine::{MultiEffectMachine, Transition};
 use console_draw_painting::Cannot;
 use console_input_event_devices::touches::ScreenTouch;
 use console_login_greeter::bar;
@@ -42,7 +42,7 @@ use console_login_window::protocol::{
 use console_login_window::way_in::{FELL, THEME};
 use console_operating_system::input::LocalInput;
 use console_operating_system::input::devices::{Devices, Ready};
-use console_program_contract::{Effect, Event, Exit};
+use console_program_contract::Exit;
 use console_status_bar::clock::{self, Standing};
 use console_status_bar::lock_screen::LockScreenBarEvent;
 use console_status_bar::showing::{self, Rendered};
@@ -64,7 +64,7 @@ struct Frames {
 
 enum Handled {
   Going(GreeterState),
-  Stopped(Result<(), GreeterError>),
+  Stopped,
 }
 
 console_core_failures::failure! {
@@ -170,59 +170,78 @@ fn run<B: bar::GreeterBar>(
       ring: &ring,
       bar: &bar,
     };
-    let mut display = (host.display)().map_err(GreeterError::Display)?;
-    let devices = console_operating_system::Effect::run(Devices::open(), &mut host.input)
-      .map_err(GreeterError::Watching)?;
-    let Ok(Transition {
-      state: initial,
-      effects: _,
-    }) = Greeter::initial_transition(opening, None);
-    let Ok(standing) = console_operating_system::Effect::run(clock::current(), &mut host.clock);
-    let Ok(read_out) = console_operating_system::Effect::run(bar::read_all(), &mut host.bar);
-    let stdin = io::stdin();
-    let from_window = Reader::new(stdin.lock(), REPLY_BYTES).map_err(GreeterError::Receiving)?;
+    start(host, opening, worn)
+  }
+}
 
-    let opening_events = handled(
-      &mut host.bar,
-      initial,
-      read_out.into_iter().map(Event::Custom).collect(),
-    )?;
-    let state = match opening_events {
-      Handled::Going(ready) => ready,
-      Handled::Stopped(stopped) => return stopped,
-    };
+fn start(
+  host: &mut Host<impl bar::GreeterBar>,
+  opening: &Status,
+  worn: Worn<'_>,
+) -> Result<(), GreeterError> {
+  let stdin = io::stdin();
+  let (mut display, devices, from_window) = open_devices(host, &stdin)?;
+  let Ok(standing) = console_operating_system::Effect::run(clock::current(), &mut host.clock);
 
-    let nothing_drawn = Rendered {
+  let opened = opening_state(&mut host.bar, opening)?;
+  let state = match opened {
+    Handled::Going(ready) => ready,
+    Handled::Stopped => return Ok(()),
+  };
+
+  let frames = first_frame(&mut display, &state, worn)?;
+  let running = Running {
+    devices,
+    display,
+    frames,
+    state,
+    standing,
+    from_window,
+  };
+
+  drive(running, host, worn, stdin.as_fd())
+}
+
+fn opening_state(
+  provider: &mut impl bar::GreeterBar,
+  opening: &Status,
+) -> Result<Handled, GreeterError> {
+  let Ok(Transition { state, effects: _ }) = Greeter::initial_transition(opening, None);
+  let Ok(read_out) = console_operating_system::Effect::run(bar::read_all(), provider);
+  handled(provider, state, read_out)
+}
+
+fn open_devices(
+  host: &mut Host<impl bar::GreeterBar>,
+  stdin: &io::Stdin,
+) -> Result<(Display, Devices, Reader<io::StdinLock<'static>>), GreeterError> {
+  let display = (host.display)().map_err(GreeterError::Display)?;
+  let devices = console_operating_system::Effect::run(Devices::open(), &mut host.input)
+    .map_err(GreeterError::Watching)?;
+  let from_window = Reader::new(stdin.lock(), REPLY_BYTES).map_err(GreeterError::Receiving)?;
+  Ok((display, devices, from_window))
+}
+
+fn first_frame(
+  display: &mut Display,
+  state: &GreeterState,
+  worn: Worn<'_>,
+) -> Result<Frames, GreeterError> {
+  let empty = Frames {
+    shown: Vec::new(),
+    drawing: Vec::new(),
+    bar: Rendered {
       shapes: Vec::new(),
       room: Size {
         width: 0,
         height: 0,
       },
       touching: Vec::new(),
-    };
-    let frames = draw(
-      &mut display,
-      Frames {
-        shown: Vec::new(),
-        drawing: Vec::new(),
-        bar: nothing_drawn,
-      },
-      &state,
-      worn,
-    )?;
-
-    send(&FromGreeter::Ready).map_err(GreeterError::Sending)?;
-    let running = Running {
-      devices,
-      display,
-      frames,
-      state,
-      standing,
-      from_window,
-    };
-
-    drive(running, host, worn, stdin.as_fd())
-  }
+    },
+  };
+  let frames = draw(display, empty, state, worn)?;
+  send(&FromGreeter::Ready).map_err(GreeterError::Sending)?;
+  Ok(frames)
 }
 
 fn drive(
@@ -232,10 +251,10 @@ fn drive(
   stdin: BorrowedFd<'_>,
 ) -> Result<(), GreeterError> {
   let greeted = iterate((running, host), |(current, services)| {
-    let Ok(step) = advance(current, worn, stdin, services);
-    Ok(match step {
-      Step::Again(next) => Step::Again((next, services)),
-      Step::Halt(outcome) => Step::Halt(outcome),
+    Ok(match current.advance(worn, stdin, services) {
+      Ok(Step::Again(next)) => Step::Again((next, services)),
+      Ok(Step::Halt(())) => Step::Halt(Ok(())),
+      Err(fault) => Step::Halt(Err(fault)),
     })
   });
 
@@ -245,88 +264,87 @@ fn drive(
   }
 }
 
-fn advance<'a>(
-  running: Running<'a>,
-  worn: Worn<'_>,
-  stdin: BorrowedFd<'_>,
-  host: &mut Host<impl bar::GreeterBar>,
-) -> Result<Step<Running<'a>, Result<(), GreeterError>>, Never> {
-  let Running {
-    mut devices,
-    mut display,
-    mut frames,
-    state,
-    standing,
-    mut from_window,
-  } = running;
-  let Ok(patience) =
-    console_operating_system::Effect::run(clock::until_the_minute_turns(), &mut host.clock);
-  let Ok(buffered) = from_window.buffered();
-  let wait = match buffered {
-    Buffered::Ready => console_core_time::Duration::ZERO,
-    Buffered::Empty => patience,
-  };
-  let woke = match console_operating_system::Effect::run(
-    Devices::wait(Some(stdin), Some(wait)),
-    &mut devices,
-  ) {
-    Ok(woke) => woke,
-    Err(why) => return Ok(Step::Halt(Err(GreeterError::Waiting(why)))),
-  };
-  let Ok(panel) = display.size();
-  let mut queue: Vec<Event<GreeterEvent>> = woke
-    .presses
-    .into_iter()
-    .map(|press| Event::Custom(GreeterEvent::Pressed(press)))
-    .collect();
-
-  queue.extend(woke.touches.into_iter().map(|touch| {
-    let Ok(heard) = to_event(panel, &frames.bar, touch);
-
-    Event::Custom(heard)
-  }));
-
-  match (woke.also, buffered) {
-    (Ready::Yes, _) | (_, Buffered::Ready) => match lines(&mut from_window) {
-      Ok(lines) => queue.extend(
-        lines
-          .into_iter()
-          .map(|line| Event::Custom(GreeterEvent::Received(line))),
-      ),
-      Err(why) => return Ok(Step::Halt(Err(why))),
-    },
-    (Ready::No, Buffered::Empty) => {}
+impl Running<'_> {
+  fn advance(
+    mut self,
+    worn: Worn<'_>,
+    stdin: BorrowedFd<'_>,
+    host: &mut Host<impl bar::GreeterBar>,
+  ) -> Result<Step<Self, ()>, GreeterError> {
+    let events = self.events(stdin, host)?;
+    let shown = self.state.clone();
+    let outcome = handled(&mut host.bar, self.state, events)?;
+    let state = match outcome {
+      Handled::Going(updated) => updated,
+      Handled::Stopped => return Ok(Step::Halt(())),
+    };
+    let next = Self { state, ..self };
+    next.repaint_if_changed(&shown, worn).map(Step::Again)
   }
 
-  let Ok((next_standing, readings)) =
-    console_operating_system::Effect::run(bar::again(standing), &mut host.bar);
+  fn repaint_if_changed(
+    mut self,
+    shown: &GreeterState,
+    worn: Worn<'_>,
+  ) -> Result<Self, GreeterError> {
+    match Equality::from(&self.state == shown) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        let frames = draw(&mut self.display, self.frames, &self.state, worn)?;
+        self.frames = frames;
+      }
+    }
 
-  queue.extend(readings.into_iter().map(Event::Custom));
-
-  let shown = state.clone();
-
-  let next = match handled(&mut host.bar, state, queue) {
-    Ok(Handled::Going(updated)) => updated,
-    Ok(Handled::Stopped(stopped)) => return Ok(Step::Halt(stopped)),
-    Err(why) => return Ok(Step::Halt(Err(why))),
-  };
-
-  match Equality::from(next == shown) {
-    Equality::Equal => {}
-    Equality::Unequal => match draw(&mut display, frames, &next, worn) {
-      Ok(drawn) => frames = drawn,
-      Err(why) => return Ok(Step::Halt(Err(why))),
-    },
+    Ok(self)
   }
 
-  Ok(Step::Again(Running {
-    devices,
-    display,
-    frames,
-    state: next,
-    standing: next_standing,
-    from_window,
-  }))
+  fn events(
+    &mut self,
+    stdin: BorrowedFd<'_>,
+    host: &mut Host<impl bar::GreeterBar>,
+  ) -> Result<Vec<GreeterEvent>, GreeterError> {
+    let Ok(patience) =
+      console_operating_system::Effect::run(clock::until_the_minute_turns(), &mut host.clock);
+    let Ok(buffered) = self.from_window.buffered();
+    let wait = match buffered {
+      Buffered::Ready => console_core_time::Duration::ZERO,
+      Buffered::Empty => patience,
+    };
+    let woke = console_operating_system::Effect::run(
+      Devices::wait(Some(stdin), Some(wait)),
+      &mut self.devices,
+    )
+    .map_err(GreeterError::Waiting)?;
+    let Ok(panel) = self.display.size();
+    let mut queue: Vec<GreeterEvent> = woke
+      .presses
+      .into_iter()
+      .map(|press| GreeterEvent::Pressed(press))
+      .collect();
+    queue.extend(woke.touches.into_iter().map(|touch| {
+      let Ok(heard) = to_event(panel, &self.frames.bar, touch);
+      heard
+    }));
+
+    let replies = self.replies(woke.also, buffered)?;
+    queue.extend(replies.into_iter().map(|line| GreeterEvent::Received(line)));
+    let Ok((standing, readings)) =
+      console_operating_system::Effect::run(bar::again(self.standing), &mut host.bar);
+    self.standing = standing;
+    queue.extend(readings);
+    Ok(queue)
+  }
+
+  fn replies(
+    &mut self,
+    ready: Ready,
+    buffered: Buffered,
+  ) -> Result<Vec<ToGreeter>, GreeterError> {
+    match (ready, buffered) {
+      (Ready::Yes, _) | (_, Buffered::Ready) => lines(&mut self.from_window),
+      (Ready::No, Buffered::Empty) => Ok(Vec::new()),
+    }
+  }
 }
 
 fn send(message: &FromGreeter) -> io::Result<()> {
@@ -339,62 +357,77 @@ fn send(message: &FromGreeter) -> io::Result<()> {
 fn handled(
   provider: &mut impl bar::GreeterBar,
   state: GreeterState,
-  events: Vec<Event<GreeterEvent>>,
+  events: Vec<GreeterEvent>,
 ) -> Result<Handled, GreeterError> {
   let unanswered = state.clone();
-  let ended = iterate((state, events, provider), |(state_2, events_2, service)| {
-    let mut state_3 = state_2;
-    let mut later = Vec::new();
-
-    for event in events_2 {
-      let Ok(Transition {
-        state: next,
-        effects,
-      }) = Greeter::transition(state_3, event);
-
-      state_3 = next;
-
-      for effect in effects {
-        match effect {
-          Effect::Custom(GreeterEffect::Send(message)) => match send(&message) {
-            Ok(()) => {}
-            Err(why) => return Ok(Step::Halt(Err(GreeterError::Sending(why)))),
-          },
-          Effect::Custom(GreeterEffect::Bar(asked)) => {
-            let Ok(heard) = console_operating_system::Effect::run(bar::carried(asked), service);
-
-            later.extend(heard.into_iter().map(Event::Custom));
-          }
-          Effect::Stop(Exit::Success) => return Ok(Step::Halt(Ok(Handled::Stopped(Ok(()))))),
-          Effect::Stop(Exit::Failure(why)) => {
-            return Ok(Step::Halt(Ok(Handled::Stopped(Err(
-              GreeterError::Stopped(why),
-            )))));
-          }
-          Effect::Run(_)
-          | Effect::Stream(_)
-          | Effect::Fork(_)
-          | Effect::Interrupt(_)
-          | Effect::Prompt(_)
-          | Effect::Spawn(_)
-          | Effect::Subscribe(_)
-          | Effect::Unsubscribe(_)
-          | Effect::Write(_)
-          | Effect::Notify(_)
-          | Effect::Print(_) => {}
-        }
-      }
-    }
-
-    Ok(match later.len() {
-      0 => Step::Halt(Ok(Handled::Going(state_3))),
-      1.. => Step::Again((state_3, later, service)),
+  let ended = iterate((state, events, provider), |(current, pending, service)| {
+    Ok(match handle_batch(service, current, pending) {
+      Ok(Step::Again((next, later))) => Step::Again((next, later, service)),
+      Ok(Step::Halt(outcome)) => Step::Halt(Ok(outcome)),
+      Err(fault) => Step::Halt(Err(fault)),
     })
   });
 
   match ended {
-    Ok(ended_2) => ended_2,
+    Ok(outcome) => outcome,
     Err(Endless) => Ok(Handled::Going(unanswered)),
+  }
+}
+
+fn handle_batch(
+  provider: &mut impl bar::GreeterBar,
+  mut state: GreeterState,
+  events: Vec<GreeterEvent>,
+) -> Result<Step<(GreeterState, Vec<GreeterEvent>), Handled>, GreeterError> {
+  let mut later = Vec::new();
+
+  for event in events {
+    let Ok(transition) = Greeter::transition(state, event);
+    state = transition.state;
+    let progress = carry_effects(provider, transition.effects, &mut later)?;
+
+    match progress {
+      Step::Again(()) => {}
+      Step::Halt(()) => return Ok(Step::Halt(Handled::Stopped)),
+    }
+  }
+
+  next_batch(state, later)
+}
+
+fn next_batch(
+  state: GreeterState,
+  later: Vec<GreeterEvent>,
+) -> Result<Step<(GreeterState, Vec<GreeterEvent>), Handled>, GreeterError> {
+  Ok(match later.len() {
+    0 => Step::Halt(Handled::Going(state)),
+    1.. => Step::Again((state, later)),
+  })
+}
+
+fn carry_effects(
+  provider: &mut impl bar::GreeterBar,
+  effects: Vec<GreeterEffect>,
+  later: &mut Vec<GreeterEvent>,
+) -> Result<Step<(), ()>, GreeterError> {
+  for effect in effects {
+    match effect {
+      GreeterEffect::Stop(exit) => return stopped(exit),
+      GreeterEffect::Send(message) => send(&message).map_err(GreeterError::Sending)?,
+      GreeterEffect::Bar(asked) => {
+        let Ok(heard) = console_operating_system::Effect::run(bar::carried(asked), provider);
+        later.extend(heard);
+      }
+    }
+  }
+
+  Ok(Step::Again(()))
+}
+
+fn stopped(exit: Exit) -> Result<Step<(), ()>, GreeterError> {
+  match exit {
+    Exit::Success => Ok(Step::Halt(())),
+    Exit::Failure(why) => Err(GreeterError::Stopped(why)),
   }
 }
 
@@ -499,6 +532,22 @@ mod tests {
   use super::*;
   use console_core_color::palette::Appearance;
   use console_palette::{Installation, Sources};
+
+  #[test]
+  fn a_stop_ends_the_batch_before_later_effects_run() {
+    let effects = vec![
+      GreeterEffect::Stop(Exit::Success),
+      GreeterEffect::Stop(Exit::Failure("too late".to_owned())),
+    ];
+    let progress = carry_effects(&mut bar::LocalBar, effects, &mut Vec::new());
+    assert!(matches!(progress, Ok(Step::Halt(()))));
+
+    let failure = vec![GreeterEffect::Stop(Exit::Failure("closed".to_owned()))];
+    assert!(matches!(
+      carry_effects(&mut bar::LocalBar, failure, &mut Vec::new()),
+      Err(GreeterError::Stopped(why)) if why == "closed"
+    ));
+  }
 
   struct GreeterAccount;
 

@@ -10,6 +10,8 @@ description = "Local dates and localized calendar grids supplied by a platform."
 portable = true
 
 [dependencies]
+console-core-never.workspace = true
+console-core-arithmetic.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-time.workspace = true
 

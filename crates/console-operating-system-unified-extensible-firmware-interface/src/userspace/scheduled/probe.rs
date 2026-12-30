@@ -3,11 +3,11 @@
 use super::{
   Address, Boot, Budget, Context, Error, Reserved, Task, boot_kernel, children, foreground::Stop,
 };
-use console_kernel::programs::Exit;
 use console_operating_system_consoleos::process_supervision::pipe::Child;
+use console_operating_system_consoleos::programs::Exit;
 use console_program_contract::configuration;
 
-#[cfg(feature = "consoleos-test")]
+#[cfg(feature = "test-program")]
 pub(crate) mod fixture;
 mod installation;
 
@@ -16,7 +16,7 @@ pub(crate) use installation::{Change, Package};
 const _: () = assert!(console_kernel::interrupts::USER_SYSCALL.0 == 0x80);
 
 pub(crate) trait Packages {
-  #[cfg(feature = "consoleos-test")]
+  #[cfg(feature = "test-program")]
   fn test_program<'page>(
     &mut self,
     page: &'page mut [u8; 4096],
@@ -82,7 +82,7 @@ impl Live {
   }
 
   #[doc = "The disposable guest borrows the same address-space slot as Probe. Only the native exit call is available."]
-  #[cfg(feature = "consoleos-test")]
+  #[cfg(feature = "test-program")]
   pub(crate) fn test(
     memory: &mut Reserved,
     stack: Address,
@@ -100,9 +100,9 @@ impl Live {
     status
   }
 
-  #[cfg(feature = "consoleos-test")]
+  #[cfg(feature = "test-program")]
   fn exit_status(&mut self, stack: Address, offset: u64) -> Result<u64, Error> {
-    use console_kernel::interprocess_communication::system_call::EXIT;
+    use console_operating_system_consoleos::interprocess_communication::system_call::EXIT;
     let entry = &mut self.task.context.instruction;
     let target = entry.checked_add(offset).ok_or(Error::Program)?;
     *entry = target;

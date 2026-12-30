@@ -3,15 +3,8 @@
 use console_core_state_machine::Never;
 use console_program_lifetime::Detached;
 
-#[cfg(not(target_os = "linux"))]
 use console_program_lifetime::LocalChildren;
 
-#[cfg(target_os = "linux")]
-pub fn reap_cue_background(child: Detached) -> Result<(), Never> {
-  console_operating_system::program_runtime::commands::reap_in_background(child)
-}
-
-#[cfg(not(target_os = "linux"))]
 pub fn reap_cue_background(child: Detached) -> Result<(), Never> {
   use console_core_time::Duration;
   use std::sync::OnceLock;

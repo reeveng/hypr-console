@@ -25,6 +25,7 @@ use serde_json::json;
 
 pub type Failure = Box<dyn std::error::Error>;
 pub const TIMEOUT: Duration = Duration::from_secs(5);
+const SEQUENTIALLY_CONSISTENT: Ordering = Ordering::SeqCst;
 const SIGNATURE: &str = "benchmark";
 
 pub struct Runtime {
@@ -118,23 +119,13 @@ pub struct Fixture {
 }
 
 impl Fixture {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the fixture and fake compositor share one atomic workspace ID"
-    )
-  )]
   pub fn start(binary: &Path, name: &str) -> Result<Self, Failure> {
     let runtime = Runtime::named(name)?;
     let Ok(directory) = runtime.directory();
     let at = directory.join("hypr").join(SIGNATURE);
     let events = Self::start_events(&at)?;
     let requests = at.join(".socket.sock");
-    let query = console_operating_system::unix_stream::LocalSocket::run(
-      console_operating_system::unix_stream::bind(&requests),
-    )?;
-    query.set_nonblocking(true)?;
+    let query = Self::query_socket(&requests)?;
     let socket = runtime.directory.join("console").join("events.sock");
     let process = Process::start(
       {
@@ -145,6 +136,33 @@ impl Fixture {
       .env("HYPRLAND_INSTANCE_SIGNATURE", SIGNATURE),
       &socket,
     )?;
+    let (front, worker) = Self::start_queries(query)?;
+
+    Ok(Self {
+      socket,
+      requests,
+      events,
+      front,
+      process,
+      _query_worker: worker,
+      _runtime: runtime,
+    })
+  }
+
+  fn query_socket(requests: &Path) -> Result<UnixListener, Failure> {
+    let query = unix_stream::LocalSocket::run(unix_stream::bind(requests))?;
+    query.set_nonblocking(true)?;
+    Ok(query)
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "the fixture and fake compositor share one atomic workspace ID"
+    )
+  )]
+  fn start_queries(query: UnixListener) -> Result<(Arc<AtomicI64>, File), Failure> {
     let stop = latch::LocalWakeups::run(latch::pipe())?;
     let front = Arc::new(AtomicI64::new(1));
     let shared = Arc::clone(&front);
@@ -158,15 +176,7 @@ impl Fixture {
     }))?;
     let Ok(()) = threads::let_go(thread);
 
-    Ok(Self {
-      socket,
-      requests,
-      events,
-      front,
-      process,
-      _query_worker: stop.saying,
-      _runtime: runtime,
-    })
+    Ok((front, stop.saying))
   }
 
   fn start_events(at: &PathBuf) -> Result<UnixListener, Failure> {
@@ -198,7 +208,7 @@ impl Fixture {
   }
 
   pub fn change_front(&self, id: i64) -> Result<(), Never> {
-    self.front.store(id, Ordering::SeqCst);
+    self.front.store(id, SEQUENTIALLY_CONSISTENT);
 
     Ok(())
   }
@@ -289,7 +299,7 @@ fn query_turn(listener: &UnixListener, stop: &OwnedFd, front: &AtomicI64) -> io:
   match Readiness::from(stopped.observed) {
     Readiness::Idle => {
       let (mut stream, _address) = unix_stream::LocalSocket::run(unix_stream::accept(listener))?;
-      let id = front.load(Ordering::SeqCst);
+      let id = front.load(SEQUENTIALLY_CONSISTENT);
       answer(&mut stream, id)?;
 
       Ok(Ready::Yes)
@@ -298,12 +308,14 @@ fn query_turn(listener: &UnixListener, stop: &OwnedFd, front: &AtomicI64) -> io:
   }
 }
 
-const QUERIES: [&[u8]; 5] = [
-  b"[[BATCH]]j/activeworkspace;j/workspaces;j/clients;j/monitors",
+const QUERIES: [&[u8]; 7] = [
+  b"[[BATCH]]j/activeworkspace;j/workspaces;j/clients;j/monitors;j/activewindow;j/layers",
   b"j/activeworkspace",
   b"j/workspaces",
   b"j/clients",
   b"j/monitors",
+  b"j/activewindow",
+  b"j/layers",
 ];
 
 fn answer(stream: &mut UnixStream, id: i64) -> io::Result<()> {
@@ -324,13 +336,16 @@ fn answer_query(stream: &mut UnixStream, id: i64) -> io::Result<()> {
   let workspaces = json!([&front]);
   let clients = json!([]);
   let monitors = json!([{"name": "eDP-1", "scale": 1.5}]);
-  let batch = format!("{front}\n\n\n{workspaces}\n\n\n{clients}\n\n\n{monitors}");
+  let batch =
+    format!("{front}\n\n\n{workspaces}\n\n\n{clients}\n\n\n{monitors}\n\n\n{{}}\n\n\n{{}}");
   let replies = [
     batch,
     front.to_string(),
     workspaces.to_string(),
     clients.to_string(),
     monitors.to_string(),
+    "{}".to_owned(),
+    "{}".to_owned(),
   ];
   let mut called = Vec::new();
   let mut one = [0_u8; 1];

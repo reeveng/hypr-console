@@ -10,7 +10,6 @@ use crate::page::{Retained, retained};
 use console_core_state_machine::observation::Observation;
 
 use crate::background_work::Pool;
-use console_core_effect::{Exit, Runtime};
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
 use console_events_client::again::Worth;
@@ -24,7 +23,8 @@ use console_program_contract::background_job::{
   WorkPolicy,
 };
 use console_program_contract::pausable::StartDenied;
-use console_program_runtime::background_job;
+use console_program_lifetime::{Cause, Defect};
+use console_program_runtime::background_job::Platform;
 
 #[derive(Clone, Copy)]
 pub struct LocalJobs;
@@ -84,7 +84,7 @@ impl JobSource for LocalJobs {
   }
 
   fn status(&self, job: Name) -> io::Result<Status> {
-    background_job::Platform::status(&BackgroundJobs, job)
+    BackgroundJobs.status(job)
   }
 
   fn queue_changes(&mut self) -> std::io::Result<EventGroup> {
@@ -253,18 +253,15 @@ pub(crate) fn submit(submission: Submission) -> impl Effect<(), Never, Pool> {
       application,
       failure,
     } = submission;
-    let effect = background_job::action(request);
     let started = crate::background_work::PROCESS_JOBS
       .background
       .submit(move || {
-        match Runtime::default().run(effect, BackgroundJobs) {
-          Exit::Success(()) => {}
-          Exit::Failure(fault) => {
-            let Ok(()) = report(application, failure, &fault);
-          }
-        }
-
-        let Ok(()) = tell(Notice::Rows);
+        let Ok(()) = execute(
+          &BackgroundJobs,
+          &request,
+          |fault| report(application, failure, &fault),
+          || tell(Notice::Rows),
+        );
       })
       .run(workers);
 
@@ -273,6 +270,23 @@ pub(crate) fn submit(submission: Submission) -> impl Effect<(), Never, Pool> {
       Err(fault) => report(application, failure, &fault),
     }
   }
+}
+
+// The worker already owns execution. Catch a provider defect here so it
+// follows the same notification and refresh path as a service failure.
+fn execute<Jobs: Platform + std::panic::RefUnwindSafe>(
+  jobs: &Jobs,
+  request: &Action,
+  failed: impl FnOnce(Cause<Jobs::Error>) -> Result<(), Never>,
+  refresh: impl FnOnce() -> Result<(), Never>,
+) -> Result<(), Never> {
+  let fault = match std::panic::catch_unwind(|| jobs.apply(request)) {
+    Ok(Ok(())) => return refresh(),
+    Ok(Err(fault)) => Cause::Fail(fault),
+    Err(payload) => Cause::Die(Defect::Panic(payload)),
+  };
+  let Ok(()) = failed(fault);
+  refresh()
 }
 
 fn report(
@@ -498,6 +512,51 @@ pub fn job_row(entry: &Job) -> Result<Row, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn each_worker_result_refreshes_rows_once_after_reporting_any_failure() {
+    struct Jobs;
+    impl Platform for Jobs {
+      type Error = io::ErrorKind;
+
+      fn apply(&self, action: &Action) -> Result<(), Self::Error> {
+        match action {
+          Action::Stop(Name("success")) => Ok(()),
+          Action::Stop(Name("denied")) => Err(io::ErrorKind::PermissionDenied),
+          _ => std::panic::resume_unwind(Box::new("provider defect")),
+        }
+      }
+
+      fn activity(&self, _: Name) -> Result<Activity, Self::Error> {
+        Err(io::ErrorKind::Unsupported)
+      }
+    }
+
+    for (job, expected) in [
+      ("success", &["rows"][..]),
+      ("denied", &["denied", "rows"][..]),
+      ("panic", &["panic", "rows"][..]),
+    ] {
+      let events = std::cell::RefCell::new(Vec::new());
+      let Ok(()) = execute(
+        &Jobs,
+        &Action::Stop(Name(job)),
+        |fault| {
+          events.borrow_mut().push(match fault {
+            Cause::Fail(io::ErrorKind::PermissionDenied) => "denied",
+            Cause::Die(Defect::Panic(_)) => "panic",
+            _ => "unexpected",
+          });
+          Ok(())
+        },
+        || {
+          events.borrow_mut().push("rows");
+          Ok(())
+        },
+      );
+      assert_eq!(events.into_inner(), expected);
+    }
+  }
 
   #[derive(Clone)]
   struct Recorded {

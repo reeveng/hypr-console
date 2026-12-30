@@ -13,8 +13,9 @@ use console_core_color::palette::Wearing;
 use console_core_fonts::Font;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
+use console_core_schema::{Identity, Schema};
 use console_core_state_machine::portable::Effect;
-use console_input_key_symbols::Keysym;
+use console_panel_user_interface::ui::browsing::{Movement, PickerAction};
 use console_panel_user_interface::ui::painting::{self, Frame};
 use console_panel_user_interface::ui::shapes::Edge;
 
@@ -171,13 +172,17 @@ fn open_downloads(
 ) -> io::Result<Option<(PathBuf, Vec<Entry>)>> {
   match list(&folder, files) {
     Ok(entries) => Ok(Some((folder, entries))),
-    Err(fault) => match FolderRead::from(matches!(
-      fault.kind(),
-      io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-    )) {
-      FolderRead::Absent => Ok(None),
-      FolderRead::Failed => Err(fault),
-    },
+    Err(fault) => {
+      let missing = [io::ErrorKind::NotFound, io::ErrorKind::NotADirectory];
+      let Ok(absent) = Identity::SCHEMA
+        .first_in(&missing, &fault.kind())
+        .run(&mut ());
+
+      match absent {
+        Some(_) => Ok(None),
+        None => Err(fault),
+      }
+    }
   }
 }
 
@@ -244,45 +249,34 @@ impl Picker {
   }
 
   #[must_use = "this effect does nothing until it is run"]
-  pub(crate) fn key<Dependency: FileSystem>(
+  pub(crate) fn apply<Dependency: FileSystem>(
     &mut self,
-    key: Keysym,
+    action: PickerAction,
     height: u32,
   ) -> impl Effect<Choice, io::Error, Dependency> {
-    move |files: &mut Dependency| self.handle_key(key, height, files)
-  }
-
-  fn handle_key(
-    &mut self,
-    key: Keysym,
-    height: u32,
-    files: &mut impl FileSystem,
-  ) -> io::Result<Choice> {
-    match key {
-      Keysym::Escape => return Ok(Choice::Cancelled),
-      Keysym::Return | Keysym::KP_Enter => return self.enter(files),
-      _ => {
-        let Ok(next) = self.next_selection(key, height);
-        self.selected = next;
+    move |files: &mut Dependency| match action {
+      PickerAction::Location => Ok(Choice::PathEntry),
+      PickerAction::Cancel => Ok(Choice::Cancelled),
+      PickerAction::Open => self.enter(files),
+      PickerAction::Move(step) => {
+        let Ok(()) = self.move_selection(step, height);
+        Ok(Choice::Waiting)
       }
     }
-
-    let Ok(()) = self.show_selected(height);
-    Ok(Choice::Waiting)
   }
 
-  fn next_selection(&self, key: Keysym, height: u32) -> Result<u32, Never> {
+  pub(crate) fn move_selection(&mut self, step: Movement, height: u32) -> Result<(), Never> {
     let Ok(count) = console_core_number_conversion::fitted::<_, u32>(self.entries.len());
     let last = count.within_limits_subtract(1);
     let Ok(page) = Self::rows(height);
 
-    Ok(match key {
-      Keysym::Up => self.selected.within_limits_subtract(1),
-      Keysym::Down => self.selected.within_limits_add(1).min(last),
-      Keysym::Page_Up => self.selected.within_limits_subtract(page),
-      Keysym::Page_Down => self.selected.within_limits_add(page).min(last),
-      _ => self.selected,
-    })
+    self.selected = match step {
+      Movement::Up => self.selected.within_limits_subtract(1),
+      Movement::Down => self.selected.within_limits_add(1).min(last),
+      Movement::PageUp => self.selected.within_limits_subtract(page),
+      Movement::PageDown => self.selected.within_limits_add(page).min(last),
+    };
+    self.show_selected(height)
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -406,20 +400,6 @@ impl Picker {
     }
 
     painting::onto(pixels, frame, &shapes)
-  }
-}
-
-enum FolderRead {
-  Absent,
-  Failed,
-}
-
-impl From<bool> for FolderRead {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Absent,
-      false => Self::Failed,
-    }
   }
 }
 

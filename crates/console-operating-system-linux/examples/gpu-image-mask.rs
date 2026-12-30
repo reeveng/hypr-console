@@ -6,7 +6,9 @@ use std::marker::PhantomData;
 use std::path::Path;
 
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service,
+};
 use console_operating_system_linux::compute_map;
 use console_operating_system_linux::program_runtime::compute::{
   self, Map, MapProgram, MapStage, Target, Vulkan,
@@ -33,12 +35,27 @@ impl EffectDependencies for Mask<'_> {
   }
 }
 
-type Effects<'pixels> = Queue<Effect<Mask<'pixels>>>;
 type Request = Event<Vec<u32>>;
 
 struct Filter<'pixels>(PhantomData<&'pixels [u32]>);
 
-impl<'pixels> Machine for Filter<'pixels> {
+#[doc = "Owner = The image filter owns the output mask and borrows the input pixels."]
+#[doc = "Lifetime = 1 filter run through the mask response"]
+#[doc = "Cost = 1 computation for the input slice and one returned mask"]
+#[doc = "Failure = An interpreter error ends the run without a success signal."]
+#[doc = "Recovery = A fresh run requests a new mask and clears the old output."]
+#[doc = "Late events = Only a mask response can request successful termination."]
+#[doc = "Authorize Initialize by image caller -> Custom"]
+#[doc = "Authorize Custom by compute interpreter -> Stop"]
+#[doc = "Authorize Opened by runtime -> none"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Tick by runtime -> none"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Authorize Chosen by runtime -> none"]
+#[doc = "Authorize Stopping by runtime -> none"]
+#[doc = "Authorize Replied by runtime -> none"]
+#[doc = "Forbid Fork, Interrupt, Notify, Print, Prompt, Run, Spawn, Stream, Subscribe, Unsubscribe, Write"]
+impl<'pixels> MultiEffectMachine for Filter<'pixels> {
   type Input = Mask<'pixels>;
   type State = Vec<u32>;
   type Request = Request;
@@ -47,7 +64,7 @@ impl<'pixels> Machine for Filter<'pixels> {
   fn initialize(
     input: &Self::Input,
     _previous: Option<Self::State>,
-    effects: &mut Effects<'pixels>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Self::State, Never> {
     let Ok(()) = effects.offer(Effect::Custom(*input));
     Ok(Vec::new())
@@ -56,7 +73,7 @@ impl<'pixels> Machine for Filter<'pixels> {
   fn handle(
     state: Self::State,
     request: Request,
-    effects: &mut Effects<'pixels>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Self::State, Never> {
     match request {
       Event::Custom(mask) => {

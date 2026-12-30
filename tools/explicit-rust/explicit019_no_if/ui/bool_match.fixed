@@ -66,9 +66,9 @@ fn has_no_text(value: Option<String>) -> u8 {
 }
 
 fn score(count: u8) -> u8 {
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(count), &::core::convert::identity(2)) {
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => 0,
-        ::core::cmp::Ordering::Greater => count,
+    match count > 2 {
+        false => 0,
+        _ => count,
     }
 }
 

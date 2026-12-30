@@ -84,6 +84,61 @@ fn submit(
 }
 
 #[test]
+fn routing_requires_a_running_job_a_live_grant_and_the_active_destination() -> Result<(), Fault> {
+  let mut network = Network::default();
+  let (original, second) = connect(&mut network, LOGIN)?;
+  let _active = select(&mut network, original, second)?;
+  let operation = Operation(66);
+  let grant = submit(&mut network, LOGIN, operation)?;
+  let session = second.target.session;
+  assert_eq!(
+    control::route_result(Operation(67), grant, session).run(&mut network),
+    Err(Fault::Stale)
+  );
+  assert_eq!(
+    control::route_result(operation, LOGIN.access, session).run(&mut network),
+    Err(Fault::Denied)
+  );
+  assert_eq!(
+    control::route_result(operation, grant, FIRST.session).run(&mut network),
+    Err(Fault::Denied)
+  );
+  control::route_result(operation, grant, session).run(&mut network)?;
+
+  let next = Operation(67);
+  assert_eq!(
+    work::submit(next, grant, FIRST.device).run(&mut network),
+    Ok(work::Progress::Accepted(FIRST.device))
+  );
+  assert_eq!(
+    work::resume(next).run(&mut network),
+    Ok(work::Progress::Running(FIRST.device))
+  );
+  assert_eq!(
+    control::route_result(operation, grant, session).run(&mut network),
+    Err(Fault::Stale)
+  );
+  assert_eq!(
+    work::observe(next).run(&mut network),
+    Ok(work::Progress::Running(FIRST.device))
+  );
+  connectivity::revoke(grant).run(&mut network)?;
+  assert_eq!(
+    control::route_result(next, grant, session).run(&mut network),
+    Err(Fault::Denied)
+  );
+  assert_eq!(
+    work::cancel(next).run(&mut network),
+    Ok(work::Progress::Withdrawn)
+  );
+  assert_eq!(
+    control::route_result(next, grant, session).run(&mut network),
+    Err(Fault::Stale)
+  );
+  Ok(())
+}
+
+#[test]
 fn blank_machine_to_two_remote_desktops_and_back_to_local_control() -> Result<(), Fault> {
   let mut computer = Computer {
     firmware: startup::Firmware::Bios,
@@ -123,7 +178,7 @@ fn blank_machine_to_two_remote_desktops_and_back_to_local_control() -> Result<()
   let grant = submit(&mut network, login, operation)?;
   let session = second.target.session;
   assert_eq!(
-    control::route_result(grant, session).run(&mut network),
+    control::route_result(operation, grant, session).run(&mut network),
     Ok(())
   );
   assert_eq!(

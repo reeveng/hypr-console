@@ -4,20 +4,24 @@ use super::{
   Action, Never, Session, SessionFiles, line,
   shortcuts::{Mutation, PackageAction},
 };
-use crate::display::{self, FirmwareDisplay};
+use crate::display::FirmwareDisplay;
 use crate::userspace::scheduled::probe::{Change, Live, Package};
+use console_application_native_launcher::{
+  desktop::{Modal, Paint},
+  output::{self, Output},
+};
 
 impl<S: SessionFiles> Session<'_, S> {
-  #[cfg(feature = "consoleos-test")]
+  #[cfg(feature = "test-program")]
   pub(super) fn run_test_program(&mut self) -> Result<Action, Never> {
     let Ok(()) = self.execute_test();
     Ok(Action::Continue)
   }
 
-  #[cfg(feature = "consoleos-test")]
+  #[cfg(feature = "test-program")]
   fn execute_test(&mut self) -> Result<(), Never> {
     let mut page = [0; 4096];
-    let fixture = match self.configuration.test_program(&mut page) {
+    let fixture = match self.runtime.configuration.test_program(&mut page) {
       Ok(program) => program,
       Err(_invalid) => {
         return line(format_args!(
@@ -25,7 +29,7 @@ impl<S: SessionFiles> Session<'_, S> {
         ));
       }
     };
-    let Ok((memory, stack)) = self.browser.execution();
+    let Ok((memory, stack)) = self.runtime.browser.execution();
     self_test(memory, stack, fixture)
   }
 
@@ -70,32 +74,34 @@ impl<S: SessionFiles> Session<'_, S> {
   }
 
   fn publish(&mut self, mutation: Change) -> Result<(), Never> {
-    match self.configuration.change(mutation) {
-      Ok(_) => self.list_packages(),
+    match self.runtime.configuration.change(mutation) {
+      Ok(_) => line(format_args!("Package change pending")),
       Err(_unconfirmed) => line(format_args!("Package change unconfirmed. Reopen the list")),
     }
   }
 
   pub(super) fn list_packages(&mut self) -> Result<(), Never> {
-    let Ok(()) = FirmwareDisplay::run(display::reset());
-    let Ok(()) = line(format_args!("C: Calculator | L: Packages | Esc: Exit"));
-
-    match self.configuration.installed() {
-      Ok(Package::Empty) => line(format_args!("I: Install Probe")),
-      Ok(Package::First) => line(format_args!(
-        "P: Probe v1 | U: Update | X: Close | R: Remove"
-      )),
-      Ok(Package::Second) => line(format_args!("P: Probe v2 | X: Close | R: Remove")),
-      Err(_unreadable) => line(format_args!("Package unavailable")),
-    }
+    let actions = match self.runtime.configuration.installed() {
+      Ok(Package::Empty) => "I: Install Probe",
+      Ok(Package::First) => "P: Probe v1 | U: Update | X: Close | R: Remove",
+      Ok(Package::Second) => "P: Probe v2 | X: Close | R: Remove",
+      Err(_unreadable) => "Package unavailable",
+    };
+    let Ok(shown) = FirmwareDisplay.paint(Paint::Modal(Modal::Packages(actions)));
+    let Ok(()) = output::notice(
+      &mut FirmwareDisplay,
+      shown,
+      format_args!("C: Calculator | L: Packages | Esc: Exit"),
+    );
+    output::notice(&mut FirmwareDisplay, shown, format_args!("{actions}"))
   }
 
   fn probe(&mut self) -> Result<(), Never> {
-    let Ok((memory, stack)) = self.browser.execution();
+    let Ok((memory, stack)) = self.runtime.browser.execution();
 
     let live = match &mut self.probe {
       Some(running) => running,
-      None => match launch(&mut self.configuration, memory) {
+      None => match launch(&mut self.runtime.configuration, memory) {
         Ok(started) => self.probe.insert(started),
         Err(failure) => return failure.report(),
       },
@@ -143,7 +149,7 @@ fn resume(live: &mut Live, stack: super::Address) -> Result<(), Never> {
   }
 }
 
-#[cfg(feature = "consoleos-test")]
+#[cfg(feature = "test-program")]
 fn self_test(
   memory: &mut super::Reserved,
   stack: super::Address,

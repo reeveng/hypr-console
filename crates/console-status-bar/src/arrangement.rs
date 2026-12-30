@@ -137,11 +137,17 @@ impl<'de> serde::de::Visitor<'de> for WidgetOrderVisitor {
       }
     }
 
+    WidgetOrder(widgets).finish(source)
+  }
+}
+
+impl WidgetOrder {
+  fn finish<'de, A: serde::de::SeqAccess<'de>>(self, mut source: A) -> Result<Self, A::Error> {
     let excess = source.next_element::<serde::de::IgnoredAny>()?;
 
     match excess {
       Some(serde::de::IgnoredAny) => Err(serde::de::Error::custom("too many status bar widgets")),
-      None => Ok(WidgetOrder(widgets)),
+      None => Ok(self),
     }
   }
 }
@@ -211,49 +217,17 @@ impl Arrangement {
       .collect();
     let Ok(mut grouped) = self.arrange(known.into_iter().map(|one| (one.clone(), one.clone())));
     let Ok(section) = self.section(widget);
-    let Ok(group) = section.get(&mut grouped);
+    let change = Change {
+      widget,
+      section,
+      available,
+      preferences,
+    };
+    let Ok(applied) = change.apply(&mut grouped, movement);
 
-    match movement {
-      Movement::To(destination) => match Equality::from(destination == section) {
-        Equality::Equal => return Ok(self.clone()),
-        Equality::Unequal => {
-          group.retain(|one| one != widget);
-          let Ok(target) = destination.get(&mut grouped);
-          target.push(widget.clone());
-        }
-      },
-      Movement::Earlier | Movement::Later => {
-        let visible = |one: &Widget| {
-          available.get(one).is_some_and(|candidate| {
-            preferences.widget_visibility(candidate) == Ok(Visibility::Shown)
-          })
-        };
-        let neighbor = match movement {
-          Movement::Earlier => group
-            .iter()
-            .take_while(|one| *one != widget)
-            .reject(|one| !visible(one))
-            .last(),
-          Movement::Later => group
-            .iter()
-            .skip_while(|one| *one != widget)
-            .skip(1)
-            .find(|one| visible(one)),
-          Movement::To(_) => None,
-        };
-        let other = match neighbor.cloned() {
-          Some(other) => other,
-          None => return Ok(self.clone()),
-        };
-
-        for one in group {
-          match (Equality::from(one == widget), Equality::from(*one == other)) {
-            (Equality::Equal, Equality::Equal | Equality::Unequal) => *one = other.clone(),
-            (Equality::Unequal, Equality::Equal) => *one = widget.clone(),
-            (Equality::Unequal, Equality::Unequal) => {}
-          }
-        }
-      }
+    match applied {
+      Applied::No => return Ok(self.clone()),
+      Applied::Yes => {}
     }
 
     let [start, center, end] = grouped;
@@ -263,6 +237,89 @@ impl Arrangement {
       center: WidgetOrder(center),
       end: WidgetOrder(end),
     })
+  }
+}
+
+enum Applied {
+  Yes,
+  No,
+}
+
+struct Change<'a> {
+  widget: &'a Widget,
+  section: Section,
+  available: &'a BTreeSet<Widget>,
+  preferences: &'a Preferences,
+}
+
+impl Change<'_> {
+  fn apply(&self, groups: &mut [Vec<Widget>; 3], movement: Movement) -> Result<Applied, Never> {
+    match movement {
+      Movement::To(destination) => self.transfer(groups, destination),
+      Movement::Earlier | Movement::Later => {
+        let Ok(group) = self.section.get(groups);
+        let Ok(other) = self.neighbor(group, movement);
+
+        match other {
+          Some(widget) => self.swap(group, widget),
+          None => Ok(Applied::No),
+        }
+      }
+    }
+  }
+
+  fn transfer(
+    &self,
+    groups: &mut [Vec<Widget>; 3],
+    destination: Section,
+  ) -> Result<Applied, Never> {
+    match Equality::from(destination == self.section) {
+      Equality::Equal => return Ok(Applied::No),
+      Equality::Unequal => {}
+    }
+
+    let Ok(group) = self.section.get(groups);
+    group.retain(|one| one != self.widget);
+    let Ok(target) = destination.get(groups);
+    target.push(self.widget.clone());
+    Ok(Applied::Yes)
+  }
+
+  fn neighbor(&self, group: &[Widget], movement: Movement) -> Result<Option<Widget>, Never> {
+    let visible = |one: &Widget| {
+      self.available.get(one).is_some_and(|candidate| {
+        self.preferences.widget_visibility(candidate) == Ok(Visibility::Shown)
+      })
+    };
+    let found = match movement {
+      Movement::Earlier => group
+        .iter()
+        .take_while(|one| *one != self.widget)
+        .reject(|one| !visible(one))
+        .last(),
+      Movement::Later => group
+        .iter()
+        .skip_while(|one| *one != self.widget)
+        .skip(1)
+        .find(|one| visible(one)),
+      Movement::To(_) => None,
+    };
+    Ok(found.cloned())
+  }
+
+  fn swap(&self, group: &mut [Widget], other: Widget) -> Result<Applied, Never> {
+    for one in group {
+      match (
+        Equality::from(one == self.widget),
+        Equality::from(*one == other),
+      ) {
+        (Equality::Equal, _) => *one = other.clone(),
+        (Equality::Unequal, Equality::Equal) => *one = self.widget.clone(),
+        (Equality::Unequal, Equality::Unequal) => {}
+      }
+    }
+
+    Ok(Applied::Yes)
   }
 }
 

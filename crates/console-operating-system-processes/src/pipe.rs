@@ -6,7 +6,7 @@ use console_core_time::ElapsedTime;
 use console_core_time::{Duration, DurationArithmetic};
 use std::io::{self, Read};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_core_number_conversion::index;
 use console_core_time::MonotonicClock;

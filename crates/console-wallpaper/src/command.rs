@@ -135,9 +135,11 @@ impl From<bool> for Listed {
   }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Words)]
 enum Place {
+  #[words(word = "current")]
   Current,
+  #[words(word = "scene")]
   Scene,
 }
 
@@ -147,15 +149,6 @@ impl From<bool> for Place {
       true => Self::Current,
       false => Self::Scene,
     }
-  }
-}
-
-impl Place {
-  fn word(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Current => "current",
-      Self::Scene => "scene",
-    })
   }
 }
 

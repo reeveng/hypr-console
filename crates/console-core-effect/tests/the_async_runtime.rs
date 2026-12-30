@@ -6,7 +6,6 @@ use console_core_time::DurationArithmetic;
 use std::future::pending;
 use std::io;
 use std::num::NonZeroU32;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
 
@@ -46,7 +45,7 @@ fn a_later_failure_drains_an_earlier_pending_effect() -> io::Result<()> {
 
 #[test]
 fn bounded_waves_return_submission_order_after_out_of_order_replies() -> io::Result<()> {
-  let (release, first_gate) = deferred();
+  let Ok((release, first_gate)) = deferred();
   let waiting = Mutex::new(Some(first_gate));
   let (mark, marked) = mpsc::sync_channel(1);
   let first = Effect::from_async(move |_| {
@@ -78,14 +77,14 @@ fn bounded_waves_return_submission_order_after_out_of_order_replies() -> io::Res
   );
   let running = Runtime::default().start(effects.timeout(LIMIT, || "timed out"), ())?;
   finished.recv_timeout(LIMIT).map_err(io::Error::other)?;
-  release.complete(());
+  let Ok(()) = release.send(());
   assert!(matches!(running.wait(), Exit::Success(values) if values == [1, 2, 3]));
   Ok(())
 }
 
 #[test]
 fn a_rolling_batch_refills_a_slot_while_its_first_child_still_waits() -> io::Result<()> {
-  let (release, first_gate) = deferred();
+  let Ok((release, first_gate)) = deferred();
   let waiting = Mutex::new(Some(first_gate));
   let (notify, third_started) = mpsc::sync_channel(1);
   let first = Effect::from_async(move |_| {
@@ -111,7 +110,7 @@ fn a_rolling_batch_refills_a_slot_while_its_first_child_still_waits() -> io::Res
   third_started
     .recv_timeout(LIMIT)
     .map_err(io::Error::other)?;
-  release.complete(());
+  let Ok(()) = release.send(());
 
   assert!(matches!(running.wait(), Exit::Success(values) if values == [1, 2, 3, 4]));
   Ok(())
@@ -162,8 +161,7 @@ fn effect_pipes_share_services_and_keep_cleanup_failures() {
   assert!(matches!(
     Runtime::default().run(failure, 3),
     Exit::Success(Exit::Failure(Cause::Sequential(work, cleanup)))
-      if matches!(*work, Cause::Fail(Label("work")))
-        && matches!(*cleanup, Cause::Fail(Label("cleanup")))
+      if matches!((work.as_ref(),cleanup.as_ref()), (Cause::Fail(Label("work")), Cause::Fail(Label("cleanup"))))
   ));
 }
 
@@ -178,13 +176,12 @@ fn repeat_uses_the_runtime_schedule_after_each_success() -> io::Result<()> {
   let Ok(spaced) = Schedule::spaced(TICK);
   let Ok(schedule) = spaced.up_to(TICK.within_limits_multiply(2));
   let clock = TestClock::default();
-  let running =
-    Runtime::with_test_clock(clock.clone()).start(work.repeat(schedule), AtomicU32::new(0))?;
+  let running = Runtime::from(clock.clone()).start(work.repeat(schedule), AtomicU32::new(0))?;
 
   for expected in [1, 2] {
     assert_eq!(attempts.recv_timeout(LIMIT), Ok(expected));
     clock.wait_for_sleepers(1, LIMIT)?;
-    clock.adjust(TICK);
+    let Ok(()) = clock.adjust(TICK);
   }
 
   assert!(matches!(running.wait(), Exit::Success(3)));
@@ -201,9 +198,9 @@ fn a_finalizer_effect_runs_with_services_after_interruption() -> io::Result<()> 
     }))
     .exit();
   let clock = TestClock::default();
-  let running = Runtime::with_test_clock(clock.clone()).start(work, 12)?;
+  let running = Runtime::from(clock.clone()).start(work, 12)?;
   clock.wait_for_sleepers(1, LIMIT)?;
-  running.interrupt();
+  let Ok(()) = running.interrupt();
 
   assert!(matches!(running.wait(), Exit::Failure(Cause::Interrupt)));
   assert_eq!(released.try_recv(), Ok(12));
@@ -230,7 +227,7 @@ fn the_scope_interrupts_children_before_releasing_resources_in_reverse_order() -
       async move { released.try_send(*value).map_err(|_| "trace closed") }
     },
   );
-  let (finish, wait) = deferred();
+  let Ok((finish, wait)) = deferred();
   let waiting = Mutex::new(Some(wait));
   let child = Effect::<(), RuntimeError>::sleep(TICK).on_exit(move |exit| {
     assert!(matches!(exit, Exit::Failure(Cause::Interrupt)));
@@ -260,12 +257,12 @@ fn the_scope_interrupts_children_before_releasing_resources_in_reverse_order() -
         .and_then(move |_| quiet_child.clone())
     })
     .scoped();
-  let running = Runtime::with_test_clock(clock.clone()).start(program, ())?;
+  let running = Runtime::from(clock.clone()).start(program, ())?;
   clock.wait_for_sleepers(1, LIMIT)?;
-  running.interrupt();
+  let Ok(()) = running.interrupt();
   assert_eq!(trace.recv_timeout(LIMIT), Ok("child interrupted"));
   assert_eq!(trace.try_recv(), Err(TryRecvError::Empty));
-  finish.complete(());
+  let Ok(()) = finish.send(());
   assert!(matches!(running.wait(), Exit::Failure(Cause::Interrupt)));
   assert_eq!(
     trace.try_iter().collect::<Vec<_>>(),
@@ -277,7 +274,7 @@ fn the_scope_interrupts_children_before_releasing_resources_in_reverse_order() -
 #[test]
 fn dropping_the_root_result_still_drives_async_cleanup() -> io::Result<()> {
   let (observed, milestones) = mpsc::sync_channel(8);
-  let (finish, wait) = deferred();
+  let Ok((finish, wait)) = deferred();
   let waiting = Mutex::new(Some(wait));
   let clock = TestClock::default();
   let work = Effect::<(), RuntimeError>::sleep(TICK).on_exit(move |exit| {
@@ -292,11 +289,11 @@ fn dropping_the_root_result_still_drives_async_cleanup() -> io::Result<()> {
     }
   });
 
-  let running = Runtime::with_test_clock(clock.clone()).start(work, ())?;
+  let running = Runtime::from(clock.clone()).start(work, ())?;
   clock.wait_for_sleepers(1, LIMIT)?;
   drop(running);
   assert_eq!(milestones.recv_timeout(LIMIT), Ok("interrupt"));
-  finish.complete(());
+  let Ok(()) = finish.send(());
   assert_eq!(milestones.recv_timeout(LIMIT), Ok("complete"));
   Ok(())
 }
@@ -312,7 +309,7 @@ impl ResourceRun {
   fn start() -> io::Result<Self> {
     let clock = TestClock::default();
     let (started, releases) = mpsc::sync_channel(2);
-    let (resume, gate) = deferred();
+    let Ok((resume, gate)) = deferred();
     let waiting = Mutex::new(Some(gate));
     let acquire = Effect::<(), RuntimeError>::sleep(TICK).map(|()| 42_u32);
     let resource = Effect::acquire_release(acquire, move |value| {
@@ -326,7 +323,7 @@ impl ResourceRun {
       }
     });
     let program = resource.and_then(|_| Effect::sleep(TICK));
-    let running = Runtime::with_test_clock(clock.clone()).start(program, ())?;
+    let running = Runtime::from(clock.clone()).start(program, ())?;
     clock.wait_for_sleepers(1, LIMIT)?;
     Ok(Self {
       clock,
@@ -337,7 +334,7 @@ impl ResourceRun {
   }
 
   fn acquire(&self) -> io::Result<()> {
-    self.clock.adjust(TICK);
+    let Ok(()) = self.clock.adjust(TICK);
     self.clock.wait_for_sleepers(1, LIMIT)
   }
 }
@@ -345,8 +342,8 @@ impl ResourceRun {
 #[test]
 fn interruption_during_acquisition_does_not_release_an_unowned_resource() -> io::Result<()> {
   let run = ResourceRun::start()?;
-  run.running.interrupt();
-  run.resume.complete(());
+  let Ok(()) = run.running.interrupt();
+  let Ok(()) = run.resume.send(());
   assert!(matches!(
     run.running.wait(),
     Exit::Failure(Cause::Interrupt)
@@ -359,15 +356,14 @@ fn interruption_during_acquisition_does_not_release_an_unowned_resource() -> io:
 fn interruption_during_use_still_reports_the_single_release_failure() -> io::Result<()> {
   let run = ResourceRun::start()?;
   run.acquire()?;
-  run.running.interrupt();
+  let Ok(()) = run.running.interrupt();
   assert_eq!(run.releases.recv_timeout(LIMIT), Ok(42));
-  run.running.interrupt();
-  run.resume.complete(());
+  let Ok(()) = run.running.interrupt();
+  let Ok(()) = run.resume.send(());
   assert!(matches!(
     run.running.wait(),
     Exit::Failure(Cause::Sequential(work, release))
-      if matches!(*work, Cause::Interrupt)
-        && matches!(*release, Cause::Fail("release failed"))
+      if matches!((work.as_ref(),release.as_ref()), (Cause::Interrupt, Cause::Fail("release failed")))
   ));
   assert_eq!(run.releases.try_recv(), Err(TryRecvError::Disconnected));
   Ok(())
@@ -377,10 +373,10 @@ fn interruption_during_use_still_reports_the_single_release_failure() -> io::Res
 fn interruption_during_release_does_not_replace_the_release_failure() -> io::Result<()> {
   let run = ResourceRun::start()?;
   run.acquire()?;
-  run.clock.adjust(TICK);
+  let Ok(()) = run.clock.adjust(TICK);
   assert_eq!(run.releases.recv_timeout(LIMIT), Ok(42));
-  run.running.interrupt();
-  run.resume.complete(());
+  let Ok(()) = run.running.interrupt();
+  let Ok(()) = run.resume.send(());
   assert!(matches!(
     run.running.wait(),
     Exit::Failure(Cause::Fail("release failed"))
@@ -400,7 +396,7 @@ fn work_and_cleanup_failures_are_both_reported() -> io::Result<()> {
   assert!(matches!(
     exit,
     Exit::Failure(Cause::Sequential(work_failure, release))
-      if matches!(*work_failure, Cause::Fail("work")) && matches!(*release, Cause::Fail("release"))
+      if matches!((work_failure.as_ref(),release.as_ref()), (Cause::Fail("work"), Cause::Fail("release")))
   ));
   Ok(())
 }
@@ -437,15 +433,15 @@ fn a_shared_clock_parks_siblings_and_drives_retry_attempts() -> io::Result<()> {
   let program = Effect::all(vec![sibling.map(|()| None), retry.map(Some)], concurrency);
 
   assert_eq!(attempts.try_recv(), Err(TryRecvError::Empty));
-  let running = Runtime::with_test_clock(clock.clone()).start(program, ())?;
+  let running = Runtime::from(clock.clone()).start(program, ())?;
   clock.wait_for_sleepers(2, LIMIT)?;
   assert_eq!(attempts.try_recv(), Ok(1));
-  assert_eq!(clock.elapsed(), Duration::ZERO);
-  clock.adjust(TICK);
+  assert_eq!(clock.elapsed(), Ok(Duration::ZERO));
+  let Ok(()) = clock.adjust(TICK);
   clock.wait_for_sleepers(2, LIMIT)?;
   assert_eq!(attempts.try_recv(), Ok(2));
-  clock.adjust(TICK);
-  clock.adjust(TICK);
+  let Ok(()) = clock.adjust(TICK);
+  let Ok(()) = clock.adjust(TICK);
   assert!(matches!(running.wait(), Exit::Success(values) if values == [None, Some(3)]));
   Ok(())
 }
@@ -474,34 +470,34 @@ fn slow_cleanup(
 fn timeout_waits_for_the_loser_and_preserves_cleanup_failure() -> io::Result<()> {
   let clock = TestClock::default();
   let (entered, interrupted) = mpsc::sync_channel(8);
-  let (finish, wait) = deferred();
+  let Ok((finish, wait)) = deferred();
   let Ok(work) = slow_cleanup(entered, wait);
-  let running =
-    Runtime::with_test_clock(clock.clone()).start(work.timeout(TICK, || "timeout"), ())?;
+  let running = Runtime::from(clock.clone()).start(work.timeout(TICK, || "timeout"), ())?;
   clock.wait_for_sleepers(2, LIMIT)?;
-  clock.adjust(TICK);
+  let Ok(()) = clock.adjust(TICK);
   assert_eq!(interrupted.recv_timeout(LIMIT), Ok(()));
-  finish.complete(());
+  let Ok(()) = finish.send(());
   assert!(matches!(
     running.wait(),
     Exit::Failure(Cause::Sequential(timeout, loser))
-      if matches!(*timeout, Cause::Fail("timeout"))
-        && matches!(loser.as_ref(), Cause::Sequential(interrupt, cleanup)
-          if matches!(interrupt.as_ref(), Cause::Interrupt)
-            && matches!(cleanup.as_ref(), Cause::Fail("cleanup")))
+      if matches!((timeout.as_ref(),loser.as_ref()), (Cause::Fail("timeout"), Cause::Sequential(interrupt, cleanup)) if matches!((interrupt.as_ref(),cleanup.as_ref()), (Cause::Interrupt, Cause::Fail("cleanup"))))
   ));
   Ok(())
 }
 
 #[test]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "pointer identity is the assertion: composed layers must receive the same acquired service"
-  )
-)]
 fn two_dependent_layers_acquire_and_release_one_shared_service() -> io::Result<()> {
+  fn check<S: AsRef<u32>, Pair: AsRef<(S, S)>>(
+    (provided, pair): &(S, Pair),
+  ) -> Result<(), RuntimeError> {
+    let (left, right) = pair.as_ref();
+    [left, right]
+      .into_iter()
+      .all(|service| std::ptr::eq(provided.as_ref(), service.as_ref()))
+      .then_some(())
+      .ok_or("dependent layer received another service")
+  }
+
   let (opened, acquisitions) = mpsc::sync_channel(2);
   let (closed, releases) = mpsc::sync_channel(2);
   let acquire = Effect::<u32, RuntimeError>::from_async(move |_| {
@@ -511,25 +507,19 @@ fn two_dependent_layers_acquire_and_release_one_shared_service() -> io::Result<(
       Ok(0)
     }
   });
-  let common = AsyncLayer::new(Effect::acquire_release(acquire, move |_| {
+  let common = AsyncLayer::scoped(acquire, move |_| {
     let recorded = closed.try_send(()).map_err(|_| "release trace closed");
     async move { recorded }
-  }));
+  });
   let dependent = || {
-    AsyncLayer::new(Effect::from_async(|service: Arc<u32>| async move {
-      Ok(Arc::new(service))
+    AsyncLayer::new(Effect::<_, RuntimeError, u32>::from_async(|service| {
+      core::future::ready(Ok(service))
     }))
   };
   let layers = common.provide_merge(dependent().zip(dependent()));
-  type Services = (Arc<u32>, Arc<(Arc<Arc<u32>>, Arc<Arc<u32>>)>);
-  let check = |(provided, pair): &Services| {
-    Arc::ptr_eq(provided, pair.0.as_ref()) && Arc::ptr_eq(provided, pair.1.as_ref())
-  };
-  let program = layers.provide(Effect::from_async(move |services| async move {
-    Ok(check(&services))
-  }));
+  let program = layers.provide(Effect::from_sync(check));
   let running = Runtime::default().start(program, ())?;
-  assert!(matches!(running.wait(), Exit::Success(true)));
+  assert!(matches!(running.wait(), Exit::Success(())));
   assert_eq!(acquisitions.try_iter().count(), 1);
   assert_eq!(releases.try_iter().count(), 1);
   Ok(())
@@ -541,7 +531,7 @@ fn a_race_interrupts_and_drains_both_branches_when_the_parent_stops() -> io::Res
   let (report, entered) = mpsc::sync_channel(2);
   let branch = |name| {
     let branch_report = report.clone();
-    let (finish, wait) = deferred();
+    let Ok((finish, wait)) = deferred();
     let waiting = Mutex::new(Some(wait));
     let work = Effect::<(), RuntimeError>::sleep(TICK).on_exit(move |exit| {
       assert!(matches!(exit, Exit::Failure(Cause::Interrupt)));
@@ -558,13 +548,13 @@ fn a_race_interrupts_and_drains_both_branches_when_the_parent_stops() -> io::Res
   let (left, finish_left) = branch("left");
   let (right, finish_right) = branch("right");
 
-  let running = Runtime::with_test_clock(clock.clone()).start(left.race(right), ())?;
+  let running = Runtime::from(clock.clone()).start(left.race(right), ())?;
   clock.wait_for_sleepers(2, LIMIT)?;
-  running.interrupt();
+  let Ok(()) = running.interrupt();
   assert_eq!(entered.recv_timeout(LIMIT), Ok("left"));
   assert_eq!(entered.recv_timeout(LIMIT), Ok("right"));
-  finish_right.complete(());
-  finish_left.complete(());
+  let Ok(()) = finish_right.send(());
+  let Ok(()) = finish_left.send(());
   assert!(matches!(running.wait(), Exit::Failure(Cause::Interrupt)));
   Ok(())
 }

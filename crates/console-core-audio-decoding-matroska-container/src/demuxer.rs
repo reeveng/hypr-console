@@ -167,7 +167,10 @@ impl MkvReader {
     self.frames = held
       .into_iter()
       .skip_while(|frame| {
-        !(frame.timestamp.within_limits_add(frame.duration) >= ts && frame.track == track_id)
+        !((
+          frame.track,
+          frame.timestamp.within_limits_add(frame.duration) >= ts,
+        ) == (track_id, true))
       })
       .collect();
 

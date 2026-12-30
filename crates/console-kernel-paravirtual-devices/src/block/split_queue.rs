@@ -40,7 +40,7 @@ pub struct DmaBase(pub u64);
 
 pub struct DescriptorHead(pub u32);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transfer {
   Read(u64),
   Write(u64),
@@ -49,15 +49,10 @@ pub enum Transfer {
 
 impl Transfer {
   pub fn check_completion(self, written: u32, status: u8) -> Result<(), BlockError> {
-    let expected = match self {
-      Self::Read(_) => WRITTEN,
-      Self::Write(_) | Self::Flush => 1,
-    };
-
-    match (status, written == expected) {
-      (0, true) => Ok(()),
-      (0, false) => Err(BlockError::Completion),
-      (_, _) => Err(BlockError::Device),
+    match (status, self, written) {
+      (0, Self::Read(_), WRITTEN) | (0, Self::Write(_) | Self::Flush, 1) => Ok(()),
+      (0, _, _) => Err(BlockError::Completion),
+      (1.., _, _) => Err(BlockError::Device),
     }
   }
 }
@@ -79,13 +74,11 @@ pub struct Descriptor {
   next: u16,
 }
 
-const _: () = {
-  assert!(core::mem::size_of::<ReadHeader>() == 16);
-  assert!(core::mem::size_of::<Descriptor>() == 16);
-  assert!(core::mem::offset_of!(Descriptor, flags) == 12);
-  assert!(core::mem::offset_of!(ReadHeader, sector) == 8);
-  assert!(SECOND_BUFFER + SLOT_BYTES <= DMA_BYTES);
-};
+const _: [(); 16] = [(); core::mem::size_of::<ReadHeader>()];
+const _: [(); 16] = [(); core::mem::size_of::<Descriptor>()];
+const _: [(); 12] = [(); core::mem::offset_of!(Descriptor, flags)];
+const _: [(); 8] = [(); core::mem::offset_of!(ReadHeader, sector)];
+const _UNUSED_DMA_BYTES: u64 = DMA_BYTES - (SECOND_BUFFER + SLOT_BYTES);
 
 pub struct SlotLayout {
   head: u16,
@@ -223,23 +216,20 @@ mod tests {
     let reads = UsedReads::from(Completions::Waiting);
     assert_eq!(reads.next_entry(3), Err(BlockError::Completion));
     assert_eq!(reads.next_entry(2), Ok(Some(FIRST_USED_ENTRY)));
-    assert!(matches!(
-      reads.slot(DescriptorHead(3), WRITTEN),
-      Ok(Slot::Second)
-    ));
-    assert!(matches!(
+    assert_eq!(reads.slot(DescriptorHead(3), WRITTEN), Ok(Slot::Second));
+    assert_eq!(
       reads.slot(DescriptorHead(0x1_0003), WRITTEN),
       Err(BlockError::Completion)
-    ));
+    );
     assert_eq!(UsedReads::check_status(1, 0), Err(BlockError::Completion));
     assert_eq!(reads.next_entry(2), Ok(Some(FIRST_USED_ENTRY)));
     assert_eq!(UsedReads::check_status(WRITTEN, 0), Ok(()));
 
     let after_second = UsedReads::from(Completions::Second);
-    assert!(matches!(
+    assert_eq!(
       after_second.slot(DescriptorHead(3), WRITTEN),
       Err(BlockError::Completion)
-    ));
+    );
     assert_eq!(after_second.next_entry(2), Ok(Some(SECOND_USED_ENTRY)));
     assert_eq!(UsedReads::from(Completions::Both).next_entry(2), Ok(None));
   }

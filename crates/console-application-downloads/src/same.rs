@@ -19,7 +19,6 @@
 //! wastebasket rather than being unlinked, so a conversion someone regrets is
 //! an hour's walk back rather than a loss.
 
-use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -207,38 +206,7 @@ pub fn block(mime: &str, picture: &[u8]) -> Result<String, Never> {
 }
 
 pub fn sixty_four(held: &[u8]) -> Result<String, Never> {
-  const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  let mut said = String::with_capacity(held.len().div_ceil(3).within_limits_multiply(4));
-
-  for lot in held.chunks(3) {
-    let Ok(pad) = fitted::<_, u32>(
-      3usize
-        .within_limits_subtract(lot.len())
-        .within_limits_multiply(8),
-    );
-    let held_3 = lot.iter().fold(0u32, |held_2, byte| {
-      held_2.wrapping_shl(8) | u32::from(*byte)
-    });
-    let held_4 = held_3.wrapping_shl(pad);
-
-    for at in 0..4 {
-      match at.cmp(&lot.len()) {
-        core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {
-          let Ok(down) =
-            fitted::<_, u32>(18usize.within_limits_subtract(at.within_limits_multiply(6)));
-          let Ok(which) = console_core_number_conversion::index(held_4.wrapping_shr(down) & 63);
-
-          match ALPHABET.get(which) {
-            Some(letter) => said.push(char::from(*letter)),
-            None => said.push('='),
-          }
-        }
-        core::cmp::Ordering::Greater => said.push('='),
-      }
-    }
-  }
-
-  Ok(said)
+  console_core_bytes::base64::encode(held)
 }
 
 #[cfg(test)]

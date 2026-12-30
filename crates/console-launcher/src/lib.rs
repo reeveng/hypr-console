@@ -48,7 +48,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, TryLockError};
+use std::sync::{Mutex, OnceLock};
 
 use console_actor::{Actor, SendError};
 use console_application_settings::search_sources::{self, Source, Sources, State};
@@ -63,11 +63,15 @@ use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored};
 use console_core_internal_programs::{InternalProgram, LAUNCHER_KEEP};
 use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_schema::{Identity, Schema};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, message_groups,
+};
+use console_core_synchronization::nonpoison::try_guard;
 use console_default_applications::engines;
 use console_events_client::again;
 use console_home_screen::shape::Shape;
-use console_home_screen::{Holding, HomeScreen, Spot, Unkept};
+use console_home_screen::{HomeScreen, Spot, Unkept};
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, LoadedRows, Page, Picture, Row, Rows, Subject,
@@ -140,16 +144,21 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
 struct Everything {
   applications: BTreeMap<String, entry::Application>,
   icon: BTreeMap<String, String>,
-  order: narrow::Catalog,
+  order: narrow::Catalogue,
 }
 
 struct Menu;
 
 #[derive(Clone, Copy, Default)]
-enum Catalog {
+enum Catalogue {
   #[default]
   Cached,
   Live,
+}
+
+enum SearchScope {
+  Applications,
+  Configured,
 }
 
 #[derive(Clone, Default)]
@@ -157,46 +166,61 @@ struct View {
   going: For,
   word: String,
   first_app: u64,
-  catalog: Catalog,
-  catalog_revision: u64,
+  catalogue: Catalogue,
+  catalogue_revision: u64,
   search: search::Results,
   sources: Sources,
 }
 
-enum Request {
-  Typed(String),
-  Browse {
-    word: String,
-    from: u64,
-    to: u64,
-  },
-  PreviewShown,
-  CatalogChanged,
-  ReadSearch {
-    path_revision: Option<u64>,
-    sources: Sources,
-  },
-  Found(search::Answer),
+message_groups! {
+  enum Request => enum Action {
+    Navigation {
+      Typed(word: String),
+      Browse { word: String, from: u64, to: u64 },
+    },
+    CatalogueEvent {
+      PreviewShown,
+      CatalogueChanged,
+    },
+    SearchEvent {
+      ReadSearch { revisions: search::Revisions, sources: Sources },
+      Preview(update: search::Preview),
+      Found(answer: search::Answer),
+    },
+  }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum MenuEffect {
   FocusFirst,
   RefreshRows,
-  Find(search::Source),
+  Find(search::Ticket),
 }
 
 impl EffectDependencies for MenuEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
       Self::FocusFirst | Self::RefreshRows => &[Service::Panels],
-      Self::Find(search::Source::Settings) => &[Service::Configuration],
-      Self::Find(search::Source::Paths) => &[Service::FileSystem],
+      Self::Find(ticket) => return ticket.source.services(),
     })
   }
 }
 
-impl Machine for Menu {
+#[doc = "Owner = Launcher view"]
+#[doc = "Lifetime = 1 menu opening"]
+#[doc = "Cost = 1 search per enabled provider per revision"]
+#[doc = "Failure = A failed search records an unavailable provider."]
+#[doc = "Recovery = A new word or revision schedules new searches."]
+#[doc = "Late events = Reject stale navigation coordinates and replies with obsolete search tickets."]
+#[doc = "Authorize Initialize by launcher -> none"]
+#[doc = "Authorize Browse by menu controls -> FocusFirst"]
+#[doc = "Authorize Typed by menu controls -> FocusFirst"]
+#[doc = "Authorize PreviewShown by preview renderer -> RefreshRows"]
+#[doc = "Authorize CatalogueChanged by catalogue watcher -> none"]
+#[doc = "Authorize ReadSearch by menu reader -> Find"]
+#[doc = "Authorize Preview by provider worker -> RefreshRows"]
+#[doc = "Authorize Found by provider worker -> RefreshRows"]
+impl MultiEffectMachine for Menu {
   type Input = For;
   type State = View;
   type Request = Request;
@@ -205,7 +229,7 @@ impl Machine for Menu {
   fn initialize(
     going: &For,
     _previous: Option<View>,
-    _effects: &mut Queue<MenuEffect>,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<View, Never> {
     Ok(View {
       going: *going,
@@ -216,104 +240,129 @@ impl Machine for Menu {
   fn handle(
     mut view: View,
     request: Request,
-    effects: &mut Queue<MenuEffect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<View, Never> {
-    match request {
-      Request::Typed(word) => match view.word.cmp(&word) {
-        Ordering::Less | Ordering::Greater => {
-          view.word = word;
-          view.first_app = 0;
-          let Ok(()) = view.search.clear();
-          let Ok(()) = effects.offer(MenuEffect::FocusFirst);
-        }
-        Ordering::Equal => {}
-      },
-      Request::Browse { word, from, to } => {
-        match (view.word.cmp(&word), view.first_app.cmp(&from)) {
-          (Ordering::Equal, Ordering::Equal) => {
-            view.first_app = to;
-            let Ok(()) = effects.offer(MenuEffect::FocusFirst);
-          }
-          _ => {}
-        }
-      }
-      Request::PreviewShown => match view.catalog {
-        Catalog::Cached => {
-          view.catalog = Catalog::Live;
-          let Ok(()) = effects.offer(MenuEffect::RefreshRows);
-        }
-        Catalog::Live => {}
-      },
-      Request::CatalogChanged => view.catalog_revision = view.catalog_revision.wrapping_add(1),
-      Request::ReadSearch {
-        path_revision,
-        sources,
-      } => {
-        let Ok(()) = Self::handle_read_search(&mut view, sources);
-
-        let Ok(()) = view.request_search(path_revision, effects);
-      }
-      Request::Found(answer) => {
-        let Ok(reply) = view.search.apply(answer);
-
-        match reply {
-          search::Reply::Applied => {
-            let Ok(()) = effects.offer(MenuEffect::RefreshRows);
-          }
-          search::Reply::Stale => {}
-        }
-      }
-    }
+    let Ok(()) = match Action::from(request) {
+      Action::Navigation(change) => view.navigate(change, effects),
+      Action::CatalogueEvent(event) => view.update_catalogue(event, effects),
+      Action::SearchEvent(event) => view.update_search(event, effects),
+    };
 
     Ok(view)
   }
 }
 
-impl Menu {
-  fn handle_read_search(view: &mut View, sources: Sources) -> Result<(), Never> {
-    match view.sources.cmp(&sources) {
-      Ordering::Equal => {}
-      Ordering::Less | Ordering::Greater => {
-        view.sources = sources;
-        let Ok(()) = view.search.clear();
+impl View {
+  fn search_scope(&self) -> Result<SearchScope, Never> {
+    Ok(match (self.going, self.word.as_str()) {
+      (For::Opening, "") | (For::Placing(_) | For::Disposable, _) => SearchScope::Applications,
+      (For::Opening, _) => SearchScope::Configured,
+    })
+  }
+
+  fn navigate(
+    &mut self,
+    change: Navigation,
+    effects: &mut impl EffectCollector<MenuEffect>,
+  ) -> Result<(), Never> {
+    match change {
+      Navigation::Typed(word) => self.type_word(word, effects),
+      Navigation::Browse { word, from, to } => {
+        match (self.word.cmp(&word), self.first_app.cmp(&from)) {
+          (Ordering::Equal, Ordering::Equal) => self.first_app = to,
+          _ => return Ok(()),
+        }
+
+        effects.offer(MenuEffect::FocusFirst)
       }
     }
-
-    Ok(())
   }
-}
 
-impl View {
+  fn type_word(
+    &mut self,
+    word: String,
+    effects: &mut impl EffectCollector<MenuEffect>,
+  ) -> Result<(), Never> {
+    match self.word.cmp(&word) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => {
+        self.word = word;
+        self.first_app = 0;
+        let Ok(()) = self.search.clear();
+        effects.offer(MenuEffect::FocusFirst)
+      }
+    }
+  }
+
+  fn update_catalogue(
+    &mut self,
+    event: CatalogueEvent,
+    effects: &mut impl EffectCollector<MenuEffect>,
+  ) -> Result<(), Never> {
+    match (event, self.catalogue) {
+      (CatalogueEvent::PreviewShown, Catalogue::Cached) => {
+        self.catalogue = Catalogue::Live;
+        effects.offer(MenuEffect::RefreshRows)
+      }
+      (CatalogueEvent::PreviewShown, Catalogue::Live) => Ok(()),
+      (CatalogueEvent::CatalogueChanged, _) => {
+        self.catalogue_revision = self.catalogue_revision.wrapping_add(1);
+        Ok(())
+      }
+    }
+  }
+
+  fn update_search(
+    &mut self,
+    event: SearchEvent,
+    effects: &mut impl EffectCollector<MenuEffect>,
+  ) -> Result<(), Never> {
+    let Ok(reply) = match event {
+      SearchEvent::ReadSearch { revisions, sources } => {
+        let Ok(()) = self.update_sources(sources);
+
+        return self.request_search(revisions, effects);
+      }
+      SearchEvent::Preview(update) => self.search.preview(update),
+      SearchEvent::Found(answer) => self.search.apply(answer),
+    };
+
+    match reply {
+      search::Reply::Applied => effects.offer(MenuEffect::RefreshRows),
+      search::Reply::Unchanged | search::Reply::Stale => Ok(()),
+    }
+  }
+
+  fn update_sources(&mut self, sources: Sources) -> Result<(), Never> {
+    match self.sources.cmp(&sources) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => {
+        self.sources = sources;
+        self.search.clear()
+      }
+    }
+  }
+
   fn request_search(
     &mut self,
-    path_revision: Option<u64>,
-    effects: &mut Queue<MenuEffect>,
+    revisions: search::Revisions,
+    effects: &mut impl EffectCollector<MenuEffect>,
   ) -> Result<(), Never> {
-    match (self.going, self.word.as_str()) {
-      (For::Opening, "") | (For::Placing(_) | For::Disposable, _) => return Ok(()),
-      (For::Opening, _) => {}
+    let Ok(scope) = self.search_scope();
+
+    match scope {
+      SearchScope::Applications => return Ok(()),
+      SearchScope::Configured => {}
     }
 
-    for source in [search::Source::Settings, search::Source::Paths] {
-      let Ok(state) = source.state(self.sources);
-
-      match state {
-        State::Excluded => continue,
-        State::Included => {}
-      }
-
-      let job = match (source, path_revision) {
-        (search::Source::Settings, _) => search::Task::Settings,
-        (search::Source::Paths, Some(revision)) => search::Task::Paths(revision),
-        (search::Source::Paths, None) => continue,
-      };
-      let Ok(pending) = self.search.request(job);
+    for (source, revision) in revisions {
+      let Ok(pending) = self.search.schedule(source, self.sources, revision);
 
       match pending {
-        search::SearchWork::Find => {
-          let Ok(()) = effects.offer(MenuEffect::Find(source));
+        search::SearchWork::Find(ticket) => {
+          let Ok(()) = effects.offer(MenuEffect::Find(ticket));
         }
-        search::SearchWork::Current => {}
+        search::SearchWork::Current | search::SearchWork::Skipped => {}
       }
     }
 
@@ -404,7 +453,7 @@ fn read_home(
   Ok(match held {
     Stored::Text(said) => {
       let Ok(mut layout) = HomeScreen::read(&said);
-      let Ok(()) = layout.update_application_names(|name| applications.contains_key(name));
+      let Ok(()) = layout.update_application_names(|name| applications.get(name));
 
       layout
     }
@@ -475,9 +524,9 @@ fn update_home(edit: HomeEdit<'_>) -> Result<(), Never> {
 fn toggle_in(mut home: HomeScreen, shape: Shape, name: &str) -> Result<HomeScreen, Never> {
   let placed = home.where_(name)?;
 
-  match Holding::from(placed.is_some()) {
-    Holding::Occupied => home.forget(name)?,
-    Holding::Empty => {
+  match placed {
+    Some(_) => home.forget(name)?,
+    None => {
       toggle_in_first_free(&mut home, shape, name)?;
     }
   }
@@ -512,7 +561,7 @@ fn with_counts(found: found::Found) -> Result<Everything, Never> {
   let counted = LocalDiscovery::run(found::load_counts())?;
 
   let ordered = counts::order_owned(names, &counted)?;
-  let order = narrow::Catalog::ordered(ordered)?;
+  let order = narrow::Catalogue::ordered(ordered)?;
 
   Ok(Everything {
     applications: found.applications,
@@ -548,9 +597,9 @@ fn application_row(
       let application = all.applications.get(name).cloned();
       let Ok(placed) = on.where_(name);
 
-      let aside = match Holding::from(placed.is_some()) {
-        Holding::Occupied => ON,
-        Holding::Empty => "",
+      let aside = match placed {
+        Some(_) => ON,
+        None => "",
       };
       let switching = name.to_string();
 
@@ -605,8 +654,14 @@ fn disposable_row(
     Some(words) => words,
     None => return Row::text(name, Aside("No direct window command")),
   };
+  let Ok(choose) = choose_network(words);
+  let Ok(row) = Row::new(name, Aside("Temporary home"), choose);
+  row.picturing(picture)
+}
+
+fn choose_network(words: Vec<String>) -> Result<Handler, Never> {
   let Ok(security) = InternalProgram::Security.name();
-  let Ok(choose) = Handler::and_stay(move |showing| {
+  Handler::and_stay(move |showing| {
     let launch = words.clone();
     showing.sure(
       "Share the Wayland display? Files in this app disappear on exit.",
@@ -628,9 +683,7 @@ fn disposable_row(
         confirmed.leave_running(arguments);
       }),
     );
-  });
-  let Ok(row) = Row::new(name, Aside("Temporary home"), choose);
-  row.picturing(picture)
+  })
 }
 
 fn looking_up_row(said: &str) -> Result<Row, Never> {
@@ -684,9 +737,11 @@ fn rows(view: &View, all: &Everything, menu: &MenuActor) -> Result<Vec<Row>, Nev
 
   let Ok(()) = navigation(menu, view, page.next, &mut applications);
 
-  match (view.going, view.word.as_str()) {
-    (For::Opening, "") | (For::Placing(_) | For::Disposable, _) => Ok(applications),
-    (For::Opening, _) => view.query_rows(applications),
+  let Ok(scope) = view.search_scope();
+
+  match scope {
+    SearchScope::Applications => Ok(applications),
+    SearchScope::Configured => view.query_rows(applications),
   }
 }
 
@@ -726,12 +781,12 @@ fn title(going: For) -> Result<&'static str, Never> {
 }
 
 #[derive(Default)]
-struct Catalogs {
+struct Catalogues {
   cached: OnceLock<Everything>,
   live: Mutex<Option<(u64, Everything)>>,
 }
 
-impl Catalogs {
+impl Catalogues {
   fn cached(&self) -> Result<Option<&Everything>, Never> {
     let remembered = self.cached.get_or_init(|| {
       let Ok(found) = LocalDiscovery::run(found::load_cached());
@@ -750,115 +805,120 @@ impl Catalogs {
   }
 
   fn live_rows(&self, view: &View, menu: &MenuActor) -> Result<Vec<Row>, Never> {
-    let mut live = match self.live.try_lock() {
-      Ok(live) => live,
-      Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-      Err(TryLockError::WouldBlock) => {
+    let mut live = match try_guard(self.live.try_lock()) {
+      Some(live) => live,
+      None => {
         let Ok(all) = everything();
         return rows(view, &all, menu);
       }
     };
 
-    match live.as_ref() {
-      Some((cached_revision, catalog)) => match cached_revision.cmp(&view.catalog_revision) {
-        Ordering::Equal => return rows(view, catalog, menu),
-        Ordering::Less | Ordering::Greater => {}
-      },
+    let Ok(current) = Identity::<u64>::SCHEMA
+      .first_by_key(live.as_slice(), &view.catalogue_revision, |entry| entry.0)
+      .run(&mut ());
+
+    match current {
+      Some((_, catalogue)) => return rows(view, catalogue, menu),
       None => {}
     }
 
     let Ok(all) = everything();
     let Ok(listed) = rows(view, &all, menu);
-    *live = Some((view.catalog_revision, all));
+    *live = Some((view.catalogue_revision, all));
 
     Ok(listed)
   }
+
+  fn load(&self, view: &View, menu: &MenuActor) -> Result<LoadedRows, Never> {
+    let Ok(preview) = match view.catalogue {
+      Catalogue::Cached => self.cached(),
+      Catalogue::Live => Ok(None),
+    };
+
+    match preview {
+      Some(cached) => {
+        let Ok(listed) = rows(view, cached, menu);
+        let Ok(loaded) = LoadedRows::new(listed);
+        let after = menu.clone();
+        loaded.then(move |_| {
+          let Ok(()) = preview_shown(&after);
+        })
+      }
+      None => {
+        let Ok(listed) = self.live_rows(view, menu);
+        LoadedRows::new(listed)
+      }
+    }
+  }
+}
+
+fn preview_shown(menu: &MenuActor) -> Result<(), Never> {
+  let effects = match menu.send(Request::PreviewShown) {
+    Ok(effects) | Err(SendError::MachineDefect(effects)) => effects,
+    Err(SendError::Closed) => {
+      console_core_logging::debug!("launcher: the menu closed before its preview was read");
+      return Ok(());
+    }
+  };
+
+  for effect in effects {
+    match effect {
+      MenuEffect::RefreshRows => {
+        return console_panel_user_interface::frames::tell(
+          console_panel_user_interface::frames::Notice::Rows,
+        );
+      }
+      MenuEffect::FocusFirst | MenuEffect::Find(_) => {}
+    }
+  }
+
+  Ok(())
 }
 
 fn menu_rows(
   held: &MenuActor,
-  catalogs: &Catalogs,
+  catalogues: &Catalogues,
   searches: &search::Workers,
 ) -> Result<LoadedRows, Never> {
-  let mut view = match held.get() {
+  let view = match held.get() {
     Ok(view) => view,
     Err(_closed) => View::default(),
   };
+  let Ok(scope) = view.search_scope();
 
-  match (view.going, view.word.as_str()) {
-    (For::Opening, "") | (For::Placing(_) | For::Disposable, _) => {}
-    (For::Opening, _) => {
-      let Ok(sources) = search_sources::LocalDefaults::run(search_sources::current());
-      let Ok(()) = searches.read(held, sources);
-      view = match held.get() {
-        Ok(updated) => updated,
-        Err(_closed) => view,
-      };
-      let Ok(apps) = view.sources.state(Source::Apps);
-
-      match apps {
-        State::Included => {}
-        State::Excluded => {
-          let Ok(listed) = view.query_rows(Vec::new());
-
-          return LoadedRows::new(listed);
-        }
-      }
-    }
+  match scope {
+    SearchScope::Applications => catalogues.load(&view, held),
+    SearchScope::Configured => search_rows(held, catalogues, searches, view),
   }
+}
 
-  let cache = match view.catalog {
-    Catalog::Cached => {
-      let Ok(cached) = catalogs.cached();
-      cached
-    }
-    Catalog::Live => None,
+fn search_rows(
+  held: &MenuActor,
+  catalogues: &Catalogues,
+  searches: &search::Workers,
+  previous: View,
+) -> Result<LoadedRows, Never> {
+  let Ok(sources) = search_sources::LocalDefaults::run(search_sources::current());
+  let Ok(()) = searches.read(held, sources);
+  let view = match held.get() {
+    Ok(updated) => updated,
+    Err(_closed) => previous,
   };
-  let (listed, source) = match cache {
-    Some(cached) => {
-      let Ok(listed) = rows(&view, cached, held);
-      (listed, Catalog::Cached)
-    }
-    None => {
-      let Ok(listed) = catalogs.live_rows(&view, held);
-      (listed, Catalog::Live)
-    }
-  };
-  let Ok(loaded) = LoadedRows::new(listed);
+  let Ok(apps) = view.sources.state(Source::Apps);
 
-  match source {
-    Catalog::Cached => {
-      let after = held.clone();
-
-      loaded.then(move |_| match after.send(Request::PreviewShown) {
-        Ok(effects) | Err(SendError::MachineDefect(effects)) => {
-          for effect in effects {
-            match effect {
-              MenuEffect::RefreshRows => {
-                let Ok(()) = console_panel_user_interface::frames::tell(
-                  console_panel_user_interface::frames::Notice::Rows,
-                );
-
-                break;
-              }
-              MenuEffect::FocusFirst | MenuEffect::Find(_) => {}
-            }
-          }
-        }
-        Err(SendError::Closed) => {
-          console_core_logging::debug!("launcher: the menu closed before its preview was read")
-        }
-      })
+  match apps {
+    State::Included => catalogues.load(&view, held),
+    State::Excluded => {
+      let Ok(listed) = view.query_rows(Vec::new());
+      LoadedRows::new(listed)
     }
-    Catalog::Live => Ok(loaded),
   }
 }
 
 fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
   let listing = typed.clone();
-  let typing = typed.clone();
   let changing = typed.clone();
-  let catalogs = Catalogs::default();
+  let catalogues = Catalogues::default();
   let searches = search::Workers::default();
 
   let Ok(heading) = title(going);
@@ -869,7 +929,7 @@ fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
   };
 
   let Ok(asked) = Rows::with_completion(move || {
-    let Ok(loaded) = menu_rows(&listing, &catalogs, &searches);
+    let Ok(loaded) = menu_rows(&listing, &catalogues, &searches);
 
     loaded
   });
@@ -881,7 +941,7 @@ fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
     vec![loading]
   });
   let Ok(mut watching) = with_preview.on_subscription_refresh(move || {
-    let _refreshed = changing.send(Request::CatalogChanged);
+    let _refreshed = changing.send(Request::CatalogueChanged);
   });
   let Ok(folders) = LocalPlaces::run(console_core_places::applications());
 
@@ -890,6 +950,10 @@ fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
     watching = next;
   }
 
+  searchable(watching, typed.clone())
+}
+
+fn searchable(watching: Page, typing: MenuActor) -> Result<Page, Never> {
   watching.searching(ABOUT, move |showing, word| {
     match typing.send(Request::Typed(word.trim().to_owned())) {
       Ok(effects) => match effects.as_slice() {
@@ -902,7 +966,11 @@ fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
 }
 
 fn asked_for(asked: &[String]) -> Result<For, Never> {
-  match asked.iter().position(|word| word == DISPOSABLE.spelling) {
+  let Ok(disposable) = Identity::<&str>::SCHEMA
+    .first_by_key(asked, &DISPOSABLE.spelling, String::as_str)
+    .run(&mut ());
+
+  match disposable {
     Some(_disposable) => return Ok(For::Disposable),
     None => {}
   }
@@ -1133,14 +1201,14 @@ mod tests {
   }
 
   #[test]
-  fn presenting_the_cache_requests_the_live_catalog_once() {
+  fn presenting_the_cache_requests_the_live_catalogue_once() {
     let Ok(initial) = Menu::initial_transition(&For::Opening, None);
-    let Ok(changed) = Menu::transition(initial.state, Request::CatalogChanged);
-    assert_eq!(changed.state.catalog_revision, 1);
+    let Ok(changed) = Menu::transition(initial.state, Request::CatalogueChanged);
+    assert_eq!(changed.state.catalogue_revision, 1);
     assert!(changed.effects.is_empty());
 
     let Ok(first) = Menu::transition(changed.state, Request::PreviewShown);
-    assert_eq!(first.state.catalog_revision, 1);
+    assert_eq!(first.state.catalogue_revision, 1);
     assert!(matches!(
       first.effects.as_slice(),
       [MenuEffect::RefreshRows]
@@ -1156,7 +1224,10 @@ mod tests {
     let Ok(blank) = Menu::transition(
       opening.state,
       Request::ReadSearch {
-        path_revision: Some(0),
+        revisions: search::ProviderId::ALL
+          .into_iter()
+          .map(|provider| (provider, 0))
+          .collect(),
         sources,
       },
     );
@@ -1166,15 +1237,24 @@ mod tests {
     let Ok(search) = Menu::transition(
       typed.state,
       Request::ReadSearch {
-        path_revision: Some(0),
+        revisions: search::ProviderId::ALL
+          .into_iter()
+          .map(|provider| (provider, 0))
+          .collect(),
         sources,
       },
     );
     assert!(matches!(
       search.effects.as_slice(),
       [
-        MenuEffect::Find(search::Source::Settings),
-        MenuEffect::Find(search::Source::Paths)
+        MenuEffect::Find(search::Ticket {
+          source: search::ProviderId::Settings,
+          ..
+        }),
+        MenuEffect::Find(search::Ticket {
+          source: search::ProviderId::Paths,
+          ..
+        })
       ]
     ));
 
@@ -1188,11 +1268,52 @@ mod tests {
     let Ok(placement_read) = Menu::transition(
       placement_query.state,
       Request::ReadSearch {
-        path_revision: Some(0),
+        revisions: search::ProviderId::ALL
+          .into_iter()
+          .map(|provider| (provider, 0))
+          .collect(),
         sources,
       },
     );
     assert!(placement_read.effects.is_empty());
+  }
+
+  #[test]
+  fn repeated_searches_only_schedule_new_path_revisions() {
+    let Ok(initial) = Menu::initial_transition(&For::Opening, None);
+    let Ok(typed) = Menu::transition(initial.state, Request::Typed("sound".to_owned()));
+    let read = |path_revision: Option<u64>| Request::ReadSearch {
+      revisions: std::iter::once((search::ProviderId::Settings, 0))
+        .chain(path_revision.map(|revision| (search::ProviderId::Paths, revision)))
+        .collect(),
+      sources: Sources::default(),
+    };
+    let Ok(settings) = Menu::transition(typed.state, read(None));
+    assert!(matches!(
+      settings.effects.as_slice(),
+      [MenuEffect::Find(search::Ticket {
+        source: search::ProviderId::Settings,
+        ..
+      })]
+    ));
+    let Ok(paths) = Menu::transition(settings.state, read(Some(1)));
+    assert!(matches!(
+      paths.effects.as_slice(),
+      [MenuEffect::Find(search::Ticket {
+        source: search::ProviderId::Paths,
+        ..
+      })]
+    ));
+    let Ok(repeated) = Menu::transition(paths.state, read(Some(1)));
+    assert!(repeated.effects.is_empty());
+    let Ok(revised) = Menu::transition(repeated.state, read(Some(2)));
+    assert!(matches!(
+      revised.effects.as_slice(),
+      [MenuEffect::Find(search::Ticket {
+        source: search::ProviderId::Paths,
+        ..
+      })]
+    ));
   }
 
   #[test]
@@ -1205,21 +1326,30 @@ mod tests {
     let Ok(folders) = Menu::transition(
       typed.state,
       Request::ReadSearch {
-        path_revision: Some(0),
+        revisions: search::ProviderId::ALL
+          .into_iter()
+          .map(|provider| (provider, 0))
+          .collect(),
         sources: no_web,
       },
     );
 
     assert!(matches!(
       folders.effects.as_slice(),
-      [MenuEffect::Find(search::Source::Paths)]
+      [MenuEffect::Find(search::Ticket {
+        source: search::ProviderId::Paths,
+        ..
+      })]
     ));
 
     let Ok(no_local_search) = no_web.with(Source::Folders, State::Excluded);
     let Ok(excluded) = Menu::transition(
       folders.state,
       Request::ReadSearch {
-        path_revision: Some(0),
+        revisions: search::ProviderId::ALL
+          .into_iter()
+          .map(|provider| (provider, 0))
+          .collect(),
         sources: no_local_search,
       },
     );

@@ -4,10 +4,13 @@
 //! and closing are therefore separate observable states without a sleep
 //! deciding when the next step is safe to run.
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_core_never::Never;
 use console_core_time::Duration;
 use std::error::Error;
 use std::io::{self, BufReader, Write};
-use std::path::Path;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread::Builder;
 
@@ -20,17 +23,17 @@ use console_waiting::{Schedule, until_some_handed_result};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
-fn observed(at: &Path, wanted: &str) -> Result<(), Box<dyn Error>> {
+fn observed(at: &Path, wanted: &str) -> Result<String, Box<dyn Error>> {
   let found = observed_clock(at, wanted)?;
 
-  let _observed = found.ok_or_else(|| {
+  let progress = found.ok_or_else(|| {
     io::Error::new(
       io::ErrorKind::TimedOut,
       "the requester did not report its milestone",
     )
   })?;
 
-  Ok(())
+  Ok(progress)
 }
 
 fn observed_clock(
@@ -58,44 +61,54 @@ fn observed_clock(
   Ok(found)
 }
 
-#[test]
-fn acceptance_and_finished_drawing_are_separate_observable_milestones()
--> Result<(), Box<dyn Error>> {
-  let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("panel-completion"),
-  )?;
-  let at = here.join("panels.sock");
-  let completion = here.join("request.progress");
+type Served = Result<(), Box<dyn Error + Send + Sync>>;
 
-  let listening = console_operating_system::unix_stream::LocalSocket::run(
-    console_operating_system::unix_stream::bind(&at),
-  )?;
-  let (advance, permitted) = mpsc::sync_channel(1);
-  let (host_done, host_result) = mpsc::sync_channel(1);
+fn receive_request(stream: &UnixStream) -> io::Result<()> {
+  let copy = stream.try_clone()?;
+  let mut reading = BufReader::new(copy);
+  let Ok(mut frame) = console_core_bounded_reads::Line::new(
+    handoff::REQUEST_BYTES,
+    console_core_bounded_reads::LineEnding::Required,
+  );
+  let request = console_core_bounded_reads::Effect::run(frame.read(), &mut reading)?;
+  let _request = request.ok_or(io::Error::from(io::ErrorKind::UnexpectedEof))?;
+  Ok(())
+}
+
+fn acknowledge(listening: UnixListener) -> io::Result<UnixStream> {
+  let (mut stream, _) = LocalSocket::run(unix_stream::accept(&listening))?;
+  stream.set_read_timeout(Some(PATIENCE))?;
+  receive_request(&stream)?;
+  stream.write_all(b"accepted\n")?;
+  Ok(stream)
+}
+
+fn serve(listening: UnixListener, permitted: mpsc::Receiver<()>) -> Served {
+  let mut stream = acknowledge(listening)?;
+
+  for milestone in [b"drawn\n".as_slice(), b"gone\n".as_slice()] {
+    permitted.recv_timeout(PATIENCE)?;
+    stream.write_all(milestone)?;
+  }
+
+  Ok(())
+}
+
+fn start_host(at: &Path, permitted: mpsc::Receiver<()>) -> io::Result<mpsc::Receiver<Served>> {
+  let listening = LocalSocket::run(unix_stream::bind(at))?;
+  let (host_done, result) = mpsc::sync_channel(1);
   let host = LocalThreads::run(threads::spawn(Builder::new(), move || {
-    let served = (|| -> Result<(), Box<dyn Error + Send + Sync>> {
-      let (mut stream, _) = LocalSocket::run(unix_stream::accept(&listening))?;
-      stream.set_read_timeout(Some(PATIENCE))?;
-      let copy = stream.try_clone()?;
-      let mut reading = BufReader::new(copy);
-      let Ok(mut frame) = console_core_bounded_reads::Line::new(
-        console_panel_user_interface::handoff::REQUEST_BYTES,
-        console_core_bounded_reads::LineEnding::Required,
-      );
-      let request = console_core_bounded_reads::Effect::run(frame.read(), &mut reading)?;
-      let _request = request.ok_or(io::Error::from(io::ErrorKind::UnexpectedEof))?;
-      stream.write_all(b"accepted\n")?;
-      permitted.recv_timeout(PATIENCE)?;
-      stream.write_all(b"drawn\n")?;
-      permitted.recv_timeout(PATIENCE)?;
-      stream.write_all(b"gone\n")?;
-
-      Ok(())
-    })();
+    let served = serve(listening, permitted);
     let _observer_may_have_ended = host_done.send(served);
   }))?;
   let Ok(()) = let_go(host);
-  let observed_at = completion.clone();
+  Ok(result)
+}
+
+fn start_client(
+  at: PathBuf,
+  observed_at: PathBuf,
+) -> io::Result<mpsc::Receiver<Result<DrawnBy, Never>>> {
   let (client_done, client_result) = mpsc::sync_channel(1);
   let client = LocalThreads::run(threads::spawn(Builder::new(), move || {
     let held = handoff::LocalHandoff::run(handoff::request(&at, "launcher", &[], |progress| {
@@ -104,7 +117,9 @@ fn acceptance_and_finished_drawing_are_separate_observable_milestones()
 
       match recorded {
         Ok(()) => {}
-        Err(fault) => eprintln!("the completion could not be recorded: {fault}"),
+        Err(fault) => {
+          console_core_logging::warn!("the completion could not be recorded: {fault}")
+        }
       }
 
       Ok(())
@@ -113,37 +128,59 @@ fn acceptance_and_finished_drawing_are_separate_observable_milestones()
   }))?;
   let Ok(()) = let_go(client);
 
-  observed(&completion, "accepted")?;
+  Ok(client_result)
+}
 
-  let accepted = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&completion),
-  )?;
+fn check<T: PartialEq + std::fmt::Debug>(actual: T, expected: T) -> io::Result<()> {
+  (actual == expected)
+    .then_some(())
+    .ok_or_else(|| io::Error::other(format!("expected {expected:?}, received {actual:?}")))
+}
 
-  assert_eq!(accepted, "accepted\n");
-
-  advance.send(())?;
-  observed(&completion, "drawn")?;
-
-  let drawn = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&completion),
-  )?;
-
-  assert_eq!(drawn, "accepted\ndrawn\n");
-
-  advance.send(())?;
-
-  let held = client_result.recv_timeout(PATIENCE)?;
-
-  assert_eq!(held, Ok(DrawnBy::ByTheHost));
-  let gone = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&completion),
-  )?;
-
-  assert_eq!(gone, "accepted\ndrawn\ngone\n");
-
-  let served = host_result.recv_timeout(PATIENCE)?;
-
-  served.map_err(|fault| io::Error::other(fault.to_string()))?;
+fn observe_opening(
+  progress: &Path,
+  advance: &mpsc::SyncSender<()>,
+) -> Result<(), Box<dyn Error>> {
+  for (milestone, expected) in [("accepted", "accepted\n"), ("drawn", "accepted\ndrawn\n")] {
+    let history = observed(progress, milestone)?;
+    check(history.as_str(), expected)?;
+    advance.send(())?;
+  }
 
   Ok(())
+}
+
+fn observe_close(
+  progress: &Path,
+  client: mpsc::Receiver<Result<DrawnBy, Never>>,
+  host: mpsc::Receiver<Served>,
+) -> Result<(), Box<dyn Error>> {
+  let held = client.recv_timeout(PATIENCE)?;
+  check(held, Ok(DrawnBy::ByTheHost))?;
+  let gone = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(progress),
+  )?;
+  check(gone.as_str(), "accepted\ndrawn\ngone\n")?;
+  let served = host.recv_timeout(PATIENCE)?;
+  served.map_err(|fault| Box::<dyn Error>::from(fault.to_string()))
+}
+
+#[test]
+fn acceptance_and_finished_drawing_are_separate_observable_milestones()
+-> Result<(), Box<dyn Error>> {
+  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::fresh("panel-completion"),
+  )?;
+  let Ok(here) = TemporaryPath::directory(folder, |_, fault| {
+    console_core_logging::warn!("removing completion fixture: {fault}")
+  });
+  let at = here.join("panels.sock");
+  let completion = here.join("request.progress");
+
+  let (advance, permitted) = mpsc::sync_channel(1);
+  let host = start_host(&at, permitted)?;
+  let client = start_client(at, completion.clone())?;
+  observe_opening(&completion, &advance)?;
+  observe_close(&completion, client, host)?;
+  here.remove().map_err(Into::into)
 }

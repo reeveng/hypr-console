@@ -3,7 +3,7 @@
 //! and bytes to the sender. Receipt releases the message charge and moves
 //! only the handle charge to the receiver.
 
-use console_core_iteration::reject::*;
+use console_core_arithmetic::checked_in;
 use core::cmp::Ordering;
 
 use super::{
@@ -27,12 +27,13 @@ pub(super) enum DeliveryCharges {
 }
 
 pub(super) fn charge_within(budget: Budget, amount: u64) -> Result<u64, HandleError> {
-  budget
+  let charged = budget
     .charged
     .0
     .checked_add(amount)
-    .reject(|charged| *charged > budget.share.0)
-    .ok_or(HandleError::OverBudget)
+    .ok_or(HandleError::OverBudget)?;
+
+  checked_in(charged, ..=budget.share.0).map_err(|_outside_share| HandleError::OverBudget)
 }
 
 pub(super) fn refund_charge(charged: ByteCount, amount: u64) -> Result<u64, HandleError> {

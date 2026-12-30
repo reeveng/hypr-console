@@ -25,7 +25,7 @@ use std::process::ExitCode;
 use console_actor::{Actor, Booted};
 use console_core_arguments::{Command, read};
 use console_core_never::Never;
-use console_core_state_machine::Machine;
+use console_core_state_machine::MultiEffectMachine;
 
 use crate::page::{Aside, Page, Row, Rows};
 use crate::picker::Again;
@@ -85,7 +85,7 @@ impl Card {
 
   pub fn supervised<M, P>(input: M::Input, pages: P) -> Result<Self, Never>
   where
-    M: Machine<
+    M: MultiEffectMachine<
         Input: Send + 'static,
         State: Send + 'static,
         Request: Send + 'static,
@@ -201,6 +201,10 @@ pub fn opened(asked: &[String], panel: Panel) -> Result<ExitCode, Never> {
     crate::picker::Alone::Yes => {}
   }
 
+  open_or_forward(asked, panel)
+}
+
+fn open_or_forward(asked: &[String], panel: Panel) -> Result<ExitCode, Never> {
   let Ok(drawn) = crate::handoff::LocalHandoff::run(crate::handoff::stood_in(panel.who, asked));
 
   match drawn {

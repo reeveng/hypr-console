@@ -220,6 +220,7 @@ fn pretty(said: &Value) -> Result<String, Never> {
 mod tests {
   use super::*;
   use crate::engines;
+  use console_core_schema::{Effect, first_by_key};
   use std::error::Error;
 
   fn engine(key: &str) -> Result<&'static Engine, Box<dyn Error>> {
@@ -403,10 +404,8 @@ mod tests {
   #[test]
   fn the_one_that_darkens_a_page_is_installed_in_both() -> Result<(), Box<dyn Error>> {
     let duckduckgo = engine("duckduckgo")?;
-    let dark = ADDONS
-      .iter()
-      .find(|addon| addon.says == "Dark Reader")
-      .ok_or("Dark Reader")?;
+    let Ok(found) = first_by_key(&ADDONS, "Dark Reader", |addon| addon.says).run(&mut ());
+    let dark = found.ok_or("Dark Reader")?;
     let Ok(mode) = installing(dark, "installation_mode");
 
     assert_eq!(dark.id, "addon@darkreader.org");

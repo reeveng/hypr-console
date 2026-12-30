@@ -1,7 +1,7 @@
 #[path = "../src/generation/shortcuts.rs"]
 mod shortcuts;
 
-use console_operating_system_consoleos::input::{Shift, character};
+use console_operating_system_consoleos::keyboard::{Shift, character};
 use shortcuts::{
   App::{Audio, Calendar, Files, Packages, Settings},
   BINDINGS, CalendarAction, DisplayChange, Edit, FileAction, Mutation, PackageAction, Setting,
@@ -20,7 +20,7 @@ fn each_usage_has_at_most_one_handler_and_the_launcher_only_owns_letters() {
     match target {
       Global(_) => assert!((0x3f..=0x47).contains(&usage)),
       Launcher(_) => assert!((0x04..=0x1d).contains(&usage)),
-      #[cfg(feature = "consoleos-test")]
+      #[cfg(feature = "test-program")]
       shortcuts::Shortcut::NativeTest => assert_eq!(usage, 0x1e),
     }
   }
@@ -47,9 +47,9 @@ fn only_session_shortcuts_bypass_the_workspace() {
     assert_eq!(lookup(code), Ok(None));
   }
 
-  #[cfg(feature = "consoleos-test")]
+  #[cfg(feature = "test-program")]
   assert_eq!(lookup(0x1e), Ok(Some(shortcuts::Shortcut::NativeTest)));
-  #[cfg(not(feature = "consoleos-test"))]
+  #[cfg(not(feature = "test-program"))]
   assert_eq!(lookup(0x1e), Ok(None));
 }
 

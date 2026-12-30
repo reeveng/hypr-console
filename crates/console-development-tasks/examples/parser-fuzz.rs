@@ -600,6 +600,15 @@ effect_services! {
   }
 }
 
+#[doc = "Owner = the fuzz campaign owns its prepared jobs"]
+#[doc = "Lifetime = 1 turn per campaign report"]
+#[doc = "Cost = 1 build followed by at most one run"]
+#[doc = "Failure = finish with the build or campaign error"]
+#[doc = "Recovery = start another campaign with a new plan"]
+#[doc = "Late events = ignore reports from an inactive phase"]
+#[doc = "Authorize Initialize by campaign driver -> Build"]
+#[doc = "Authorize Built by target builder -> Run"]
+#[doc = "Authorize Ran by campaign runner -> none"]
 impl SingleEffectMachine for Runner {
   type Input = ();
   type State = State;

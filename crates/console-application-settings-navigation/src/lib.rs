@@ -6,9 +6,9 @@ pub mod wifi;
 use console_actor::Actor;
 use console_compositor::quick_workspace::Assignment;
 use console_core_never::Never;
+use console_core_state_machine::Queued;
 use console_home_screen::shape::Shape;
 use console_panel_user_interface::page::{ActionOutcome, Handler, Page, Showing};
-use console_program_contract::{Effect, Event};
 
 use console_application_settings_controls::rows::Chosen;
 
@@ -16,7 +16,7 @@ use crate::choosing::{Closes, Destination, Settings, SettingsEffect, SettingsEve
 
 #[derive(Clone)]
 pub struct Navigation {
-  pub address: Actor<Settings>,
+  pub address: Actor<Queued<Settings>>,
   pub save_workspace: fn(&Assignment) -> Result<(), Never>,
   pub set_home_screen: fn(Shape) -> Result<(), Never>,
 }
@@ -33,58 +33,45 @@ pub fn press(
   heard: SettingsEvent,
   showing: &dyn Showing,
 ) -> Result<(), Never> {
-  let Ok(effects) = press_effects(held, heard);
+  let Ok(effect) = press_effect(held, heard);
 
-  for effect in effects {
-    match effect {
-      Effect::Custom(SettingsEffect::Replace(row)) => {
-        let Ok(row_2) = console_core_number_conversion::fitted(row);
+  match effect {
+    Some(SettingsEffect::Replace(row)) => {
+      let Ok(selected) = console_core_number_conversion::fitted(row);
 
-        showing.replace(row_2)
-      }
-      Effect::Custom(SettingsEffect::SaveWorkspaceApp(assignment)) => {
-        let Ok(()) = (held.save_workspace)(&assignment);
-        showing.refresh();
-      }
-      Effect::Custom(SettingsEffect::HomeScreen(shape)) => {
-        let Ok(()) = (held.set_home_screen)(shape);
-      }
-      Effect::Custom(
-        SettingsEffect::DisplaySelected
-        | SettingsEffect::NetworkShown
-        | SettingsEffect::NetworkHidden,
-      ) => showing.refresh(),
-
-      Effect::Run(_)
-      | Effect::Stream(_)
-      | Effect::Fork(_)
-      | Effect::Interrupt(_)
-      | Effect::Prompt(_)
-      | Effect::Spawn(_)
-      | Effect::Subscribe(_)
-      | Effect::Unsubscribe(_)
-      | Effect::Write(_)
-      | Effect::Notify(_)
-      | Effect::Print(_)
-      | Effect::Stop(_) => {}
+      showing.replace(selected)
     }
+    Some(SettingsEffect::SaveWorkspaceApp(assignment)) => {
+      let Ok(()) = (held.save_workspace)(&assignment);
+      showing.refresh();
+    }
+    Some(SettingsEffect::HomeScreen(shape)) => {
+      let Ok(()) = (held.set_home_screen)(shape);
+    }
+    Some(
+      SettingsEffect::DisplaySelected
+      | SettingsEffect::NetworkShown
+      | SettingsEffect::NetworkHidden,
+    ) => showing.refresh(),
+
+    None => {}
   }
 
   Ok(())
 }
 
-fn press_effects(
+fn press_effect(
   held: &Navigation,
   heard: SettingsEvent,
-) -> Result<Vec<Effect<SettingsEffect>>, Never> {
-  Ok(match held.address.send(Event::Custom(heard)) {
-    Ok(effects) => effects,
+) -> Result<Option<SettingsEffect>, Never> {
+  Ok(match held.address.send(heard) {
+    Ok(mut effects) => effects.pop(),
     Err(_the_actor_has_gone) => {
       console_core_logging::warn!(
         "settings-panel: the panel's own state is missing, so the press did nothing"
       );
 
-      Vec::new()
+      None
     }
   })
 }

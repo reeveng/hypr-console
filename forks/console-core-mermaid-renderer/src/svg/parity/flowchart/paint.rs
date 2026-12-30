@@ -1051,10 +1051,10 @@ mod tests {
                     .descendants()
                     .find(|node| node.attribute("data-points").is_some())
                     .unwrap();
-                use base64::Engine as _;
                 let points: Vec<crate::model::LayoutPoint> = serde_json::from_slice(
-                    &base64::engine::general_purpose::STANDARD
-                        .decode(path.attribute("data-points").unwrap())
+                    &console_core_bytes::base64::decode_canonical(
+                        path.attribute("data-points").unwrap().as_bytes(),
+                    )
                         .unwrap(),
                 )
                 .unwrap();

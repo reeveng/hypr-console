@@ -9,6 +9,7 @@ use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_directory_listing::{Descend, LocalDirectories, recursive};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
+use console_repository::sources::PlatformRole;
 use proc_macro2::{Delimiter, Ident, Spacing, TokenStream, TokenTree};
 
 type Failure = Box<dyn std::error::Error>;
@@ -38,25 +39,19 @@ fn operating_system_conditions_belong_in_platform_crates() -> Result<(), Failure
     let package_name = package
       .to_str()
       .ok_or_else(|| std::io::Error::other(format!("non-UTF-8 crate path: {relative:?}")))?;
-    let mut name = package_name.splitn(4, '-');
-    let platform = match (name.next(), name.next(), name.next(), name.next()) {
-      (Some("console"), Some("operating"), Some("system"), Some(_family)) => continue,
-      _other_crate => package_name.rsplit('-').next(),
-    };
 
-    match (path.extension().and_then(OsStr::to_str), platform) {
-      (Some("rs"), Some("unix" | "linux" | "macos" | "windows" | "android" | "ios" | "uefi")) => {
-        continue;
-      }
-      (Some("rs"), Some(_) | None) => {}
-      (Some(_) | None, _) => continue,
-    };
+    match path.extension().and_then(OsStr::to_str) {
+      Some("rs") => {}
+      Some(_) | None => continue,
+    }
+
+    let Ok(role) = PlatformRole::of(package_name);
 
     let source = LocalFiles::run(filesystem::read_text(&path))?;
     let tokens = source
       .parse::<TokenStream>()
       .map_err(|fault| std::io::Error::other(format!("{}: {fault}", relative.display())))?;
-    let conditions = operating_system_conditions(tokens)?;
+    let conditions = operating_system_conditions(tokens, role)?;
 
     for condition in conditions {
       let _new = findings.insert(format!("crates/{}:{condition}", relative.display()));
@@ -94,41 +89,59 @@ impl Predicate {
     })
   }
 
-  fn read(mut self, work: &mut Vec<Work>, findings: &mut Vec<String>) -> Result<(), Never> {
+  fn read(
+    mut self,
+    work: &mut Vec<Work>,
+    findings: &mut Vec<String>,
+    role: PlatformRole,
+  ) -> Result<(), Never> {
     let stream = match self.pending.pop() {
       Some(stream) => stream,
       None => return Ok(()),
     };
 
     for token in stream {
-      match token {
-        TokenTree::Group(group) => self.pending.push(group.stream()),
-        TokenTree::Ident(key) => match key.to_string().as_str() {
-          "unix" | "windows" | "target_os" | "target_family" | "target_vendor" | "target_env" => {
-            let at = self.name.span().start();
-            findings.push(format!(
-              "{}:{}: {}({})",
-              at.line,
-              at.column.within_limits_add(1),
-              self.name,
-              self.text
-            ));
-
-            return Ok(());
-          }
-          _key => {}
+      let name = match token {
+        TokenTree::Group(group) => {
+          self.pending.push(group.stream());
+          continue;
+        }
+        TokenTree::Ident(key) => key.to_string(),
+        TokenTree::Literal(value) => match syn::parse_str::<syn::LitStr>(&value.to_string()) {
+          Ok(name) => name.value(),
+          Err(_other_literal) => continue,
         },
-        TokenTree::Punct(_) | TokenTree::Literal(_) => {}
+        TokenTree::Punct(_) => continue,
       };
+
+      match role.permits(&name) {
+        Ok(Some(())) => {}
+        Ok(None) => return self.report(findings),
+      }
     }
 
     work.push(Work::Predicate(self));
 
     Ok(())
   }
+
+  fn report(&self, findings: &mut Vec<String>) -> Result<(), Never> {
+    let at = self.name.span().start();
+    findings.push(format!(
+      "{}:{}: {}({})",
+      at.line,
+      at.column.within_limits_add(1),
+      self.name,
+      self.text
+    ));
+    Ok(())
+  }
 }
 
-fn operating_system_conditions(tokens: TokenStream) -> Result<Vec<String>, Endless> {
+fn operating_system_conditions(
+  tokens: TokenStream,
+  role: PlatformRole,
+) -> Result<Vec<String>, Endless> {
   iterate(
     (vec![Work::Source(tokens)], Vec::new()),
     |(mut work, mut found)| {
@@ -143,7 +156,7 @@ fn operating_system_conditions(tokens: TokenStream) -> Result<Vec<String>, Endle
           let Ok(()) = read_select(&name, stream, &mut work);
         }
         Some(Work::Predicate(predicate)) => {
-          let Ok(()) = predicate.read(&mut work, &mut found);
+          let Ok(()) = predicate.read(&mut work, &mut found, role);
         }
         None => return Ok(Step::Halt(found)),
       };
@@ -334,8 +347,42 @@ fn the_lint_catches_nested_attributes_and_cfg_macros() -> Result<(), Failure> {
     const SAMPLE: &str = "cfg!(unix)";
   "##
     .parse::<TokenStream>()?;
-  let found = operating_system_conditions(tokens)?;
-  assert_eq!(found.len(), 5);
+  let found = operating_system_conditions(tokens, PlatformRole::Independent)?;
+  assert_eq!(found.len(), 6);
 
   Ok(())
+}
+
+#[test]
+fn distribution_features_cannot_leak_into_providers_or_contracts() -> Result<(), Failure> {
+  let tokens = r##"
+    #[cfg_attr(any(feature = "consoleos", test), allow(dead_code))]
+    fn installed() { let _ = cfg!(feature = r"consoleos-test"); }
+    cfg_select! {
+      linux => {}
+      target_vendor = "apple" => {}
+      feature = "cachyos" => {}
+      feature = "desktop-clients" => {}
+    }
+  "##
+    .parse::<TokenStream>()?;
+  let adapter = operating_system_conditions(tokens.clone(), PlatformRole::Adapter)?;
+  let contract = operating_system_conditions(tokens, PlatformRole::Independent)?;
+  assert_eq!(adapter.len(), 3);
+  assert_eq!(contract.len(), 5);
+  Ok(())
+}
+
+#[test]
+fn a_package_name_alone_cannot_exempt_a_contract() {
+  for package in [
+    "console-application-books-linux",
+    "console-core-audio-windows",
+    "console-operating-system",
+    "console-operating-system-battery",
+    "console-operating-system-consoleos-input",
+    "console-operating-system-new-local",
+  ] {
+    assert_eq!(PlatformRole::of(package), Ok(PlatformRole::Independent));
+  }
 }

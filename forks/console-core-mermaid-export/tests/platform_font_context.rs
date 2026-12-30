@@ -216,7 +216,7 @@ fn platform_entry_forks_operation_budget_without_inheriting_failure() {
 }
 
 #[test]
-#[ignore = "requires a host-managed font catalog; run explicitly in CI"]
+#[ignore = "requires a host-managed font catalogue; run explicitly in CI"]
 fn platform_system_font_host_smoke_initializes_and_materializes() {
     let context = NativeFontOptions::default()
         .with_system_fonts(true)
@@ -232,7 +232,7 @@ fn platform_system_font_host_smoke_initializes_and_materializes() {
 }
 
 #[test]
-#[ignore = "requires a host-managed font catalog; run explicitly in CI"]
+#[ignore = "requires a host-managed font catalogue; run explicitly in CI"]
 fn platform_system_font_repeated_measurement_and_paint_keep_residency_stable() {
     let context = NativeFontOptions::default()
         .with_system_fonts(true)
@@ -254,7 +254,7 @@ fn platform_system_font_repeated_measurement_and_paint_keep_residency_stable() {
 }
 
 #[test]
-#[ignore = "requires a host-managed font catalog; run explicitly in CI"]
+#[ignore = "requires a host-managed font catalogue; run explicitly in CI"]
 fn platform_system_font_clones_share_failure_and_new_operations_reset_measurement_state() {
     let context = NativeFontOptions::default()
         .with_system_fonts(true)
@@ -305,7 +305,7 @@ fn platform_system_font_clones_share_failure_and_new_operations_reset_measuremen
 }
 
 #[test]
-#[ignore = "requires a host-managed font catalog; run explicitly in CI"]
+#[ignore = "requires a host-managed font catalogue; run explicitly in CI"]
 fn platform_system_font_cancellation_blocks_measurement_and_residency_growth() {
     let control = OperationControl::new();
     let context = NativeFontOptions::default()
@@ -334,7 +334,7 @@ fn platform_system_font_cancellation_blocks_measurement_and_residency_growth() {
 
 #[cfg(all(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[test]
-#[ignore = "requires a host-managed font catalog; run explicitly in CI"]
+#[ignore = "requires a host-managed font catalogue; run explicitly in CI"]
 fn platform_system_font_exports_share_snapshots_and_preserve_context_cancellation() {
     use merman_export::{
         PdfOptions, RasterOptions, svg_to_jpeg_controlled, svg_to_pdf_controlled,
@@ -416,7 +416,7 @@ fn platform_system_font_exports_share_snapshots_and_preserve_context_cancellatio
 
 #[cfg(all(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[test]
-#[ignore = "requires a host-managed font catalog; run explicitly in CI"]
+#[ignore = "requires a host-managed font catalogue; run explicitly in CI"]
 fn platform_system_font_exports_replay_measurement_limit_failure() {
     use merman_export::{
         ExportError, PdfOptions, RasterOptions, svg_to_jpeg_controlled, svg_to_pdf_controlled,
@@ -513,7 +513,7 @@ fn windows_platform_system_font_smoke_loads_on_demand_and_shares_paint_selection
 
 #[cfg(target_os = "windows")]
 #[test]
-#[ignore = "requires the Windows platform font catalog; run explicitly on controlled hosts"]
+#[ignore = "requires the Windows platform font catalogue; run explicitly on controlled hosts"]
 fn windows_platform_query_honors_weight_and_generic_family_matching() {
     let context = NativeFontOptions::default()
         .with_system_fonts(true)
@@ -556,7 +556,7 @@ fn windows_platform_query_honors_weight_and_generic_family_matching() {
 
 #[cfg(target_os = "windows")]
 #[test]
-#[ignore = "requires the Windows platform font catalog; run explicitly on controlled hosts"]
+#[ignore = "requires the Windows platform font catalogue; run explicitly on controlled hosts"]
 fn windows_platform_query_reuses_bootstrap_face_without_duplicate_snapshot() {
     let context = NativeFontOptions::default()
         .with_system_fonts(true)

@@ -79,9 +79,8 @@ features = [
 ]
 default-features = false
 
-[dependencies.console-core-curve-geometry]
+[dependencies.kurbo]
 workspace = true
-features = ["std"]
 
 [dependencies.console-core-logging]
 workspace = true

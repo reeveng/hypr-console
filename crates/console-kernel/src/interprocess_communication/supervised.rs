@@ -1,6 +1,12 @@
 //! Direct calls across replacement of a service. The supervisor owns one
-//! route per client. The kernel supplies process identities and endpoints.
-//! Call retains request numbers and receipts across endpoint replacement.
+//! route per client and must give each binding a fresh endpoint pair.
+//! The dispatcher supplies authenticated process identities and measures
+//! payload bytes. Call retains request numbers and receipts across endpoint
+//! replacement. A local cancellation releases the client's one call credit
+//! without requiring a second delivery or rolling back server-side work.
+
+mod binding;
+use binding::{Binding, Link, Request, Work};
 
 use super::{Call, Effect, Event, Packet, Receipt, RequestIdentifier, State};
 use crate::handles::{
@@ -12,8 +18,27 @@ use console_core_state_machine::{Never, SingleEffectMachine};
 pub struct Ticket {
   server: ProcessId,
   client: ProcessId,
-  endpoint: HandleValue,
+  server_endpoint: HandleValue,
+  client_endpoint: HandleValue,
   request: RequestIdentifier,
+}
+
+impl Ticket {
+  fn issue(link: &Link, request: RequestIdentifier) -> Result<Self, Never> {
+    Ok(Self {
+      server: link.server.process,
+      client: link.client.process,
+      server_endpoint: link.server.handle,
+      client_endpoint: link.client.handle,
+      request,
+    })
+  }
+
+  fn check_link(self, link: &Link) -> Result<(), Failure> {
+    let Ok(bound) = Self::issue(link, self.request);
+
+    (self == bound).then_some(()).ok_or(Failure::Stale)
+  }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -31,28 +56,16 @@ impl From<HandleError> for Failure {
   }
 }
 
-struct Link {
-  client: ChannelHandle,
-  server: ChannelHandle,
-}
-
-enum Binding {
-  Detached(Option<ProcessId>),
-  Connected(Link),
-  Revoked,
-}
-
 pub struct Route {
-  owner: ProcessId,
   binding: Binding,
   call: State,
 }
 
 impl Route {
   pub fn new(owner: ProcessId) -> Result<Self, Never> {
+    let Ok(start) = Binding::initialize(&owner, None);
     Ok(Self {
-      owner,
-      binding: Binding::Detached(None),
+      binding: start.state,
       call: State::EMPTY,
     })
   }
@@ -72,36 +85,31 @@ impl Route {
     context: &mut Context,
     grant: impl FnOnce(&mut Context) -> Result<(ChannelHandle, ChannelHandle), Failure>,
   ) -> Result<ChannelHandle, Failure> {
-    self.authorize(instance)?;
-    let (client, server) = grant(context)?;
-    ((&client.process, &server.process) == (&self.owner, &instance))
-      .then_some(())
-      .ok_or(Failure::Stale)?;
-    self.binding = Binding::Connected(Link { client, server });
-    Ok(client)
-  }
+    let active = self.request_grant(instance)?;
+    let result = grant(context);
+    let Ok(finished) = self.binding.observe(Request::Granted(active, result));
 
-  fn authorize(&self, instance: ProcessId) -> Result<(), Failure> {
-    (instance != self.owner)
-      .then_some(())
-      .ok_or(Failure::Stale)?;
-
-    match self.binding {
-      Binding::Revoked => Err(Failure::Revoked),
-      Binding::Connected(_) => Err(Failure::Busy),
-      Binding::Detached(Some(previous)) => {
-        (instance > previous).then_some(()).ok_or(Failure::Stale)
-      }
-      Binding::Detached(None) => Ok(()),
+    match finished {
+      Some(Work::Connected(client)) => Ok(client),
+      Some(Work::Refused(fault)) => Err(fault),
+      None | Some(Work::Grant(_) | Work::Settle) => Err(Failure::Stale),
     }
   }
 
-  fn link(&self) -> Result<&Link, Failure> {
-    match &self.binding {
-      Binding::Connected(link) => Ok(link),
-      Binding::Revoked => Err(Failure::Revoked),
-      Binding::Detached(_) => Err(Failure::Offline),
+  fn request_grant(&mut self, instance: ProcessId) -> Result<ProcessId, Failure> {
+    let Ok(work) = self.binding.observe(Request::Bind(instance));
+
+    match work {
+      Some(Work::Grant(active)) => Ok(active),
+      Some(Work::Refused(fault)) => Err(fault),
+      None | Some(Work::Connected(_) | Work::Settle) => Err(Failure::Stale),
     }
+  }
+
+  fn authorize_client(&self, caller: ProcessId) -> Result<(), Failure> {
+    (caller == self.binding.owner)
+      .then_some(())
+      .ok_or(Failure::Stale)
   }
 
   #[doc = "Called with the authenticated sender. The server receives the packet in this same serialized turn. No credit is spent if direct delivery fails."]
@@ -111,8 +119,19 @@ impl Route {
     caller: ProcessId,
     packet: Packet,
   ) -> Result<Ticket, Failure> {
-    let link = self.link()?;
-    (caller == self.owner).then_some(()).ok_or(Failure::Stale)?;
+    self.submit_with_payload(kernel, caller, packet, 0)
+  }
+
+  #[doc = "The dispatcher measures the additional payload and completes delivery in this turn. Failed admission leaves both the request number and credit available for retry."]
+  pub fn submit_with_payload(
+    &mut self,
+    kernel: &mut Kernel,
+    caller: ProcessId,
+    packet: Packet,
+    bytes: u32,
+  ) -> Result<Ticket, Failure> {
+    let link = self.binding.link()?;
+    self.authorize_client(caller)?;
     let Ok(sent) = Call::handle(self.call, Event::Submit(packet));
     let Ok(received) = Call::handle(sent.state, Event::Receive(packet));
 
@@ -121,15 +140,26 @@ impl Route {
       _ => return Err(Failure::Busy),
     }
 
-    admit(kernel, link.client, link.server)?;
-    let ticket = Ticket {
-      server: link.server.process,
-      client: caller,
-      endpoint: link.server.handle,
-      request: packet.identifier,
+    let delivery = PacketRoute {
+      writer: link.client,
+      reader: link.server,
     };
+    admit(kernel, delivery, bytes)?;
     self.call = received.state;
+    let Ok(ticket) = Ticket::issue(link, packet.identifier);
     Ok(ticket)
+  }
+
+  #[doc = "The authenticated client can stop waiting on its own direct call. No packet is sent, so a failed transport cannot prevent the refund. Cancellation leaves one claimable receipt and does not undo work already performed by the server."]
+  pub fn cancel(&mut self, caller: ProcessId, ticket: Ticket) -> Result<Receipt, Failure> {
+    self.authorize_client(caller)?;
+    let link = self.binding.link()?;
+    ticket.check_link(link)?;
+    let Ok(next) = Call::handle(self.call, Event::Cancel(ticket.request));
+    let Ok(refunded) = refund(next.effect);
+    let receipt = refunded.ok_or(Failure::Stale)?;
+    self.call = next.state;
+    Ok(receipt)
   }
 
   pub fn reply(
@@ -139,11 +169,23 @@ impl Route {
     ticket: Ticket,
     value: u64,
   ) -> Result<Receipt, Failure> {
-    let link = self.link()?;
-    ((link.server.process, caller, self.owner, link.server.handle)
-      == (caller, ticket.server, ticket.client, ticket.endpoint))
+    self.reply_with_payload(kernel, caller, ticket, value, 0)
+  }
+
+  #[doc = "Check the server's measured payload in the same serialized turn. The call stays pending if the reply cannot be delivered."]
+  pub fn reply_with_payload(
+    &mut self,
+    kernel: &mut Kernel,
+    caller: ProcessId,
+    ticket: Ticket,
+    value: u64,
+    bytes: u32,
+  ) -> Result<Receipt, Failure> {
+    let link = self.binding.link()?;
+    (caller == link.server.process)
       .then_some(())
       .ok_or(Failure::Stale)?;
+    ticket.check_link(link)?;
     let Ok(next) = Call::handle(
       self.call,
       Event::Reply {
@@ -154,7 +196,11 @@ impl Route {
 
     match next.effect {
       Some(Effect::Refunded { receipt, .. }) => {
-        admit(kernel, link.server, link.client)?;
+        let delivery = PacketRoute {
+          writer: link.server,
+          reader: link.client,
+        };
+        admit(kernel, delivery, bytes)?;
         self.call = next.state;
         Ok(receipt)
       }
@@ -166,20 +212,29 @@ impl Route {
 
   #[doc = "Settle before replacing the link. The supervisor closes both endpoints. A late exit cannot take down a replacement."]
   pub fn detach(&mut self, server: ProcessId) -> Result<Option<Receipt>, Failure> {
-    let link = self.link()?;
-    (link.server.process == server)
-      .then_some(())
-      .ok_or(Failure::Stale)?;
-    self.binding = Binding::Detached(Some(server));
-    let Ok(next) = Call::handle(self.call, Event::ServerExit);
-    self.call = next.state;
-    let Ok(receipt) = refund(next.effect);
-    Ok(receipt)
+    let Ok(work) = self.binding.observe(Request::Detach(server));
+
+    match work {
+      Some(Work::Settle) => {
+        let Ok(receipt) = self.settle();
+        Ok(receipt)
+      }
+      Some(Work::Refused(fault)) => Err(fault),
+      None | Some(Work::Grant(_) | Work::Connected(_)) => Err(Failure::Stale),
+    }
   }
 
   #[doc = "Withdraw future delivery permanently. Already earned terminal receipts remain claimable once."]
   pub fn revoke(&mut self) -> Result<Option<Receipt>, Never> {
-    self.binding = Binding::Revoked;
+    let Ok(work) = self.binding.observe(Request::Revoke);
+
+    match work {
+      Some(Work::Settle) => self.settle(),
+      None | Some(Work::Grant(_) | Work::Connected(_) | Work::Refused(_)) => Ok(None),
+    }
+  }
+
+  fn settle(&mut self) -> Result<Option<Receipt>, Never> {
     let Ok(next) = Call::handle(self.call, Event::ServerExit);
     self.call = next.state;
     refund(next.effect)
@@ -190,7 +245,7 @@ impl Route {
     caller: ProcessId,
     request: RequestIdentifier,
   ) -> Result<Option<Receipt>, Failure> {
-    (caller == self.owner).then_some(()).ok_or(Failure::Stale)?;
+    self.authorize_client(caller)?;
     let Ok(next) = Call::handle(self.call, Event::Take(request));
     self.call = next.state;
     Ok(match next.effect {
@@ -207,15 +262,96 @@ fn refund(effect: Option<Effect>) -> Result<Option<Receipt>, Never> {
   })
 }
 
-fn admit(
-  kernel: &mut Kernel,
-  writer: ChannelHandle,
-  reader: ChannelHandle,
-) -> Result<(), Failure> {
-  let delivery = kernel.admit_direct_packet(PacketRoute { writer, reader })?;
+fn admit(kernel: &mut Kernel, route: PacketRoute, bytes: u32) -> Result<(), Failure> {
+  let delivery = kernel.admit_direct_packet_with_payload(route, bytes)?;
 
   match delivery {
     DirectPacket::Admitted => Ok(()),
     DirectPacket::QueueRequired => Err(Failure::Busy),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::handles::{Boot, ByteCount};
+  use crate::interprocess_communication::Outcome;
+
+  fn bound(boot: &mut Boot) -> Result<Route, Failure> {
+    let server = boot.kernel.create_process(boot.root, boot.root_job)?;
+    let handles = boot.kernel.handles(server.id)?;
+    let handle = handles.first().copied().ok_or(Failure::Offline)?;
+    let client = ChannelHandle {
+      process: boot.root,
+      handle: server.channel,
+    };
+    let endpoint = ChannelHandle {
+      process: server.id,
+      handle,
+    };
+    let Ok(mut route) = Route::new(boot.root);
+    let _installed = route.bind(server.id, || Ok((client, endpoint)))?;
+
+    Ok(route)
+  }
+
+  #[test]
+  fn only_the_complete_ticket_releases_the_single_call_credit() -> Result<(), Failure> {
+    let mut boot = Kernel::boot_with_memory_backing(ByteCount(65536), ByteCount(0), 0)?;
+    let mut route = bound(&mut boot)?;
+    let packet = Packet {
+      identifier: RequestIdentifier(7),
+      operation: None,
+      value: 42,
+    };
+    let ticket = route.submit(&mut boot.kernel, boot.root, packet)?;
+    let (client_endpoint, _) = boot.kernel.create_channel(ticket.client)?;
+    let (server_endpoint, _) = boot.kernel.create_channel(ticket.server)?;
+    let pending = route.call;
+    assert_eq!(pending.reserved(), Ok(1));
+
+    for wrong in [
+      Ticket {
+        client: ticket.server,
+        ..ticket
+      },
+      Ticket {
+        server: ticket.client,
+        ..ticket
+      },
+      Ticket {
+        client_endpoint,
+        ..ticket
+      },
+      Ticket {
+        server_endpoint,
+        ..ticket
+      },
+      Ticket {
+        request: RequestIdentifier(8),
+        ..ticket
+      },
+    ] {
+      assert_eq!(route.cancel(boot.root, wrong), Err(Failure::Stale));
+      assert_eq!(route.call, pending);
+    }
+
+    let cancelled = route.cancel(boot.root, ticket)?;
+    assert_eq!(
+      cancelled,
+      Receipt {
+        packet,
+        outcome: Outcome::Cancelled
+      }
+    );
+    assert_eq!(route.call.reserved(), Ok(0));
+    assert_eq!(route.cancel(boot.root, ticket), Err(Failure::Stale));
+    assert_eq!(route.detach(ticket.server), Ok(None));
+    assert_eq!(
+      route.take(boot.root, packet.identifier),
+      Ok(Some(cancelled))
+    );
+    assert_eq!(route.call.reserved(), Ok(0));
+    Ok(())
   }
 }

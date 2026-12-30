@@ -1086,8 +1086,8 @@ pub(crate) fn render_er_diagram_svg_model(
                     y: p.y + translate_y,
                 })
                 .collect();
-            let data_points = base64::engine::general_purpose::STANDARD
-                .encode(serde_json::to_vec(&shifted).unwrap_or_default());
+            let json = serde_json::to_vec(&shifted)?;
+            let Ok(data_points) = console_core_bytes::base64::encode(json);
             let original_d = er_edge_path_d(&shifted, is_elk_layout, missing_section);
             let hopped_d = hop_paths.get(e.id.as_str()).map(String::as_str);
             let d = hopped_d.unwrap_or(&original_d);

@@ -7,15 +7,15 @@ use console_core_geometry::{Point, Rectangle, Size};
 use console_core_highlight::{Actions, Heading, Press, Resolution, under};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_input_key_symbols::Keysym;
+use console_core_schema::{Equivalence, Identity, Schema};
+use console_panel_user_interface::ui::browsing::{self, Tool, WindowInput, Zoom};
 use console_panel_user_interface::ui::painting::{self, Frame};
 use console_panel_user_interface::ui::shapes::{Edge, Shape, hover_indicator};
 
 use crate::reader::{Mode, TextSize};
 use crate::renderer::Renderer;
 use crate::toolbar::{
-  Action, CONTROL, HEIGHT, Navigation, NewTab, PageTool, SHIFT, Status, WindowCommand, measured,
-  panel, words,
+  Action, HEIGHT, Navigation, NewTab, PageTool, Status, WindowCommand, measured, panel, words,
 };
 
 const ROW: i32 = 32;
@@ -100,13 +100,9 @@ impl Settings {
           over
         });
 
-        match SettingsHit::from(inside.is_some()) {
-          SettingsHit::Inside => Action::Handled,
-          SettingsHit::Outside => {
-            let Ok(close) = self.close();
-
-            close
-          }
+        match inside {
+          Some(_) => Action::Handled,
+          None => return self.close(),
         }
       }
     })
@@ -125,12 +121,21 @@ impl Settings {
     }))
   }
 
-  pub(crate) fn key(&mut self, key: Keysym, mods: u32, status: &Status) -> Result<Action, Never> {
-    match (mods, key) {
-      (0, Keysym::Escape) => self.escape(),
-      (0, Keysym::F6 | Keysym::F18 | Keysym::XF86Launch9) => self.close(),
-      (0, Keysym::Return | Keysym::KP_Enter | Keysym::space) => self.select(status),
-      _ => self.shortcut(key, mods, status),
+  pub(crate) fn input(&mut self, input: WindowInput, status: &Status) -> Result<Action, Never> {
+    match input {
+      WindowInput::Control(command) => self.control(command, status),
+      WindowInput::Tool(tool) => self.shortcut(tool, status),
+      WindowInput::Edit(_) | WindowInput::Pass | WindowInput::Ignore => Ok(Action::Handled),
+    }
+  }
+
+  fn control(&mut self, command: browsing::Control, status: &Status) -> Result<Action, Never> {
+    match command {
+      browsing::Control::Cancel => self.escape(),
+      browsing::Control::Toggle => self.close(),
+      browsing::Control::Activate => self.select(status),
+      browsing::Control::Toward(heading) => self.move_focus(heading),
+      browsing::Control::PageUp | browsing::Control::PageDown => Ok(Action::Handled),
     }
   }
 
@@ -153,26 +158,21 @@ impl Settings {
     }
   }
 
-  fn shortcut(&mut self, key: Keysym, mods: u32, status: &Status) -> Result<Action, Never> {
-    match (mods, key, status.reader) {
-      (0, Keysym::F9, _) => self.activate(Control::Reader(Some(Mode::Dark)), status),
-      (SHIFT, Keysym::F9, _) => self.activate(Control::Reader(Some(Mode::Desktop)), status),
-      (CONTROL, Keysym::minus, Some(Mode::Dark)) => {
+  fn shortcut(&mut self, tool: Tool, status: &Status) -> Result<Action, Never> {
+    match (tool, status.reader) {
+      (Tool::DarkReader, _) => self.activate(Control::Reader(Some(Mode::Dark)), status),
+      (Tool::DesktopReader, _) => self.activate(Control::Reader(Some(Mode::Desktop)), status),
+      (Tool::Scale(Zoom::Out), Some(Mode::Dark)) => {
         self.activate(Control::Text(TextSize::Smaller), status)
       }
-      (CONTROL, Keysym::equal, Some(Mode::Dark)) => {
+      (Tool::Scale(Zoom::In), Some(Mode::Dark)) => {
         self.activate(Control::Text(TextSize::Larger), status)
       }
-      _ => self.move_focus(key, mods),
+      _ => Ok(Action::Handled),
     }
   }
 
-  fn move_focus(&mut self, key: Keysym, mods: u32) -> Result<Action, Never> {
-    let Ok(direction) = heading(key, mods);
-    let toward = match direction {
-      Some(target) => target,
-      None => return Ok(Action::Handled),
-    };
+  fn move_focus(&mut self, toward: Heading) -> Result<Action, Never> {
     let Ok(resolved) = self.resolve(Press::Toward(toward));
 
     match resolved {
@@ -435,13 +435,9 @@ impl Settings {
   ) -> Result<(), Never> {
     for (index, (area, control)) in self.frames.iter().zip(&self.controls).enumerate() {
       let Ok(position) = fitted(index);
-      let Ok(activity) = control.activity(status);
+      let Ok(state) = control.appearance(status, self.focus, position);
       let Ok(caption) = control.caption(engine_label);
-      let edge = match activity {
-        ControlActivity::Active => ControlEdge::Highlighted,
-        ControlActivity::Inactive => ControlEdge::from(self.focus == Some(position)),
-      };
-      let Ok(()) = style.button(shapes, *area, activity, edge);
+      let Ok(()) = style.button(shapes, *area, state);
       let Ok(()) = caption.paint(shapes, *area, style);
     }
 
@@ -463,28 +459,10 @@ impl Settings {
 }
 
 fn reader_action(mode: Option<Mode>, status: &Status) -> Result<Action, Never> {
-  Ok(match ReaderControl::from(status.reader == mode) {
-    ReaderControl::Unchanged => Action::Handled,
-    ReaderControl::Modified => Action::View(mode.map_or(PageTool::PageView, PageTool::Reader)),
-  })
-}
-
-pub(crate) fn heading(key: Keysym, mods: u32) -> Result<Option<Heading>, Never> {
-  Ok(match (mods, key) {
-    (0, Keysym::Tab) => Some(Heading::Next),
-    (SHIFT, Keysym::Tab | Keysym::ISO_Left_Tab) => Some(Heading::Previous),
-    (0, _) => return arrow(key),
-    _ => None,
-  })
-}
-
-pub(crate) fn arrow(key: Keysym) -> Result<Option<Heading>, Never> {
-  Ok(match key {
-    Keysym::Up => Some(Heading::Up),
-    Keysym::Down => Some(Heading::Down),
-    Keysym::Left => Some(Heading::Left),
-    Keysym::Right => Some(Heading::Right),
-    _ => None,
+  let Ok(selection) = Mode::SELECTION.equivalent(&status.reader, &mode);
+  Ok(match selection {
+    Equivalence::Equal => Action::Handled,
+    Equivalence::Different => Action::View(mode.map_or(PageTool::PageView, PageTool::Reader)),
   })
 }
 
@@ -508,11 +486,23 @@ struct Caption<'a> {
 }
 
 impl Control {
-  fn activity(self, status: &Status) -> Result<ControlActivity, Never> {
-    Ok(match self {
-      Self::Engine(renderer) => ControlActivity::from(renderer == status.renderer),
-      Self::Reader(mode) => ControlActivity::from(mode == status.reader),
-      Self::Engines | Self::PrivateTab | Self::Text(_) => ControlActivity::Inactive,
+  fn appearance(
+    self,
+    status: &Status,
+    focused: Option<u32>,
+    position: u32,
+  ) -> Result<Appearance, Never> {
+    let Ok(selected) = match self {
+      Self::Engine(renderer) => Identity::SCHEMA.equivalent(&renderer, &status.renderer),
+      Self::Reader(mode) => Mode::SELECTION.equivalent(&mode, &status.reader),
+      Self::Engines | Self::PrivateTab | Self::Text(_) => Ok(Equivalence::Different),
+    };
+    let Ok(focus) = Identity::SCHEMA.equivalent(&focused, &Some(position));
+
+    Ok(match (selected, focus) {
+      (Equivalence::Equal, _) => Appearance::Selected,
+      (Equivalence::Different, Equivalence::Equal) => Appearance::Focused,
+      (Equivalence::Different, Equivalence::Different) => Appearance::Plain,
     })
   }
 
@@ -541,19 +531,18 @@ impl Style<'_> {
     self,
     shapes: &mut Vec<Shape>,
     area: Rectangle<i32>,
-    activity: ControlActivity,
-    highlight: ControlEdge,
+    state: Appearance,
   ) -> Result<(), Never> {
-    let edge = match highlight {
-      ControlEdge::Highlighted => Edge::Of {
+    let edge = match state {
+      Appearance::Selected | Appearance::Focused => Edge::Of {
         wide: 1,
         color: self.palette.pink,
       },
-      ControlEdge::Plain => Edge::None,
+      Appearance::Plain => Edge::None,
     };
-    let fill = match activity {
-      ControlActivity::Active => self.palette.night,
-      ControlActivity::Inactive => self.palette.fill,
+    let fill = match state {
+      Appearance::Selected => self.palette.night,
+      Appearance::Focused | Appearance::Plain => self.palette.fill,
     };
     let Ok(button) = panel(area, 6, fill, edge);
     shapes.push(button);
@@ -742,60 +731,10 @@ fn rectangle(
   Ok(Rectangle { origin, size })
 }
 
-enum SettingsHit {
-  Inside,
-  Outside,
-}
-
-impl From<bool> for SettingsHit {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Inside,
-      false => Self::Outside,
-    }
-  }
-}
-
-enum ReaderControl {
-  Unchanged,
-  Modified,
-}
-
-impl From<bool> for ReaderControl {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Unchanged,
-      false => Self::Modified,
-    }
-  }
-}
-
-enum ControlEdge {
-  Highlighted,
+enum Appearance {
+  Selected,
+  Focused,
   Plain,
-}
-
-impl From<bool> for ControlEdge {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Highlighted,
-      false => Self::Plain,
-    }
-  }
-}
-
-enum ControlActivity {
-  Active,
-  Inactive,
-}
-
-impl From<bool> for ControlActivity {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Active,
-      false => Self::Inactive,
-    }
-  }
 }
 
 #[cfg(test)]
@@ -839,7 +778,7 @@ mod tests {
     let mut settings = Settings::default();
     let Ok(()) = settings.open();
     settings.paint(&mut pixels, frame, style, menu)?;
-    let Ok(key) = settings.key(Keysym::Return, 0, &status);
+    let Ok(key) = settings.input(WindowInput::Control(browsing::Control::Activate), &status);
     assert_eq!(key, Action::View(PageTool::SettingsChanged),);
     settings.paint(&mut pixels, frame, style, menu)?;
     assert!(
@@ -847,11 +786,15 @@ mod tests {
         .controls
         .contains(&Control::Engine(Renderer::WebKit))
     );
-    let Ok(settings_key) = settings.key(Keysym::Down, 0, &status);
+    let Ok(settings_key) = settings.input(
+      WindowInput::Control(browsing::Control::Toward(Heading::Down)),
+      &status,
+    );
     assert_eq!(settings_key, Action::Handled);
     assert_eq!(
       ({
-        let Ok(explicit_value) = settings.key(Keysym::Return, 0, &status);
+        let Ok(explicit_value) =
+          settings.input(WindowInput::Control(browsing::Control::Activate), &status);
         explicit_value
       }),
       Action::Page(Navigation::Switch(Renderer::Chromium)),

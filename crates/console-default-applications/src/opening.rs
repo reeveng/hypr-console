@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
 use std::process::Command;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_bus::connection::{Bus, Connector};
 pub use console_bus::connection::{Effect, LocalBus};

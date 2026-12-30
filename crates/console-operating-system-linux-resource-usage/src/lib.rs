@@ -108,7 +108,6 @@
 #![forbid(unsafe_code)]
 
 use console_core_arithmetic::{Percent, Portion, WithinLimitsAdd};
-use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -129,6 +128,7 @@ use console_resource_usage::{
   EncodingError, MAX_RECORD_BYTES, Moment, Power, Seconds, Supply, WattHours, largest, serialize,
 };
 
+mod hardware;
 mod live;
 mod log;
 
@@ -271,7 +271,10 @@ fn kernel_device(at: &Path) -> Result<Option<PathBuf>, Never> {
     Err(_unavailable) => None,
   };
 
-  Ok(resolved.reject(|path| !path.starts_with("/sys/devices")))
+  Ok(match resolved {
+    Some(path) if path.starts_with("/sys/devices") => Some(path),
+    Some(_) | None => None,
+  })
 }
 
 fn kernel_word(at: &Path) -> Result<Option<String>, Never> {
@@ -283,7 +286,7 @@ fn kernel_word(at: &Path) -> Result<Option<String>, Never> {
   )
 }
 
-fn backlight_count(at: &Path) -> Result<Option<u64>, Never> {
+fn kernel_count(at: &Path) -> Result<Option<u64>, Never> {
   let Ok(word) = kernel_word(at);
 
   Ok(match word.map(|text| text.parse::<u64>()) {
@@ -302,8 +305,8 @@ fn brightness() -> Result<Option<u32>, Never> {
   Ok(devices.flatten().find_map(|device| {
     let Ok(resolved) = kernel_device(&device.path());
     let at = resolved?;
-    let Ok(actual) = backlight_count(&at.join("actual_brightness"));
-    let Ok(maximum) = backlight_count(&at.join("max_brightness"));
+    let Ok(actual) = kernel_count(&at.join("actual_brightness"));
+    let Ok(maximum) = kernel_count(&at.join("max_brightness"));
     let (used, total) = actual.zip(maximum)?;
     let Ok(reading) = Percent::ratio(Portion { used, total });
     let percent = reading?;
@@ -344,7 +347,9 @@ fn gpu() -> Result<Option<f64>, Never> {
     Err(_nothing_to_ask) => return Ok(None),
   };
 
-  for sensor in sensors.flatten().map(|sensor| sensor.path()) {
+  let Ok(limit) = index(hardware::SENSOR_LIMIT);
+
+  for sensor in sensors.take(limit).flatten().map(|sensor| sensor.path()) {
     let Ok(resolved) = kernel_device(&sensor);
     let device = match resolved {
       Some(device_path) => device_path,
@@ -356,6 +361,13 @@ fn gpu() -> Result<Option<f64>, Never> {
     match named.as_deref().map(str::trim) {
       Some(AMDGPU) => {}
       Some(_) | None => continue,
+    }
+
+    let Ok(power) = hardware::awake(&device);
+
+    match power {
+      hardware::Power::Available => {}
+      hardware::Power::Unavailable => continue,
     }
 
     let Ok(microwatts) = number(&device.join(DRAWN));
@@ -611,7 +623,7 @@ fn dump_program_with_time(
   Ok(match (named, time) {
     (Some(named_2), Some(time_2)) => match (
       named_2.is_empty(),
-      time_2.bytes().all(|digit| digit.is_ascii_digit()),
+      time_2.as_bytes().iter().all(u8::is_ascii_digit),
     ) {
       (false, true) => Some(named_2.replace(ESCAPED_DOT, ".")),
       (true, _) | (_, false) => None,
@@ -651,8 +663,23 @@ pub fn sample<ServiceProvider: Service>(at: u64) -> impl Effect<Moment, Never, S
   move |service: &mut ServiceProvider| service.sample(at)
 }
 
-fn measure(at: u64) -> Result<Moment, Never> {
+#[must_use = "sample hardware without reading process names or writing the log"]
+pub fn hardware_snapshot() -> impl Effect<Moment, Never, LocalResources> {
+  |_: &mut LocalResources| {
+    let Ok(at) = LocalTiming.unix_seconds();
+    hardware_reading(at)
+  }
+}
+
+fn hardware_reading(at: u64) -> Result<Moment, Never> {
   let Ok(mut moment) = power_reading(at, Sample::Periodic, None);
+  let Ok(sensors) = hardware::observe();
+  moment.hardware = Some(sensors);
+  Ok(moment)
+}
+
+fn measure(at: u64) -> Result<Moment, Never> {
+  let Ok(mut moment) = hardware_reading(at);
   let Ok(Running { busy, held }) = running_processes();
   let Ok(restarts) = restarts();
   let Ok(crashes) = crashes();
@@ -730,6 +757,7 @@ fn power_reading(
     draw,
     gpu,
     percent: charged.percent,
+    hardware: None,
     power: Power {
       sample,
       supply: Some(supply),

@@ -46,6 +46,17 @@ impl EffectDependencies for Work {
   }
 }
 
+#[doc = "Owner = Wireless roaming controller"]
+#[doc = "Lifetime = 1 network monitor"]
+#[doc = "Cost = 1 inspection or join at a time"]
+#[doc = "Failure = A failed operation leaves departure history unchanged."]
+#[doc = "Recovery = Wait for the next scan to retry."]
+#[doc = "Late events = Only the matching phase accepts observations and successful joins."]
+#[doc = "Authorize Initialize by wireless monitor -> none"]
+#[doc = "Authorize Scanned by scan listener -> Inspect"]
+#[doc = "Authorize Observed by network inspector -> Join"]
+#[doc = "Authorize Joined by connection driver -> none"]
+#[doc = "Authorize Failed by network driver -> none"]
 impl SingleEffectMachine for Roaming {
   type Input = ();
   type State = State;

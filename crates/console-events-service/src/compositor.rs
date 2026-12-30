@@ -10,13 +10,13 @@ use std::sync::Arc;
 
 use console_core_bounded_reads::ReadError;
 use console_core_effect::async_effect::AsyncClock;
+use console_core_effect::reconnect::{FIRST, LONGEST, STOOD};
 use console_core_effect::{
   Audience, Cause, Classification, Classified, Effect, Exit, LiveClock, Recovery, Runtime,
   Schedule, Supervisor, WorkerEvent,
 };
 use console_core_iteration::{Step, iterate_async};
 use console_core_never::Never;
-use console_core_reconnect::{FIRST, LONGEST, STOOD};
 use console_core_synchronization::nonpoison::Mutex;
 use console_operating_system::unix_stream::connect_nonblocking;
 use console_program_contract::EventGroup;
@@ -101,13 +101,7 @@ where
 {
   let driver = Readiness::new()?;
   let readiness = Arc::new(driver);
-  start_with(
-    Runtime::with_live_clock(clock),
-    connection(at),
-    say,
-    readiness,
-    report,
-  )
+  start_with(Runtime::from(clock), connection(at), say, readiness, report)
 }
 
 fn connection<E>(
@@ -206,23 +200,6 @@ fn stream(
   })
 }
 
-async fn forward(
-  socket: &UnixStream,
-  say: &Publisher,
-  readiness: &Readiness,
-  clock: &AsyncClock,
-) -> Result<(), CompositorError> {
-  use console_compositor::socket::Connection;
-  let Ok(native) = console_compositor::LocalCompositor::default().native_control();
-
-  match native {
-    Some(endpoint) => return forward_native(socket, say, readiness, clock, &endpoint).await,
-    None => {}
-  }
-
-  forward_continued(socket, say, readiness, clock).await
-}
-
 impl From<FrameError> for CompositorError {
   fn from(fault: FrameError) -> Self {
     match fault {
@@ -232,7 +209,7 @@ impl From<FrameError> for CompositorError {
   }
 }
 
-async fn forward_continued(
+async fn forward(
   socket: &UnixStream,
   say: &Publisher,
   readiness: &Readiness,
@@ -252,50 +229,6 @@ async fn forward_continued(
       Ok(()) => Step::Again(frames),
       Err(std::sync::mpsc::SendError(_undelivered)) => Step::Halt(()),
     })
-  })
-  .await
-}
-
-async fn forward_native(
-  socket: &UnixStream,
-  say: &Publisher,
-  readiness: &Readiness,
-  clock: &AsyncClock,
-  endpoint: &std::path::Path,
-) -> Result<(), CompositorError> {
-  use console_compositor::native::{Changes, WorkspaceUpdate, read_update};
-  use console_operating_system_descriptors::registrations::Direction;
-
-  iterate_async(Changes::default(), |mut changes| async move {
-    console_events_transport::ready_before(socket, readiness, clock, Direction::Read, None)
-      .await
-      .map_err(CompositorError::Waiting)?;
-    let update = console_compositor::native::run_shared(read_update(), socket)
-      .map_err(|fault| CompositorError::Reading(ReadError::Io(fault)))?;
-
-    match update {
-      WorkspaceUpdate::Disconnected => return Err(CompositorError::Closed),
-      WorkspaceUpdate::Pending => return Ok(Step::Again(changes)),
-      WorkspaceUpdate::Modified => {}
-    }
-
-    let updates = changes
-      .refresh(endpoint)
-      .map_err(|fault| CompositorError::Reading(ReadError::Io(io::Error::other(fault))))?;
-
-    for text in updates {
-      let change = console_program_contract::Change {
-        event_group: EventGroup::Compositor,
-        text,
-      };
-
-      match say.send_async(change).await {
-        Ok(()) => {}
-        Err(std::sync::mpsc::SendError(_undelivered)) => return Ok(Step::Halt(())),
-      }
-    }
-
-    Ok(Step::Again(changes))
   })
   .await
 }

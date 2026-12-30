@@ -9,7 +9,7 @@ use console_core_time::DurationArithmetic;
 use core::num::NonZeroU64;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use console_core_iteration::{Endless, Step, iterate};
+use console_core_iteration::Endless;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
@@ -87,6 +87,15 @@ impl EffectDependencies for Effect {
 
 struct Wait<T, E>(core::marker::PhantomData<(T, E)>);
 
+#[doc = "Owner = Caller waiting on a cancellable probe"]
+#[doc = "Lifetime = 1 wait through its deadline or cancellation"]
+#[doc = "Cost = 1 clock check, probe or bounded pause per turn"]
+#[doc = "Failure = A probe error ends the wait unless cancellation or expiry won the race."]
+#[doc = "Recovery = Start a fresh wait with a new deadline."]
+#[doc = "Late events = Finished waits discard observations. Both sides of a probe check cancellation and expiry."]
+#[doc = "Authorize Initialize by wait caller -> Observe"]
+#[doc = "Authorize Before by deadline observer -> Probe"]
+#[doc = "Authorize After by probe and deadline observer -> Pause"]
 impl<T, E> SingleEffectMachine for Wait<T, E> {
   type Input = Plan;
   type State = Awaited<T, E>;
@@ -107,36 +116,48 @@ impl<T, E> SingleEffectMachine for Wait<T, E> {
     state: Self::State,
     observation: Self::Request,
   ) -> Result<SingleTransition<Self::State, Effect>, Never> {
-    let plan = match state {
-      Awaited::Waiting(plan) => plan,
-      Awaited::Finished(_) => {
-        return Ok(SingleTransition {
-          state,
-          effect: None,
-        });
+    let (next, effect) = match (state, observation) {
+      (done @ Awaited::Finished(_), _) => (done, None),
+      (
+        Awaited::Waiting(_),
+        Observation::Before(Status::Cancelled) | Observation::After(Status::Cancelled, _),
+      ) => (Awaited::Finished(Ok(Outcome::Cancelled)), None),
+      (
+        Awaited::Waiting(_),
+        Observation::Before(Status::Expired) | Observation::After(Status::Expired, _),
+      ) => (Awaited::Finished(Ok(Outcome::Expired)), None),
+      (waiting @ Awaited::Waiting(_), Observation::Before(Status::Ready(_))) => {
+        (waiting, Some(Effect::Probe))
       }
-    };
-    let (next, effect) = match observation {
-      Observation::Before(Status::Cancelled) | Observation::After(Status::Cancelled, _) => {
-        (Awaited::Finished(Ok(Outcome::Cancelled)), None)
-      }
-      Observation::Before(Status::Expired) | Observation::After(Status::Expired, _) => {
-        (Awaited::Finished(Ok(Outcome::Expired)), None)
-      }
-      Observation::Before(Status::Ready(_)) => (state, Some(Effect::Probe)),
-      Observation::After(Status::Ready(_), Ok(Some(value))) => {
-        (Awaited::Finished(Ok(Outcome::Found(value))), None)
-      }
-      Observation::After(Status::Ready(_), Err(fault)) => (Awaited::Finished(Err(fault)), None),
-      Observation::After(Status::Ready(remaining), Ok(None)) => {
-        let interval = Duration::from_millis(plan.poll_interval_millis.get());
-        (state, Some(Effect::Pause(remaining.min(interval))))
+      (Awaited::Waiting(plan), Observation::After(Status::Ready(remaining), answer)) => {
+        let Ok(reply) = plan.probed(remaining, answer);
+        reply
       }
     };
 
     Ok(SingleTransition {
       state: next,
       effect,
+    })
+  }
+}
+
+impl Plan {
+  fn probed<T, E>(
+    self,
+    remaining: Duration,
+    answer: Result<Option<T>, E>,
+  ) -> Result<(Awaited<T, E>, Option<Effect>), Never> {
+    Ok(match answer {
+      Ok(Some(value)) => (Awaited::Finished(Ok(Outcome::Found(value))), None),
+      Err(fault) => (Awaited::Finished(Err(fault)), None),
+      Ok(None) => {
+        let interval = Duration::from_millis(self.poll_interval_millis.get());
+        (
+          Awaited::Waiting(self),
+          Some(Effect::Pause(remaining.min(interval))),
+        )
+      }
     })
   }
 }
@@ -169,28 +190,21 @@ pub fn until_some<C, M, T, E>(
 where
   C: Clock,
 {
-  let Ok(started) = Wait::<T, E>::initialize(&plan, None);
-  let ended = iterate((started, clock, handed), |(turn, timer, subject)| {
-    let observation = match turn.effect {
-      Some(Effect::Observe) => {
-        let Ok(observed) = status(timer, plan.deadline, cancellation);
-        Observation::Before(observed)
-      }
-      Some(Effect::Pause(gap)) => {
+  let ended = crate::drive::<Wait<T, E>, _, _>(&plan, clock, handed, |timer, subject, effect| {
+    match effect {
+      Effect::Observe => {}
+      Effect::Pause(gap) => {
         let Ok(()) = timer.pause(gap);
-        let Ok(observed) = status(timer, plan.deadline, cancellation);
-        Observation::Before(observed)
       }
-      Some(Effect::Probe) => {
+      Effect::Probe => {
         let answer = look(subject);
         let Ok(observed) = status(timer, plan.deadline, cancellation);
-        Observation::After(observed, answer)
+        return Observation::After(observed, answer);
       }
-      None => return Ok(Step::Halt(turn.state)),
-    };
-    let Ok(next) = Wait::handle(turn.state, observation);
+    }
 
-    Ok(Step::Again((next, timer, subject)))
+    let Ok(observed) = status(timer, plan.deadline, cancellation);
+    Observation::Before(observed)
   });
 
   match ended {
@@ -224,6 +238,32 @@ mod tests {
       [Duration::from_millis(10), Duration::from_millis(2)]
     );
     Ok(())
+  }
+
+  #[test]
+  fn an_expired_wait_ignores_a_late_probe_and_requests_nothing_else() {
+    let plan = Plan {
+      deadline: Deadline(Duration::from_secs(1)),
+      poll_interval_millis: NonZeroU64::MIN,
+    };
+    let Ok(expired) = Wait::<u8, Never>::handle(
+      Awaited::Waiting(plan),
+      Observation::After(Status::Expired, Ok(Some(1))),
+    );
+    assert!(matches!(
+      expired.state,
+      Awaited::Finished(Ok(Outcome::Expired))
+    ));
+    assert!(expired.effect.is_none());
+    let Ok(late) = Wait::handle(
+      expired.state,
+      Observation::After(Status::Ready(Duration::from_secs(1)), Ok(Some(2))),
+    );
+    assert!(matches!(
+      late.state,
+      Awaited::Finished(Ok(Outcome::Expired))
+    ));
+    assert!(late.effect.is_none());
   }
 
   #[test]

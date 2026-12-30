@@ -1,5 +1,5 @@
 use console_core_arithmetic::WithinLimitsAdd;
-use kurbo::bezier;
+use console_core_curve_geometry::bezier;
 
 use core::cmp::Ordering;
 use core::num::FpCategory;
@@ -23,6 +23,8 @@ pub use console_core_paths::path_geometry::{
   CubicCoeff, QuadCoeff, chop_cubic_at2, chop_quad_at, find_cubic_max_curvature,
   find_unit_quad_roots, new_t_values,
 };
+
+pub(crate) struct AxisOffset<T>(pub(crate) T);
 
 #[derive(Clone, Copy)]
 pub enum Boundary {
@@ -63,37 +65,20 @@ fn chop_quad_at_extrema(
   let a = *coordinate(&mut first);
   let b = *coordinate(&mut control);
   let c = *coordinate(&mut last);
-  let ab = a - b;
-  let bc = match ::core::cmp::PartialOrd::partial_cmp(&(ab), &(0.0)) {
-    Some(::core::cmp::Ordering::Less) => -(b - c),
-    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => b - c,
-  };
+  let Ok(turn) = quadratic_turn([a, b, c]);
 
-  match (ab.classify(), bc.partial_cmp(&0.0)) {
-    (FpCategory::Zero, _) | (_, Some(Ordering::Less)) => {
-      let [numerator, denominator] = bezier::quadratic_extremum([a, b, c]);
-      let Ok(parameter) = valid_unit_divide(numerator, denominator);
+  match turn {
+    QuadraticTurn::Split(t) => {
+      let Ok(()) = chop_quad_at(src, t, dst);
+      let [_, before, extremum, after, _] = dst;
+      let value = *coordinate(extremum);
+      *coordinate(before) = value;
+      *coordinate(after) = value;
 
-      match parameter {
-        Some(t) => {
-          let Ok(()) = chop_quad_at(src, t, dst);
-          let [_, before, extremum, after, _] = dst;
-          let value = *coordinate(extremum);
-          *coordinate(before) = value;
-          *coordinate(after) = value;
-
-          return Ok(1);
-        }
-        None => {
-          *coordinate(&mut control) =
-            match ::core::cmp::PartialOrd::partial_cmp(&((a - b).abs()), &((b - c).abs())) {
-              Some(::core::cmp::Ordering::Less) => a,
-              Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => c,
-            };
-        }
-      }
+      return Ok(1);
     }
-    _ => {}
+    QuadraticTurn::Clamp(value) => *coordinate(&mut control) = value,
+    QuadraticTurn::Monotone => {}
   }
 
   let [start, handle, end, ..] = dst;
@@ -102,6 +87,38 @@ fn chop_quad_at_extrema(
   *end = last;
 
   Ok(0)
+}
+
+enum QuadraticTurn {
+  Split(NormalizedF32Exclusive),
+  Clamp(f32),
+  Monotone,
+}
+
+fn quadratic_turn([a, b, c]: [f32; 3]) -> Result<QuadraticTurn, Never> {
+  let ab = a - b;
+  let bc = match ::core::cmp::PartialOrd::partial_cmp(&(ab), &(0.0)) {
+    Some(::core::cmp::Ordering::Less) => -(b - c),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => b - c,
+  };
+
+  match (ab.classify(), bc.partial_cmp(&0.0)) {
+    (FpCategory::Zero, _) | (_, Some(Ordering::Less)) => split_or_clamp([a, b, c]),
+    _ => Ok(QuadraticTurn::Monotone),
+  }
+}
+
+fn split_or_clamp([a, b, c]: [f32; 3]) -> Result<QuadraticTurn, Never> {
+  let Ok([numerator, denominator]) = bezier::quadratic_extremum([a, b, c]);
+  let Ok(parameter) = valid_unit_divide(numerator, denominator);
+
+  Ok(match parameter {
+    Some(t) => QuadraticTurn::Split(t),
+    None => QuadraticTurn::Clamp(match (a - b).abs().partial_cmp(&(b - c).abs()) {
+      Some(Ordering::Less) => a,
+      Some(Ordering::Equal | Ordering::Greater) | None => c,
+    }),
+  })
 }
 
 pub fn chop_cubic_at_x_extrema(src: &[Point; 4], dst: &mut [Point; 10]) -> Result<u8, Never> {
@@ -118,7 +135,7 @@ fn chop_cubic_at_extrema(
   coordinate: impl Fn(&mut Point) -> &mut f32,
 ) -> Result<u8, Never> {
   let axis = src.map(|mut point| *coordinate(&mut point));
-  let [na, nb, nc] = bezier::cubic_derivative_coefficients(axis, 2.0, 3.0);
+  let Ok([na, nb, nc]) = bezier::cubic_derivative_coefficients(axis, 2.0, 3.0);
   let Ok(mut roots) = new_t_values();
   let Ok(raw_count) = find_unit_quad_roots(na, nb, nc, &mut roots).and_then(fixed_index);
   let [first_root, second_root, _] = roots;
@@ -129,6 +146,14 @@ fn chop_cubic_at_extrema(
     _ => (both.as_slice(), 2),
   };
   let Ok(()) = chop_cubic_at(src, parameters, dst);
+  align_extrema(dst, count, coordinate)
+}
+
+fn align_extrema(
+  dst: &mut [Point; 10],
+  count: u8,
+  coordinate: impl Fn(&mut Point) -> &mut f32,
+) -> Result<u8, Never> {
   let [
     _,
     _,
@@ -166,7 +191,7 @@ fn chop_cubic_at_extrema(
 fn chop_cubic_at(
   source: &[Point; 4],
   parameters: &[NormalizedF32Exclusive],
-  mut remaining: &mut [Point],
+  remaining: &mut [Point],
 ) -> Result<(), Never> {
   let (first, subsequent) = match parameters.split_first() {
     Some(split) => split,
@@ -177,30 +202,25 @@ fn chop_cubic_at(
     }
   };
 
-  let mut previous = *first;
-  let mut local = *first;
-  let mut piece = *source;
+  chop_pieces(*source, *first, subsequent, remaining)
+}
 
-  for parameter in subsequent
-    .iter()
-    .copied()
-    .map(Some)
-    .chain(core::iter::once(None))
-  {
-    let output = match remaining.first_chunk_mut::<7>() {
+fn chop_pieces(
+  mut piece: [Point; 4],
+  first: NormalizedF32Exclusive,
+  subsequent: &[NormalizedF32Exclusive],
+  mut remaining: &mut [Point],
+) -> Result<(), Never> {
+  let mut previous = first;
+  let mut local = first;
+
+  for next in subsequent.iter().copied() {
+    let Ok(output) = split_piece(piece, local, remaining);
+    let (tail, rest) = match output {
       Some(split) => split,
       None => return Ok(()),
     };
-    let Ok(()) = chop_cubic_at2(&piece, local, output);
-    let [_, _, _, cross, first_handle, second_handle, end] = *output;
-    let next = match parameter {
-      Some(value) => value,
-      None => return Ok(()),
-    };
-    let tail = match remaining.split_at_mut_checked(3) {
-      Some((_, tail)) => tail,
-      None => return Ok(()),
-    };
+    let [_, _, _, end] = rest;
     let Ok(before) = previous.get();
     let Ok(after) = next.get();
     let Ok(relative) = valid_unit_divide(after - before, 1.0 - before);
@@ -210,7 +230,7 @@ fn chop_cubic_at(
         remaining = tail;
         previous = next;
         local = value;
-        piece = [cross, first_handle, second_handle, end];
+        piece = rest;
       }
       None => {
         let Ok(()) = chop_cubic_at_for_parameter(end, tail);
@@ -220,7 +240,27 @@ fn chop_cubic_at(
     }
   }
 
+  let Ok(_) = split_piece(piece, local, remaining);
   Ok(())
+}
+
+fn split_piece(
+  piece: [Point; 4],
+  local: NormalizedF32Exclusive,
+  remaining: &mut [Point],
+) -> Result<Option<(&mut [Point], [Point; 4])>, Never> {
+  let output = match remaining.first_chunk_mut::<7>() {
+    Some(split) => split,
+    None => return Ok(None),
+  };
+  let Ok(()) = chop_cubic_at2(&piece, local, output);
+  let [_, _, _, cross, first_handle, second_handle, end] = *output;
+
+  Ok(
+    remaining
+      .split_at_mut_checked(3)
+      .map(|(_, tail)| (tail, [cross, first_handle, second_handle, end])),
+  )
 }
 
 fn chop_cubic_at_first_chunk_mut(

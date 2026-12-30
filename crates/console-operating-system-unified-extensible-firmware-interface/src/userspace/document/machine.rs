@@ -40,6 +40,16 @@ pub(super) enum View {
   },
 }
 
+impl View {
+  pub(super) fn request_open(&mut self) -> Result<(), Never> {
+    match self {
+      Self::Keyboard => *self = Self::Opening(0),
+      Self::Opening(_) | Self::Page { .. } => {}
+    }
+    Ok(())
+  }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Focus {
   Page,
@@ -105,6 +115,14 @@ impl EffectDependencies for PageEffect {
   }
 }
 
+#[doc = "Authorize Initialize by preview host -> none"]
+#[doc = "Authorize Request by preview host with current input and provider observation -> Keyboard, Open, Close, Page"]
+#[doc = "Owner = The preview host owns the page, its renderer and the outstanding turn."]
+#[doc = "Lifetime = 1 synchronous dispatch before the next input may observe its completion."]
+#[doc = "Cost = 1 page operation or keyboard delivery per turn."]
+#[doc = "Failure = An unsuccessful operation retires the view and returns to keyboard input."]
+#[doc = "Recovery = Open a fresh view or restart the renderer before rendering further rows."]
+#[doc = "Late events = The driver supplies only the last turn's completion and consumes it before the next key."]
 impl SingleEffectMachine for Document {
   type Input = ();
   type State = View;
@@ -134,7 +152,6 @@ impl SingleEffectMachine for Document {
         let limit = progress.map_or(u64::from(wire::HTML_BYTES), |page| page.last_row);
         key(current, code, edge, report, limit)
       }
-      #[cfg(feature = "consoleos")]
       Turn::Tap(_) => Ok(SingleTransition {
         state: current,
         effect: None,
@@ -159,7 +176,7 @@ fn key(
 ) -> Result<SingleTransition<View, Effect>, Never> {
   let effect = match (&mut view, edge, code) {
     (View::Keyboard, KeyEdge::Press, F2 | F5) => {
-      view = View::Opening(0);
+      let Ok(()) = view.request_open();
       None
     }
     (View::Keyboard, _, _) => Some(Effect::Keyboard { code, edge, report }),

@@ -47,6 +47,7 @@ enum Observed {
   Retrying(SupervisorError, Duration, u64),
   UnexpectedRetry,
   Recovered(u64, Duration, Duration),
+  Released,
   Stopped(StopReason, u64),
 }
 
@@ -143,6 +144,65 @@ fn run(
   );
 
   Ok((ended, events.into_inner()))
+}
+
+#[test]
+fn the_async_driver_recovers_once_then_drains_the_attempt_on_interruption()
+-> Result<(), console_core_effect::async_effect::DriveError> {
+  use console_core_effect::{Effect, Runtime};
+  use std::sync::atomic::{AtomicU32, Ordering};
+  use std::sync::mpsc;
+
+  let Ok(schedule) = Schedule::spaced(FIRST);
+  let supervisor = Supervisor {
+    schedule,
+    max_restarts: 1,
+    steady_after: STEADY,
+  };
+  let (record, events) = mpsc::sync_channel(2);
+  let release = record.clone();
+  let acquire =
+    Effect::from_sync(
+      |opens: &AtomicU32| match opens.fetch_add(1, Ordering::SeqCst) {
+        0 => Err(SupervisorError::Disconnected),
+        _ => Ok(()),
+      },
+    );
+  let open = Effect::acquire_release(acquire, move |_service| {
+    assert_eq!(release.try_send(Observed::Released), Ok(()));
+    core::future::ready(Ok(()))
+  });
+  let program = supervisor.boot(
+    open,
+    |_| Effect::sleep(STEADY),
+    move |event| {
+      assert_eq!(record.try_send(Observed::from(event)), Ok(()));
+      Ok(())
+    },
+  );
+
+  let Ok(mut driver) = Runtime::default().test_driver(program, AtomicU32::new(0), 64);
+  driver.advance_by(FIRST)?;
+  assert_eq!(
+    events.try_iter().collect::<Vec<_>>(),
+    [
+      Observed::Retrying(SupervisorError::Disconnected, FIRST, 1),
+      Observed::Recovered(1, FIRST, FIRST),
+    ]
+  );
+  driver.interrupt()?;
+  assert!(matches!(
+    driver.exit(),
+    Ok(Some(Exit::Failure(Cause::Interrupt)))
+  ));
+  assert_eq!(
+    events.try_iter().collect::<Vec<_>>(),
+    [
+      Observed::Released,
+      Observed::Stopped(StopReason::Interrupted, 1)
+    ]
+  );
+  Ok(())
 }
 
 #[test]

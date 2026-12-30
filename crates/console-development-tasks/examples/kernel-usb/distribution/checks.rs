@@ -34,6 +34,7 @@ fn damaged_images(path: &Path, original: &[u8]) -> Result<()> {
     ("settings", 9, None),
     ("draft", 11, None),
     ("directory layout", 2, None),
+    ("installation prefix", 80, None),
     ("folder", 29, None),
     (
       "unknown package with intact checksum",
@@ -166,8 +167,13 @@ fn refuse_reassignment(work: &Path, image: &Path, active: &Path) -> Result<()> {
 fn verify_homes(actual: &[u8], expected: &[u8]) -> Result<()> {
   let Ok(home) = indices(PRIVATE);
   let Ok(files) = indices(FILES);
-  let original = (expected.get(home.clone()), expected.get(files.clone()));
-  let current = (actual.get(home), actual.get(files));
+  let Ok(volumes) = indices(disk::VOLUMES);
+  let original = (
+    expected.get(home.clone()),
+    expected.get(files.clone()),
+    expected.get(volumes.clone()),
+  );
+  let current = (actual.get(home), actual.get(files), actual.get(volumes));
   (current == original)
     .then_some(())
     .ok_or_else(|| Failure::from("lost user sectors"))
@@ -345,6 +351,7 @@ impl Update {
   fn refuse_downgrade(&self, dir: &Path, latest: &[u8]) -> Result<()> {
     let mut legacy = read(&self.initial)?;
     put(&mut legacy, disk::FORMAT.start, b"APPS0003")?;
+    put(&mut legacy, disk::VOLUMES.start, &[0; 512])?;
     disk::register(dir, &legacy)?;
 
     match activate(dir, legacy, Some(latest), Action::Update, &|_| {}) {

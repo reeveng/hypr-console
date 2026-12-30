@@ -159,7 +159,7 @@ error: service limit excludes `Service::FileSystem`
 LL |     save();
    |     ^^^^^^
    |
-   = note: required by trait method `console_core_state_machine::Machine::initialize`
+   = note: required by trait method `console_core_state_machine::MultiEffectMachine::initialize`
 note: through this call
   --> $DIR/services.rs:129:5
    |
@@ -182,7 +182,7 @@ error: service limit excludes `Service::Clock`
 LL |     let _ = std::time::Instant::now();
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = note: required by trait method `console_core_state_machine::Machine::handle`
+   = note: required by trait method `console_core_state_machine::MultiEffectMachine::handle`
 
 error: service limit excludes `Service::FileSystem`
   --> $DIR/services.rs:157:13

@@ -13,7 +13,7 @@
 //! keyboard reads as something you can see through. Asking the command line
 //! about that is now asking a function rather than a regex.
 
-use console_core_iteration::reject::*;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use std::collections::BTreeMap;
 
@@ -62,16 +62,20 @@ pub fn role(option: &str) -> Result<Option<&'static str>, Never> {
   Ok(
     COLORS
       .iter()
-      .find(|(named, _)| *named == option)
-      .map(|(_, role)| *role),
+      .find_map(|&(named, role)| match Equality::from(named == option) {
+        Equality::Equal => Some(role),
+        Equality::Unequal => None,
+      }),
   )
 }
 
 pub fn missing_colors(palette: &BTreeMap<String, String>) -> Result<Vec<&'static str>, Never> {
   let mut wanted: Vec<&'static str> = COLORS
     .iter()
-    .map(|(_, role)| *role)
-    .reject(|role| palette.contains_key(*role))
+    .flat_map(|&(_, role)| match palette.get(role) {
+      Some(_) => None,
+      None => Some(role),
+    })
     .collect();
   wanted.sort_unstable();
   wanted.dedup();
@@ -137,9 +141,8 @@ mod tests {
     Ok(
       arguments
         .iter()
-        .skip_while(|word| **word != option)
-        .nth(1)
-        .map(String::as_str),
+        .zip(arguments.iter().skip(1))
+        .find_map(|(name, value)| (name == option).then_some(value.as_str())),
     )
   }
 
@@ -170,21 +173,22 @@ mod tests {
   }
 
   #[test]
-  fn every_color_is_six_digits_and_nothing_else() {
+  fn every_color_is_six_digits_and_nothing_else() -> Result<(), Failure> {
     let Ok(palette) = palette();
     let Ok(arguments) = arguments(&palette, &[]);
 
     for (option, _) in COLORS {
       let Ok(value) = given(&arguments, &format!("--{option}"));
 
+      let color = value.ok_or_else(|| format!("--{option} has no color"))?;
+      assert_eq!(color.len(), 6, "--{option} is given {color:?}");
       assert!(
-        value.is_some_and(|given| given
-          .as_bytes()
-          .as_array::<6>()
-          .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))),
-        "--{option} is given {value:?}"
+        color.as_bytes().iter().all(u8::is_ascii_hexdigit),
+        "--{option} is given {color:?}"
       );
     }
+
+    Ok(())
   }
 
   #[test]

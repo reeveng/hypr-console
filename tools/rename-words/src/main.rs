@@ -6,8 +6,8 @@
 //! rename-words pick            answer the open lines of renames.plan one at
 //!                                a time, with the code around each on screen
 //! rename-words apply [PATH...]   carry out what renames.plan settled
-//! rename-words check [PATH...]   fail while a retired word is still defined
-//!                                somewhere the plan did not keep it
+//! rename-words check [PATH...]   report retired definitions and identifier spellings
+//! rename-words check --spelling [PATH...]   check just the spellings
 //! rename-words at FILE:LINE OLD NEW [FILE:LINE OLD NEW...]
 //!                                rename the one name OLD on that line, and
 //!                                every use of it, whatever it is
@@ -44,6 +44,7 @@ mod definitions;
 mod lexing;
 mod pick;
 mod plan;
+mod spelling;
 mod vocabulary;
 
 use std::collections::BTreeMap;
@@ -65,11 +66,19 @@ fn root() -> std::io::Result<PathBuf> {
 }
 
 fn tracked(root: &Path, paths: &[String]) -> std::io::Result<Vec<String>> {
+    sources(root, paths, &["--cached"])
+}
+
+fn sources(root: &Path, paths: &[String], selection: &[&str]) -> std::io::Result<Vec<String>> {
     let wanted: Vec<&str> = match paths.is_empty() {
         true => vec!["crates"],
         false => paths.iter().map(String::as_str).collect(),
     };
-    let listed = Command::new("git").arg("-C").arg(root).arg("ls-files").arg("--").args(wanted).output()?;
+    let listed = Command::new("git").arg("-C").arg(root).arg("ls-files")
+        .args(selection).arg("--").args(wanted).output()?;
+    if !listed.status.success() {
+        return Err(std::io::Error::other(String::from_utf8_lossy(&listed.stderr).into_owned()));
+    }
 
     Ok(String::from_utf8_lossy(&listed.stdout)
         .lines()
@@ -341,10 +350,27 @@ fn at(root: &Path, arguments: &[String]) -> std::io::Result<ExitCode> {
     })
 }
 
-fn check(root: &Path, paths: &[String]) -> std::io::Result<ExitCode> {
-    let vocabulary = vocabulary::read(root)?;
+fn check_spellings(root: &Path, paths: &[String], vocabulary: &Vocabulary) -> std::io::Result<usize> {
+    let mut left = 0;
+    let defaults = ["crates".to_string(), "forks".to_string()];
+    let scan = if paths.is_empty() { &defaults[..] } else { paths };
+
+    // Include new modules before they are staged. Definition checks still use
+    // the same tracked files as the rename plan.
+    for file in sources(root, scan, &["--cached", "--others", "--exclude-standard"])? {
+        let src = std::fs::read_to_string(root.join(&file))?;
+
+        for error in vocabulary.spelling_errors(&file, &src) {
+            println!("{error}");
+            left += 1;
+        }
+    }
+    Ok(left)
+}
+
+fn check_definitions(root: &Path, paths: &[String], vocabulary: &Vocabulary) -> std::io::Result<usize> {
     let chosen = plan::read(root)?;
-    let wanted = named(&vocabulary);
+    let wanted = named(vocabulary);
     let mut left = 0;
     let mut walking = 0;
 
@@ -352,7 +378,9 @@ fn check(root: &Path, paths: &[String]) -> std::io::Result<ExitCode> {
         let src = std::fs::read_to_string(root.join(&file))?;
 
         for definition in definitions(&src, &wanted) {
-            if chosen.get(&file).and_then(|keys| keys.get(&definition.key())).is_some_and(|right| right == KEEP) {
+            let key = definition.key();
+            let choice = chosen.get(&file).and_then(|keys| keys.get(&key));
+            if choice.is_some_and(|right| right == KEEP) {
                 continue;
             }
             if vocabulary.kept_at(&definition.word, &file) {
@@ -362,13 +390,28 @@ fn check(root: &Path, paths: &[String]) -> std::io::Result<ExitCode> {
                 walking += 1;
                 continue;
             }
-            println!("{file}:{}: {}", definition.line + 1, definition.key());
+            let suggestion = choice.filter(|right| plan::settled(right)).cloned()
+                .unwrap_or_else(|| vocabulary.suggestion(&definition.word, &file));
+            let help = match suggestion.as_str() {
+                "" => String::new(),
+                _ => format!(". Use {suggestion}"),
+            };
+            println!("{file}:{}:{}: error: retired {key}{help}", definition.line + 1, definition.column + 1);
             left += 1;
         }
     }
     if walking > 0 {
         println!("{walking} definitions still hold a word from a (walking) section; `rename-words plan` lists them");
     }
+    Ok(left)
+}
+
+fn check(root: &Path, paths: &[String]) -> std::io::Result<ExitCode> {
+    let vocabulary = vocabulary::read(root)?;
+    let left = match paths.split_first() {
+        Some((flag, paths)) if flag == "--spelling" => check_spellings(root, paths, &vocabulary)?,
+        _ => check_spellings(root, paths, &vocabulary)? + check_definitions(root, paths, &vocabulary)?,
+    };
 
     Ok(match left {
         0 => ExitCode::SUCCESS,

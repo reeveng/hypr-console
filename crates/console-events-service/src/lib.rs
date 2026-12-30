@@ -38,8 +38,10 @@
 
 pub mod bluetooth;
 mod compositor;
+mod defaults;
 mod endpoint;
 mod host;
+mod observations;
 pub mod path_changes;
 pub mod pool;
 pub mod serving;
@@ -56,6 +58,7 @@ pub mod place;
 pub use pool::{Pool, Who};
 
 use console_core_effect::{Audience, Cause, Classification, Classified, Recovery};
+use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_events_client::{again, ipc};
 
@@ -97,54 +100,80 @@ enum Failure<'a> {
 }
 
 fn recovery_of(error: &Unserved) -> Result<Recovery, Never> {
-  let mut pending = vec![Failure::Error(error)];
+  let inspected = iterate(vec![Failure::Error(error)], Failure::next);
 
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "each step consumes one node of the finite failure tree"
-    )
-  )]
-  loop {
+  Ok(match inspected {
+    Ok(recovery) => recovery,
+    Err(Endless) => Recovery::Fatal,
+  })
+}
+
+impl<'a> Failure<'a> {
+  fn next(mut pending: Vec<Self>) -> Result<Step<Vec<Self>, Recovery>, Never> {
     let next = match pending.pop() {
       Some(next) => next,
-      None => return Ok(Recovery::Retryable),
+      None => return Ok(Step::Halt(Recovery::Retryable)),
     };
+    let Ok(recovery) = next.inspect(&mut pending);
 
-    match next {
-      Failure::Error(Unserved::Sessionless | Unserved::Rootless)
-      | Failure::Cause(Cause::Die(_))
-      | Failure::Source(Cause::Die(_)) => return Ok(Recovery::Fatal),
-      Failure::Error(
-        Unserved::Holding(_, fault)
-        | Unserved::Unbound(_, fault)
-        | Unserved::Cleanup(_, fault)
-        | Unserved::Control(fault),
-      )
-      | Failure::Source(Cause::Fail(fault)) => {
-        let Ok(recovery) = io_recovery(fault);
+    Ok(match recovery {
+      Recovery::Fatal => Step::Halt(Recovery::Fatal),
+      Recovery::Retryable => Step::Again(pending),
+    })
+  }
 
-        match recovery {
-          Recovery::Fatal => return Ok(Recovery::Fatal),
-          Recovery::Retryable => {}
-        }
-      }
-      Failure::Error(Unserved::Waking(_) | Unserved::Waiting(_))
-      | Failure::Cause(Cause::Interrupt)
-      | Failure::Source(Cause::Interrupt) => {}
-      Failure::Error(Unserved::Source(_, cause)) => pending.push(Failure::Source(cause)),
-      Failure::Error(Unserved::Scope(cause)) => pending.push(Failure::Cause(cause)),
-      Failure::Cause(Cause::Fail(fault)) => pending.push(Failure::Error(fault)),
-      Failure::Cause(Cause::Sequential(first, last)) => {
-        pending.push(Failure::Cause(last));
-        pending.push(Failure::Cause(first));
-      }
-      Failure::Source(Cause::Sequential(first, last)) => {
-        pending.push(Failure::Source(last));
-        pending.push(Failure::Source(first));
+  fn inspect(self, pending: &mut Vec<Self>) -> Result<Recovery, Never> {
+    match self {
+      Self::Error(error) => Self::error(error, pending),
+      Self::Cause(cause) => Self::cause(cause, pending),
+      Self::Source(cause) => Self::source(cause, pending),
+    }
+  }
+
+  fn error(error: &'a Unserved, pending: &mut Vec<Self>) -> Result<Recovery, Never> {
+    match error {
+      Unserved::Sessionless | Unserved::Rootless => return Ok(Recovery::Fatal),
+      Unserved::Holding(_, fault)
+      | Unserved::Unbound(_, fault)
+      | Unserved::Cleanup(_, fault)
+      | Unserved::Control(fault) => return io_recovery(fault),
+      Unserved::Waking(_) | Unserved::Waiting(_) => {}
+      Unserved::Source(_, cause) => pending.push(Self::Source(cause)),
+      Unserved::Scope(cause) => pending.push(Self::Cause(cause)),
+    }
+
+    Ok(Recovery::Retryable)
+  }
+
+  fn cause(cause: &'a Cause<Unserved>, pending: &mut Vec<Self>) -> Result<Recovery, Never> {
+    match cause {
+      Cause::Die(_) => return Ok(Recovery::Fatal),
+      Cause::Interrupt => {}
+      Cause::Fail(fault) => pending.push(Self::Error(fault)),
+      Cause::Sequential(first, last) => {
+        pending.push(Self::Cause(last));
+        pending.push(Self::Cause(first));
       }
     }
+
+    Ok(Recovery::Retryable)
+  }
+
+  fn source(
+    cause: &'a Cause<std::io::Error>,
+    pending: &mut Vec<Self>,
+  ) -> Result<Recovery, Never> {
+    match cause {
+      Cause::Die(_) => return Ok(Recovery::Fatal),
+      Cause::Interrupt => {}
+      Cause::Fail(fault) => return io_recovery(fault),
+      Cause::Sequential(first, last) => {
+        pending.push(Self::Source(last));
+        pending.push(Self::Source(first));
+      }
+    }
+
+    Ok(Recovery::Retryable)
   }
 }
 

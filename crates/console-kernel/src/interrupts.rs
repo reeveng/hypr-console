@@ -568,7 +568,7 @@ impl fmt::Display for TableError {
 mod tests {
   use alloc::format;
   use alloc::vec::Vec;
-  use console_core_iteration::reject::*;
+  use core::num::NonZeroU8;
 
   use super::*;
 
@@ -650,7 +650,7 @@ mod tests {
       Some(HANDLER.0.to_le_bytes().as_slice())
     );
     assert_eq!(written.get(102..104), Some([0x68, 0x00].as_slice()));
-    assert_eq!(written.iter().reject(|byte| **byte == 0).count(), 17);
+    assert_eq!(written.iter().copied().flat_map(NonZeroU8::new).count(), 17);
 
     Ok(())
   }

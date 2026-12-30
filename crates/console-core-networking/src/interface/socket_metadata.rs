@@ -53,6 +53,15 @@ impl Lookup {
   }
 }
 
+#[doc = "Owner = The socket owns one neighbor discovery wait."]
+#[doc = "Lifetime = 1 second of silence after a missing neighbor"]
+#[doc = "Cost = 1 cache lookup at most when resuming the wait"]
+#[doc = "Failure = An absent entry keeps the socket waiting until expiry."]
+#[doc = "Recovery = Resume by checking the live cache or return to active after expiry."]
+#[doc = "Late events = Only a present observation for the waiting address can resume early."]
+#[doc = "Authorize Initialize by socket poller -> Lookup"]
+#[doc = "Authorize Absent by neighbor resolver -> none"]
+#[doc = "Authorize Observed by neighbor cache -> none"]
 impl SingleEffectMachine for Discovery {
   type Input = Instant;
   type State = NeighborState;

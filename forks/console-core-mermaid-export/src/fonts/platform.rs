@@ -16,22 +16,22 @@ pub(super) struct PlatformCandidate {
     pub(super) family: String,
 }
 
-pub(super) struct PlatformCatalog {
-    collection: Mutex<CatalogState>,
+pub(super) struct PlatformCatalogue {
+    collection: Mutex<CatalogueState>,
 }
 
-enum CatalogState {
+enum CatalogueState {
     Open(Collection),
     Failed,
 }
 
-impl PlatformCatalog {
+impl PlatformCatalogue {
     pub fn new(control: &OperationControl) -> Result<Self, NativeFontError> {
         control.terminal_checkpoint_at(OperationPhase::Admission)?;
         let collection = platform_call(|| Collection::new(CollectionOptions::default()))?;
         control.terminal_checkpoint_at(OperationPhase::Admission)?;
         Ok(Self {
-            collection: Mutex::new(CatalogState::Open(collection)),
+            collection: Mutex::new(CatalogueState::Open(collection)),
         })
     }
 
@@ -177,7 +177,7 @@ impl PlatformCatalog {
     }
 }
 
-impl CatalogState {
+impl CatalogueState {
     fn call<T>(&mut self, work: impl FnOnce(&mut Collection) -> T) -> Result<T, NativeFontError> {
         let open = match self {
             Self::Open(collection) => collection,
@@ -332,7 +332,7 @@ fn generic_family(family: &usvg::FontFamily) -> Option<GenericFamily> {
     })
 }
 
-impl PlatformCatalog {
+impl PlatformCatalogue {
     pub(super) fn select(
         &self,
         font: &usvg::Font,
@@ -554,8 +554,8 @@ mod tests {
             selection: Arc::new(FontSelectionPolicy::default()),
             initial_system_faces: BTreeSet::new(),
             discovery: Some(super::super::resolver::DiscoveryProvider::Platform {
-                catalog: Arc::new(PlatformCatalog {
-                    collection: Mutex::new(CatalogState::Open(collection)),
+                catalogue: Arc::new(PlatformCatalogue {
+                    collection: Mutex::new(CatalogueState::Open(collection)),
                 }),
                 explicit: Arc::new(Database::new()),
             }),
@@ -647,14 +647,14 @@ mod tests {
                     )
                     .load(&OperationControl::new())
                     .unwrap();
-                let Some(super::super::resolver::DiscoveryProvider::Platform { catalog, .. }) =
+                let Some(super::super::resolver::DiscoveryProvider::Platform { catalogue, .. }) =
                     &discovered.0.discovery
                 else {
                     panic!("platform discovery");
                 };
                 let inner = Arc::get_mut(&mut context.0).unwrap();
                 inner.discovery = Some(super::super::resolver::DiscoveryProvider::Platform {
-                    catalog: Arc::clone(catalog),
+                    catalogue: Arc::clone(catalogue),
                     explicit: Arc::clone(&inner.database),
                 });
                 let expected = if include_text_fallback {
@@ -715,7 +715,7 @@ mod tests {
         let control = OperationControl::new();
         control.cancel();
         assert!(matches!(
-            PlatformCatalog::new(&control),
+            PlatformCatalogue::new(&control),
             Err(NativeFontError::Operation(_))
         ));
     }

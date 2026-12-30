@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="168" viewBox="0 0 480 168">
+  <title>Console OS — Gazette</title>
+  <g fill="#f7ebd8">
+    <path d="M17 39h183v2H17zm263 0h183v2H280zM17 129h446v4H17zm0 7h446v1H17z"/>
+    <text x="237" y="115" text-anchor="middle" font-family="Nimbus Roman, serif"
+          font-weight="bold" font-size="94" letter-spacing="-4">Console OS</text>
+  </g>
+  <!-- The rising sun is the printer's ornament between the rules. -->
+  <g transform="translate(240 40)" fill="#ff997e" stroke="#ff997e">
+    <path d="M-31 0h62M-16 0a16 16 0 0 1 32 0Z"/>
+    <path stroke-width="2" d="M0-19v-15M-5-18l-2-8M5-18l2-8M-10-17l-6-11M10-17l6-11
+      M-14-14l-6-6M14-14l6-6M-17-10l-11-6M17-10l11-6M-19-5l-7-2M19-5l7-2"/>
+  </g>
+</svg>

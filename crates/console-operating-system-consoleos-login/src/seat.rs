@@ -28,6 +28,7 @@ pub enum Change {
 }
 
 pub struct Seat {
+  pub(crate) desktop: crate::desktop::Publication,
   state: State,
   first: [u8; 32],
   second: [u8; 32],
@@ -62,6 +63,7 @@ impl Seat {
       _ => return Err(Error::InvalidData),
     };
     Ok(Self {
+      desktop: crate::desktop::Publication::default(),
       state,
       first,
       second,
@@ -89,12 +91,14 @@ impl Seat {
 
   pub fn sign_out(&mut self) -> Result<(), Error> {
     let _owner = self.active_owner()?;
+    let Ok(()) = self.desktop.revoke();
     self.state = State::SignedOut;
     Ok(())
   }
 
   pub fn lock(&mut self) -> Result<(), Error> {
     let owner = self.active_owner()?;
+    let Ok(()) = self.desktop.revoke();
     self.state = State::Locked(owner);
     Ok(())
   }
@@ -200,6 +204,53 @@ mod tests {
     assert_eq!(seat.enter(&[b'b'; 32]), Ok(Change::SignIn));
     assert_eq!(seat.home(), Ok(User::Second));
 
+    Ok(())
+  }
+
+  #[test]
+  fn desktop_readers_are_independent_and_a_cover_retires_them() -> Result<(), Error> {
+    use crate::{
+      desktop::{Focus, Outputs, Windows},
+      layout::Desk,
+    };
+    let mut seat = Seat::open(&provisioned_record()?)?;
+    let windows = Windows {
+      editor: Desk::First,
+      reader: Desk::Second,
+    };
+    let publish =
+      |seat: &mut Seat, focus| seat.publish_desktop(windows, Outputs::Internal, focus);
+    assert_eq!(publish(&mut seat, Focus::Editor), Err(Error::Unavailable));
+    assert_eq!(seat.enter(&[b'a'; 32]), Ok(Change::SignIn));
+    publish(&mut seat, Focus::Editor)?;
+    let mut first = seat.subscribe_desktop()?;
+    let mut second = seat.subscribe_desktop()?;
+    let initial = seat
+      .observe_desktop(&mut first)?
+      .ok_or(Error::Unavailable)?;
+    publish(&mut seat, Focus::Editor)?;
+    assert_eq!(seat.observe_desktop(&mut first)?, None);
+    publish(&mut seat, Focus::Reader)?;
+    let next = seat
+      .observe_desktop(&mut second)?
+      .ok_or(Error::Unavailable)?;
+    assert_eq!(next.version.revision, 2);
+    assert_eq!(next.state.focus, Focus::Reader);
+    assert_eq!(seat.observe_desktop(&mut first)?, Some(next));
+    seat.lock()?;
+    assert_eq!(seat.observe_desktop(&mut first), Err(Error::Unavailable));
+    assert_eq!(seat.enter(&[b'a'; 32]), Ok(Change::Resume));
+    publish(&mut seat, Focus::Reader)?;
+    assert_eq!(seat.observe_desktop(&mut second), Err(Error::Unavailable));
+    let mut resumed = seat.subscribe_desktop()?;
+    let current = seat
+      .observe_desktop(&mut resumed)?
+      .ok_or(Error::Unavailable)?;
+    assert!(current.version.generation > initial.version.generation);
+    seat.sign_out()?;
+    assert_eq!(seat.enter(&[b'b'; 32]), Ok(Change::SignIn));
+    publish(&mut seat, Focus::Launcher)?;
+    assert_eq!(seat.observe_desktop(&mut resumed), Err(Error::Unavailable));
     Ok(())
   }
 

@@ -96,6 +96,19 @@ pub type Effect = SurfaceEffect<Configure>;
 pub struct Toplevel;
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = compositor surface role"]
+#[doc = "Lifetime = 1 surface through close"]
+#[doc = "Cost = 1 configuration or buffer decision per request"]
+#[doc = "Failure = Reject invalid serials and unconfigured buffers"]
+#[doc = "Recovery = Configure before accepting a new buffer"]
+#[doc = "Late events = Only the outstanding serial can advance configuration"]
+#[doc = "Authorize Initialize by role owner -> none"]
+#[doc = "Authorize Acknowledge by surface client -> InvalidSerial"]
+#[doc = "Authorize Attach by surface client -> ReadBuffer, UnconfiguredBuffer"]
+#[doc = "Authorize Close by compositor -> Close"]
+#[doc = "Authorize Commit by surface client -> none"]
+#[doc = "Authorize Detach by surface client -> Unmap"]
+#[doc = "Authorize OfferConfigure by compositor -> Configure"]
 impl SingleEffectMachine for Toplevel {
   type Input = ();
   type State = Phase;

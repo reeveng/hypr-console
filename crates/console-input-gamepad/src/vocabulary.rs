@@ -29,6 +29,8 @@
 use std::str::FromStr;
 
 use console_core_never::Never;
+use console_core_schema::{Effect, first_by_key};
+use console_core_words::Words;
 use console_input_event_devices::{AbsoluteAxisCode, KeyCode};
 
 use crate::GamepadError;
@@ -46,31 +48,68 @@ pub fn capability_of(button: &str) -> Result<String, Never> {
   Ok(format!("{BUTTON}{button}"))
 }
 
-pub const BUTTONS: [(&str, &str); 23] = [
-  ("a", "South"),
-  ("b", "East"),
-  ("x", "North"),
-  ("y", "West"),
-  ("dpad-up", "DPadUp"),
-  ("dpad-down", "DPadDown"),
-  ("dpad-left", "DPadLeft"),
-  ("dpad-right", "DPadRight"),
-  ("l1", "LeftBumper"),
-  ("r1", "RightBumper"),
-  ("l3", "LeftStick"),
-  ("r3", "RightStick"),
-  ("menu", "Start"),
-  ("view", "Select"),
-  ("legion-left", "Guide"),
-  ("legion-right", "QuickAccess"),
-  ("keyboard", "Keyboard"),
-  ("left-paddle-top", "LeftPaddle1"),
-  ("left-paddle-bottom", "LeftPaddle2"),
-  ("right-paddle-top", "RightPaddle1"),
-  ("right-paddle-bottom", "RightPaddle2"),
-  ("quick-access-2", "QuickAccess2"),
-  ("right-paddle-3", "RightPaddle3"),
-];
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Words)]
+#[schema(spoken, profile)]
+pub enum Button {
+  #[words(spoken = "a", profile = "South")]
+  A,
+  #[words(spoken = "b", profile = "East")]
+  B,
+  #[words(spoken = "x", profile = "North")]
+  X,
+  #[words(spoken = "y", profile = "West")]
+  Y,
+  #[words(spoken = "dpad-up", profile = "DPadUp")]
+  DpadUp,
+  #[words(spoken = "dpad-down", profile = "DPadDown")]
+  DpadDown,
+  #[words(spoken = "dpad-left", profile = "DPadLeft")]
+  DpadLeft,
+  #[words(spoken = "dpad-right", profile = "DPadRight")]
+  DpadRight,
+  #[words(spoken = "l1", profile = "LeftBumper")]
+  LeftBumper,
+  #[words(spoken = "r1", profile = "RightBumper")]
+  RightBumper,
+  #[words(spoken = "l3", profile = "LeftStick")]
+  LeftStick,
+  #[words(spoken = "r3", profile = "RightStick")]
+  RightStick,
+  #[words(spoken = "menu", profile = "Start")]
+  Menu,
+  #[words(spoken = "view", profile = "Select")]
+  View,
+  #[words(spoken = "legion-left", profile = "Guide")]
+  LegionLeft,
+  #[words(spoken = "legion-right", profile = "QuickAccess")]
+  LegionRight,
+  #[words(spoken = "keyboard", profile = "Keyboard")]
+  Keyboard,
+  #[words(spoken = "left-paddle-top", profile = "LeftPaddle1")]
+  LeftPaddleTop,
+  #[words(spoken = "left-paddle-bottom", profile = "LeftPaddle2")]
+  LeftPaddleBottom,
+  #[words(spoken = "right-paddle-top", profile = "RightPaddle1")]
+  RightPaddleTop,
+  #[words(spoken = "right-paddle-bottom", profile = "RightPaddle2")]
+  RightPaddleBottom,
+  #[words(spoken = "quick-access-2", profile = "QuickAccess2")]
+  QuickAccess2,
+  #[words(spoken = "right-paddle-3", profile = "RightPaddle3")]
+  RightPaddle3,
+}
+
+impl Button {
+  #[doc = "Accept profile names first and the spoken spelling as a fallback."]
+  pub fn from_name(name: &str) -> Result<Option<Self>, Never> {
+    let Ok(profile) = Self::from_profile(name);
+
+    match profile {
+      Some(button) => Ok(Some(button)),
+      None => Self::from_spoken(name),
+    }
+  }
+}
 
 pub const AXES: [(&str, &str); 2] = [("left-stick", "LeftStick"), ("right-stick", "RightStick")];
 
@@ -96,9 +135,10 @@ pub fn key_capability(name: &str) -> Result<Option<String>, Never> {
     (Some(_), Some(_)) | (None, _) => return Ok(None),
   };
 
-  Ok(bool::then(one.is_ascii_alphanumeric(), || {
-    format!("{KEY}{}", one.to_ascii_uppercase())
-  }))
+  Ok(match one {
+    '0'..='9' | 'A'..='Z' | 'a'..='z' => Some(format!("{KEY}{}", one.to_ascii_uppercase())),
+    _ => None,
+  })
 }
 
 pub const TRIGGERS: [(&str, &str); 2] = [("l2", "LeftTrigger"), ("r2", "RightTrigger")];
@@ -156,12 +196,8 @@ pub const TRIGGER_BUTTONS: [(&str, KeyCode); 2] = [
 ];
 
 fn lookup<'a, T: Copy>(table: &'a [(&'a str, T)], name: &str) -> Result<Option<T>, Never> {
-  Ok(
-    table
-      .iter()
-      .find(|(said, _)| *said == name)
-      .map(|(_, what)| *what),
-  )
+  let Ok(row) = first_by_key(table, name, |entry| entry.0).run(&mut ());
+  Ok(row.map(|(_, value)| *value))
 }
 
 pub fn gamepad_code(name: &str) -> Result<Option<KeyCode>, Never> {
@@ -185,30 +221,19 @@ pub fn trigger_button(name: &str) -> Result<Option<KeyCode>, Never> {
 }
 
 pub fn trigger_of_axis(code: u16) -> Result<Option<&'static str>, Never> {
-  Ok(
-    TRIGGER_CODES
-      .iter()
-      .find(|(_, axis)| axis.0 == code)
-      .map(|(named, _)| *named),
-  )
+  let Ok(row) =
+    first_by_key(&TRIGGER_CODES, &AbsoluteAxisCode(code), |entry| &entry.1).run(&mut ());
+  Ok(row.map(|(name, _)| *name))
 }
 
 pub fn trigger_of_button(code: u16) -> Result<Option<&'static str>, Never> {
-  Ok(
-    TRIGGER_BUTTONS
-      .iter()
-      .find(|(_, key)| key.0 == code)
-      .map(|(named, _)| *named),
-  )
+  let Ok(row) = first_by_key(&TRIGGER_BUTTONS, &KeyCode(code), |entry| &entry.1).run(&mut ());
+  Ok(row.map(|(name, _)| *name))
 }
 
 pub fn trigger_spoken(named: &str) -> Result<Option<&'static str>, Never> {
-  Ok(
-    TRIGGERS
-      .iter()
-      .find(|(_, profile)| *profile == named)
-      .map(|(spoken, _)| *spoken),
-  )
+  let Ok(row) = first_by_key(&TRIGGERS, named, |entry| entry.1).run(&mut ());
+  Ok(row.map(|(name, _)| *name))
 }
 
 pub fn axis_named(spoken: &str) -> Result<&str, Never> {
@@ -251,23 +276,45 @@ pub fn key_code(name: &str) -> Result<KeyCode, GamepadError> {
 }
 
 pub fn button_name(spoken: &str) -> Result<&'static str, GamepadError> {
-  let Ok(found) = lookup(&BUTTONS, spoken);
-
-  found.ok_or_else(|| GamepadError::NoSuchButton(spoken.to_string()))
+  let Ok(found) = Button::from_spoken(spoken);
+  let button = found.ok_or_else(|| GamepadError::NoSuchButton(spoken.to_string()))?;
+  let Ok(name) = button.profile();
+  Ok(name)
 }
 
 pub fn spoken_for(profile_name: &str) -> Result<&str, Never> {
-  Ok(
-    BUTTONS
-      .iter()
-      .find(|(_, name)| *name == profile_name)
-      .map_or(profile_name, |(spoken, _)| *spoken),
-  )
+  let Ok(found) = Button::from_profile(profile_name);
+
+  match found {
+    Some(button) => button.spoken(),
+    None => Ok(profile_name),
+  }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn both_button_schemas_round_trip_through_the_same_kind() {
+    use console_core_schema::{Codec, laws};
+
+    for button in Button::VARIANTS {
+      let Ok(spoken) = button.spoken();
+      let Ok(profile) = button.profile();
+
+      assert_eq!(Button::from_spoken(spoken), Ok(Some(*button)));
+      assert_eq!(Button::from_profile(profile), Ok(Some(*button)));
+      assert_eq!(laws::round_trip(&Button::SPOKEN_SCHEMA, button), Ok(()));
+      assert_eq!(laws::round_trip(&Button::PROFILE_SCHEMA, button), Ok(()));
+      assert_eq!(
+        Button::PROFILE_SCHEMA
+          .translate(profile, &Button::SPOKEN_SCHEMA)
+          .as_deref(),
+        Ok(spoken)
+      );
+    }
+  }
 
   #[test]
   fn the_face_buttons_are_not_where_their_names_suggest() -> Result<(), GamepadError> {
@@ -318,12 +365,9 @@ mod tests {
     let fault = button_name("triangle").expect_err("no such button");
     let said = fault.to_string();
 
-    assert!(
-      ["triangle", "dpad-up"]
-        .into_iter()
-        .all(|needle| said.contains(needle)),
-      "{said}"
-    );
+    for needle in ["triangle", "dpad-up"] {
+      assert!(said.contains(needle), "{said}");
+    }
   }
 
   #[test]

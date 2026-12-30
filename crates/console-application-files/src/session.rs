@@ -36,7 +36,11 @@ pub(crate) struct View {
 
 fn folder(value: &str) -> Result<Option<PathBuf>, Never> {
   let Ok(parsed) = path(value);
-  Ok(parsed.reject(|path| !path.is_absolute()))
+  Ok(parsed.reject(|path| !path.is_absolute()).reject(|path| {
+    path
+      .components()
+      .any(|part| matches!(part, std::path::Component::ParentDir))
+  }))
 }
 
 impl View {
@@ -48,9 +52,14 @@ impl View {
     let Ok(mut text) = url(active);
 
     for (place, tab) in &self.tabs {
-      let key = match tab.position.key.as_deref() {
-        Some(selected) => {
-          let Ok(encoded) = url(Path::new(selected));
+      let selected = tab
+        .position
+        .key
+        .as_deref()
+        .reject(|name| Path::new(name).parent() != Some(tab.folder.as_path()));
+      let key = match selected {
+        Some(file) => {
+          let Ok(encoded) = url(Path::new(file));
           encoded
         }
         None => String::new(),
@@ -237,9 +246,17 @@ mod tests {
   use super::*;
 
   #[test]
+  fn a_saved_folder_cannot_escape_its_place_through_parent_components() {
+    let Ok(decoded) =
+      View::decode("file:///home/ada\nfile:///home/ada\tfile:///home/ada/../someone\t120\t");
+    assert!(matches!(decoded, Some(view) if view.tabs.is_empty()));
+  }
+
+  #[test]
   fn each_tab_keeps_its_folder_and_highlight() {
     let home = PathBuf::from("/home/ada");
-    let downloads = home.join("Downloads");
+    let Ok(folder) = console_core_places::Folder::Downloads.usual();
+    let downloads = home.join(folder);
     let view = View {
       active: Some(downloads.clone()),
       tabs: BTreeMap::from([

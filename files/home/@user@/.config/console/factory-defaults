@@ -1,0 +1,56 @@
+# Console installs this file. Put personal choices in the adjacent defaults
+# file, using the same key=value syntax. The first occurrence of a key wins.
+# A saved choice in Settings takes precedence over these starting values.
+
+# Mouse and touchpad. Whole percentages from -100 to 100.
+pointer-speed=0
+# Leave empty for the device profile, or use adaptive or flat.
+pointer-acceleration=
+
+# ConsoleOS Wayland viewer. Time to request a frame after input, in ms.
+# Supported values are 0, 4, 8, 12 and 16.
+consoleos-input-delay-ms=0
+
+# Windows and physical keys
+new-window-workspace=current
+caps-lock=default
+
+# Physical XKB layout. Empty follows the session layout, then US.
+keyboard-layout=
+alphabets=latin,thai
+automatic-on-screen-keyboard=on
+automatic-close-on-screen-keyboard=on
+# Shortcut assignments use [jobs] in buttons.toml.
+
+clock=24
+search=duckduckgo
+picture-editor=org.kde.krita.desktop
+web-page-editor=org.kde.kate.desktop
+text-editor=org.kde.kate.desktop
+
+# Record local response measurements
+measuring=on
+
+# Battery alert thresholds in percent. Zero disables a configurable alert.
+battery-low=25
+battery-lower=10
+battery-protect=5
+
+# Reading appearance
+books-background=desktop
+books-text=desktop
+books-typeface=serif
+books-text-size=22
+
+# Feedback and dictation
+sound-effects=off
+dictation=auto
+
+# General idle times in seconds. Use never to disable a timer.
+# Leave profile-specific times absent so they inherit these values.
+screen-dim-idle-delay=120
+screen-blank-idle-delay=300
+lock-screen-idle-delay=300
+system-suspend-idle-delay=600
+lock-screen-on-suspend=on
+lock-screen-method=automatic

@@ -1,0 +1,51 @@
+warning: `hex` overlaps an existing workspace library
+  --> $DIR/alternatives.rs:8:5
+   |
+LL | use encoding::encode as encode_bytes;
+   |     ^^^^^^^^^^^^^^^^
+   |
+   = help: prefer `console_core_bytes::hex::{encode, decode, decode_pair}` for supported operations. Document any capability the workspace API lacks
+   = note: `#[warn(explicit133_prefer_workspace_crates)]` on by default
+
+warning: `unicode_segmentation` overlaps an existing workspace library
+  --> $DIR/alternatives.rs:9:9
+   |
+LL | pub use unicode_segmentation::UnicodeSegmentation as Segments;
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: prefer `console_core_text_boundaries::UnicodeSegmentation` for supported operations. Document any capability the workspace API lacks
+
+warning: `walkdir` overlaps an existing workspace library
+  --> $DIR/alternatives.rs:10:5
+   |
+LL | use walkdir as files;
+   |     ^^^^^^^
+   |
+   = help: prefer `console_core_directory_listing::recursive` for supported operations. Document any capability the workspace API lacks
+
+warning: `hex` overlaps an existing workspace library
+  --> $DIR/alternatives.rs:20:13
+   |
+LL |     let _ = encoding::Bytes;
+   |             ^^^^^^^^^^^^^^^
+   |
+   = help: prefer `console_core_bytes::hex::{encode, decode, decode_pair}` for supported operations. Document any capability the workspace API lacks
+
+warning: `hex` overlaps an existing workspace library
+  --> $DIR/alternatives.rs:21:13
+   |
+LL |     let _ = encoding::encoded!();
+   |             ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: prefer `console_core_bytes::hex::{encode, decode, decode_pair}` for supported operations. Document any capability the workspace API lacks
+
+warning: `walkdir` overlaps an existing workspace library
+  --> $DIR/alternatives.rs:22:5
+   |
+LL |     files::walk();
+   |     ^^^^^^^^^^^
+   |
+   = help: prefer `console_core_directory_listing::recursive` for supported operations. Document any capability the workspace API lacks
+
+warning: 6 warnings emitted
+

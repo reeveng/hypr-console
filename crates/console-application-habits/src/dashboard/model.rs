@@ -52,37 +52,18 @@ pub fn lanes(
   let Ok(in_range) = spans(range, history);
 
   for span in in_range {
-    let label = match kind {
-      Kind::Apps => span.activity.app.as_str(),
-      Kind::Websites => match span.activity.site.as_deref() {
-        Some(site) => site,
-        None => continue,
-      },
+    let Ok(entry) = lane_entry(kind, range, span);
+    let (label, period, seconds) = match entry {
+      Some(details) => details,
+      None => continue,
     };
-
-    let Ok(period) = clip(range, span);
-    let seconds = match period.seconds() {
-      Ok(0) => continue,
-      Ok(seconds) => seconds,
-    };
-
     let lane = found.entry(label).or_insert_with(|| Lane {
       label,
       ..Lane::default()
     });
     lane.total = lane.total.wrapping_add(seconds);
 
-    match view {
-      LaneView::Overview => {}
-      LaneView::Timeline => match lane
-        .periods
-        .last_mut()
-        .reject(|last| last.end != period.start)
-      {
-        Some(last) => last.end = period.end,
-        None => lane.periods.push(period),
-      },
-    }
+    let Ok(()) = record_period(lane, &view, period);
   }
 
   let mut result: Vec<_> = found.into_values().collect();
@@ -93,6 +74,40 @@ pub fn lanes(
       .then_with(|| left.label.cmp(right.label))
   });
   Ok(result)
+}
+
+fn lane_entry(
+  kind: Kind,
+  range: Period,
+  span: &Span,
+) -> Result<Option<(&str, Period, u64)>, Never> {
+  let label = match kind {
+    Kind::Apps => Some(span.activity.app.as_str()),
+    Kind::Websites => span.activity.site.as_deref(),
+  };
+  let Ok(period) = clip(range, span);
+  let Ok(duration) = period.seconds();
+
+  Ok(match duration {
+    0 => None,
+    seconds => label.map(|name| (name, period, seconds)),
+  })
+}
+
+fn record_period(lane: &mut Lane<'_>, view: &LaneView, period: Period) -> Result<(), Never> {
+  match view {
+    LaneView::Overview => {}
+    LaneView::Timeline => match lane
+      .periods
+      .last_mut()
+      .reject(|last| last.end != period.start)
+    {
+      Some(last) => last.end = period.end,
+      None => lane.periods.push(period),
+    },
+  }
+
+  Ok(())
 }
 
 #[cfg(test)]

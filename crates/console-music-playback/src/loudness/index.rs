@@ -79,6 +79,18 @@ struct Index;
 type Turn = SingleTransition<State, Operation>;
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = one measurement job owns the revision and content lookup"]
+#[doc = "Lifetime = 1 turn per cache or decoder reply"]
+#[doc = "Cost = 1 operation per turn"]
+#[doc = "Failure = return the fault or take the cache miss path"]
+#[doc = "Recovery = recheck the revision on the next job"]
+#[doc = "Late events = ignore replies outside the current lookup phase"]
+#[doc = "Authorize Initialize by measurement driver -> ReadRevision"]
+#[doc = "Authorize Content by content reader -> Measure, Save"]
+#[doc = "Authorize Identified by audio identifier -> ReadContent, Measure, Save"]
+#[doc = "Authorize Measured by decoder -> Save"]
+#[doc = "Authorize Revision by revision reader -> Identify, Measure"]
+#[doc = "Authorize Saved by cache writer -> none"]
 impl SingleEffectMachine for Index {
   type Input = Work;
   type State = State;

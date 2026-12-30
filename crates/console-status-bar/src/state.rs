@@ -37,7 +37,9 @@ use crate::preferences::{Item, Placement, Preferences, Visibility};
 use crate::reading::{Reading, StatusItem, Tone};
 use crate::resources::ResourceReadings;
 use crate::settings::Indicator;
-use crate::showing::{BarAction, Face, Filling, Layout, Lit, Slot, Span};
+use crate::showing::{
+  BarAction, BarCommand, Desktop, Face, Filling, Layout, Lit, Slot, Span, Tool,
+};
 use console_panel_user_interface::settings::SettingsTab;
 
 pub const LAUNCHER: &str = "\u{f003b}";
@@ -152,28 +154,34 @@ impl BarState {
 
     match front {
       FocusUpdate::Workspace(workspace) => {
-        let Ok(kind) = WorkspaceKind::of(&workspace.named);
-
-        match kind {
-          WorkspaceKind::Special => return Ok(()),
-          WorkspaceKind::Regular => {}
-        }
-
-        self.front = Some(workspace.id);
-
-        match self
-          .workspaces
-          .binary_search_by_key(&workspace.id, |one| one.id)
-        {
-          Ok(_already_listed) => {}
-          Err(_not_listed) => {
-            self.workspaces.push(workspace);
-            self.workspaces.sort_by_key(|one| one.id);
-          }
-        }
+        let Ok(()) = self.focus_workspace(workspace);
       }
       FocusUpdate::NoWorkspace => self.front = None,
       FocusUpdate::Unchanged => {}
+    }
+
+    Ok(())
+  }
+
+  fn focus_workspace(&mut self, workspace: Workspace) -> Result<(), Never> {
+    let Ok(kind) = WorkspaceKind::of(&workspace.named);
+
+    match kind {
+      WorkspaceKind::Special => return Ok(()),
+      WorkspaceKind::Regular => {}
+    }
+
+    self.front = Some(workspace.id);
+
+    match self
+      .workspaces
+      .binary_search_by_key(&workspace.id, |one| one.id)
+    {
+      Ok(_already_listed) => {}
+      Err(_not_listed) => {
+        self.workspaces.push(workspace);
+        self.workspaces.sort_by_key(|one| one.id);
+      }
     }
 
     Ok(())
@@ -198,24 +206,14 @@ impl BarState {
         Ok(PressEffect::Panel(effect))
       }
       None => {
-        let Ok(()) = match action {
-          BarAction::Workspace(id) => {
-            self.front = Some(id);
-
-            Ok(())
-          }
-          BarAction::Launcher
-          | BarAction::Keyboard
-          | BarAction::Clipboard
-          | BarAction::Music
-          | BarAction::Notifications
-          | BarAction::Calendar
-          | BarAction::Settings(_)
-          | BarAction::Applet(_)
-          | BarAction::Menu(_)
-          | BarAction::Volume(_)
-          | BarAction::Power(_) => Ok::<(), Never>(()),
-        };
+        match BarCommand::from(action) {
+          BarCommand::Desktop(Desktop::Workspace(id)) => self.front = Some(id),
+          BarCommand::Desktop(
+            Desktop::Settings(_) | Desktop::Applet(_) | Desktop::Music | Desktop::Notifications,
+          )
+          | BarCommand::Tool(_)
+          | BarCommand::Device(_) => {}
+        }
 
         Ok(PressEffect::Action(action))
       }
@@ -385,13 +383,7 @@ impl BarState {
         Visibility::Shown => {}
       }
 
-      match widget {
-        Widget::BuiltIn(Item::Battery) => {
-          let Ok(()) = battery_display(&mut slot.spans, preferences);
-        }
-        Widget::BuiltIn(_) | Widget::Settings(_) | Widget::Applet(_) | Widget::Resource(_) => {}
-      }
-
+      let Ok(()) = format_widget(&widget, &mut slot, preferences);
       Some((widget, slot))
     });
     let Ok([left, middle, right]) =
@@ -491,44 +483,76 @@ fn clock_spans(clock: &str, face: Face) -> Result<Vec<Span>, Never> {
 }
 
 fn widget(action: BarAction) -> Result<Option<Widget>, Never> {
-  Ok(
-    match action {
-      BarAction::Launcher => Some(Item::Launcher),
-      BarAction::Keyboard => Some(Item::Keyboard),
-      BarAction::Clipboard => Some(Item::Clipboard),
-      BarAction::Workspace(_) => Some(Item::Workspaces),
-      BarAction::Calendar => Some(Item::Clock),
-      BarAction::Music => Some(Item::Music),
-      BarAction::Settings(tab) => return Widget::settings(tab).map(Some),
-      BarAction::Notifications => Some(Item::Notifications),
-      BarAction::Applet(_) | BarAction::Menu(_) | BarAction::Volume(_) | BarAction::Power(_) => {
-        None
-      }
+  match BarCommand::from(action) {
+    BarCommand::Tool(tool) => {
+      let Ok(item) = tool.item();
+      Ok(Some(Widget::BuiltIn(item)))
     }
-    .map(Widget::BuiltIn),
-  )
+    BarCommand::Desktop(desktop) => desktop.widget(),
+    BarCommand::Device(_) => Ok(None),
+  }
+}
+
+impl Tool {
+  fn item(self) -> Result<Item, Never> {
+    Ok(match self {
+      Self::Launcher => Item::Launcher,
+      Self::Keyboard => Item::Keyboard,
+      Self::Clipboard => Item::Clipboard,
+      Self::Calendar => Item::Clock,
+    })
+  }
+}
+
+impl Desktop {
+  fn widget(self) -> Result<Option<Widget>, Never> {
+    Ok(match self {
+      Self::Workspace(_) => Some(Widget::BuiltIn(Item::Workspaces)),
+      Self::Music => Some(Widget::BuiltIn(Item::Music)),
+      Self::Settings(tab) => return Widget::settings(tab).map(Some),
+      Self::Notifications => Some(Widget::BuiltIn(Item::Notifications)),
+      Self::Applet(_position) => None,
+    })
+  }
+}
+
+fn format_widget(
+  widget: &Widget,
+  slot: &mut Slot,
+  preferences: &Preferences,
+) -> Result<(), Never> {
+  match widget {
+    Widget::BuiltIn(Item::Battery) => battery_display(&mut slot.spans, preferences),
+    Widget::BuiltIn(_) | Widget::Settings(_) | Widget::Applet(_) | Widget::Resource(_) => Ok(()),
+  }
 }
 
 fn battery_display(spans: &mut Vec<Span>, preferences: &Preferences) -> Result<(), Never> {
   match preferences.battery_display {
     BatteryDisplay::Automatic => {}
     BatteryDisplay::Icon => spans.truncate(1),
-    BatteryDisplay::Percentage => match spans.last_mut() {
-      Some(Span {
-        text,
-        face: face @ Face::Small,
-      }) => match Equality::from(text.trim().is_empty()) {
-        Equality::Equal => {}
-        Equality::Unequal => {
-          *face = {
-            let Ok(selected_placement) = battery_display_placement(preferences);
-            selected_placement
-          };
-          spans.retain(|span| span.face != Face::Icon);
-        }
-      },
-      Some(_) | None => {}
+    BatteryDisplay::Percentage => return show_percentage(spans, preferences),
+  }
+
+  Ok(())
+}
+
+fn show_percentage(spans: &mut Vec<Span>, preferences: &Preferences) -> Result<(), Never> {
+  match spans.last_mut() {
+    Some(Span {
+      text,
+      face: face @ Face::Small,
+    }) => match Equality::from(text.trim().is_empty()) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        *face = {
+          let Ok(selected_placement) = battery_display_placement(preferences);
+          selected_placement
+        };
+        spans.retain(|span| span.face != Face::Icon);
+      }
     },
+    Some(_) | None => {}
   }
 
   Ok(())

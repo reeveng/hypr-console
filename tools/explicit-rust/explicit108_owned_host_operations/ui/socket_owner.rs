@@ -5,5 +5,5 @@ pub use std::os::unix::net;
 
 fn main() {
     #[cfg(unix)]
-    let _ = std::os::unix::net::UnixDatagram::unbound();
+    let _ = std::os::unix::net::UnixStream::connect("endpoint");
 }

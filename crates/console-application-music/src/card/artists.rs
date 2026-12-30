@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use console_music_library::library::AlbumQueue;
 
-use super::catalog::{Sequence, action, catalog_watch, manage, play_sequence};
+use super::catalogue::{Sequence, action, catalogue_watch, manage, play_sequence};
 use super::*;
 use crate::management::ArtistStart;
 
@@ -54,7 +54,7 @@ pub(super) fn page(held: &Panel) -> Result<Page, Never> {
     rows
   });
   let Ok(page) = Page::new("Artists", artists);
-  let watched = catalog_watch(page)?;
+  let watched = catalogue_watch(page)?;
 
   watched.on_back(move |showing| {
     let Ok(state) = panel_state(&backing);
@@ -86,14 +86,14 @@ fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
     None => {}
   }
 
+  artist_rows(held, artists)
+}
+
+fn artist_rows(held: &Panel, artists: BTreeMap<String, Artist<'_>>) -> Result<Vec<Row>, Never> {
   let mut rows = Vec::new();
 
   for (key, artist) in artists {
-    let Ok(count) = fitted::<_, u32>(artist.tracks.len());
-    let aside = match count {
-      1 => "1 track".to_owned(),
-      _many => format!("{count} tracks"),
-    };
+    let Ok(aside) = track_count(&artist);
     let Ok(open) = action(held, Request::BrowseArtist(Some(key)));
     let Ok(row) = Row::new(artist.name, Aside(&aside), open);
     let Ok(opening) = row.opening();
@@ -108,6 +108,14 @@ fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
       Ok(vec![empty])
     }
   }
+}
+
+fn track_count(artist: &Artist<'_>) -> Result<String, Never> {
+  let Ok(count) = fitted::<_, u32>(artist.tracks.len());
+  Ok(match count {
+    1 => "1 track".to_owned(),
+    _many => format!("{count} tracks"),
+  })
 }
 
 fn tracks(held: &Panel, key: &str, artist: &Artist<'_>) -> Result<Vec<Row>, Never> {

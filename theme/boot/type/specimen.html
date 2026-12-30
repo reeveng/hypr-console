@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Console Broadsheet · Type specimen</title>
+<style>
+@font-face { font-family: "Console Broadsheet"; src: url("ConsoleBroadsheet-Regular.ttf") format("truetype") }
+* { box-sizing:border-box }
+body { margin:0; background:#161713; color:#f7ebd1; font: 1rem/1.1 "Console Broadsheet", serif }
+main { width:min(92%,96rem); margin:4vh auto }
+header, footer, label { font: bold clamp(11px,1vw,16px)/1.5 monospace; letter-spacing:.075em; text-transform:uppercase }
+header, footer { display:flex; flex-wrap:wrap; gap:.7em; justify-content:space-between; padding:.7em 0; border-block:1px solid currentColor }
+header { border-bottom:4px double currentColor }
+a { color:inherit; text-underline-offset:.2em }
+article { text-align:center; margin:clamp(20px,4vh,64px) 0 }
+[contenteditable] { outline:0; overflow-wrap:anywhere; cursor:text }
+[contenteditable]:focus { box-shadow:0 2px var(--accent) }
+body { --accent:#f99468 }
+h1 { font-size:min(14.8vw,15.5rem); font-weight:400; margin:0 0 .11em; line-height:1 }
+label,header span:first-child { color:var(--accent) }
+section { display:grid; grid-template-columns:1.04fr 1fr; border-top:1px solid currentColor }
+aside { min-width:0; padding:2vw 0 }
+aside+aside { padding-left:3vw; border-left:1px solid currentColor }
+p { margin:.3em 0 0; font-size:min(4.5vw,4.7rem); line-height:1.12 }
+aside+aside p { font-size:min(3.9vw,4rem); line-height:1.25 }
+footer { margin-top:1em; border-bottom:0 }
+@media (max-width:740px) { section { display:block } aside+aside { border:0; padding-left:0 } p, aside+aside p {font-size:8vw} }
+@media print {body { color:black; background:white; --accent:black }}
+</style>
+<main>
+<header><span>Console OS &nbsp; / &nbsp; Type specimen</span><span>Broadsheet &nbsp; · &nbsp; No. 01</span></header>
+<article>
+<h1 contenteditable="plaintext-only" spellcheck="false" aria-label="Try a headline">Console OS</h1>
+<label>Click any sample to set your own type</label>
+</article>
+<section>
+<aside>
+<label>01 &nbsp; / &nbsp; In use</label>
+<p contenteditable="plaintext-only" spellcheck="false">Files &amp; Settings<br>Sound Check<br>Terminal &gt;_</p>
+</aside>
+<aside>
+<label>02 &nbsp; / &nbsp; The alphabet</label>
+<p contenteditable="plaintext-only" spellcheck="false">ABCDEFGHIJKLM<br>NOPQRSTUVWXYZ<br>abcdefghijklm<br>nopqrstuvwxyz<br>0123456789 !?&amp;#</p>
+</aside>
+</section>
+<footer><span>Regular &nbsp; · &nbsp; Basic Latin</span><a href="wordmark.svg">SVG wordmark</a><a href="broadsheet.png">Boot screen</a><a href="ConsoleBroadsheet-Regular.ttf" download>Get the font</a></footer>
+</main>
+</html>

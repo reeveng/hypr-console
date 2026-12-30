@@ -69,6 +69,9 @@ use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use std::collections::BTreeMap;
+#[path = "books/recovery.rs"]
+mod recovery;
+
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -98,7 +101,7 @@ use console_core_geometry::{Point, Size};
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_core_state_machine::{Machine, Transition};
+use console_core_state_machine::MultiEffectMachine;
 use console_events_client::subscription::Received;
 use console_input_keyboard_client::remote::{self, AutomaticAction};
 use console_input_text::{InputDeletion, TextField};
@@ -108,6 +111,9 @@ use console_panel_user_interface::pictures::{self, Side};
 use console_panel_user_interface::reading::appearance::{
   self, Appearance, READING_EDGE, TextScale, TextSize,
 };
+use console_panel_user_interface::reading::input::{
+  self, Controls, LibraryKey, Motion, PageKey, Writing,
+};
 use console_panel_user_interface::ui::canvas::{Area, AreaLayout, Canvas, Interaction};
 use console_panel_user_interface::ui::painting::Run;
 use console_panel_user_interface::ui::shapes::{
@@ -115,8 +121,7 @@ use console_panel_user_interface::ui::shapes::{
 };
 use console_panel_user_interface::ui::surface::standing::{PointerEvent, SurfaceError};
 use console_panel_user_interface::ui::surface::{
-  Activation, Composition, InputContent, KeyPress, KeyPressKind, Keysym, Surface, Surrounding,
-  TextInputChange, TextInputState,
+  Activation, Composition, KeyPress, PhysicalKeyPress, Surface, TextInputChange, TextInputState,
 };
 use console_panel_user_interface::ui::{field, marks, strip, theme};
 use console_panel_user_interface::window::{
@@ -245,9 +250,9 @@ enum SearchFocus {
 
 struct Library {
   home: PathBuf,
-  books: Vec<Book>,
+  books: library::Shelf,
   locations: BTreeMap<String, Location>,
-  catalog_changed: Option<SystemTime>,
+  catalogue_changed: Option<SystemTime>,
   covers: Option<PathBuf>,
   covers_changed: Option<SystemTime>,
   search: TextField,
@@ -280,6 +285,8 @@ struct Reader {
   restore: Restore,
   cache: PathBuf,
   notes_at: Option<PathBuf>,
+  base: Option<[u8; 32]>,
+  destination: recovery::Destination,
   edits: Edits,
   live: LiveText,
   languages: Option<String>,
@@ -316,12 +323,31 @@ enum LiveText {
   },
 }
 
+enum Marking {
+  Select,
+  Draw,
+  Erase,
+}
+
+impl Marking {
+  fn start(tool: Tool) -> Result<Option<Self>, Never> {
+    Ok(match tool {
+      Tool::Read => None,
+      Tool::Highlight | Tool::Text => Some(Self::Select),
+      Tool::Pen => Some(Self::Draw),
+      Tool::Eraser => Some(Self::Erase),
+    })
+  }
+}
+
 enum View {
   Library,
   Reader(Box<Reader>),
 }
 
 struct App {
+  drafts: window::Recovery<recovery::Draft>,
+  controls: Controls,
   library: Library,
   view: View,
   wearing: Wearing,
@@ -391,12 +417,41 @@ fn main() -> ExitCode {
 
 impl Document for App {
   const TITLE: &'static str = "Books";
+  type Snapshot = recovery::Draft;
+
+  fn recovery(&mut self) -> &mut window::Recovery<Self::Snapshot> {
+    &mut self.drafts
+  }
+
+  fn snapshot(&self) -> Result<Option<Self::Snapshot>, Never> {
+    let reader = match &self.view {
+      View::Reader(reader) => reader,
+      View::Library => return Ok(None),
+    };
+
+    match reader.edits {
+      Edits::Unsaved => {
+        let Ok(markdown) = notes::serialize(&reader.book.title, &self.annotations.notes);
+        Ok(Some(recovery::Draft {
+          book: reader.book.path.as_os_str().as_bytes().to_vec(),
+          base: reader.base,
+          markdown,
+        }))
+      }
+      Edits::Saved => Ok(None),
+    }
+  }
 
   fn start(launch: Launch) -> Result<Self, Never> {
     let Ok(appearance) = Appearance::current();
     let Ok(library) = Library::of(launch.home);
     let Ok(annotations) = Annotations::empty();
+    let Ok(name) = InternalProgram::Books.name();
+    let Ok(controls) = Controls::for_application(name);
+    let Ok(drafts) = window::Recovery::open();
     let mut app = App {
+      drafts,
+      controls,
       library,
       view: View::Library,
       wearing: launch.wearing,
@@ -431,6 +486,10 @@ impl Document for App {
     Ok(&self.library.edit_menu.clipboard)
   }
 
+  fn position(&self) -> Result<Vec<String>, Never> {
+    self.session_arguments()
+  }
+
   fn drive(&mut self, surface: &mut Surface, session: &mut Session) -> Result<(), SurfaceError> {
     let Ok(shelf) = library::books_folder(&self.library.home);
     let Ok(changes) = console_events_client::subscription::LocalSubscriptions::run(
@@ -438,18 +497,12 @@ impl Document for App {
     );
     let Ok(arriving) = changes.received();
 
-    window::drive(
+    let drive = window::drive(
       self,
-      surface,
+      session,
       Some(WAITING),
-      move |reader, drawing, update| match update {
-        Update::Redraw => {
-          let drawn = draw(reader, drawing);
-          let Ok(arguments) = reader.session_arguments();
-          let Ok(()) = session.report(arguments);
-
-          drawn
-        }
+      |reader, drawing, update| match update {
+        Update::Redraw => draw(reader, drawing),
         Update::None | Update::Exit => Ok(()),
       },
       |reader, drawing, room, physical| {
@@ -474,7 +527,8 @@ impl Document for App {
 
         Ok(next)
       },
-    )
+    );
+    console_operating_system::Effect::run(drive, surface)
   }
 
   fn edits(&self) -> Result<Edits, Never> {
@@ -510,10 +564,10 @@ fn receive(library: &mut Library, arriving: &Receiver<Received>) -> Result<Updat
   }
 }
 
-fn catalog_path(home: &Path) -> Result<PathBuf, Never> {
+fn catalogue_path(home: &Path) -> Result<PathBuf, Never> {
   let Ok(cache) = library::cache_folder(home);
 
-  Ok(cache.join(library::CATALOG))
+  Ok(cache.join(library::CATALOGUE))
 }
 
 fn modified(at: &Path) -> Result<Option<SystemTime>, Never> {
@@ -529,12 +583,12 @@ fn modified(at: &Path) -> Result<Option<SystemTime>, Never> {
   )
 }
 
-enum CatalogCoverage {
+enum CatalogueCoverage {
   MissingBooks,
   Complete,
 }
 
-impl From<bool> for CatalogCoverage {
+impl From<bool> for CatalogueCoverage {
   fn from(unseen: bool) -> Self {
     match unseen {
       true => Self::MissingBooks,
@@ -575,9 +629,9 @@ impl Library {
 
     let mut library = Library {
       home,
-      books: Vec::new(),
+      books: library::Shelf::default(),
       locations,
-      catalog_changed: None,
+      catalogue_changed: None,
       covers,
       covers_changed: None,
       search: TextField::default(),
@@ -594,32 +648,33 @@ impl Library {
 
   fn reload(&mut self) -> Result<(), Never> {
     let Ok(folder) = library::books_folder(&self.home);
-    let Ok(at) = catalog_path(&self.home);
-    let Ok(catalog) = LocalFiles::run(library::catalog(&at));
+    let Ok(at) = catalogue_path(&self.home);
+    let Ok(catalogue) = LocalFiles::run(library::catalogue(&at));
     let Ok(names) = LocalFiles::run(library::names(&folder));
-    let Ok(books) = library::books(&folder, &names, &catalog);
-    let unseen = books.iter().any(|book| !catalog.contains_key(&book.name));
+    let Ok(books) = library::books(&folder, &names, &catalogue);
+    let unseen = books.iter().any(|book| !catalogue.contains_key(&book.name));
 
-    self.books = books;
+    let Ok(shelf) = library::Shelf::new(books);
+    self.books = shelf;
     let Ok(changed) = modified(&at);
 
-    self.catalog_changed = changed;
+    self.catalogue_changed = changed;
 
-    match CatalogCoverage::from(unseen) {
-      CatalogCoverage::MissingBooks => {
-        let Ok(()) = spawn_detached(InternalProgram::BooksCatalog, &[]);
+    match CatalogueCoverage::from(unseen) {
+      CatalogueCoverage::MissingBooks => {
+        let Ok(()) = spawn_detached(InternalProgram::BooksCatalogue, &[]);
       }
-      CatalogCoverage::Complete => {}
+      CatalogueCoverage::Complete => {}
     }
 
     Ok(())
   }
 
   fn reload_if_changed(&mut self) -> Result<Update, Never> {
-    let Ok(at) = catalog_path(&self.home);
+    let Ok(at) = catalogue_path(&self.home);
     let Ok(changed) = modified(&at);
 
-    Ok(match changed.cmp(&self.catalog_changed) {
+    Ok(match changed.cmp(&self.catalogue_changed) {
       core::cmp::Ordering::Equal => Update::None,
       core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
         let Ok(()) = self.reload();
@@ -672,6 +727,8 @@ impl Library {
           | EventGroup::Battery
           | EventGroup::Notifications
           | EventGroup::Units
+          | EventGroup::Default(_)
+          | EventGroup::KeyboardShortcuts
           | EventGroup::Player,
           _,
         ) => Update::None,
@@ -681,7 +738,7 @@ impl Library {
 
   fn visible_books(&self) -> Result<Vec<&Book>, Never> {
     let Ok(query) = self.search.text();
-    library::search(&self.books, query)
+    self.books.search(query)
   }
 
   fn save_location(&mut self, name: &str, location: Location) -> Result<(), Never> {
@@ -734,26 +791,12 @@ enum Item {
   BookStore,
 }
 
-fn direction(key: Keysym) -> Result<Option<Direction>, Never> {
-  Ok(match key {
-    Keysym::Left => Some(Direction::Left),
-    Keysym::Right => Some(Direction::Right),
-    Keysym::Up => Some(Direction::Up),
-    Keysym::Down => Some(Direction::Down),
-    _ => None,
-  })
-}
-
-fn turn_of(key: Keysym) -> Result<Option<Turn>, Never> {
-  Ok(match key {
-    Keysym::Right
-    | Keysym::Down
-    | Keysym::Page_Down
-    | Keysym::Return
-    | Keysym::KP_Enter
-    | Keysym::space => Some(Turn::Forward),
-    Keysym::Left | Keysym::Up | Keysym::Page_Up => Some(Turn::Back),
-    _ => None,
+fn direction(motion: Motion) -> Result<Direction, Never> {
+  Ok(match motion {
+    Motion::Left => Direction::Left,
+    Motion::Right => Direction::Right,
+    Motion::Up => Direction::Up,
+    Motion::Down => Direction::Down,
   })
 }
 
@@ -867,7 +910,7 @@ impl App {
 
     match Reader::open(book, location, Stored { cache, notes_at }, self.appearance) {
       Ok(mut reader) => {
-        let Ok(notes) = reader.read_notes();
+        let Ok(notes) = self.recovered_notes(&mut reader);
 
         self.view = View::Reader(Box::new(reader));
 
@@ -886,6 +929,20 @@ impl App {
     Ok(())
   }
 
+  fn recovered_notes(&mut self, reader: &mut Reader) -> Result<Vec<Note>, Never> {
+    let Ok(notes) = reader.read_notes();
+    Ok(
+      match recovery::offer(&mut self.drafts, &self.library.home, reader, window::review) {
+        Ok(Some(draft)) => draft,
+        Ok(None) => notes,
+        Err(fault) => {
+          console_core_logging::warn!("Books recovery unavailable: {fault}");
+          notes
+        }
+      },
+    )
+  }
+
   fn close_book(&mut self) -> Result<Update, Never> {
     let Ok(_update) = self.annotate(AnnotationEvent::Left);
 
@@ -898,7 +955,13 @@ impl App {
 
     match answer {
       ActionOutcome::Stay => return Ok(Update::Redraw),
-      ActionOutcome::Close => {}
+      ActionOutcome::Close => match self.drafts.discard() {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::warn!("Books could not retire the annotation draft: {fault}");
+          return Ok(Update::Redraw);
+        }
+      },
     }
 
     let Ok(open) = progress::open_path(&self.library.home);
@@ -924,15 +987,19 @@ impl App {
     Ok(Update::Redraw)
   }
 
-  fn library_key_pressed(&mut self, press: KeyPress, room: Size<u32>) -> Result<Update, Never> {
+  fn library_key_pressed(
+    &mut self,
+    physical: PhysicalKeyPress,
+    room: Size<u32>,
+  ) -> Result<Update, Never> {
     match self.library.search_focus {
       SearchFocus::Field(_) => {
         let Ok(area) = search_field(room);
-        let Ok(handled) =
-          self
-            .library
-            .edit_menu
-            .key(&mut self.library.search, press, (area.origin, room));
+        let Ok(handled) = self.library.edit_menu.key(
+          &mut self.library.search,
+          physical.translated,
+          (area.origin, room),
+        );
 
         match handled {
           Some(typed) => return self.menu_edited(typed),
@@ -942,72 +1009,49 @@ impl App {
       SearchFocus::Covers => {}
     }
 
-    let key = press.key;
-    let Ok(text) = self.library.search.text();
-    let editing = matches!(self.library.search_focus, SearchFocus::Field(_));
-    let Ok(shortcut) = field::FocusShortcut::slash(press);
-
-    match (editing, shortcut) {
-      (false, Some(())) => {
-        self.library.search_focus = SearchFocus::Field(None);
-        return Ok(Update::Redraw);
-      }
-      (true, _) | (_, None) => {}
-    }
-
-    match (key, text.is_empty(), editing, press.kind) {
-      (Keysym::Return | Keysym::KP_Enter, _, _, _) => {
-        return self.activate_cover(Activation::Focused);
-      }
-      (Keysym::Escape, _, true, KeyPressKind::Initial) => {
-        self.library.search_focus = SearchFocus::Covers;
-        return Ok(Update::Redraw);
-      }
-      (Keysym::Escape, _, _, _) => return Ok(Update::None),
-      (Keysym::BackSpace, true, false, KeyPressKind::Initial) => {
-        return Self::library_key_pressed_for_initial(press);
-      }
-
-      (Keysym::BackSpace, true, false, KeyPressKind::Repeated) => return Ok(Update::None),
-      (Keysym::Left | Keysym::Right, _, true, _) => return self.edit_search(press),
-      _ => {}
-    }
-
-    let Ok(motion) = direction(key);
-
-    self.library_key_pressed_with_motion(press, room, motion)
+    let Ok(search) = self.search_state();
+    let Ok(command) = self.controls.library(physical, search);
+    self.library_command(command, room)
   }
 
-  fn library_key_pressed_for_initial(press: KeyPress) -> Result<Update, Never> {
-    Ok(match press.modifiers & KeyPress::CONTROL {
-      1.. => Update::None,
-      0 => Update::Exit,
+  fn search_state(&self) -> Result<input::Search, Never> {
+    let Ok(text) = self.library.search.text();
+    Ok(match (&self.library.search_focus, text.len()) {
+      (SearchFocus::Field(_), _) => input::Search::Editing,
+      (SearchFocus::Covers, 0) => input::Search::Empty,
+      (SearchFocus::Covers, 1..) => input::Search::Filtered,
     })
   }
 
-  fn library_key_pressed_with_motion(
+  fn library_command(
     &mut self,
-    press: KeyPress,
+    command: Option<LibraryKey>,
     room: Size<u32>,
-    motion: Option<Direction>,
   ) -> Result<Update, Never> {
-    match motion {
-      Some(direction) => {
+    match command {
+      Some(LibraryKey::Open) => self.activate_cover(Activation::Focused),
+      Some(LibraryKey::Exit) => Ok(Update::Exit),
+      Some(LibraryKey::Move(motion)) => {
+        let Ok(next) = direction(motion);
         self.library.search_focus = SearchFocus::Covers;
-        self.move_selection(direction, room)
+        self.move_selection(next, room)
       }
-      None => self.edit_search(press),
+      Some(edit) => self.search_command(edit),
+      None => Ok(Update::None),
     }
   }
 
+  fn search_command(&mut self, command: LibraryKey) -> Result<Update, Never> {
+    self.library.search_focus = match command {
+      LibraryKey::Search => SearchFocus::Field(None),
+      LibraryKey::Leave => SearchFocus::Covers,
+      LibraryKey::Edit(press) => return self.edit_search(press),
+      LibraryKey::Move(_) | LibraryKey::Open | LibraryKey::Exit => return Ok(Update::None),
+    };
+    Ok(Update::Redraw)
+  }
+
   fn edit_search(&mut self, press: KeyPress) -> Result<Update, Never> {
-    const COMMAND_MODIFIERS: u32 = KeyPress::CONTROL | (1 << 3) | (1 << 6);
-
-    match (press.modifiers & COMMAND_MODIFIERS, press.key) {
-      (0, _) | (KeyPress::CONTROL, Keysym::BackSpace) => {}
-      _ => return Ok(Update::None),
-    }
-
     let Ok(edited) = self.library.search.typed_press(press);
 
     match edited {
@@ -1082,17 +1126,22 @@ impl App {
       (View::Reader(_), _) | (_, SearchFocus::Covers) => return Ok(Update::None),
     }
 
+    let committed = match change.commit.as_deref() {
+      Some(committed) => committed,
+      None => "",
+    };
     let Ok(typed) = self.library.search.apply_input(
       InputDeletion {
         before: change.delete_before,
         after: change.delete_after,
       },
-      match change.commit.as_deref() {
-        Some(committed) => committed,
-        None => "",
-      },
+      committed,
     );
 
+    self.after_composition(typed)
+  }
+
+  fn after_composition(&mut self, typed: console_input_text::Typed) -> Result<Update, Never> {
     match typed {
       console_input_text::Typed::Edited => self.reset_selection(),
       console_input_text::Typed::Moved | console_input_text::Typed::None => Ok(Update::Redraw),
@@ -1155,52 +1204,49 @@ impl App {
     Ok(Update::Redraw)
   }
 
-  fn reader_key_pressed(&mut self, press: KeyPress, room: Size<u32>) -> Result<Update, Never> {
-    match (press.key, press.kind) {
-      (Keysym::Escape, KeyPressKind::Repeated) => return Ok(Update::None),
-      _ => {}
-    }
-
+  fn reader_key_pressed(
+    &mut self,
+    press: PhysicalKeyPress,
+    room: Size<u32>,
+  ) -> Result<Update, Never> {
     match Typing::from(self.annotations.writing.is_some()) {
       Typing::Yes => return self.write_key(press),
       Typing::No => {}
     }
 
-    let key = press.key;
-    let Ok(turn) = turn_of(key);
+    let Ok(command) = self.controls.page(press);
+    self.reading_command(command, room)
+  }
 
-    let Ok(key_2) = Self::reader_key_pressed_meant(key);
-
-    match (self.annotations.tool, key_2, turn) {
-      (_, Keysym::Tab, _) => self.annotate(AnnotationEvent::Walked),
-      (Tool::Highlight | Tool::Text, Keysym::Up, _) => self.move_cursor(Turn::Back),
-      (Tool::Highlight | Tool::Text, Keysym::Down, _) => self.move_cursor(Turn::Forward),
-      (tool @ (Tool::Highlight | Tool::Text), Keysym::Return | Keysym::KP_Enter, _) => {
-        self.mark_cursor(tool)
-      }
-      (_, _, Some(turn_2)) => {
-        self.reader_action(Activation::Focused, Some(Control::Turn(turn_2)), room)
-      }
-      (_, Keysym::Escape | Keysym::BackSpace, None) => self.reader_key_pressed_page(),
-      (_, _, None) => Ok(Update::None),
+  fn reading_command(
+    &mut self,
+    command: Option<PageKey>,
+    room: Size<u32>,
+  ) -> Result<Update, Never> {
+    match command {
+      Some(PageKey::Tools) => self.annotate(AnnotationEvent::Walked),
+      Some(PageKey::Back) => self.reader_key_pressed_page(),
+      Some(action) => self.page_action(action, room),
+      None => Ok(Update::None),
     }
   }
 
-  fn reader_key_pressed_meant(key: Keysym) -> Result<Keysym, Never> {
-    let Ok(meant) = console_panel_user_interface::keys::meaning(
-      key,
-      console_panel_user_interface::keys::Driving::Panel,
-    );
-    Ok(match meant {
-      console_panel_user_interface::keys::Meaning::More => Keysym::Tab,
-      console_panel_user_interface::keys::Meaning::Abandon
-      | console_panel_user_interface::keys::Meaning::Choose
-      | console_panel_user_interface::keys::Meaning::None
-      | console_panel_user_interface::keys::Meaning::Nudge(_)
-      | console_panel_user_interface::keys::Meaning::Close
-      | console_panel_user_interface::keys::Meaning::Step(_)
-      | console_panel_user_interface::keys::Meaning::Tab(_) => key,
-    })
+  fn page_action(&mut self, action: PageKey, room: Size<u32>) -> Result<Update, Never> {
+    match (self.annotations.tool, action) {
+      (Tool::Highlight | Tool::Text, PageKey::Up) => self.move_cursor(Turn::Back),
+      (Tool::Highlight | Tool::Text, PageKey::Down) => self.move_cursor(Turn::Forward),
+      (tool @ (Tool::Highlight | Tool::Text), PageKey::Activate) => self.mark_cursor(tool),
+      (_, page) => self.page_motion(page, room),
+    }
+  }
+
+  fn page_motion(&mut self, action: PageKey, room: Size<u32>) -> Result<Update, Never> {
+    let turn = match action {
+      PageKey::Previous | PageKey::Up => Turn::Back,
+      PageKey::Next | PageKey::Down | PageKey::Activate => Turn::Forward,
+      PageKey::Back | PageKey::Tools => return Ok(Update::None),
+    };
+    self.reader_action(Activation::Focused, Some(Control::Turn(turn)), room)
   }
 
   fn reader_key_pressed_page(&mut self) -> Result<Update, Never> {
@@ -1212,31 +1258,16 @@ impl App {
     }
   }
 
-  fn write_key(&mut self, press: KeyPress) -> Result<Update, Never> {
-    let typed = match press.key {
-      Keysym::Escape => Some(Typed::Finished),
-      Keysym::BackSpace => Some({
-        let Ok(selected_modifiers) = Self::write_modifiers(press);
-        selected_modifiers
-      }),
-      Keysym::Return | Keysym::KP_Enter => Some(Typed::Newline),
-      key_2 => {
-        let Ok(written) = key_2.char();
-
-        written
-          .reject(|letter| letter.is_control())
-          .map(Typed::Letter)
-      }
-    };
-
+  fn write_key(&mut self, press: PhysicalKeyPress) -> Result<Update, Never> {
+    let Ok(written) = self.controls.writing(press);
+    let typed = written.map(|edit| match edit {
+      Writing::Finish => Typed::Finished,
+      Writing::Delete => Typed::Backspace,
+      Writing::DeleteWord => Typed::BackspaceWord,
+      Writing::Newline => Typed::Newline,
+      Writing::Character(letter) => Typed::Letter(letter),
+    });
     self.write_typed(typed)
-  }
-
-  fn write_modifiers(press: KeyPress) -> Result<Typed, Never> {
-    Ok(match press.modifiers & KeyPress::CONTROL {
-      1.. => Typed::BackspaceWord,
-      0 => Typed::Backspace,
-    })
   }
 
   fn write_typed(&mut self, typed: Option<Typed>) -> Result<Update, Never> {
@@ -1256,39 +1287,41 @@ impl App {
   fn annotate(&mut self, event: AnnotationEvent) -> Result<Update, Never> {
     let Ok(empty) = Annotations::empty();
     let state = std::mem::replace(&mut self.annotations, empty);
-    let Ok(Transition {
-      state: state_2,
-      effects,
-    }) = Annotating::transition(state, event);
+    let Ok(transition) = Annotating::transition(state, event);
+    self.annotations = transition.state;
     let mut update = Update::Redraw;
 
-    self.annotations = state_2;
-
-    for effect in effects {
-      match effect {
-        AnnotationEffect::Save(notes) => match &mut self.view {
-          View::Reader(reader) => {
-            let Ok(edits) = reader.write_notes(&notes);
-            reader.edits = edits;
-          }
-          View::Library => {}
-        },
-        AnnotationEffect::ShowKeyboard => {
-          let Ok(()) = (self.keyboard)(AutomaticAction::Open);
-        }
-        AnnotationEffect::HideKeyboard => {
-          let Ok(()) = (self.keyboard)(AutomaticAction::Close);
-        }
-        AnnotationEffect::Back => {
-          let Ok(closed) = self.put_book_away();
-          let Ok(merged) = merge(update, closed);
-
-          update = merged;
-        }
-      }
+    for effect in transition.effects {
+      let Ok(change) = self.annotation_effect(effect);
+      let Ok(merged) = merge(update, change);
+      update = merged;
     }
 
     Ok(update)
+  }
+
+  fn annotation_effect(&mut self, effect: AnnotationEffect) -> Result<Update, Never> {
+    match effect {
+      AnnotationEffect::Save(notes) => {
+        let Ok(()) = self.save_notes(&notes);
+      }
+      AnnotationEffect::ShowKeyboard => {
+        let Ok(()) = (self.keyboard)(AutomaticAction::Open);
+      }
+      AnnotationEffect::HideKeyboard => {
+        let Ok(()) = (self.keyboard)(AutomaticAction::Close);
+      }
+      AnnotationEffect::Back => return self.put_book_away(),
+    }
+
+    Ok(Update::None)
+  }
+
+  fn save_notes(&mut self, notes: &[Note]) -> Result<(), Never> {
+    match &mut self.view {
+      View::Reader(reader) => reader.save_notes(notes),
+      View::Library => Ok(()),
+    }
   }
 
   fn move_cursor(&mut self, way: Turn) -> Result<Update, Never> {
@@ -1301,27 +1334,11 @@ impl App {
   }
 
   fn mark_cursor(&mut self, tool: Tool) -> Result<Update, Never> {
-    let reader = match &self.view {
-      View::Reader(reader) => reader,
-      View::Library => return Ok(Update::None),
+    let (reader, block) = match (&self.view, self.annotations.cursor) {
+      (View::Reader(reader), Some(block)) => (reader, block),
+      (View::Library, _) | (_, None) => return Ok(Update::None),
     };
-
-    let Ok(text) = match self.annotations.cursor {
-      Some(block) => reader.block_text(block),
-      None => Ok(None),
-    };
-
-    let (block, end) = match (self.annotations.cursor, text.map(length)) {
-      (Some(block), Some(Ok(end))) => (block, end),
-      (None, _) | (_, None) => return Ok(Update::None),
-    };
-
-    let from = Spot {
-      section: reader.section,
-      block,
-      start: 0,
-    };
-    let Ok(made) = reader.made(tool, from, Spot { start: end, ..from });
+    let Ok(made) = reader.mark_block(tool, block);
 
     match made {
       Some(made_2) => self.annotate(AnnotationEvent::Made(made_2)),
@@ -1399,12 +1416,9 @@ impl App {
       View::Library => return Ok(Update::None),
     };
 
-    let reflows = match reader.content {
-      Content::Publication { .. } => size != self.appearance.text_size,
-      Content::PortableDocument { .. } | Content::Comic(_) => false,
-    };
+    let Ok(reflows) = reader.reflows(self.appearance.text_size, size);
 
-    match Modification::from(reflows) {
+    match reflows {
       Modification::Yes => {}
       Modification::No => return Ok(Update::None),
     }
@@ -1467,13 +1481,19 @@ impl App {
       },
     );
 
-    match (control, &self.annotations.writing) {
-      (Some(Control::Close), _) => self.close_book(),
-      (Some(Control::Turn(turn)), _) => self.turn_page(turn, room),
-      (Some(Control::Zoom(zoom)), _) => self.zoom(zoom),
-      (Some(Control::Rail(rail)), _) => self.press(rail, room),
-      (None, Some(_)) => self.annotate(AnnotationEvent::Dropped),
-      (None, None) => Ok(Update::None),
+    match control {
+      Some(Control::Close) => self.close_book(),
+      Some(Control::Turn(turn)) => self.turn_page(turn, room),
+      Some(Control::Zoom(zoom)) => self.zoom(zoom),
+      Some(Control::Rail(rail)) => self.press(rail, room),
+      None => self.finish_writing(),
+    }
+  }
+
+  fn finish_writing(&mut self) -> Result<Update, Never> {
+    match Typing::from(self.annotations.writing.is_some()) {
+      Typing::Yes => self.annotate(AnnotationEvent::Dropped),
+      Typing::No => Ok(Update::None),
     }
   }
 
@@ -1507,60 +1527,50 @@ impl App {
   fn begin_marking(&mut self, at: Point<i32>, room: Size<u32>) -> Result<Update, Never> {
     let Ok(control) = control_at(at, room);
     let Ok(on_a_note) = self.note_part_at(at, room);
-    let tool = self.annotations.tool;
-
-    let reader = match &self.view {
-      View::Reader(reader) => reader,
-      View::Library => return Ok(Update::None),
-    };
-
-    let touch = match (on_a_note, control, tool) {
-      (Some((spot, _)), _, Tool::Eraser) => Touch::Erasing(Some(Target::Note(spot))),
-      (Some(_), _, _) | (None, Some(_), _) | (None, None, Tool::Read) => return Ok(Update::None),
-      (None, None, Tool::Highlight | Tool::Text) => {
-        let Ok(spot) = reader.spot_at(at, room);
-
-        match spot {
-          Some(spot_2) => Touch::Selecting(spot_2),
-          None => return Ok(Update::None),
-        }
+    let tool = match (on_a_note, control, self.annotations.tool) {
+      (Some((spot, _)), _, Tool::Eraser) => {
+        return self.annotate(AnnotationEvent::Touched(Touch::Erasing(Some(
+          Target::Note(spot),
+        ))));
       }
-      (None, None, Tool::Pen) => Touch::Drawing(at),
-      (None, None, Tool::Eraser) => {
-        let Ok(target) = reader.target_under(&self.annotations.notes, at, room);
-
-        Touch::Erasing(target)
-      }
+      (Some(_), _, _) | (None, Some(_), _) => return Ok(Update::None),
+      (None, None, tool) => tool,
     };
+    let Ok(marking) = Marking::start(tool);
 
-    self.annotate(AnnotationEvent::Touched(touch))
+    match marking {
+      Some(start) => self.mark_at(start, at, room, AnnotationEvent::Touched),
+      None => Ok(Update::None),
+    }
   }
 
   fn continue_marking(&mut self, at: Point<i32>, room: Size<u32>) -> Result<Update, Never> {
+    let marking = match self.annotations.gesture {
+      Gesture::None => return Ok(Update::None),
+      Gesture::Selecting { .. } => Marking::Select,
+      Gesture::Drawing(_) => Marking::Draw,
+      Gesture::Erasing => Marking::Erase,
+    };
+    self.mark_at(marking, at, room, AnnotationEvent::Moved)
+  }
+
+  fn mark_at(
+    &mut self,
+    marking: Marking,
+    at: Point<i32>,
+    room: Size<u32>,
+    event: fn(Touch) -> AnnotationEvent,
+  ) -> Result<Update, Never> {
     let reader = match &self.view {
       View::Reader(reader) => reader,
       View::Library => return Ok(Update::None),
     };
+    let Ok(hit) = reader.marking_touch(marking, &self.annotations.notes, at, room);
 
-    let touch = match &self.annotations.gesture {
-      Gesture::None => return Ok(Update::None),
-      Gesture::Selecting { .. } => {
-        let Ok(spot) = reader.spot_at(at, room);
-
-        match spot {
-          Some(spot_2) => Touch::Selecting(spot_2),
-          None => return Ok(Update::None),
-        }
-      }
-      Gesture::Drawing(_) => Touch::Drawing(at),
-      Gesture::Erasing => {
-        let Ok(target) = reader.target_under(&self.annotations.notes, at, room);
-
-        Touch::Erasing(target)
-      }
-    };
-
-    self.annotate(AnnotationEvent::Moved(touch))
+    match hit {
+      Some(touch) => self.annotate(event(touch)),
+      None => Ok(Update::None),
+    }
   }
 
   fn stop_marking(&mut self) -> Result<(), Never> {
@@ -1575,21 +1585,18 @@ impl App {
   }
 
   fn finish_marking(&mut self, room: Size<u32>) -> Result<Option<Update>, Never> {
-    let reader = match &self.view {
-      View::Reader(reader) => reader,
-      View::Library => return Ok(None),
-    };
-
-    let Ok(made) = match (&self.annotations.gesture, self.annotations.tool) {
-      (Gesture::None, _) => return Ok(None),
-      (Gesture::Selecting { from, to }, tool) => reader.made(tool, *from, *to),
-      (Gesture::Drawing(stroke), _) => reader.handwriting(
+    let Ok(made) = match (&self.view, &self.annotations.gesture, self.annotations.tool) {
+      (View::Library, _, _) | (_, Gesture::None, _) => return Ok(None),
+      (View::Reader(reader), Gesture::Selecting { from, to }, tool) => {
+        reader.made(tool, *from, *to)
+      }
+      (View::Reader(reader), Gesture::Drawing(stroke), _) => reader.handwriting(
         &self.annotations.notes,
         stroke,
         self.annotations.scope,
         room,
       ),
-      (Gesture::Erasing, _) => Ok(None),
+      (View::Reader(_), Gesture::Erasing, _) => Ok(None),
     };
 
     self.finish_made(made)
@@ -1664,6 +1671,21 @@ impl Responder for App {
     press: KeyPress,
     room: Size<u32>,
   ) -> Result<Update, Never> {
+    self.physical_key_pressed(
+      PhysicalKeyPress {
+        code: 0,
+        depressed_modifiers: press.modifiers,
+        translated: press,
+      },
+      room,
+    )
+  }
+
+  fn physical_key_pressed(
+    &mut self,
+    press: PhysicalKeyPress,
+    room: Size<u32>,
+  ) -> Result<Update, Never> {
     let Ok(screen) = self.screen();
 
     match screen {
@@ -1686,26 +1708,13 @@ impl Responder for App {
 
         self.continue_marking(at_3, room)
       }
-      PointerEvent::Pinched { by } => {
-        self.pointer_down = None;
-
-        let Ok(()) = self.stop_marking();
-
-        self.pinched(TextScale(by))
-      }
       PointerEvent::Up => {
         self.pinch = None;
 
         self.pointer_event_for_up(room)
       }
-      PointerEvent::Cancelled | PointerEvent::Left => {
-        self.pointer_down = None;
-        self.pointer_at = None;
-        self.pinch = None;
-
-        let Ok(()) = self.stop_marking();
-
-        Ok(Update::Redraw)
+      PointerEvent::Cancelled | PointerEvent::Left | PointerEvent::Pinched { .. } => {
+        self.interrupt_pointer(event)
       }
       PointerEvent::Scrolled { .. } => Ok(Update::None),
     }
@@ -1713,6 +1722,24 @@ impl Responder for App {
 }
 
 impl App {
+  fn interrupt_pointer(&mut self, event: PointerEvent) -> Result<Update, Never> {
+    self.pointer_down = None;
+    let Ok(()) = self.stop_marking();
+
+    match event {
+      PointerEvent::Pinched { by } => self.pinched(TextScale(by)),
+      PointerEvent::Cancelled | PointerEvent::Left => {
+        self.pointer_at = None;
+        self.pinch = None;
+        Ok(Update::Redraw)
+      }
+      PointerEvent::Down { .. }
+      | PointerEvent::Moved { .. }
+      | PointerEvent::Up
+      | PointerEvent::Scrolled { .. } => Ok(Update::None),
+    }
+  }
+
   fn pointer_event_for_down(
     &mut self,
     room: Size<u32>,
@@ -2142,6 +2169,8 @@ impl Reader {
       restore,
       cache: kept.cache,
       notes_at: Some(kept.notes_at),
+      base: None,
+      destination: recovery::Destination::Original,
       edits: Edits::Saved,
       live: LiveText::Unasked,
       languages: None,
@@ -2723,17 +2752,8 @@ impl Library {
       editing: draft.editing,
     }
     .caret();
-    let Ok(text) = self.search.text();
-    let Ok(before) = self.search.before_caret();
-    let Ok(cursor) = fitted::<_, u32>(before.len());
-    Ok(Some(TextInputState {
-      content: InputContent::Plain(Some(Surrounding {
-        text: text.to_owned(),
-        cursor,
-      })),
-      cursor: caret,
-      identity: 1,
-    }))
+    let Ok(parts) = field::TextParts::from_field(&self.search);
+    parts.plain_input(caret, 1).map(Some)
   }
 }
 
@@ -2909,33 +2929,48 @@ impl Reader {
 
   fn load_picture(&self, within: Size<u32>) -> Result<Option<Pixels>, Never> {
     let Ok(section) = console_core_number_conversion::index(self.section);
-    let Ok(page) = console_core_number_conversion::index(self.page);
 
-    let (named, archive) = match &self.content {
+    match &self.content {
       Content::PortableDocument { .. } => {
-        return render_document_page(&self.book.path, self.section, within);
+        render_document_page(&self.book.path, self.section, within)
       }
       Content::Comic(comic) => match comic.pages.get(section) {
-        Some(named) => (named.clone(), &comic.archive),
-        None => return Ok(None),
+        Some(name) => self.extract_picture(&comic.archive, name, within),
+        None => Ok(None),
       },
-      Content::Publication { book, pages, .. } => {
-        match (pages.get(page), book.publication.chapters.get(section)) {
-          (Some(Page::Picture(link)), Some(chapter)) => {
-            let Ok(named) = flow::resolve(Relative {
-              base: chapter,
-              path: link,
-            });
+      Content::Publication { book, pages, .. } => self.publication_picture(book, pages, within),
+    }
+  }
 
-            (named, &book.archive)
-          }
-          (Some(Page::Text(_)) | None, _) | (_, None) => return Ok(None),
-        }
+  fn publication_picture(
+    &self,
+    book: &OpenPublication,
+    pages: &[Page],
+    within: Size<u32>,
+  ) -> Result<Option<Pixels>, Never> {
+    let Ok(section) = console_core_number_conversion::index(self.section);
+    let Ok(page) = console_core_number_conversion::index(self.page);
+
+    match (pages.get(page), book.publication.chapters.get(section)) {
+      (Some(Page::Picture(link)), Some(chapter)) => {
+        let Ok(named) = flow::resolve(Relative {
+          base: chapter,
+          path: link,
+        });
+        self.extract_picture(&book.archive, &named, within)
       }
-    };
+      (Some(Page::Text(_)) | None, _) | (_, None) => Ok(None),
+    }
+  }
 
-    match archive.extract(&named) {
-      Ok(bytes) => decode_image(&self.cache, &named, &bytes, within),
+  fn extract_picture(
+    &self,
+    archive: &open::Archive,
+    named: &str,
+    within: Size<u32>,
+  ) -> Result<Option<Pixels>, Never> {
+    match archive.extract(named) {
+      Ok(bytes) => decode_image(&self.cache, named, &bytes, within),
       Err(fault) => {
         eprintln!("books: {fault}");
 
@@ -2956,6 +2991,8 @@ impl Reader {
 
     Ok(match contents.text() {
       Ok(Some(text)) => {
+        let Ok(base) = console_core_checksums::sha256::of(text.as_bytes());
+        self.base = Some(base);
         let Ok(read) = notes::parse(&text);
 
         read
@@ -2974,7 +3011,24 @@ impl Reader {
     })
   }
 
-  fn write_notes(&self, notes: &[Note]) -> Result<Edits, Never> {
+  fn save_notes(&mut self, notes: &[Note]) -> Result<(), Never> {
+    let Ok(text) = notes::serialize(&self.book.title, notes);
+    let Ok(edits) = self.write_notes(&text);
+    self.edits = edits;
+
+    match edits {
+      Edits::Saved => {
+        let Ok(base) = console_core_checksums::sha256::of(text.as_bytes());
+        self.base = Some(base);
+        self.destination = recovery::Destination::Original;
+      }
+      Edits::Unsaved => {}
+    }
+
+    Ok(())
+  }
+
+  fn write_notes(&self, text: &str) -> Result<Edits, Never> {
     let at = match &self.notes_at {
       Some(at) => at,
       None => {
@@ -2986,12 +3040,20 @@ impl Reader {
       }
     };
 
-    let Ok(text) = notes::serialize(&self.book.title, notes);
+    self.write_to(at, text)
+  }
 
-    match LocalFiles::run(console_core_atomic_writes::whole_with_folders(
-      at,
-      text.as_bytes(),
-    )) {
+  fn write_to(&self, at: &Path, text: &str) -> Result<Edits, Never> {
+    let result = match self.destination {
+      recovery::Destination::Original => LocalFiles::run(
+        console_core_atomic_writes::whole_with_folders(at, text.as_bytes()),
+      ),
+      recovery::Destination::NewCopy => LocalFiles::run(
+        console_core_atomic_writes::whole_in_new_file_with_folders(at, text.as_bytes()),
+      ),
+    };
+
+    match result {
       Ok(()) => Ok(Edits::Saved),
       Err(fault) => {
         console_core_logging::warn!("books: the notes were not kept: {fault}");
@@ -3001,14 +3063,22 @@ impl Reader {
   }
 
   fn page_lines(&self) -> Result<Vec<pages::Line>, Never> {
+    let Ok(lines) = self.text_lines();
+    Ok(match lines {
+      Some(text) => text.to_vec(),
+      None => Vec::new(),
+    })
+  }
+
+  fn text_lines(&self) -> Result<Option<&[pages::Line]>, Never> {
     let Ok(page) = console_core_number_conversion::index(self.page);
 
     Ok(match &self.content {
       Content::Publication { pages, .. } => match pages.get(page) {
-        Some(Page::Text(lines)) => lines.clone(),
-        Some(Page::Picture(_)) | None => Vec::new(),
+        Some(Page::Text(lines)) => Some(lines.as_slice()),
+        Some(Page::Picture(_)) | None => None,
       },
-      Content::PortableDocument { .. } | Content::Comic(_) => Vec::new(),
+      Content::PortableDocument { .. } | Content::Comic(_) => None,
     })
   }
 
@@ -3197,6 +3267,46 @@ impl Reader {
         }
       }
     })
+  }
+
+  fn reflows(&self, previous: TextSize, size: TextSize) -> Result<Modification, Never> {
+    Ok(match self.content {
+      Content::Publication { .. } => Modification::from(size != previous),
+      Content::PortableDocument { .. } | Content::Comic(_) => Modification::No,
+    })
+  }
+
+  fn marking_touch(
+    &self,
+    marking: Marking,
+    notes: &[Note],
+    at: Point<i32>,
+    room: Size<u32>,
+  ) -> Result<Option<Touch>, Never> {
+    match marking {
+      Marking::Select => self
+        .spot_at(at, room)
+        .map(|spot| spot.map(Touch::Selecting)),
+      Marking::Draw => Ok(Some(Touch::Drawing(at))),
+      Marking::Erase => {
+        let Ok(target) = self.target_under(notes, at, room);
+        Ok(Some(Touch::Erasing(target)))
+      }
+    }
+  }
+
+  fn mark_block(&self, tool: Tool, block: u32) -> Result<Option<Made>, Never> {
+    let Ok(text) = self.block_text(block);
+    let end = match text.map(length) {
+      Some(Ok(end)) => end,
+      None => return Ok(None),
+    };
+    let from = Spot {
+      section: self.section,
+      block,
+      start: 0,
+    };
+    self.made(tool, from, Spot { start: end, ..from })
   }
 
   fn made(&self, tool: Tool, from: Spot, to: Spot) -> Result<Option<Made>, Never> {
@@ -3584,7 +3694,6 @@ impl Reader {
     room: Size<u32>,
   ) -> Result<Option<Rubbed>, Never> {
     let Ok(measured) = self.measure(room);
-    let Ok(reach) = fitted::<u32, i32>(ERASER_REACH);
 
     let now = match measured {
       Some(now) => now,
@@ -3597,58 +3706,16 @@ impl Reader {
     {
       let Ok(origin) = self.origin_on_page(note.spot, room);
 
-      match (&note.mark, origin) {
-        (Mark::Handwriting { strokes, size, .. }, Some(origin_2)) => {
-          let found = (0_u32..).zip(strokes.iter()).find(|(_, stroke)| {
-            let placed: Vec<Point<f64>> = stroke
-              .0
-              .iter()
-              .map(|point| {
-                let Ok(grown) = notes::scaled(
-                  *point,
-                  Scale {
-                    written: *size,
-                    now,
-                  },
-                );
+      let Ok(hit) = rubbed_stroke(note, origin, now, at);
 
-                Point {
-                  x: f64::from(grown.x.within_limits_add(origin_2.x)),
-                  y: f64::from(grown.y.within_limits_add(origin_2.y)),
-                }
-              })
-              .collect();
-            let lone = placed.first().map(|point| [*point, *point]);
-
-            placed
-              .windows(2)
-              .flat_map(|pair| match pair {
-                [from, to] => Some([*from, *to]),
-                _ => None,
-              })
-              .chain(lone)
-              .any(|pair| {
-                let segment = LineSegment::from(pair);
-                let Ok(away) = segment.distance_to(Point {
-                  x: f64::from(at.x),
-                  y: f64::from(at.y),
-                });
-
-                away <= f64::from(reach)
-              })
-          });
-
-          match found.map(|(stroke, _)| stroke) {
-            Some(stroke) => {
-              return Ok(Some(Rubbed {
-                note: index,
-                stroke,
-              }));
-            }
-            None => {}
-          }
+      match hit {
+        Some(stroke) => {
+          return Ok(Some(Rubbed {
+            note: index,
+            stroke,
+          }));
         }
-        (Mark::Handwriting { .. }, None) | (Mark::Highlight { .. } | Mark::Text { .. }, _) => {}
+        None => {}
       }
     }
 
@@ -3656,83 +3723,147 @@ impl Reader {
   }
 }
 
+fn rubbed_stroke(
+  note: &Note,
+  position: Option<Point<i32>>,
+  now: u32,
+  at: Point<i32>,
+) -> Result<Option<u32>, Never> {
+  let (strokes, origin, scale) = match (&note.mark, position) {
+    (Mark::Handwriting { strokes, size, .. }, Some(point)) => (
+      strokes,
+      point,
+      Scale {
+        written: *size,
+        now,
+      },
+    ),
+    (Mark::Handwriting { .. }, None) | (Mark::Highlight { .. } | Mark::Text { .. }, _) => {
+      return Ok(None);
+    }
+  };
+  let Ok(reach) = fitted::<u32, i32>(ERASER_REACH);
+  let found = (0_u32..).zip(strokes.iter()).find(|(_, stroke)| {
+    let placed: Vec<Point<f64>> = stroke
+      .0
+      .iter()
+      .map(|point| {
+        let Ok(grown) = notes::scaled(*point, scale);
+
+        Point {
+          x: f64::from(grown.x.within_limits_add(origin.x)),
+          y: f64::from(grown.y.within_limits_add(origin.y)),
+        }
+      })
+      .collect();
+    let lone = placed.first().map(|point| [*point, *point]);
+
+    placed
+      .windows(2)
+      .flat_map(|pair| match pair {
+        [from, to] => Some([*from, *to]),
+        _ => None,
+      })
+      .chain(lone)
+      .any(|pair| {
+        let segment = LineSegment::from(pair);
+        let Ok(away) = segment.distance_to(Point {
+          x: f64::from(at.x),
+          y: f64::from(at.y),
+        });
+
+        away <= f64::from(reach)
+      })
+  });
+
+  Ok(found.map(|(index, _)| index))
+}
+
 impl Reader {
   fn run_place(&self, spot: Spot, end: u32, room: Size<u32>) -> Result<Option<RunPlace>, Never> {
-    let Ok(aside) = fitted::<u32, i32>(NOTE_ICON.within_limits_add(8));
-    let Ok(icon) = fitted::<u32, i32>(NOTE_ICON);
-
     match &self.content {
-      Content::Publication { .. } => {
-        let Ok(lines) = self.page_lines();
-        let covering: Vec<&pages::Line> = lines
-          .iter()
-          .reject(|line| {
-            let Ok(wide) = length(&line.text);
-
-            (
-              line.block,
-              spot.start < line.start.within_limits_add(wide),
-              line.start < end,
-            ) != (spot.block, true, true)
-          })
-          .collect();
-
-        let (first, last) = match (covering.first(), covering.last()) {
-          (Some(first), Some(last)) => (*first, *last),
-          (None, _) | (_, None) => return Ok(None),
-        };
-
-        let Ok(top) = line_origin(first, room);
-        let Ok(bottom) = line_origin(last, room);
-        let Ok(tall) = self.appearance.line_height(last.style);
-        let Ok(tall_2) = fitted::<u32, i32>(tall);
-
-        Ok(Some(RunPlace {
-          top: top.y,
-          bottom: bottom.y.within_limits_add(tall_2),
-          left: top.x,
-          icon: Point {
-            x: top.x.within_limits_subtract(aside),
-            y: top.y,
-          },
-        }))
-      }
-      Content::PortableDocument { .. } | Content::Comic(_) => {
-        let Ok(paragraphs) = self.paragraphs();
-        let Ok(frame) = self.picture_frame(room);
-        let Ok(at) = console_core_number_conversion::index(spot.block);
-
-        let (paragraph, frame_3) = match (
-          paragraphs.and_then(|paragraphs_2| paragraphs_2.get(at)),
-          frame,
-        ) {
-          (Some(paragraph), Some(frame_2)) => (paragraph, frame_2),
-          (None, _) | (_, None) => return Ok(None),
-        };
-
-        let Ok(areas) = live_text::areas(paragraph, &(spot.start..end));
-
-        let (first, last) = match (areas.first(), areas.last()) {
-          (Some(first), Some(last)) => (*first, *last),
-          (None, _) | (_, None) => return Ok(None),
-        };
-
-        let Ok((from, _)) = on_the_frame(first, frame_3);
-        let Ok((_, to)) = on_the_frame(last, frame_3);
-        let Ok(top) =
-          console_core_number_conversion::whole_i32(first.top.0 * f64::from(frame_3.size.height));
-
-        Ok(Some(RunPlace {
-          top: frame_3.at.y.within_limits_add(top),
-          bottom: to.y,
-          left: from.x,
-          icon: Point {
-            x: to.x.within_limits_add(4),
-            y: to.y.within_limits_subtract(icon),
-          },
-        }))
-      }
+      Content::Publication { .. } => self.text_run(spot, end, room),
+      Content::PortableDocument { .. } | Content::Comic(_) => self.picture_run(spot, end, room),
     }
+  }
+
+  fn text_run(&self, spot: Spot, end: u32, room: Size<u32>) -> Result<Option<RunPlace>, Never> {
+    let Ok(aside) = fitted::<u32, i32>(NOTE_ICON.within_limits_add(8));
+    let Ok(lines) = self.page_lines();
+    let covering: Vec<&pages::Line> = lines
+      .iter()
+      .reject(|line| {
+        let Ok(wide) = length(&line.text);
+
+        (
+          line.block,
+          spot.start < line.start.within_limits_add(wide),
+          line.start < end,
+        ) != (spot.block, true, true)
+      })
+      .collect();
+
+    let (first, last) = match (covering.first(), covering.last()) {
+      (Some(first), Some(last)) => (*first, *last),
+      (None, _) | (_, None) => return Ok(None),
+    };
+
+    let Ok(top) = line_origin(first, room);
+    let Ok(bottom) = line_origin(last, room);
+    let Ok(tall) = self.appearance.line_height(last.style);
+    let Ok(tall_2) = fitted::<u32, i32>(tall);
+
+    Ok(Some(RunPlace {
+      top: top.y,
+      bottom: bottom.y.within_limits_add(tall_2),
+      left: top.x,
+      icon: Point {
+        x: top.x.within_limits_subtract(aside),
+        y: top.y,
+      },
+    }))
+  }
+
+  fn picture_run(
+    &self,
+    spot: Spot,
+    end: u32,
+    room: Size<u32>,
+  ) -> Result<Option<RunPlace>, Never> {
+    let Ok(icon) = fitted::<u32, i32>(NOTE_ICON);
+    let Ok(paragraphs) = self.paragraphs();
+    let Ok(frame) = self.picture_frame(room);
+    let Ok(at) = console_core_number_conversion::index(spot.block);
+
+    let (paragraph, frame_3) = match (
+      paragraphs.and_then(|paragraphs_2| paragraphs_2.get(at)),
+      frame,
+    ) {
+      (Some(paragraph), Some(frame_2)) => (paragraph, frame_2),
+      (None, _) | (_, None) => return Ok(None),
+    };
+
+    let Ok(areas) = live_text::areas(paragraph, &(spot.start..end));
+
+    let (first, last) = match (areas.first(), areas.last()) {
+      (Some(first), Some(last)) => (*first, *last),
+      (None, _) | (_, None) => return Ok(None),
+    };
+
+    let Ok((from, _)) = on_the_frame(first, frame_3);
+    let Ok((_, to)) = on_the_frame(last, frame_3);
+    let Ok(top) =
+      console_core_number_conversion::whole_i32(first.top.0 * f64::from(frame_3.size.height));
+
+    Ok(Some(RunPlace {
+      top: frame_3.at.y.within_limits_add(top),
+      bottom: to.y,
+      left: from.x,
+      icon: Point {
+        x: to.x.within_limits_add(4),
+        y: to.y.within_limits_subtract(icon),
+      },
+    }))
   }
 }
 
@@ -3856,6 +3987,10 @@ impl Reader {
       ) => return Ok(()),
     };
 
+    self.load_live_text(wanted)
+  }
+
+  fn load_live_text(&mut self, wanted: u32) -> Result<(), Never> {
     let Ok(folder) = self.words_folder();
     let file_name = format!("{}-{wanted}", self.book.name);
     let checked = match FileName::new(&file_name) {
@@ -4316,13 +4451,10 @@ fn page_text(lines: &[pages::Line]) -> Result<String, Never> {
   let mut last: Option<u32> = None;
 
   for line in lines {
-    let between = match (last, text.is_empty()) {
-      (_, true) => "",
-      (Some(block), false) => match block.cmp(&line.block) {
-        core::cmp::Ordering::Equal => " ",
-        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => "\n",
-      },
-      (None, false) => " ",
+    let between = match (text.is_empty(), last == Some(line.block)) {
+      (true, _) => "",
+      (false, true) => " ",
+      (false, false) => "\n",
     };
 
     text.push_str(between);
@@ -4463,20 +4595,13 @@ fn reader_shapes(
   let Ok(()) = reader.ask_live_text(annotations.tool, &annotations.notes);
   let Ok(ground) = background(room, look.ground);
   let mut shapes = vec![ground];
-  let Ok(page) = console_core_number_conversion::index(reader.page);
-  let lines = match &reader.content {
-    Content::Publication { pages, .. } => match pages.get(page) {
-      Some(Page::Text(lines)) => Some(lines.clone()),
-      Some(Page::Picture(_)) | None => None,
-    },
-    Content::PortableDocument { .. } | Content::Comic(_) => None,
-  };
+  let Ok(lines) = reader.text_lines();
 
   match lines {
     Some(lines_2) => {
-      let Ok(marked) = highlight_shapes(reader, annotations, &lines_2, room, look);
-      let Ok(cursor) = cursor_shapes(reader, annotations.cursor, &lines_2, room, look);
-      let Ok(text) = text_page_shapes(&lines_2, room, look.ink, reader.appearance);
+      let Ok(marked) = highlight_shapes(reader, annotations, lines_2, room, look);
+      let Ok(cursor) = cursor_shapes(reader, annotations.cursor, lines_2, room, look);
+      let Ok(text) = text_page_shapes(lines_2, room, look.ink, reader.appearance);
 
       shapes.extend(marked);
       shapes.extend(cursor);
@@ -4645,6 +4770,13 @@ fn marked_line_shape(
   })
 }
 
+fn highlight_color(underline: Underline, look: Look) -> Result<Oklch, Never> {
+  Ok(match underline {
+    Underline::Filled => look.highlight,
+    Underline::Ruled => look.pen,
+  })
+}
+
 fn picture_highlight_shapes(
   reader: &Reader,
   annotations: &Annotations,
@@ -4665,21 +4797,14 @@ fn picture_highlight_shapes(
   let marked = runs
     .iter()
     .map(|(block, run, underline)| {
-      let color = match underline {
-        Underline::Filled => look.highlight,
-        Underline::Ruled => look.pen,
-      };
+      let Ok(color) = highlight_color(*underline, look);
 
       (*block, run.clone(), color)
     })
     .chain(cursor.map(|(block, run)| (block, run, look.pen)));
 
   for (block, run, color) in marked {
-    let Ok(at) = console_core_number_conversion::index(block);
-    let Ok(covered) = match paragraphs_3.get(at) {
-      Some(paragraph) => live_text::areas(paragraph, &run),
-      None => Ok(Vec::new()),
-    };
+    let Ok(covered) = covered_areas(paragraphs_3, block, run);
 
     for area in covered {
       let Ok(placed) = on_the_frame(area, frame_3);
@@ -4696,6 +4821,19 @@ fn picture_highlight_shapes(
   }
 
   Ok(shapes)
+}
+
+fn covered_areas(
+  paragraphs: &[Paragraph],
+  block: u32,
+  run: std::ops::Range<u32>,
+) -> Result<Vec<live_text::Area>, Never> {
+  let Ok(at) = console_core_number_conversion::index(block);
+
+  match paragraphs.get(at) {
+    Some(paragraph) => live_text::areas(paragraph, &run),
+    None => Ok(Vec::new()),
+  }
 }
 
 fn on_the_frame(area: live_text::Area, frame: Panel) -> Result<(Point<i32>, Point<i32>), Never> {
@@ -4913,15 +5051,10 @@ fn note_frames(
     let writing = Typing::from(written == Some(note.spot));
     let Ok(placed) = reader.run_place(note.spot, end, room);
 
-    let place = match (placed, writing) {
-      (Some(place), _) => place,
-      (None, Typing::Yes) => RunPlace {
-        top: edge,
-        bottom: edge,
-        left,
-        icon: Point { x: left, y: edge },
-      },
-      (None, Typing::No) => continue,
+    let Ok(position) = note_position(placed, writing, Point { x: left, y: edge });
+    let place = match position {
+      Some(place) => place,
+      None => continue,
     };
 
     let Ok(shown) = note_frames_shown(room, text, popup, writing, place);
@@ -4933,6 +5066,23 @@ fn note_frames(
   }
 
   Ok(frames)
+}
+
+fn note_position(
+  placed: Option<RunPlace>,
+  writing: Typing,
+  fallback: Point<i32>,
+) -> Result<Option<RunPlace>, Never> {
+  Ok(match (placed, writing) {
+    (Some(place), _) => Some(place),
+    (None, Typing::Yes) => Some(RunPlace {
+      top: fallback.y,
+      bottom: fallback.y,
+      left: fallback.x,
+      icon: fallback,
+    }),
+    (None, Typing::No) => None,
+  })
 }
 
 fn note_frames_shown(
@@ -5036,21 +5186,25 @@ fn note_part(frames: &[NoteFrame], at: Point<i32>) -> Result<Option<(Spot, NoteP
         Ok(console_panel_user_interface::ui::shapes::Covers::Yes) => Some(NotePart::Icon),
         Ok(console_panel_user_interface::ui::shapes::Covers::No) => None,
       },
-      Shown::Card { card, close, .. } => match (close.covers(at), card.covers(at)) {
-        (Ok(console_panel_user_interface::ui::shapes::Covers::Yes), _) => Some(NotePart::Close),
-        (
-          Ok(console_panel_user_interface::ui::shapes::Covers::No),
-          Ok(console_panel_user_interface::ui::shapes::Covers::Yes),
-        ) => Some(NotePart::Card),
-        (
-          Ok(console_panel_user_interface::ui::shapes::Covers::No),
-          Ok(console_panel_user_interface::ui::shapes::Covers::No),
-        ) => None,
-      },
+      Shown::Card { card, close, .. } => {
+        let Ok(hit) = card_part(card, close, at);
+        hit
+      }
     };
 
     part.map(|part_2| (frame.at, part_2))
   }))
+}
+
+fn card_part(card: &Panel, close: &Panel, at: Point<i32>) -> Result<Option<NotePart>, Never> {
+  use console_panel_user_interface::ui::shapes::Covers;
+  let Ok(on_close) = close.covers(at);
+  let Ok(on_card) = card.covers(at);
+  Ok(match (on_close, on_card) {
+    (Covers::Yes, _) => Some(NotePart::Close),
+    (Covers::No, Covers::Yes) => Some(NotePart::Card),
+    (Covers::No, Covers::No) => None,
+  })
 }
 
 fn note_shapes(frames: &[NoteFrame], look: Look) -> Result<Vec<Shape>, Never> {
@@ -5167,15 +5321,21 @@ fn note_shapes(frames: &[NoteFrame], look: Look) -> Result<Vec<Shape>, Never> {
 
 fn glyph(rail: Rail, scope: Scope) -> Result<&'static str, Never> {
   Ok(match (rail, scope) {
-    (Rail::Tool(Tool::Read), _) => READING,
-    (Rail::Tool(Tool::Highlight), _) => MARKER,
-    (Rail::Tool(Tool::Text), _) => NOTE,
-    (Rail::Tool(Tool::Pen), _) => PENCIL,
-    (Rail::Tool(Tool::Eraser), _) => ERASER,
+    (Rail::Tool(tool), _) => return tool_glyph(tool),
     (Rail::Scope, Scope::Page) => ON_THE_PAGE,
     (Rail::Scope, Scope::Paragraph) => ON_THE_PARAGRAPH,
     (Rail::Undo, _) => UNDO,
     (Rail::Redo, _) => REDO,
+  })
+}
+
+fn tool_glyph(tool: Tool) -> Result<&'static str, Never> {
+  Ok(match tool {
+    Tool::Read => READING,
+    Tool::Highlight => MARKER,
+    Tool::Text => NOTE,
+    Tool::Pen => PENCIL,
+    Tool::Eraser => ERASER,
   })
 }
 
@@ -5469,6 +5629,7 @@ mod tests {
   use super::*;
   use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
   use console_panel_user_interface::reading::appearance::Paint;
+  use console_panel_user_interface::ui::surface::{KeyPressKind, Keysym};
 
   #[test]
   fn a_book_that_lands_in_books_while_the_library_is_open_is_on_the_shelf()
@@ -5482,11 +5643,14 @@ mod tests {
     ))?;
     let Ok(mut open) = Library::of(home.clone());
 
-    assert_eq!(open.books.len(), 0);
+    let Ok(before) = open.visible_books();
+    assert!(before.is_empty());
 
     let book = folder.join("Meditations [2680].epub");
     LocalFiles::run(console_core_atomic_writes::whole(&book, b""))?;
-    let song = home.join("Music").join("Africa [x].opus");
+    let Ok(music) =
+      console_core_places::LocalPlaces::run(console_core_places::Folder::Music.under(&home));
+    let song = music.join("Africa [x].opus");
 
     let Ok(elsewhere) = open.apply_change(&Change {
       event_group: EventGroup::Path(folder.clone()),
@@ -5505,7 +5669,8 @@ mod tests {
       Update::Redraw,
       "the finished download went unnoticed"
     );
-    assert_eq!(open.books.len(), 1);
+    let Ok(after) = open.visible_books();
+    assert_eq!(after.len(), 1);
 
     LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
       &home,
@@ -5745,7 +5910,10 @@ mod tests {
     let wearing = Wearing::out_of(&spent)?;
     let Ok(library) = Library::of(home.clone());
     let Ok(annotations) = Annotations::empty();
+    let Ok(drafts) = window::Recovery::under(&home);
     let mut app = App {
+      drafts,
+      controls: Controls::default(),
       library,
       view: View::Library,
       wearing,
@@ -5789,7 +5957,7 @@ mod tests {
     let Ok(escape) = KeyPress::unmodified(Keysym::Escape);
 
     assert!(matches!(
-      app.library_key_pressed(escape, ROOM),
+      app.key_pressed_with_modifiers(escape, ROOM),
       Ok(Update::Redraw)
     ));
     assert!(matches!(app.library.search_focus, SearchFocus::Covers));
@@ -5799,11 +5967,11 @@ mod tests {
       ..escape
     };
     assert!(matches!(
-      app.library_key_pressed(repeated, ROOM),
+      app.key_pressed_with_modifiers(repeated, ROOM),
       Ok(Update::None)
     ));
     assert!(matches!(
-      app.library_key_pressed(escape, ROOM),
+      app.key_pressed_with_modifiers(escape, ROOM),
       Ok(Update::None)
     ));
     assert_eq!(app.library.search.text(), Ok("story"));
@@ -6297,6 +6465,76 @@ mod tests {
         y: panel.size.height.within_limits_divide(2),
       },
     )
+  }
+
+  #[test]
+  fn an_interrupted_annotation_preserves_an_external_revision() -> Result<(), Error> {
+    let (mut app, home) = reading("books-draft")?;
+    let result = recover_annotation(&mut app, &home);
+    drop(app);
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      home,
+    ))?;
+    result
+  }
+
+  fn checkpoint_annotation(app: &mut App) -> Result<PathBuf, Error> {
+    let Ok(_) = app.press(Rail::Tool(Tool::Text), ROOM);
+    let annotation = check_letter_on_the_page(app)?;
+    let path = annotation.ok_or("missing annotation file")?;
+    let Ok(_) = app.key_pressed(Keysym::a, ROOM);
+    let Ok(projection) = app.snapshot();
+    assert!(projection.is_some());
+    app.drafts.update(projection)?;
+    app.drafts.flush()?;
+    Ok(path)
+  }
+
+  fn recover_annotation(app: &mut App, home: &Path) -> Result<(), Error> {
+    let path = checkpoint_annotation(app)?;
+    let expected = app.annotations.notes.clone();
+    let Ok(fresh) = window::Recovery::under(home);
+    app.drafts = fresh;
+    restore_external(app, home, path, expected)?;
+    let Ok(saved) = app.snapshot();
+    app.drafts.update(saved)?;
+    assert_eq!(app.drafts.id(), Ok(None));
+    Ok(())
+  }
+
+  fn restore_external(
+    app: &mut App,
+    home: &Path,
+    path: PathBuf,
+    expected: Vec<Note>,
+  ) -> Result<(), Error> {
+    LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+      &path,
+      b"# External\n",
+    ))
+    .map_err(std::io::Error::other)?;
+
+    let reader = match &mut app.view {
+      View::Reader(open) => open,
+      View::Library => return Err(Error::from("reader closed")),
+    };
+
+    reader.notes_at = Some(path.clone());
+    let Ok(_) = reader.read_notes();
+    let offered = recovery::offer(&mut app.drafts, home, reader, |_| Ok(window::Review::Open))?;
+    let restored = offered.ok_or("draft missing")?;
+    assert_eq!(restored, expected);
+    assert_eq!(reader.edits, Edits::Unsaved);
+    assert_ne!(reader.notes_at.as_ref(), Some(&path));
+    let Ok(()) = reader.save_notes(&restored);
+    assert_eq!(reader.edits, Edits::Saved);
+    check_external(&path)
+  }
+
+  fn check_external(path: &Path) -> Result<(), Error> {
+    let external = LocalFiles::run(console_core_atomic_writes::read_text(path))?;
+    assert_eq!(external, "# External\n");
+    Ok(())
   }
 
   #[test]

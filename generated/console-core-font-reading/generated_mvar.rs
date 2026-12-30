@@ -94,9 +94,7 @@ impl<'a> Mvar<'a> {
 
     pub fn _reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u16>(previous.end)
     }
 
     pub fn value_record_size_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -131,7 +129,7 @@ impl<'a> Mvar<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Mvar::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Mvar::MIN_SIZE;
 
 impl Default for Mvar<'_> {
     fn default() -> Self {
@@ -188,11 +186,11 @@ pub struct ValueRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<ValueRecord>() == 8);
-  assert!(core::mem::align_of::<ValueRecord>() == 1);
-  assert!(core::mem::offset_of!(ValueRecord, value_tag) == 0);
-  assert!(core::mem::offset_of!(ValueRecord, delta_set_outer_index) == 4);
-  assert!(core::mem::offset_of!(ValueRecord, delta_set_inner_index) == 6);
+  let _: [(); 8] = [(); core::mem::size_of::<ValueRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<ValueRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(ValueRecord, value_tag)];
+  let _: [(); 4] = [(); core::mem::offset_of!(ValueRecord, delta_set_outer_index)];
+  let _: [(); 6] = [(); core::mem::offset_of!(ValueRecord, delta_set_inner_index)];
 };
 
 impl ValueRecord {

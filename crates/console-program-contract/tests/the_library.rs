@@ -159,13 +159,13 @@ fn a_reconnect_publishes_the_edit_and_pressure_releases_only_the_temporary_copy(
     }),
     laptop: Some(confirmed_copy),
     laptop_bytes: Some(EDITED),
-    catalog: FILE_ID,
+    catalogue: FILE_ID,
   };
   let candidate_copy = shelf.laptop.ok_or(Failure::Changed)?;
   let candidate = candidate_copy.under_pressure()?;
   reclaim(candidate).run(&mut shelf)?;
   assert_eq!(shelf.laptop_bytes, None);
-  assert_eq!(shelf.catalog, FILE_ID);
+  assert_eq!(shelf.catalogue, FILE_ID);
   assert_eq!(
     shelf.handheld.map(|held| held.replica.version),
     Some(UPDATED)
@@ -221,7 +221,7 @@ fn a_recovered_move_keeps_the_file_identity_and_a_later_source_edit() {
   assert_eq!(done, replication::State::Complete(MOVE));
   assert_eq!(books.handheld, None);
   assert_eq!(books.laptop_bytes, Some(NOTE));
-  assert_eq!(books.catalog, FILE_ID);
+  assert_eq!(books.catalogue, FILE_ID);
   assert_eq!(
     books.laptop.map(|copy| copy.replica.version.file),
     Some(FILE_ID)
@@ -251,7 +251,7 @@ fn a_recovered_move_keeps_the_file_identity_and_a_later_source_edit() {
     replication::State::Refused(Step::Release(MOVE), Failure::Changed)
   );
   assert_eq!(edited.handheld_bytes, Some(NOTE));
-  assert_eq!(edited.catalog, FILE_ID);
+  assert_eq!(edited.catalogue, FILE_ID);
 }
 
 const BASE: Version = Version {
@@ -478,7 +478,7 @@ struct Hold {
   handheld: Option<Local>,
   laptop: Option<Local>,
   laptop_bytes: Option<&'static [u8]>,
-  catalog: File,
+  catalogue: File,
 }
 
 impl Store for Hold {
@@ -519,7 +519,7 @@ struct Books {
   receipt: Option<Transfer>,
   released: Option<Transfer>,
   reply: Outcome<Failure>,
-  catalog: File,
+  catalogue: File,
 }
 
 fn open_books(reply: Outcome<Failure>) -> Result<Books, Never> {
@@ -531,7 +531,7 @@ fn open_books(reply: Outcome<Failure>) -> Result<Books, Never> {
     receipt: None,
     released: None,
     reply,
-    catalog: FILE_ID,
+    catalogue: FILE_ID,
   })
 }
 

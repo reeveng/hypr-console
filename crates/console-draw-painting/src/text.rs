@@ -7,7 +7,7 @@
 //!
 //! The font database and glyph cache live on the drawing thread. A host with
 //! several drawing threads can discover installed faces once and pass each
-//! thread a copy of that catalog. The thread owns its layout and glyph caches.
+//! thread a copy of that catalogue. The thread owns its layout and glyph caches.
 
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
@@ -208,17 +208,17 @@ pub(super) fn paint(canvas: &mut Canvas<'_>, words: &Text, ink: Color) -> Result
   })
 }
 
-pub struct FontCatalog(FontSystem);
+pub struct FontCatalogue(FontSystem);
 
-impl FontCatalog {
+impl FontCatalogue {
   #[must_use = "this effect does nothing until it is run"]
   pub fn discover<Dependency: FontEnvironment>(
     prepare: impl FnOnce(),
   ) -> impl Effect<Self, Never, Dependency> {
     move |environment: &mut Dependency| {
-      let Ok((catalog, ())) = Self::discover_with(prepare).run(environment);
+      let Ok((catalogue, ())) = Self::discover_with(prepare).run(environment);
 
-      Ok(catalog)
+      Ok(catalogue)
     }
   }
 
@@ -237,7 +237,7 @@ impl FontCatalog {
     let former = TEXT.replace(Some(system));
     let value = prepare();
     let prepared = TEXT.replace(former);
-    let catalog = match prepared {
+    let catalogue = match prepared {
       Some(system_2) => Self(system_2.fonts),
       None => {
         let Ok(fonts) = FontSystem::new().run(environment);
@@ -246,7 +246,7 @@ impl FontCatalog {
       }
     };
 
-    Ok((catalog, value))
+    Ok((catalogue, value))
   }
 
   pub fn for_draw_thread(&self) -> Result<Self, Never> {
@@ -1566,20 +1566,20 @@ mod tests {
     assert_eq!(reused_again, 1);
   }
 
-  fn fixture_fonts() -> Result<FontCatalog, Never> {
+  fn fixture_fonts() -> Result<FontCatalogue, Never> {
     let Ok(mut database) = Database::new();
     let Ok(()) = database.load_font_data(
       include_bytes!("../../console-core-text-layout/fonts/NotoSans-Regular.ttf").to_vec(),
     );
     let Ok(fonts) = FontSystem::new_with_locale_and_db(String::from("en-US"), database);
-    Ok(FontCatalog(fonts))
+    Ok(FontCatalogue(fonts))
   }
 
   #[test]
-  fn measurement_and_paint_share_one_shape_until_the_catalog_changes()
+  fn measurement_and_paint_share_one_shape_until_the_catalogue_changes()
   -> Result<(), Box<dyn std::error::Error>> {
-    let Ok(catalog) = fixture_fonts();
-    let Ok(()) = catalog.use_on_draw_thread();
+    let Ok(catalogue) = fixture_fonts();
+    let Ok(()) = catalogue.use_on_draw_thread();
     let font = Font {
       family: String::from("Noto Sans"),
       height: 13,
@@ -1633,8 +1633,8 @@ mod tests {
   #[test]
   fn collisions_never_substitute_a_different_run_and_long_labels_bypass_the_cache()
   -> Result<(), Box<dyn std::error::Error>> {
-    let Ok(catalog) = fixture_fonts();
-    let Ok(mut system) = TextSystem::with_fonts(catalog.0);
+    let Ok(catalogue) = fixture_fonts();
+    let Ok(mut system) = TextSystem::with_fonts(catalogue.0);
     let font = Font {
       family: String::from("Noto Sans"),
       height: 12,
@@ -1717,8 +1717,8 @@ mod tests {
   #[test]
   fn fractional_frames_composite_the_device_mask_without_resampling()
   -> Result<(), Box<dyn std::error::Error>> {
-    let Ok(catalog) = fixture_fonts();
-    let Ok(mut system) = TextSystem::with_fonts(catalog.0);
+    let Ok(catalogue) = fixture_fonts();
+    let Ok(mut system) = TextSystem::with_fonts(catalogue.0);
     let font = Font {
       family: String::from("Noto Sans"),
       height: 13,

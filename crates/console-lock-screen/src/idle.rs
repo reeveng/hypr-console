@@ -4,7 +4,9 @@ use console_battery::PowerSource;
 use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_atomic_writes::Effect;
 use console_core_never::Never;
-use console_defaults::{Setting, Store};
+use console_core_schema::{Choices, Schema, Sentinel, Transform, Unsigned};
+use console_core_words::Words;
+use console_defaults::{Preference, Store};
 
 use crate::LockScreen;
 
@@ -12,7 +14,13 @@ pub mod policy;
 pub mod service;
 
 pub const SERVICE: &str = "console-idle.service";
-const SUSPEND_SETTING: &str = "lock-screen-on-suspend";
+pub const SUSPEND_LOCK: Preference<Choices<LockScreen>> = Preference {
+  key: "lock-screen-on-suspend",
+  schema: LockScreen::SCHEMA,
+  fallback: LockScreen::On,
+};
+
+pub type DelaySchema = Transform<Sentinel<Unsigned>, Delay, Never>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Delay(Option<u32>);
@@ -29,6 +37,14 @@ impl Default for Delay {
 impl Delay {
   pub const MAX_SECONDS: u32 = u32::MAX / 1000;
   pub const NEVER: Self = Self(None);
+  pub const SCHEMA: DelaySchema = Transform {
+    schema: Sentinel {
+      schema: Unsigned(1..=Self::MAX_SECONDS),
+      none: "never",
+    },
+    forward: |seconds| Ok(Self(seconds)),
+    backward: |delay| delay.seconds(),
+  };
   pub const PRESETS: [(Self, &'static str); 6] = [
     (Self(Some(30)), "30 seconds"),
     (Self(Some(60)), "1 minute"),
@@ -37,15 +53,6 @@ impl Delay {
     (Self(Some(600)), "10 minutes"),
     (Self::NEVER, "Never"),
   ];
-
-  #[must_use]
-  fn from_seconds(seconds: u32) -> core::result::Result<Option<Self>, Never> {
-    Ok(
-      (1..=Self::MAX_SECONDS)
-        .contains(&seconds)
-        .then_some(Self(Some(seconds))),
-    )
-  }
 
   #[must_use]
   pub fn seconds(self) -> Result<Option<u32>, Never> {
@@ -81,31 +88,20 @@ impl Delay {
   fn custom_with_factor(amount: &str, factor: u32) -> Result<Self, InvalidDelay> {
     let amount_2 = amount.trim_end().parse::<u32>().map_err(|_| InvalidDelay)?;
     let seconds = amount_2.checked_mul(factor).ok_or(InvalidDelay)?;
-    let Ok(delay) = Self::from_seconds(seconds);
-
-    delay.ok_or(InvalidDelay)
-  }
-
-  #[must_use]
-  fn stored(text: &str) -> core::result::Result<Option<Self>, Never> {
-    match text {
-      "never" => Ok(Some(Self::NEVER)),
-      _ => {
-        let seconds = match text.parse::<u32>() {
-          Ok(seconds) => seconds,
-          Err(_invalid_seconds) => return Ok(None),
-        };
-
-        Self::from_seconds(seconds)
-      }
-    }
+    let delay = Self(Some(seconds));
+    Self::SCHEMA.check(&delay).map_err(|_| InvalidDelay)?;
+    Ok(delay)
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Words)]
+#[schema(word)]
 pub enum Profile {
+  #[words(word = "general", title = "Inactivity")]
   General,
+  #[words(word = "on-battery", title = "On Battery")]
   OnBattery,
+  #[words(word = "plugged-in", title = "Plugged In")]
   PluggedIn,
 }
 
@@ -120,87 +116,124 @@ impl From<PowerSource> for Profile {
 }
 
 impl Profile {
-  pub const ALL: [Self; 3] = [Self::General, Self::OnBattery, Self::PluggedIn];
+  fn key(
+    self,
+    (general, battery, plugged): (&'static str, &'static str, &'static str),
+  ) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::General => general,
+      Self::OnBattery => battery,
+      Self::PluggedIn => plugged,
+    })
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn on_suspend<Dependency: Store>() -> impl Effect<LockScreen, Never, Dependency> {
-  |settings: &mut Dependency| {
-    let Ok(value) = console_defaults::setting(SUSPEND_SETTING).run(settings);
-
-    crate::read_switch(SUSPEND_SETTING, value.as_deref())
-  }
+  SUSPEND_LOCK.current()
 }
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn choose_on_suspend<Dependency: Store>(
   chosen: LockScreen,
 ) -> impl Effect<(), Never, Dependency> {
-  crate::set_switch(SUSPEND_SETTING, chosen)
+  SUSPEND_LOCK.choose(chosen)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Words)]
+#[schema(word)]
 pub enum Action {
+  #[words(
+    word = "dim",
+    general = "screen-dim-idle-delay",
+    battery = "screen-dim-idle-delay-on-battery",
+    plugged = "screen-dim-idle-delay-plugged-in",
+    preset = "Dim Displays After Inactivity",
+    custom = "Custom Dim Delay…",
+    prompt = "Dim delay (e.g. 90s, 15m, 2h)"
+  )]
   Dim,
+  #[words(
+    word = "blank",
+    general = "screen-blank-idle-delay",
+    battery = "screen-blank-idle-delay-on-battery",
+    plugged = "screen-blank-idle-delay-plugged-in",
+    preset = "Turn Displays Off After Inactivity",
+    custom = "Custom Display Off Delay…",
+    prompt = "Display off delay (e.g. 90s, 15m, 2h)"
+  )]
   Blank,
+  #[words(
+    word = "lock",
+    general = "lock-screen-idle-delay",
+    battery = "lock-screen-idle-delay-on-battery",
+    plugged = "lock-screen-idle-delay-plugged-in",
+    preset = "Lock After Inactivity",
+    custom = "Custom Lock Delay…",
+    prompt = "Lock delay (e.g. 90s, 15m, 2h)"
+  )]
   Lock,
+  #[words(
+    word = "suspend",
+    general = "system-suspend-idle-delay",
+    battery = "system-suspend-idle-delay-on-battery",
+    plugged = "system-suspend-idle-delay-plugged-in",
+    preset = "Suspend After Inactivity",
+    custom = "Custom Suspend Delay…",
+    prompt = "Suspend delay (e.g. 90s, 15m, 2h)"
+  )]
   Suspend,
 }
 
 impl Action {
-  pub const ALL: [Self; 4] = [Self::Dim, Self::Blank, Self::Lock, Self::Suspend];
-
-  fn key(self, profile: Profile) -> Result<&'static str, Never> {
-    Ok(match (self, profile) {
-      (Self::Dim, Profile::General) => "screen-dim-idle-delay",
-      (Self::Dim, Profile::OnBattery) => "screen-dim-idle-delay-on-battery",
-      (Self::Dim, Profile::PluggedIn) => "screen-dim-idle-delay-plugged-in",
-      (Self::Blank, Profile::General) => "screen-blank-idle-delay",
-      (Self::Blank, Profile::OnBattery) => "screen-blank-idle-delay-on-battery",
-      (Self::Blank, Profile::PluggedIn) => "screen-blank-idle-delay-plugged-in",
-      (Self::Lock, Profile::General) => "lock-screen-idle-delay",
-      (Self::Lock, Profile::OnBattery) => "lock-screen-idle-delay-on-battery",
-      (Self::Lock, Profile::PluggedIn) => "lock-screen-idle-delay-plugged-in",
-      (Self::Suspend, Profile::General) => "system-suspend-idle-delay",
-      (Self::Suspend, Profile::OnBattery) => "system-suspend-idle-delay-on-battery",
-      (Self::Suspend, Profile::PluggedIn) => "system-suspend-idle-delay-plugged-in",
+  pub fn preference(self, profile: Profile) -> Result<Preference<DelaySchema>, Never> {
+    let Ok(general) = self.general();
+    let Ok(battery) = self.battery();
+    let Ok(plugged) = self.plugged();
+    let Ok(key) = profile.key((general, battery, plugged));
+    let Ok(fallback) = self.default_delay();
+    Ok(Preference {
+      key,
+      fallback,
+      schema: Delay::SCHEMA,
     })
   }
 
-  fn stored(self, profile: Profile, settings: &mut impl Store) -> Result<Option<Delay>, Never> {
-    let Ok(key) = self.key(profile);
-    let Ok(value) = console_defaults::setting(key).run(settings);
+  pub fn resolve(
+    self,
+    profile: Profile,
+    snapshot: &console_defaults::Profile,
+  ) -> Result<Delay, Never> {
+    let Ok(general) = self.preference(Profile::General);
+    let Ok(fallback) = general.resolve(snapshot);
 
-    match value.as_deref() {
-      Some(text) => Delay::stored(text),
-      None => Ok(None),
+    match profile {
+      Profile::General => Ok(fallback),
+      Profile::OnBattery | Profile::PluggedIn => {
+        let Ok(mut preferred) = self.preference(profile);
+        preferred.fallback = fallback;
+        preferred.resolve(snapshot)
+      }
     }
   }
 
-  #[must_use = "this effect does nothing until it is run"]
+  #[must_use = "read the profile and general delay from the same snapshot"]
   pub fn delay<Dependency: Store>(
     self,
     profile: Profile,
   ) -> impl Effect<Delay, Never, Dependency> {
     move |settings: &mut Dependency| {
-      let Ok(preferred) = self.stored(profile, settings);
-
-      match preferred {
-        Some(delay) => return Ok(delay),
-        None => {}
-      }
-
-      let Ok(general) = self.stored(Profile::General, settings);
-
-      Ok(match general {
-        Some(delay) => delay,
-        None => match self {
-          Self::Dim => Delay(Some(120)),
-          Self::Blank | Self::Lock => Delay::default(),
-          Self::Suspend => Delay(Some(600)),
-        },
-      })
+      let Ok(snapshot) = console_defaults::snapshot().run(settings);
+      self.resolve(profile, &snapshot)
     }
+  }
+
+  fn default_delay(self) -> Result<Delay, Never> {
+    Ok(match self {
+      Self::Dim => Delay(Some(120)),
+      Self::Blank | Self::Lock => Delay::default(),
+      Self::Suspend => Delay(Some(600)),
+    })
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -210,11 +243,8 @@ impl Action {
     delay: Delay,
   ) -> impl Effect<(), Never, Dependency> {
     move |settings: &mut Dependency| {
-      let Ok(key) = self.key(profile);
-      let Ok(seconds) = delay.seconds();
-      let value = seconds.map_or_else(|| "never".to_owned(), |timeout| timeout.to_string());
-
-      console_defaults::set(Setting { key, value: &value }).run(settings)
+      let Ok(preference) = self.preference(profile);
+      preference.choose(delay).run(settings)
     }
   }
 }
@@ -222,6 +252,9 @@ impl Action {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_schema::SentinelError::Inner;
+  use console_core_schema::{Codec, Conversion, InvalidInteger};
+  use console_defaults::Setting;
   use std::path::{Path, PathBuf};
 
   #[derive(Default)]
@@ -266,16 +299,37 @@ mod tests {
   #[test]
   fn existing_saved_delays_keep_their_meaning() {
     for (delay, _) in Delay::PRESETS {
-      let Ok(timeout) = delay.seconds();
-      let written = timeout.map_or_else(|| "never".to_owned(), |seconds| seconds.to_string());
+      let Ok(seconds) = delay.seconds();
+      let written = seconds.map_or_else(|| "never".to_owned(), |value| value.to_string());
+      assert_eq!(Delay::SCHEMA.decode(&written), Ok(delay));
       assert_eq!(
-        ({
-          let Ok(explicit_value) = Delay::stored(&written);
-          explicit_value
-        }),
-        Some(delay)
+        console_core_schema::laws::round_trip(&Delay::SCHEMA, &delay),
+        Ok(())
       );
     }
+  }
+
+  #[test]
+  fn invalid_overrides_inherit_general_without_turning_off_timers() {
+    let Ok(settings) = console_defaults::Profile::from_text(
+      "screen-dim-idle-delay=40\nscreen-dim-idle-delay-on-battery=0",
+    );
+    assert_eq!(
+      Action::Dim.resolve(Profile::OnBattery, &settings),
+      Ok(Delay(Some(40)))
+    );
+    assert_eq!(
+      Delay::SCHEMA.decode("4294968"),
+      Err(Conversion::Source(Inner(InvalidInteger::OutOfRange)))
+    );
+    assert_eq!(
+      Delay::SCHEMA.decode("2h"),
+      Err(Conversion::Source(Inner(InvalidInteger::Syntax)))
+    );
+    assert_eq!(
+      Delay::SCHEMA.encode(&Delay(Some(0))),
+      Err(Conversion::Source(Inner(InvalidInteger::OutOfRange)))
+    );
   }
 
   #[test]

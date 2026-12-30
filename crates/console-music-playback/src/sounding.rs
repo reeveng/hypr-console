@@ -99,6 +99,7 @@ use console_audio_streams::{
   LocalAudio, Media, Pcm, PlaybackStream, Sample, play_stream, run_shared,
 };
 use console_awake::{Effect, InhibitReason, InhibitResult, Inhibitor, LocalInhibitor, Staying};
+use console_core_audio_decoding::soundtrack::Soundtrack;
 use console_core_iteration::{Endless, Step};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, index};
@@ -191,9 +192,33 @@ enum TrackGain {
   Fixed(f64),
 }
 
+#[derive(Clone)]
+enum Source {
+  Song(PathBuf),
+  Movie {
+    name: PathBuf,
+    source: Arc<dyn Soundtrack>,
+  },
+}
+
+impl Source {
+  fn path(&self) -> Result<&Path, Never> {
+    Ok(match self {
+      Self::Song(name) | Self::Movie { name, .. } => name,
+    })
+  }
+}
+
+impl std::fmt::Debug for Source {
+  fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let Ok(path) = self.path();
+    path.fmt(formatter)
+  }
+}
+
 #[derive(Debug, Clone, Default)]
 struct Task {
-  song: Option<PathBuf>,
+  song: Option<Source>,
   from: Seconds,
   tempo: Tempo,
   gain: TrackGain,
@@ -246,7 +271,13 @@ struct Playback {
 )]
 pub struct Sounding {
   telling: Arc<Playback>,
-  worker: Option<Worker>,
+  worker: AudioWorker,
+}
+
+enum AudioWorker {
+  Unavailable,
+  Running(Worker),
+  Retired,
 }
 
 #[derive(Default)]
@@ -301,19 +332,19 @@ impl PositionReader {
     };
     let Ok(state) = lock(&playback.state);
 
-    match state.lifetime {
-      Lifetime::Running => {
+    match (state.lifetime, state.output) {
+      (Lifetime::Running, Output::Available | Output::Recovering) => {
         let Ok(Seconds(position)) = position_of(&state);
 
         Ok(Some(position))
       }
-      Lifetime::Closing | Lifetime::Closed => Ok(None),
+      (Lifetime::Running, Output::Ended) | (Lifetime::Closing | Lifetime::Closed, _) => Ok(None),
     }
   }
 }
 
-struct Taking<'a> {
-  song: &'a Path,
+struct Taking {
+  song: Source,
   from: Seconds,
   tempo: Tempo,
   wanted: Wanted,
@@ -373,8 +404,8 @@ impl Sounding {
       state.lifetime = Lifetime::Closed;
       carrying.woken.notify_all();
     });
-    let worker_2 = match worker {
-      Ok(worker_3) => Some(worker_3),
+    let output = match worker {
+      Ok(handle) => AudioWorker::Running(handle),
       Err(fault) => {
         console_core_logging::warn!("could not start the audio worker: {fault}");
 
@@ -382,13 +413,13 @@ impl Sounding {
 
         state.lifetime = Lifetime::Closed;
 
-        None
+        AudioWorker::Unavailable
       }
     };
 
     Ok(Sounding {
       telling,
-      worker: worker_2,
+      worker: output,
     })
   }
 
@@ -417,7 +448,7 @@ impl Sounding {
     move |inhibitor: &mut Dependency| {
       let Ok(()) = self.taking(
         Taking {
-          song,
+          song: Source::Song(song.to_path_buf()),
           from: Seconds::from(from),
           tempo,
           wanted: Wanted::Playing,
@@ -427,6 +458,34 @@ impl Sounding {
       );
 
       Ok(())
+    }
+  }
+
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn play_soundtrack<Dependency: Inhibitor, Position>(
+    &self,
+    name: &Path,
+    source: Arc<dyn Soundtrack>,
+    from: Position,
+    tempo: Tempo,
+  ) -> impl Effect<(), Never, Dependency>
+  where
+    Seconds: From<Position>,
+  {
+    move |inhibitor: &mut Dependency| {
+      self.taking(
+        Taking {
+          song: Source::Movie {
+            name: name.to_path_buf(),
+            source,
+          },
+          from: Seconds::from(from),
+          tempo,
+          wanted: Wanted::Playing,
+          album_gain: None,
+        },
+        inhibitor,
+      )
     }
   }
 
@@ -452,7 +511,7 @@ impl Sounding {
     move |inhibitor: &mut Dependency| {
       let Ok(()) = self.taking(
         Taking {
-          song,
+          song: Source::Song(song.to_path_buf()),
           from,
           tempo: Tempo::default(),
           wanted: Wanted::Playing,
@@ -474,7 +533,7 @@ impl Sounding {
     move |inhibitor: &mut Dependency| {
       self.taking(
         Taking {
-          song,
+          song: Source::Song(song.to_path_buf()),
           from: at,
           tempo: Tempo::default(),
           wanted: Wanted::Paused,
@@ -485,17 +544,21 @@ impl Sounding {
     }
   }
 
-  fn taking(&self, taking: Taking<'_>, inhibitor: &mut impl Inhibitor) -> Result<(), Never> {
+  fn taking(&self, taking: Taking, inhibitor: &mut impl Inhibitor) -> Result<(), Never> {
+    // A movie is already open. Use the live limiter so a path-based
+    // loudness scan cannot reopen a different file under the same name.
+    let gain = match (&taking.song, taking.album_gain) {
+      (_, Some(AlbumGain(gain))) => TrackGain::Fixed(gain),
+      (Source::Song(_), None) => TrackGain::Pending,
+      (Source::Movie { .. }, None) => TrackGain::Live,
+    };
     let Ok(mut state) = lock(&self.telling.state);
 
     state.job = Task {
-      song: Some(taking.song.to_path_buf()),
+      song: Some(taking.song),
       from: taking.from,
       tempo: taking.tempo,
-      gain: match taking.album_gain {
-        Some(AlbumGain(gain)) => TrackGain::Fixed(gain),
-        None => TrackGain::Pending,
-      },
+      gain,
       turn: state.job.turn.within_limits_add(1),
     };
     state.wanted = taking.wanted;
@@ -525,9 +588,16 @@ impl Sounding {
       drop(state);
 
       match song {
-        Some(song_2) => self
-          .play_at::<Dependency, Seconds>(&song_2, Seconds(destination.max(0.0)), tempo)
-          .run(inhibitor),
+        Some(song) => self.taking(
+          Taking {
+            song,
+            from: Seconds(destination.max(0.0)),
+            tempo,
+            wanted: Wanted::Playing,
+            album_gain: None,
+          },
+          inhibitor,
+        ),
         None => Ok(()),
       }
     }
@@ -559,7 +629,10 @@ impl Sounding {
   pub fn song(&self) -> Result<Option<PathBuf>, Never> {
     let Ok(state) = lock(&self.telling.state);
 
-    Ok(state.job.song.clone())
+    Ok(state.job.song.as_ref().map(|source| {
+      let Ok(path) = source.path();
+      path.to_path_buf()
+    }))
   }
 
   #[cfg_attr(
@@ -713,9 +786,9 @@ impl Sounding {
   }
 
   fn stop_output(&mut self, workers: &impl Workers) -> Result<(), Never> {
-    let worker = match self.worker.take() {
-      Some(worker) => worker,
-      None => return Ok(()),
+    let worker = match std::mem::replace(&mut self.worker, AudioWorker::Retired) {
+      AudioWorker::Running(handle) => handle,
+      AudioWorker::Unavailable | AudioWorker::Retired => return Ok(()),
     };
     let Ok(lifetime) = self.close_worker();
 
@@ -880,7 +953,7 @@ fn play_attempt(
   app: PlaybackApp,
   progress: &dyn Fn(Progress) -> Result<(), Never>,
 ) -> io::Result<Reached> {
-  match attempt.song.as_deref() {
+  match attempt.song.as_ref() {
     Some(song) => one(telling, attempt, song, app, progress),
     None => Ok(Reached::Requested),
   }
@@ -915,12 +988,11 @@ fn with_output(
   telling: &Playback,
   current: &mut Task,
   play: impl Fn(&Task) -> io::Result<Reached>,
-  elapsed: impl FnMut() -> Result<Duration, Never>,
+  elapsed: impl Fn() -> Result<Duration, Never>,
   wait: impl Fn(Duration) -> Result<(), Never>,
 ) -> Result<Reached, Never> {
-  let Ok(reached) = console_core_reconnect::retry_with(
-    current,
-    |job| {
+  let playback = console_core_effect::reconnect::reconnect(
+    |job: &mut Task| {
       let Ok(returned) = play_or_recover(telling, job, &play);
 
       returned
@@ -933,9 +1005,12 @@ fn with_output(
     },
   );
 
-  Ok(match reached {
-    Some(done) => done,
-    None => Reached::Requested,
+  Ok(match playback.run(current) {
+    Ok(done) => done,
+    Err(error) => {
+      console_core_logging::warn!("playback recovery stopped: {error}");
+      Reached::Requested
+    }
   })
 }
 
@@ -1086,7 +1161,7 @@ fn mark_ended(telling: &Playback, turn: u64) -> Result<Completion, Never> {
 fn one(
   telling: &Playback,
   job: &Task,
-  song: &Path,
+  source: &Source,
   app: PlaybackApp,
   progress: &dyn Fn(Progress) -> Result<(), Never>,
 ) -> io::Result<Reached> {
@@ -1095,7 +1170,8 @@ fn one(
     what: "sounding",
   }));
 
-  let Ok(opened) = open_decoding(song, job.from);
+  let Ok(song) = source.path();
+  let Ok(opened) = open_decoding(source, job.from);
 
   match opened {
     Some(decoding) => play_opened(StartingPlay {
@@ -1111,17 +1187,21 @@ fn one(
   }
 }
 
-fn open_decoding(song: &Path, from: Seconds) -> Result<Option<Decoding>, Never> {
-  Ok(
-    match console_core_atomic_writes::LocalFiles::run(decoding::opened(song, from)) {
-      Ok(decoding) => Some(decoding),
-      Err(fault) => {
-        console_core_logging::warn!("{}: {fault}", song.display());
-
-        None
-      }
-    },
-  )
+fn open_decoding(source: &Source, from: Seconds) -> Result<Option<Decoding>, Never> {
+  let opened = match source {
+    Source::Song(song) => {
+      console_core_atomic_writes::LocalFiles::run(decoding::opened(song, from))
+    }
+    Source::Movie { source, .. } => decoding::soundtrack(Arc::clone(source), from),
+  };
+  Ok(match opened {
+    Ok(decoding) => Some(decoding),
+    Err(fault) => {
+      let Ok(song) = source.path();
+      console_core_logging::warn!("{}: {fault}", song.display());
+      None
+    }
+  })
 }
 
 struct StartingPlay<'a> {
@@ -1599,7 +1679,7 @@ mod tests {
     Ok(Playback {
       state: Mutex::new(State {
         job: Task {
-          song: Some(PathBuf::from("a-song.flac")),
+          song: Some(Source::Song(PathBuf::from("a-song.flac"))),
           from,
           tempo: Tempo::default(),
           gain: TrackGain::Pending,
@@ -1923,7 +2003,7 @@ mod tests {
       Ok(())
     }));
 
-    assert!(sounding.worker.is_some());
+    assert!(matches!(sounding.worker, AudioWorker::Running(_)));
     let close = sounding.close();
     assert!(matches!(
       closed.try_recv(),
@@ -1945,7 +2025,7 @@ mod tests {
       Ok(())
     }));
 
-    assert!(sounding.worker.is_some());
+    assert!(matches!(sounding.worker, AudioWorker::Running(_)));
     drop(sounding);
 
     assert!(matches!(

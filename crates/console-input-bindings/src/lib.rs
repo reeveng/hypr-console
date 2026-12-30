@@ -28,10 +28,11 @@ use std::path::PathBuf;
 pub mod active;
 pub mod bound;
 pub mod keys;
+pub mod manifest;
 pub mod moved;
 
-pub use bound::{Binding, Fits, Input, NOTHING, Played};
-pub use moved::{Moved, NAMED, Rebound, Tasks, path_in};
+pub use bound::{Binding, Fits, Input, NOTHING, Played, Shortcut};
+pub use moved::{Moved, NAMED, Rebound, Shortcuts, Tasks, path_in};
 
 console_core_failures::failure! {
   #[derive(Debug)]

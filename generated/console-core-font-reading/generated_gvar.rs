@@ -171,7 +171,7 @@ impl<'a> Gvar<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Gvar::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Gvar::MIN_SIZE;
 
 impl Default for Gvar<'_> {
     fn default() -> Self {
@@ -560,7 +560,7 @@ impl<'a> SharedTuples<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(SharedTuples::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - SharedTuples::MIN_SIZE;
 
 impl Default for SharedTuples<'_> {
     fn default() -> Self {
@@ -690,9 +690,7 @@ impl<'a> GlyphVariationDataHeader<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    GlyphVariationDataHeader::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - GlyphVariationDataHeader::MIN_SIZE;
 
 impl Default for GlyphVariationDataHeader<'_> {
     fn default() -> Self {

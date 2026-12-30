@@ -30,22 +30,26 @@ where
   )
 }
 
-fn swatches<P: crate::Books>(painted: ColorRole, now: Paint) -> Result<Vec<Row>, Never> {
+fn default_swatch<P: crate::Books>(painted: ColorRole, now: Paint) -> Result<Row, Never> {
   let Ok(default) = Handler::and_stay(move |showing| {
     let Ok(()) = P::paint(painted, Paint::Desktop);
 
     showing.refresh();
   });
-  let Ok(default_2) = Row::new(
+  Row::new(
     "Default",
     Aside(match now {
       Paint::Desktop => NOW,
       Paint::Chosen(_) => "",
     }),
     default,
-  );
+  )
+}
+
+fn swatches<P: crate::Books>(painted: ColorRole, now: Paint) -> Result<Vec<Row>, Never> {
+  let Ok(desktop) = default_swatch::<P>(painted, now);
   let Ok(grid) = appearance::grid();
-  let mut rows = vec![default_2];
+  let mut rows = vec![desktop];
 
   for colors in grid {
     let mut presses = Vec::new();

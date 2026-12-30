@@ -4,7 +4,7 @@
 use console_core_iteration::reject::*;
 use console_panel_user_interface::page::{PagePosition, Subject};
 
-use super::catalog::{action, catalog_watch, manage};
+use super::catalogue::{action, catalogue_watch, manage};
 use super::*;
 use crate::management::{Cached, Lookup, Management, MetadataView};
 use crate::review::FoundTrack;
@@ -23,7 +23,7 @@ pub(super) fn suggestions_page(held: &Panel) -> Result<Page, Never> {
     displayed
   });
   let Ok(page) = Page::new(TITLE, rows);
-  let Ok(watched) = catalog_watch(page);
+  let Ok(watched) = catalogue_watch(page);
   let Ok(with_back) = watched.on_back(move |showing| {
     let Ok(standing) = panel_state(&returning);
 
@@ -74,18 +74,11 @@ fn recording_list(held: &Panel, files: &[Song]) -> Result<Vec<Row>, Never> {
   let mut rows = Vec::new();
 
   for file in files {
-    let missing = match (file.tags.artist.trim(), file.tags.title.trim()) {
-      ("", "") => "Missing artist and title",
-      ("", _) => "Missing artist",
-      (_, "") => "Missing title",
-      (_, _) => continue,
+    let Ok(candidate) = incomplete_recording(held, file);
+    let identified = match candidate {
+      Some(row) => row,
+      None => continue,
     };
-    let Ok(query) = suggestions::query(file);
-    let key = query.file.path.clone();
-    let Ok(does) = action(held, Request::OpenMetadata(query.file));
-    let Ok(row) = Row::new(&file.name, Aside(missing), does);
-    let Ok(pick) = row.opening();
-    let Ok(identified) = pick.selectable(&key);
     let entry = match rows.as_slice() {
       [] => identified,
       [_, ..] => {
@@ -98,6 +91,10 @@ fn recording_list(held: &Panel, files: &[Song]) -> Result<Vec<Row>, Never> {
     rows.push(entry);
   }
 
+  filled_list(rows)
+}
+
+fn filled_list(mut rows: Vec<Row>) -> Result<Vec<Row>, Never> {
   match rows.as_slice() {
     [] => {
       let Ok(complete) = Row::placeholder("All visible tracks have an artist and title");
@@ -107,6 +104,22 @@ fn recording_list(held: &Panel, files: &[Song]) -> Result<Vec<Row>, Never> {
   }
 
   Ok(rows)
+}
+
+fn incomplete_recording(held: &Panel, file: &Song) -> Result<Option<Row>, Never> {
+  let missing = match (file.tags.artist.trim(), file.tags.title.trim()) {
+    ("", "") => "Missing artist and title",
+    ("", _) => "Missing artist",
+    (_, "") => "Missing title",
+    (_, _) => return Ok(None),
+  };
+  let Ok(query) = suggestions::query(file);
+  let key = query.file.path.clone();
+  let Ok(does) = action(held, Request::OpenMetadata(query.file));
+  let Ok(row) = Row::new(&file.name, Aside(missing), does);
+  let Ok(pick) = row.opening();
+  let Ok(identified) = pick.selectable(&key);
+  Ok(Some(identified))
 }
 
 fn back_row(held: &Panel, title: &str) -> Result<Row, Never> {
@@ -145,6 +158,15 @@ enum Details {
   MusicBrainz,
 }
 
+impl Details {
+  fn title(&self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Details::Recording => TITLE,
+      Details::MusicBrainz => "Original Recording",
+    })
+  }
+}
+
 fn recording(
   held: &Panel,
   files: &[Song],
@@ -152,10 +174,7 @@ fn recording(
   state: &Management,
   details: Details,
 ) -> Result<Vec<Row>, Never> {
-  let title = match details {
-    Details::Recording => TITLE,
-    Details::MusicBrainz => "Original Recording",
-  };
+  let Ok(title) = details.title();
   let Ok(back) = back_row(held, title);
   let Ok(found) = track(files, file);
   let song = match found {
@@ -174,6 +193,19 @@ fn recording(
   }
 
   rows.push(play);
+  let Ok(extra) = recording_details(held, file, song, state, details);
+  rows.extend(extra);
+  Ok(rows)
+}
+
+fn recording_details(
+  held: &Panel,
+  file: &FoundTrack,
+  song: &Song,
+  state: &Management,
+  details: Details,
+) -> Result<Vec<Row>, Never> {
+  let mut rows = Vec::new();
   let Ok(missing) = suggestions::missing(song);
 
   match missing {

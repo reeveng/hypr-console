@@ -15,13 +15,12 @@
 
 mod reading;
 
-use reading::{Failure, Section, read, section};
+use reading::{Failure, Section, names, read};
+use std::collections::BTreeSet;
 
-fn packages() -> Result<Vec<String>, Failure> {
+fn packages() -> Result<BTreeSet<String>, Failure> {
   let held = read("desktop.conf")?;
-  let named = section(&held, Section::Packages)?;
-
-  Ok(named)
+  names(&held, Section::Packages)
 }
 
 #[test]
@@ -29,7 +28,7 @@ fn the_fonts_that_draw_thai_are_installed() -> Result<(), Failure> {
   let packages = packages()?;
 
   assert!(
-    packages.iter().any(|name| name == "noto-fonts"),
+    packages.contains("noto-fonts"),
     "nothing on the machine draws Thai: the keys and everything typed with them come out as \
          empty boxes"
   );
@@ -42,7 +41,7 @@ fn the_symbols_the_keyboard_composes_from_are_installed() -> Result<(), Failure>
   let packages = packages()?;
 
   assert!(
-    packages.iter().any(|name| name == "xkeyboard-config"),
+    packages.contains("xkeyboard-config"),
     "the manifest does not ask for xkeyboard-config, which is where every alphabet the \
          keyboard offers comes from. Without it there is no keymap to compose and the keyboard \
          says so and stops."

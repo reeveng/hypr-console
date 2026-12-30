@@ -16,6 +16,9 @@
 #![cfg_attr(not(any(feature = "desktop", test)), no_std)]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "layer-input")]
+pub mod layer_input;
+
 pub mod frame {
   pub use console_panel_user_interface_frame::*;
 }

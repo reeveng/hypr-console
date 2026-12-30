@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use console_applications::entry::{self, Application};
 use console_applications::words;
 use console_core_atomic_writes::{Effect, Writer, filesystem::FileSystem};
+use console_core_bytes::hex;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_places::Locations;
@@ -55,54 +56,54 @@ pub struct Bookmark {
 }
 
 pub fn read(said: &str) -> Result<Vec<Bookmark>, Never> {
-  let mut bookmarks = Vec::new();
+  Ok(
+    said
+      .lines()
+      .flat_map(|line| {
+        let Ok(bookmark) = Bookmark::from_line(line);
+        bookmark
+      })
+      .collect(),
+  )
+}
 
-  for line in said.lines() {
+impl Bookmark {
+  fn from_line(line: &str) -> Result<Option<Self>, Never> {
     let mut fields = line.split('\t');
-
-    let (id, address, name) = match (fields.next(), fields.next(), fields.next()) {
+    let (raw, address, name) = match (fields.next(), fields.next(), fields.next()) {
       (Some(id), Some(url), Some(name)) => (id, url, name),
-      (None, _, _) | (_, None, _) | (_, _, None) => continue,
+      (None, _, _) | (_, None, _) | (_, _, None) => return Ok(None),
     };
+    let Ok(id) = slug(raw);
 
-    let Ok(icon) = read_line(&mut fields);
-
-    let url = match ADDRESSES
-      .iter()
-      .any(|head| address.starts_with(head))
-      .then_some(address)
-    {
-      Some(url) => url,
-      None => continue,
-    };
-
-    let Ok(id_2) = slug(id);
-
-    match id_2.len() {
-      0 => continue,
+    match id.len() {
+      0 => return Ok(None),
       1.. => {}
     }
 
-    bookmarks.push(Bookmark {
-      id: id_2,
-      url: url.to_string(),
-      name: name.trim().to_string(),
-      icon,
-    });
+    let Ok(icon) = read_icon(fields.next());
+    Ok(
+      ADDRESSES
+        .iter()
+        .any(|head| address.starts_with(head))
+        .then(|| Self {
+          id,
+          url: address.to_owned(),
+          name: name.trim().to_owned(),
+          icon,
+        }),
+    )
   }
-
-  Ok(bookmarks)
 }
 
-fn read_line(fields: &mut std::str::Split<'_, char>) -> Result<Vec<u8>, Never> {
-  Ok(match fields.next() {
-    Some(said_2) => {
-      let Ok(icon) = bytes(said_2);
-
-      icon
-    }
-    None => Vec::new(),
-  })
+fn read_icon(field: Option<&str>) -> Result<Vec<u8>, Never> {
+  match field {
+    Some(encoded) => match hex::decode(encoded.as_bytes()) {
+      Ok(bytes) => bytes.into_vec(),
+      Err(_invalid) => Ok(Vec::new()),
+    },
+    None => Ok(Vec::new()),
+  }
 }
 
 pub fn slug(id: &str) -> Result<String, Never> {
@@ -111,21 +112,6 @@ pub fn slug(id: &str) -> Result<String, Never> {
       .reject(|letter| !matches!(*letter, 'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_'))
       .collect(),
   )
-}
-
-fn bytes(said: &str) -> Result<Vec<u8>, Never> {
-  let digits: Vec<char> = said.chars().collect();
-  let read: Result<Vec<u8>, _> = digits
-    .as_chunks::<2>()
-    .0
-    .iter()
-    .map(|pair| u8::from_str_radix(&pair.iter().collect::<String>(), 16))
-    .collect();
-
-  Ok(match read {
-    Ok(bytes) => bytes,
-    Err(_not_a_picture) => Vec::new(),
-  })
 }
 
 pub fn host(url: &str) -> Result<String, Never> {
@@ -348,6 +334,18 @@ pub fn keep<'a, Files: FileSystem + Writer>(
   move |files: &mut Files| publish(where_, bookmarks, files)
 }
 
+impl Where<'_> {
+  fn prepare(&self, files: &mut impl FileSystem) -> Result<(), Unkept> {
+    for at in [self.among, self.icons] {
+      console_core_atomic_writes::filesystem::create_folders(at)
+        .run(files)
+        .map_err(|fault| Unkept::Making(at.to_path_buf(), fault))?;
+    }
+
+    Ok(())
+  }
+}
+
 fn publish(
   where_: Where<'_>,
   bookmarks: &[Bookmark],
@@ -358,11 +356,7 @@ fn publish(
     .map(|bookmark| BookmarkId::new(&bookmark.id))
     .collect::<Result<Vec<_>, _>>()?;
 
-  for at in [where_.among, where_.icons] {
-    console_core_atomic_writes::filesystem::create_folders(at)
-      .run(files)
-      .map_err(|fault| Unkept::Making(at.to_path_buf(), fault))?;
-  }
+  where_.prepare(files)?;
 
   for (bookmark, id) in bookmarks.iter().zip(&ids) {
     write_bookmark(where_, bookmark, *id, files)?;
@@ -437,29 +431,29 @@ fn paths_to_delete(
 
   let mut deleting = Vec::new();
 
-  for child in reading.flat_map(Result::ok) {
-    let path = child.path();
-
-    let said = match path.file_name().and_then(|said| said.to_str()) {
-      Some(said) => said.to_string(),
-      None => continue,
+  for child in reading {
+    let path = match child {
+      Ok(entry) => entry.path(),
+      Err(_unreadable_entry) => continue,
     };
-
-    let id = match under {
-      Under::TheMark => match said
-        .strip_prefix(MARK)
-        .and_then(|rest| rest.strip_suffix(SUFFIX))
-      {
-        Some(id) => id.to_string(),
-        None => continue,
-      },
-      Under::OurOwn => said,
-    };
-
-    deleting.extend((!kept.contains(id.as_str())).then_some(path));
+    let Ok(id) = under.id(&path);
+    deleting.extend(id.is_some_and(|name| !kept.contains(name)).then_some(path));
   }
 
   Ok(deleting)
+}
+
+impl Under {
+  fn id(self, path: &Path) -> Result<Option<&str>, Never> {
+    let name = path.file_name().and_then(|name| name.to_str());
+
+    Ok(match self {
+      Self::OurOwn => name,
+      Self::TheMark => name
+        .and_then(|said| said.strip_prefix(MARK))
+        .and_then(|rest| rest.strip_suffix(SUFFIX)),
+    })
+  }
 }
 
 #[cfg(test)]
@@ -499,6 +493,15 @@ mod tests {
     assert_eq!(first.name, "Example");
     assert_eq!(first.icon, vec![0x89, 0x50, 0x4e, 0x47]);
     Ok(())
+  }
+
+  #[test]
+  fn an_icon_requires_two_hex_digits_per_byte() {
+    assert_eq!(super::read_icon(Some("00FfaB")), Ok(vec![0, 255, 171]));
+
+    for malformed in ["ff0", "+1", "ffé", "ffzz"] {
+      assert_eq!(super::read_icon(Some(malformed)), Ok(Vec::new()));
+    }
   }
 
   #[test]

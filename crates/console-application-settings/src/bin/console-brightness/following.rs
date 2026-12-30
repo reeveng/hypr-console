@@ -33,6 +33,15 @@ impl EffectDependencies for Work {
   }
 }
 
+#[doc = "Owner = Adaptive brightness controller"]
+#[doc = "Lifetime = 1 sensor loop"]
+#[doc = "Cost = 1 synchronous display write per poll"]
+#[doc = "Failure = Keep the previous brightness until a write succeeds."]
+#[doc = "Recovery = Wait for the polling interval after a rejected or missing result."]
+#[doc = "Late events = A write finishes within its poll and only a pending write schedules a retry."]
+#[doc = "Authorize Initialize by brightness driver -> none"]
+#[doc = "Authorize Observed by light sensor -> Apply"]
+#[doc = "Authorize Applied by display driver -> RetryAfter"]
 impl SingleEffectMachine for FollowingLight {
   type Input = Option<Band>;
   type State = State;

@@ -22,7 +22,8 @@ console-core-interprocess-communication = { path = "crates/console-core-interpro
 console-core-failures = { path = "crates/console-core-failures" }
 console-core-effect = { path = "crates/console-core-effect", default-features = false }
 console-core-motion = { path = "crates/console-core-motion" }
-console-core-curve-geometry = { path = "forks/console-core-curve-geometry", default-features = false }
+console-core-curve-geometry = { path = "crates/console-core-curve-geometry", default-features = false }
+kurbo = { path = "crates/console-core-curve-geometry-compatibility", default-features = false }
 console-core-fixed-capacity-vectors = { path = "crates/console-core-fixed-capacity-vectors" }
 console-core-synchronization = { path = "crates/console-core-synchronization" }
 console-core-application-programming-interface-compatibility = { path = "crates/console-core-application-programming-interface-compatibility" }
@@ -96,6 +97,7 @@ console-application-camera = { path = "crates/console-application-camera", defau
 console-application-calculator = { path = "crates/console-application-calculator" }
 console-application-calculator-configuration = { path = "crates/console-application-calculator-configuration" }
 console-application-forecast = { path = "crates/console-application-forecast" }
+console-application-native-launcher = { path = "crates/console-application-native-launcher" }
 console-application-notes = { path = "crates/console-application-notes" }
 console-core-graphics-interchange-format-files = { path = "crates/console-core-graphics-interchange-format-files" }
 console-core-joint-photographic-experts-group-files = { path = "crates/console-core-joint-photographic-experts-group-files" }
@@ -131,6 +133,7 @@ console-device = { path = "crates/console-device" }
 console-device-name = { path = "crates/console-device-name" }
 console-input-alphabets = { path = "crates/console-input-alphabets" }
 console-input-bindings = { path = "crates/console-input-bindings" }
+console-input-configuration = { path = "crates/console-input-configuration" }
 console-input-dictation = { path = "crates/console-input-dictation" }
 console-input-event-devices = { path = "crates/console-input-event-devices" }
 console-application-downloads = { path = "crates/console-application-downloads" }
@@ -160,6 +163,7 @@ console-input-keyboard-client = { path = "crates/console-input-keyboard-client" 
 console-input-keymaps = { path = "crates/console-input-keymaps" }
 console-input-keymaps-derive = { path = "crates/console-input-keymaps-derive" }
 console-launcher = { path = "crates/console-launcher" }
+console-launcher-search = { path = "crates/console-launcher-search" }
 console-location = { path = "crates/console-location" }
 console-login-greeter = { path = "crates/console-login-greeter" }
 console-login-pattern = { path = "crates/console-login-pattern" }
@@ -258,6 +262,7 @@ console-operating-system-linux = { path = "crates/console-operating-system-linux
 console-operating-system-linux-resource-usage = { path = "crates/console-operating-system-linux-resource-usage" }
 console-operating-system-sleep = { path = "crates/console-operating-system-sleep" }
 console-operating-system-battery = { path = "crates/console-operating-system-battery" }
+console-operating-system-keyboard = { path = "crates/console-operating-system-keyboard" }
 console-operating-system-linux-battery = { path = "crates/console-operating-system-linux-battery" }
 console-operating-system-linux-descriptor-polling = { path = "crates/console-operating-system-linux-descriptor-polling" }
 console-operating-system-linux-display = { path = "crates/console-operating-system-linux-display" }
@@ -288,10 +293,11 @@ console-operating-system-randomness = { path = "crates/console-operating-system-
 console-operating-system-unix = { path = "crates/console-operating-system-unix" }
 console-operating-system-windows = { path = "crates/console-operating-system-windows" }
 console-palette = { path = "crates/console-palette" }
-console-core-reconnect = { path = "crates/console-core-reconnect" }
 console-core-schedules = { path = "crates/console-core-schedules" }
 console-core-screen-orientation = { path = "crates/console-core-screen-orientation" }
 console-core-state-machine = { path = "crates/console-core-state-machine" }
+console-core-schema = { path = "crates/console-core-schema" }
+console-core-search = { path = "crates/console-core-search" }
 console-core-operation-slots = { path = "crates/console-core-operation-slots" }
 console-actor = { path = "crates/console-actor" }
 console-rename = { path = "crates/console-rename" }
@@ -320,10 +326,9 @@ console-core-bitmap-font = { path = "forks/console-core-bitmap-font", default-fe
 console-kernel-handles = { path = "crates/console-kernel-handles" }
 console-kernel-paravirtual-devices = { path = "crates/console-kernel-paravirtual-devices" }
 console-kernel-scheduling = { path = "crates/console-kernel-scheduling" }
-console-kernel-files = { path = "crates/console-kernel-files" }
-console-kernel-software = { path = "crates/console-kernel-software" }
-console-kernel-programs = { path = "crates/console-kernel-programs" }
-console-kernel-site-isolation = { path = "crates/console-kernel-site-isolation" }
+console-operating-system-consoleos-file-versions = { path = "crates/console-operating-system-consoleos-file-versions" }
+console-operating-system-consoleos-software = { path = "crates/console-operating-system-consoleos-software" }
+console-operating-system-consoleos-programs = { path = "crates/console-operating-system-consoleos-programs" }
 console-waiting = { path = "crates/console-waiting" }
 console-sound-effects = { path = "crates/console-sound-effects" }
 console-core-words = { path = "crates/console-core-words" }
@@ -336,7 +341,6 @@ console-application-books = { path = "crates/console-application-books" }
 console-architecture = { path = "crates/console-architecture" }
 
 [patch.crates-io]
-kurbo = { path = "forks/console-core-curve-geometry/compat" }
 string_cache = { path = "forks/console-core-string-interning/compat" }
 
 [profile.dev]
@@ -347,7 +351,7 @@ incremental = false
 opt-level = 2
 
 # The ConsoleOS host runner verifies the whole disk before booting.
-[profile.dev.package.sha2]
+[profile.dev.package.console-core-checksums]
 opt-level = 3
 
 [profile.dev.package.console-core-webp-files]

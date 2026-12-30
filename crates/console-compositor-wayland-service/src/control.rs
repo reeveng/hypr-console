@@ -494,6 +494,10 @@ fn answer<'desktop, Backend>(
       let Ok(reply) = command(desktop, DesktopAction::Resize { target, x, y });
       reply
     }
+    console_compositor_commands::Command::ResizeAligned { direction } => {
+      let Ok(reply) = command(desktop, DesktopAction::ResizeAligned(direction));
+      reply
+    }
     console_compositor_commands::Command::SwapSplit => {
       let Ok(()) = desktop.swap_split();
       (Reply::Applied, Command::Continue)

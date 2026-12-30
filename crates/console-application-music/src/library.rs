@@ -63,9 +63,18 @@ fn about(entry: &DirectoryEntry, files: &mut impl FileSystem) -> Result<Option<T
   };
   let path = entry.path();
 
-  let kind = match EntryKind::from(file_type) {
+  classify(&called, path, EntryKind::from(file_type), files)
+}
+
+fn classify(
+  called: &std::ffi::OsString,
+  path: PathBuf,
+  kind: EntryKind,
+  files: &mut impl FileSystem,
+) -> Result<Option<Thing>, Never> {
+  match kind {
     EntryKind::Directory => {
-      let Ok(name) = visible_name(&called);
+      let Ok(name) = visible_name(called);
 
       return Ok(Some(Thing {
         name,
@@ -73,11 +82,17 @@ fn about(entry: &DirectoryEntry, files: &mut impl FileSystem) -> Result<Option<T
         folder: true,
       }));
     }
-    EntryKind::File => EntryKind::File,
-    EntryKind::Link => EntryKind::Link,
-    EntryKind::Other => return Ok(None),
-  };
+    EntryKind::File | EntryKind::Link => media_file(called, path, kind, files),
+    EntryKind::Other => Ok(None),
+  }
+}
 
+fn media_file(
+  called: &std::ffi::OsString,
+  path: PathBuf,
+  kind: EntryKind,
+  files: &mut impl FileSystem,
+) -> Result<Option<Thing>, Never> {
   let Ok(playable) = playable(&path);
 
   match playable {
@@ -86,14 +101,21 @@ fn about(entry: &DirectoryEntry, files: &mut impl FileSystem) -> Result<Option<T
   }
 
   let source = match kind {
-    EntryKind::Link => match filesystem::metadata(&path).run(files) {
-      Ok(target) => EntryKind::from(target.file_type()),
-      Err(_missing_target) => return Ok(None),
-    },
+    EntryKind::Link => {
+      let Ok(target) = link_target(&path, files);
+      target
+    }
     other @ (EntryKind::Directory | EntryKind::File | EntryKind::Other) => other,
   };
 
-  about_with_path(&called, path, source)
+  about_with_path(called, path, source)
+}
+
+fn link_target(path: &std::path::Path, files: &mut impl FileSystem) -> Result<EntryKind, Never> {
+  Ok(match filesystem::metadata(path).run(files) {
+    Ok(target) => EntryKind::from(target.file_type()),
+    Err(_missing_target) => EntryKind::Other,
+  })
 }
 
 fn about_with_path(

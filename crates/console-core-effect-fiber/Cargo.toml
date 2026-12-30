@@ -1,0 +1,15 @@
+[package]
+name = "console-core-effect-fiber"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-effect-latch = { path = "../console-core-effect-latch" }
+console-core-never.workspace = true
+console-core-synchronization.workspace = true
+console-program-lifetime = { path = "../console-program-lifetime" }
+
+[lints]
+workspace = true

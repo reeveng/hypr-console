@@ -18,18 +18,22 @@
 //! sends every reply and notification.
 
 use console_bus::connection::{
-  Bus, ConnectionError, Incoming, NameRequestResult, Receiver, Sender,
+  Bus, ConnectionError, Deferred, Incoming, NameRequestResult, Receiver, Sender,
 };
 use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages::{Kind, Message, Value, Whom};
 use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationError};
 use console_core_iteration::{Endless, Step};
 use console_core_never::Never;
-use console_core_state_machine::Machine;
+use console_core_state_machine::MultiEffectMachine;
 use console_music_playback::sounding::{Completion, LocalPlayback, Progress, Sounding};
 use console_music_service::bus::{
   LocalPlayer, Modified, PlaybackRequest, PlayerState, changed, handle_message, moved,
 };
+use console_operating_system::descriptor_wait::{
+  Conditions, LocalPolling, Polling, Wake, WatchSource,
+};
+use console_operating_system::recovery::Participant;
 use console_operating_system::{run_shared, unix_datagram};
 #[path = "music-player/checkpoints.rs"]
 #[doc = "Uses no services."]
@@ -49,6 +53,7 @@ struct Answering {
   hearing: Receiver,
   saying: Sender,
   wakeup: UnixDatagram,
+  participant: Option<Participant>,
   since_checkpoint: u8,
 }
 
@@ -56,8 +61,111 @@ const SECOND: u8 = b'p';
 const ENDED: u8 = b'e';
 const CHECKPOINT_SECONDS: u8 = 10;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dispatch {
+  Idle,
+  Bus,
+  Audio,
+}
+
+struct Pending {
+  requests: Conditions,
+  next: Dispatch,
+}
+
+impl Pending {
+  fn observed(
+    deferred: Deferred,
+    [bus, audio, requests]: [Conditions; 3],
+  ) -> Result<Self, Never> {
+    let next = match (deferred, bus, audio) {
+      (Deferred::Empty, Conditions::EMPTY, Conditions::EMPTY) => Dispatch::Idle,
+      (_, _, Conditions::EMPTY) => Dispatch::Bus,
+      _ => Dispatch::Audio,
+    };
+
+    Ok(Self { requests, next })
+  }
+}
+
 impl Answering {
   fn turn(&mut self) -> Result<(), ConnectionError> {
+    let participant = match &self.participant {
+      Some(participant) => participant,
+      None => return self.receive(),
+    };
+    let pending = self.wait(participant)?;
+
+    match pending {
+      Some(ready) => self.dispatch(ready),
+      None => Ok(()),
+    }
+  }
+
+  fn wait(&self, participant: &Participant) -> Result<Option<Pending>, ConnectionError> {
+    let Ok(deferred) = self.hearing.deferred();
+    let timeout = match deferred {
+      Deferred::Ready => Some(Default::default()),
+      Deferred::Empty => None,
+    };
+    let mut sources = [
+      WatchSource::from((&self.hearing, Conditions::READABLE)),
+      WatchSource::from((&self.wakeup, Conditions::READABLE)),
+      WatchSource::from((participant, Conditions::READABLE)),
+    ];
+    let wake = LocalPolling.wait(&mut sources, timeout)?;
+
+    match wake {
+      Wake::Interrupted => Ok(None),
+      Wake::TimedOut | Wake::Ready => {
+        let Ok(pending) = Pending::observed(deferred, sources.map(|source| source.observed));
+        Ok(Some(pending))
+      }
+    }
+  }
+
+  fn dispatch(&mut self, pending: Pending) -> Result<(), ConnectionError> {
+    match pending.requests {
+      Conditions::EMPTY => {}
+      _ => {
+        let Ok(()) = self.prepare();
+      }
+    }
+
+    match pending.next {
+      Dispatch::Idle => Ok(()),
+      Dispatch::Audio => self.progress(),
+      Dispatch::Bus => self.receive_message(),
+    }
+  }
+
+  fn receive_message(&mut self) -> Result<(), ConnectionError> {
+    let message = Receiver::receive().run(&mut self.hearing)?;
+    self.answer(&message)
+  }
+
+  fn prepare(&mut self) -> Result<(), Never> {
+    let request = match self.participant.as_ref().map(Participant::poll).transpose() {
+      Ok(Some(Some(request))) => request,
+      Ok(Some(None) | None) => return Ok(()),
+      Err(fault) => {
+        console_core_logging::warn!("music-player: receiving checkpoint request: {fault}");
+        return Ok(());
+      }
+    };
+    let Ok(outcome) = self.player.checkpoint().run(&mut self.services);
+
+    match request.reply(outcome) {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::warn!("music-player: replying to checkpoint request: {fault}")
+      }
+    }
+
+    Ok(())
+  }
+
+  fn receive(&mut self) -> Result<(), ConnectionError> {
     let arrived = Receiver::receive_with(self.wakeup.as_fd()).run(&mut self.hearing)?;
 
     match arrived {
@@ -412,8 +520,16 @@ fn answering_ready(starting: Starting, bus: Bus) -> Result<Answering, Connection
     song.as_deref(),
   )?;
   let Ok((hearing, saying)) = bus.split();
+  let participant = match Participant::register() {
+    Ok(participant) => Some(participant),
+    Err(fault) => {
+      console_core_logging::warn!("music-player: registering for checkpoints: {fault}");
+      None
+    }
+  };
 
   Ok(Answering {
+    participant,
     hearing,
     saying,
     wakeup,
@@ -499,6 +615,23 @@ fn answering_step(
 mod tests {
   use super::*;
   use std::os::unix::ffi::OsStrExt;
+
+  #[test]
+  fn checkpoint_requests_are_independent_of_audio_and_deferred_messages() {
+    let ready = Conditions::READABLE;
+    let idle = Conditions::EMPTY;
+
+    for (deferred, bus, audio, next) in [
+      (Deferred::Empty, idle, idle, Dispatch::Idle),
+      (Deferred::Ready, idle, idle, Dispatch::Bus),
+      (Deferred::Empty, ready, idle, Dispatch::Bus),
+      (Deferred::Ready, ready, ready, Dispatch::Audio),
+    ] {
+      let Ok(pending) = Pending::observed(deferred, [bus, audio, ready]);
+      assert_eq!(pending.requests, ready);
+      assert_eq!(pending.next, next);
+    }
+  }
 
   #[test]
   fn only_the_uri_option_decodes_an_encoded_folder() {

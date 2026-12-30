@@ -278,10 +278,10 @@ enum Disc {
 const SECTOR: u64 = 588;
 
 pub fn read_cuesheet_block<B: ReadBytes>(reader: &mut B, cues: &mut Vec<Cue>) -> Result<()> {
-  let mut catalog_number_buf = [0u8; 128];
-  reader.read_buf_exact(&mut catalog_number_buf)?;
+  let mut catalogue_number_buf = [0u8; 128];
+  reader.read_buf_exact(&mut catalogue_number_buf)?;
 
-  let (n_lead_in_samples, disc) = read_n_lead_in_samples(reader, catalog_number_buf)?;
+  let (n_lead_in_samples, disc) = read_n_lead_in_samples(reader, catalogue_number_buf)?;
 
   match (disc, n_lead_in_samples) {
     (Disc::Other, 1..) => {
@@ -310,11 +310,11 @@ fn read_disc<B: ReadBytes>(reader: &mut B, cues: &mut Vec<Cue>, disc: Disc) -> R
 
 fn read_n_lead_in_samples<B: ReadBytes>(
   reader: &mut B,
-  catalog_number_buf: [u8; 128],
+  catalogue_number_buf: [u8; 128],
 ) -> Result<(u64, Disc)> {
   printable_ascii_to_string(
-    &catalog_number_buf,
-    "flac: cuesheet catalog number contains invalid characters",
+    &catalogue_number_buf,
+    "flac: cuesheet catalogue number contains invalid characters",
   )?;
 
   let n_lead_in_samples = reader.read_be_u64()?;

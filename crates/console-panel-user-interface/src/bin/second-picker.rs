@@ -98,29 +98,70 @@ fn main() -> ExitCode {
     }
   };
 
-  match pose {
-    Pose::Hold | Pose::Coming | Pose::Going | Pose::Stuck => {
-      let Ok(held) = alone(&name, Again::Closes);
+  let Ok(exit) = play(pose, &name);
+  exit
+}
 
-      match held {
-        Alone::Yes => {}
-        Alone::No => {
-          eprintln!("second-picker: {name} is already held");
-          return ExitCode::FAILURE;
-        }
-      }
+enum Drawing {
+  Immediate,
+  Delayed,
+  Withdrawn,
+  Never,
+}
+
+fn play(pose: Pose, name: &str) -> Result<ExitCode, Never> {
+  let Ok(first) = alone(name, Again::Closes);
+  let drawing = match pose {
+    Pose::Hold => Drawing::Immediate,
+    Pose::Coming => Drawing::Delayed,
+    Pose::Going => Drawing::Withdrawn,
+    Pose::Stuck => Drawing::Never,
+    Pose::Ask | Pose::Twice => {
+      let again = (pose == Pose::Twice).then(|| {
+        let Ok(second) = alone(name, Again::Closes);
+        second
+      });
+
+      return report(first, again);
     }
-    Pose::Twice | Pose::Ask => {}
+  };
+
+  hold(drawing, first, name)
+}
+
+fn report(first: Alone, again: Option<Alone>) -> Result<ExitCode, Never> {
+  let Ok(one) = as_word(first);
+
+  match again {
+    Some(second) => {
+      let Ok(other) = as_word(second);
+      println!("{one} {other}");
+    }
+    None => println!("{one}"),
   }
 
-  match pose {
-    Pose::Hold => {
+  Ok(ExitCode::SUCCESS)
+}
+
+fn hold(drawing: Drawing, first: Alone, name: &str) -> Result<ExitCode, Never> {
+  match first {
+    Alone::Yes => draw(drawing),
+    Alone::No => {
+      eprintln!("second-picker: {name} is already held");
+      Ok(ExitCode::FAILURE)
+    }
+  }
+}
+
+fn draw(drawing: Drawing) -> Result<ExitCode, Never> {
+  match drawing {
+    Drawing::Immediate => {
       let Ok(()) = mark_drawn();
 
       println!("held");
       let Ok(()) = posing(KEPT);
     }
-    Pose::Coming => {
+    Drawing::Delayed => {
       println!("held");
       let Ok(()) = posing(DRAWING);
 
@@ -128,32 +169,18 @@ fn main() -> ExitCode {
 
       let Ok(()) = posing(KEPT);
     }
-    Pose::Going => {
+    Drawing::Withdrawn => {
       let Ok(()) = mark_drawn();
       let Ok(()) = gone();
 
       println!("held");
       let Ok(()) = posing(GOING);
     }
-    Pose::Stuck => {
+    Drawing::Never => {
       println!("held");
       let Ok(()) = posing(KEPT);
     }
-    Pose::Twice => {
-      let Ok(one) = alone(&name, Again::Closes);
-      let Ok(other) = alone(&name, Again::Closes);
-      let Ok(one_2) = as_word(one);
-      let Ok(other_2) = as_word(other);
-
-      println!("{one} {other}", other = other_2, one = one_2);
-    }
-    Pose::Ask => {
-      let Ok(so) = alone(&name, Again::Closes);
-      let Ok(so_2) = as_word(so);
-
-      println!("{so}", so = so_2);
-    }
   }
 
-  ExitCode::SUCCESS
+  Ok(ExitCode::SUCCESS)
 }

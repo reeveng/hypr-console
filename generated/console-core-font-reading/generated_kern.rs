@@ -83,7 +83,7 @@ impl<'a> OtKern<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(OtKern::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - OtKern::MIN_SIZE;
 
 impl Default for OtKern<'_> {
     fn default() -> Self {
@@ -201,7 +201,7 @@ impl<'a> AatKern<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(AatKern::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - AatKern::MIN_SIZE;
 
 impl Default for AatKern<'_> {
     fn default() -> Self {
@@ -332,7 +332,7 @@ impl<'a> OtSubtable<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(OtSubtable::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - OtSubtable::MIN_SIZE;
 
 impl Default for OtSubtable<'_> {
     fn default() -> Self {
@@ -464,7 +464,7 @@ impl<'a> AatSubtable<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(AatSubtable::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - AatSubtable::MIN_SIZE;
 
 impl Default for AatSubtable<'_> {
     fn default() -> Self {
@@ -611,7 +611,7 @@ impl<'a> Subtable0<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Subtable0::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Subtable0::MIN_SIZE;
 
 impl Default for Subtable0<'_> {
     fn default() -> Self {
@@ -739,9 +739,7 @@ impl<'a> Subtable2ClassTable<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    Subtable2ClassTable::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Subtable2ClassTable::MIN_SIZE;
 
 impl Default for Subtable2ClassTable<'_> {
     fn default() -> Self {
@@ -953,7 +951,7 @@ impl<'a> Subtable3<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Subtable3::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Subtable3::MIN_SIZE;
 
 impl Default for Subtable3<'_> {
     fn default() -> Self {

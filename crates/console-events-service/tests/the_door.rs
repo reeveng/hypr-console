@@ -25,7 +25,7 @@ pub mod pool;
 
 use console_core_time::Duration;
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, Seek, SeekFrom, Write};
 
 use console_events_client::wire::{self, Message};
 use console_operating_system_descriptors::limit_open_files;
@@ -41,20 +41,11 @@ const FEW: u64 = 256;
 
 const A_TICK: Duration = Duration::from_millis(10);
 
-const STAT_LIMIT: u64 = 8 << 10;
-
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the process stats are a finite kernel-generated procfs record, read through the fixed STAT_LIMIT byte cap"
-  )
-)]
+const STAT_LIMIT: u32 = 8192;
 fn on_the_processor(stat: &mut File) -> Result<Duration, Failure> {
-  let mut said = String::new();
-
   stat.seek(SeekFrom::Start(0))?;
-  stat.take(STAT_LIMIT).read_to_string(&mut said)?;
+  let said =
+    console_core_bounded_reads::Effect::run(console_core_bounded_reads::text(STAT_LIMIT), stat)?;
 
   let (_, after_the_name) = said.rsplit_once(')').ok_or("a name in brackets")?;
   on_the_processor_with_after_the_name(after_the_name)
@@ -77,6 +68,13 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
 {
   let at = socket("door")?;
   let handed = serve_at(&at)?;
+  let queued = exhaust_descriptors(&at)?;
+  publish_after_recovery(&queued, &handed)?;
+  verify_recovery(&at, queued)
+}
+
+#[cfg(test)]
+fn exhaust_descriptors(at: &std::path::Path) -> Result<std::os::unix::net::UnixStream, Failure> {
   let mut stat = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::open_read_only("/proc/self/stat"),
   )?;
@@ -94,15 +92,9 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
   drop(spent.pop());
 
   let queued = console_operating_system::unix_stream::LocalSocket::run(
-    console_operating_system::unix_stream::connect(at.as_ref()),
+    console_operating_system::unix_stream::connect(at),
   )?;
-  let before = on_the_processor(&mut stat)?;
-  let Ok(patience) = Schedule::of(REFUSING);
-  let Ok(_refused_all_along) =
-    console_waiting::clock::LiveClock::run(until(patience, || Ok(Ready::NotYet)));
-  let after = on_the_processor(&mut stat)?;
-  let spun = after.within_limits_subtract(before);
-
+  let spun = measure_refusal(&mut stat)?;
   drop(spent);
   was.restore()?;
 
@@ -112,6 +104,22 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
          the processor in {REFUSING:?} of nothing happening"
   );
 
+  Ok(queued)
+}
+
+fn measure_refusal(stat: &mut File) -> Result<Duration, Failure> {
+  let before = on_the_processor(stat)?;
+  let Ok(patience) = Schedule::of(REFUSING);
+  let Ok(_refused_all_along) =
+    console_waiting::clock::LiveClock::run(until(patience, || Ok(Ready::NotYet)));
+  let after = on_the_processor(stat)?;
+  Ok(after.within_limits_subtract(before))
+}
+
+fn publish_after_recovery(
+  queued: &std::os::unix::net::UnixStream,
+  handed: &std::sync::mpsc::Receiver<console_events_service::serving::Publisher>,
+) -> Result<(), Failure> {
   let Ok(asked) = wire::encoded(&Message::Subscribe(EventGroup::Sound));
   let mut asking = queued.try_clone()?;
 
@@ -128,6 +136,14 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
     })
     .map_err(|_| "the pool stopped listening to its own source")?;
 
+  Ok(())
+}
+
+#[cfg(test)]
+fn verify_recovery(
+  at: &std::path::Path,
+  queued: std::os::unix::net::UnixStream,
+) -> Result<(), Failure> {
   queued.set_read_timeout(Some(BEFORE_LONG))?;
   let limit = u32::try_from(console_events_service::serving::REQUEST_BYTES)?;
   let Ok(mut frame) = console_core_bounded_reads::Line::new(
@@ -136,11 +152,11 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
   );
   let arrived =
     console_core_bounded_reads::Effect::run(frame.read(), &mut BufReader::new(queued))?;
-  check_arrived(&at, arrived)
+  check_arrived(at, arrived)
 }
 
 #[cfg(test)]
-fn check_arrived(at: &std::path::PathBuf, arrived: Option<&[u8]>) -> Result<(), Failure> {
+fn check_arrived(at: &std::path::Path, arrived: Option<&[u8]>) -> Result<(), Failure> {
   let bytes = arrived.ok_or("the queued peer closed before publishing")?;
   let told = std::str::from_utf8(bytes)?;
 

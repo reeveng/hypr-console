@@ -67,6 +67,16 @@ enum Toggled {
   No,
 }
 
+impl Toggled {
+  fn apply(self, opened: Opened) -> Result<Opened, Never> {
+    Ok(match (self, opened) {
+      (Self::Yes, Opened::Expanded) => Opened::No,
+      (Self::Yes, Opened::No) => Opened::Expanded,
+      (Self::No, current) => current,
+    })
+  }
+}
+
 impl Front {
   fn new() -> Result<Front, Never> {
     Ok(Front {
@@ -117,45 +127,40 @@ impl Front {
   }
 
   fn apply(self, state: &mut CardModel, rows: &[Row]) -> Result<(), Never> {
-    let Self {
-      at,
-      tab,
-      opened,
-      toggled,
-      zoomed,
-      asking,
-      sure,
-      framed: _,
-      selecting,
-      pressed,
-      started,
-      background,
-      interrupted,
-    } = self;
+    let Ok(()) = self.navigate(state);
+    let Ok(()) = self.presentation(state, rows);
+    let Ok(()) = self.interaction(state);
+    self.run_tasks(state)
+  }
 
-    match at.into_inner() {
-      Some(at_2) => {
-        state.at = Some(at_2);
+  fn navigate(&self, state: &mut CardModel) -> Result<(), Never> {
+    match self.at.take() {
+      Some(at) => {
+        state.at = Some(at);
         state.reveal = Reveal::Focus;
       }
       None => {}
     }
 
-    match tab.into_inner() {
-      Some(tab_2) => {
+    match self.tab.take() {
+      Some(tab) => {
         let Ok(last) = fitted(state.pages.len().within_limits_subtract(1));
 
-        let Ok(()) = stood_on(state, tab_2.min(last));
+        let Ok(()) = stood_on(state, tab.min(last));
       }
       None => {}
     }
 
-    match opened.into_inner() {
-      Some(opened_2) => state.opened = opened_2,
+    Ok(())
+  }
+
+  fn presentation(&self, state: &mut CardModel, rows: &[Row]) -> Result<(), Never> {
+    match self.opened.take() {
+      Some(opened) => state.opened = opened,
       None => {}
     }
 
-    match zoomed.into_inner() {
+    match self.zoomed.take() {
       Some(factor) => {
         let Ok(()) = zoomed_to(state, rows, |was| {
           let Ok(times) = was.times(factor);
@@ -166,47 +171,53 @@ impl Front {
       None => {}
     }
 
-    match toggled.into_inner() {
-      Toggled::Yes => {
-        state.opened = match state.opened {
-          Opened::Expanded => Opened::No,
-          Opened::No => Opened::Expanded,
-        };
-      }
-      Toggled::No => {}
-    }
+    let Ok(opened) = self.toggled.get().apply(state.opened);
+    state.opened = opened;
+    Ok(())
+  }
 
-    match asking.into_inner() {
-      Some(asking_2) => {
+  fn prompt(&self, state: &mut CardModel) -> Result<(), Never> {
+    match self.asking.take() {
+      Some(asking) => {
         state.prompt_identity = state.prompt_identity.wrapping_add(1);
         state.asking = Some(Prompt {
           identity: state.prompt_identity,
-          ..asking_2
+          ..asking
         });
         state.preedit = None;
       }
       None => {}
     }
 
-    match sure.into_inner() {
-      Some(sure_2) => state.sure = Some(sure_2),
+    Ok(())
+  }
+
+  fn interaction(&self, state: &mut CardModel) -> Result<(), Never> {
+    let Ok(()) = self.prompt(state);
+
+    match self.sure.take() {
+      Some(sure) => state.sure = Some(sure),
       None => {}
     }
 
-    match selecting.into_inner() {
+    match self.selecting.take() {
       Some(keys) => state.selected = keys,
       None => {}
     }
 
-    for task in started.into_inner() {
-      let Ok(()) = tasks::start_from(&state.tasks, task, pressed.as_ref());
+    Ok(())
+  }
+
+  fn run_tasks(self, state: &CardModel) -> Result<(), Never> {
+    for task in self.started.into_inner() {
+      let Ok(()) = tasks::start_from(&state.tasks, task, self.pressed.as_ref());
     }
 
-    for submission in background.into_inner() {
+    for submission in self.background.into_inner() {
       let Ok(()) = crate::background_work::Pool::run(background_job::submit(submission));
     }
 
-    for command in interrupted.into_inner() {
+    for command in self.interrupted.into_inner() {
       let Ok(()) = tasks::interrupt_from(&state.tasks, &command);
     }
 

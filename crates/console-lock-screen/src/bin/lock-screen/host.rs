@@ -1,4 +1,4 @@
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_compositor::native::{self, Protection};
 use console_compositor::{LocalCompositor, socket::Connection};

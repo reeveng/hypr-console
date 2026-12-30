@@ -2,11 +2,11 @@
 
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
+use console_waiting::clock::Instant;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
-use std::time::Instant;
 
 use console_bus::connection::Bus;
 pub use console_bus::connection::LocalBus;
@@ -32,20 +32,15 @@ const DISCOVERY_BUDGET: Duration = Duration::from_secs(6);
 
 pub const WORKER: &str = "--fingerprint-worker";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, console_core_words::Words)]
 enum Check {
+  #[words(argument = "enrollment")]
   Enrollment,
+  #[words(argument = "verify")]
   Verification,
 }
 
 impl Check {
-  fn argument(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Enrollment => "enrollment",
-      Self::Verification => "verify",
-    })
-  }
-
   fn start(
     self,
     person: &str,
@@ -159,7 +154,7 @@ impl Verifier {
         state: initial.state,
         worker: None,
       };
-      let Ok(_) = verifier.advance_with(lifecycle::Request::Enroll, system);
+      let Ok(_) = verifier.carry(initial.effect, system);
       Ok(verifier)
     }
   }
@@ -190,22 +185,25 @@ impl Verifier {
       };
       let reply = *id;
       let Ok(outcome) = worker.result();
-      verifier.advance(lifecycle::Request::Result(reply, outcome))
+      verifier.advance(lifecycle::Request::Result {
+        id: reply,
+        verification: outcome,
+      })
     }
   }
 
   fn advance(&mut self, request: lifecycle::Request) -> Result<Option<Event>, Never> {
-    self.advance_with(request, &mut crate::system::LocalLoginResources)
-  }
-
-  fn advance_with(
-    &mut self,
-    request: lifecycle::Request,
-    system: &mut impl crate::system::LoginResources,
-  ) -> Result<Option<Event>, Never> {
     let Ok(turn) = Fingerprint::handle(self.state, request);
     self.state = turn.state;
-    let effect = match turn.effect {
+    self.carry(turn.effect, &mut crate::system::LocalLoginResources)
+  }
+
+  fn carry(
+    &mut self,
+    work: Option<Work>,
+    system: &mut impl crate::system::LoginResources,
+  ) -> Result<Option<Event>, Never> {
+    let effect = match work {
       Some(Work::Start(kind, id)) => {
         let Ok(worker) = kind.start(&self.person, system);
 
@@ -217,7 +215,10 @@ impl Verifier {
           None => {
             let Ok(failed) = Fingerprint::handle(
               self.state,
-              lifecycle::Request::Result(id, Verification::Denied),
+              lifecycle::Request::Result {
+                id,
+                verification: Verification::Denied,
+              },
             );
             self.state = failed.state;
             failed.effect
@@ -227,10 +228,10 @@ impl Verifier {
       other @ (Some(Work::Release(_) | Work::Report(_)) | None) => other,
     };
 
-    self.advance_with_with_effect(effect)
+    self.finish(effect)
   }
 
-  fn advance_with_with_effect(&mut self, effect: Option<Work>) -> Result<Option<Event>, Never> {
+  fn finish(&mut self, effect: Option<Work>) -> Result<Option<Event>, Never> {
     match effect {
       Some(Work::Release(event)) => {
         self.worker = None;
@@ -254,10 +255,12 @@ pub fn work<B: Connector, A: console_login_session::Authentication>(
       None => return Ok(ExitCode::FAILURE),
     };
 
-    match request.operation {
-      "enrollment" => check_enrollment(person, now, connections),
-      "verify" => verify(person, pam),
-      _ => Ok(ExitCode::FAILURE),
+    let Ok(operation) = Check::from_argument(request.operation);
+
+    match operation {
+      Some(Check::Enrollment) => check_enrollment(person, now, connections),
+      Some(Check::Verification) => verify(person, pam),
+      None => Ok(ExitCode::FAILURE),
     }
   }
 }
@@ -666,7 +669,26 @@ fn enrollment_reply(reply: &Message) -> Result<Enrollment, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_time::ElapsedTime;
   use console_waiting::clock::TestClock;
+
+  #[test]
+  fn worker_operations_use_the_launch_arguments_and_reject_unknown_names() {
+    assert_eq!(
+      Check::from_argument("enrollment"),
+      Ok(Some(Check::Enrollment))
+    );
+    assert_eq!(
+      Check::from_argument("verify"),
+      Ok(Some(Check::Verification))
+    );
+    assert_eq!(Check::from_argument("verify-extra"), Ok(None));
+
+    for check in Check::VARIANTS {
+      let Ok(argument) = check.argument();
+      assert_eq!(Check::from_argument(argument), Ok(Some(*check)));
+    }
+  }
 
   #[test]
   fn opening_the_lid_rechecks_the_reader_before_querying_enrollment() {
@@ -814,7 +836,7 @@ mod tests {
       console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut deadlines = Vec::new();
     let Ok(result) = retry_enrollment(now, &mut deadlines, |history, deadline| {
-      history.push(deadline.duration_since(now));
+      history.push(deadline.time_since_or_zero(now));
       Ok(match history.as_slice() {
         [_] => Enrollment::Interrupted,
         _ => Enrollment::Present,

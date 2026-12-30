@@ -11,6 +11,7 @@ use console_operating_system_consoleos::interprocess_communication::supervised::
 use console_operating_system_consoleos::interprocess_communication::{
   Outcome, Packet, Receipt, RequestIdentifier,
 };
+use core::cmp::Ordering;
 
 const FIRST: Packet = Packet {
   identifier: RequestIdentifier(1),
@@ -20,6 +21,14 @@ const FIRST: Packet = Packet {
 const AGAIN: Packet = Packet {
   identifier: RequestIdentifier(2),
   ..FIRST
+};
+const RETIRED: Receipt = Receipt {
+  packet: FIRST,
+  outcome: Outcome::PeerExited,
+};
+const ABORTED: Receipt = Receipt {
+  packet: AGAIN,
+  outcome: Outcome::PeerExited,
 };
 
 struct Peer {
@@ -96,9 +105,13 @@ impl Client {
     let request = receipt.packet.identifier;
     let first = self.route.take(owner, request)?;
     let second = self.route.take(owner, request)?;
-    ((first, second) == (Some(receipt), None))
-      .then_some(())
-      .ok_or(Failure::Stale)
+
+    match (first.map(|claimed| claimed.cmp(&receipt)), second) {
+      (Some(Ordering::Equal), None) => Ok(()),
+      (Some(Ordering::Less | Ordering::Greater) | None, None) | (Some(_) | None, Some(_)) => {
+        Err(Failure::Stale)
+      }
+    }
   }
 
   fn disconnect(
@@ -109,13 +122,11 @@ impl Client {
   ) -> Result<(), Failure> {
     let refund = self.route.detach(server)?;
     boot.kernel.close(end.process, end.handle)?;
-    (refund
-      == Some(Receipt {
-        packet: FIRST,
-        outcome: Outcome::PeerExited,
-      }))
-    .then_some(())
-    .ok_or(Failure::Stale)
+
+    match refund {
+      Some(RETIRED) => Ok(()),
+      Some(_) | None => Err(Failure::Stale),
+    }
   }
 }
 
@@ -137,6 +148,15 @@ pub(super) struct Pending {
 pub(super) struct Retry {
   server: Peer,
   ticket: Ticket,
+}
+
+fn expect_stale(reply: Result<Receipt, Failure>) -> Result<(), Failure> {
+  match reply {
+    Err(Failure::Stale) => Ok(()),
+    Ok(_) | Err(Failure::Offline | Failure::Busy | Failure::Revoked | Failure::Transport(_)) => {
+      Err(Failure::Stale)
+    }
+  }
 }
 
 impl Clients {
@@ -165,14 +185,13 @@ impl Clients {
       .withdrawn
       .route
       .reply(&mut self.boot.kernel, server.process.id, late, 0);
-    (crossed == Err(Failure::Stale))
-      .then_some(Pending {
-        server,
-        first,
-        second,
-        late,
-      })
-      .ok_or(Failure::Stale)
+    expect_stale(crossed)?;
+    Ok(Pending {
+      server,
+      first,
+      second,
+      late,
+    })
   }
 
   pub(super) fn retire(&mut self, pending: Pending) -> Result<Ticket, Failure> {
@@ -184,86 +203,106 @@ impl Clients {
     self
       .withdrawn
       .disconnect(&mut self.boot, server, pending.second)?;
+    self.withdrawn.claim(RETIRED)?;
+    self.live.claim(RETIRED)?;
     let Ok(extra) = self.withdrawn.route.revoke();
-    extra
-      .is_none()
-      .then_some(pending.late)
-      .ok_or(Failure::Stale)
+
+    match extra {
+      None => Ok(pending.late),
+      Some(Receipt { .. }) => Err(Failure::Stale),
+    }
   }
 
   pub(super) fn retry(&mut self, late: Ticket) -> Result<Retry, Failure> {
     let server = Peer::start(&mut self.boot)?;
     self.check_reconnect_limit(&server)?;
-    let receipt = Receipt {
-      packet: FIRST,
-      outcome: Outcome::PeerExited,
-    };
-    self.withdrawn.claim(receipt)?;
-    self.live.claim(receipt)?;
     let ticket = self.live.submit(&mut self.boot, AGAIN)?;
     let stale = self
       .live
       .route
       .reply(&mut self.boot.kernel, server.process.id, late, 0);
-    (stale == Err(Failure::Stale))
-      .then_some(Retry { server, ticket })
-      .ok_or(Failure::Stale)
+    expect_stale(stale)?;
+    Ok(Retry { server, ticket })
   }
 
   fn check_reconnect_limit(&mut self, server: &Peer) -> Result<(), Failure> {
     let _client = self.live.connect(&mut self.boot, server)?;
     let before = self.boot.kernel.object_count()?;
     let denied = self.withdrawn.connect(&mut self.boot, server);
-    (matches!(denied, Err(Failure::Revoked)))
-      .then_some(())
-      .ok_or(Failure::Revoked)?;
+
+    match denied {
+      Err(Failure::Revoked) => {}
+      Ok(_) | Err(Failure::Offline | Failure::Busy | Failure::Stale | Failure::Transport(_)) => {
+        return Err(Failure::Revoked);
+      }
+    }
+
     let after = self.boot.kernel.object_count()?;
-    (before == after).then_some(()).ok_or(Failure::Revoked)?;
-    Ok(())
+
+    match before.abs_diff(after) {
+      0 => Ok(()),
+      1.. => Err(Failure::Revoked),
+    }
   }
 
-  pub(super) fn finish(self, retry: Retry, address: u64) -> Result<(), Failure> {
-    let Self {
-      mut boot,
-      budget,
-      objects,
-      mut live,
-      withdrawn,
-    } = self;
+  pub(super) fn finish(mut self, retry: Retry, address: u64) -> Result<(), Failure> {
     let server = retry.server.process.id;
-    let result = live
+    let result = self
+      .live
       .route
-      .reply(&mut boot.kernel, server, retry.ticket, address)?;
-    let expected = Receipt {
-      packet: AGAIN,
-      outcome: Outcome::Reply(address),
-    };
-    (result == expected).then_some(()).ok_or(Failure::Stale)?;
-    live.claim(expected)?;
-    let extra = live.route.detach(server)?;
-    stop_retry_clients(retry, &mut boot, live)?;
-    verify_clients_retired(boot, budget, objects, withdrawn, extra)
+      .reply(&mut self.boot.kernel, server, retry.ticket, address)?;
+
+    match result {
+      Receipt {
+        packet: AGAIN,
+        outcome: Outcome::Reply(value),
+      } => match value.abs_diff(address) {
+        0 => self.live.claim(result)?,
+        1.. => return Err(Failure::Stale),
+      },
+      _ => return Err(Failure::Stale),
+    }
+
+    let extra = self.live.route.detach(server)?;
+
+    match extra {
+      Some(Receipt { .. }) => return Err(Failure::Busy),
+      None => {}
+    }
+
+    retry.server.stop(&mut self.boot)?;
+    self.close()
   }
-}
 
-fn stop_retry_clients(retry: Retry, boot: &mut Boot, live: Client) -> Result<(), Failure> {
-  retry.server.stop(boot)?;
-  live.peer.stop(boot)?;
-  Ok(())
-}
+  pub(super) fn abort_retry(mut self, retry: Retry) -> Result<(), Failure> {
+    let server = retry.server.process.id;
+    retry.server.stop(&mut self.boot)?;
+    let refund = self.live.route.detach(server)?;
 
-fn verify_clients_retired(
-  mut boot: Boot,
-  budget: Budget,
-  objects: u64,
-  withdrawn: Client,
-  extra: Option<Receipt>,
-) -> Result<(), Failure> {
-  withdrawn.peer.stop(&mut boot)?;
-  let after = boot.kernel.budget(boot.root, boot.root_job)?;
-  let remaining = boot.kernel.object_count()?;
-  let () = extra.is_none().then_some(()).ok_or(Failure::Busy)?;
-  ((budget, objects) == (after, remaining))
-    .then_some(())
-    .ok_or(Failure::Busy)
+    match refund {
+      Some(ABORTED) => self.live.claim(ABORTED)?,
+      Some(_) | None => return Err(Failure::Stale),
+    }
+
+    self.close()
+  }
+
+  pub(super) fn close(mut self) -> Result<(), Failure> {
+    self.live.peer.stop(&mut self.boot)?;
+    self.withdrawn.peer.stop(&mut self.boot)?;
+    let after = self
+      .boot
+      .kernel
+      .budget(self.boot.root, self.boot.root_job)?;
+    let remaining = self.boot.kernel.object_count()?;
+
+    match (
+      after.share.0.abs_diff(self.budget.share.0),
+      after.charged.0.abs_diff(self.budget.charged.0),
+      remaining.abs_diff(self.objects),
+    ) {
+      (0, 0, 0) => Ok(()),
+      _ => Err(Failure::Busy),
+    }
+  }
 }

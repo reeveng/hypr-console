@@ -184,28 +184,33 @@ impl Manifest {
   }
 
   fn cover(&self) -> Result<Option<&Item>, Never> {
-    let told = self.items.iter().find(|item| {
+    let told = self.items.iter().find_map(|item| {
       item
         .properties
         .split_whitespace()
-        .any(|word| word == "cover-image")
+        .find_map(|word| (word == "cover-image").then_some(item))
     });
-    let named = self
-      .cover_identifier
-      .as_deref()
-      .and_then(|identifier| self.items.iter().find(|item| item.identifier == identifier));
-    let guessed = self.items.iter().find(|item| {
-      item.mime.as_ref().is_some_and(|mime| {
-        let Ok(family) = mime.family();
+    let named = self.cover_identifier.as_deref().and_then(|identifier| {
+      self
+        .items
+        .iter()
+        .find_map(|item| (item.identifier == identifier).then_some(item))
+    });
 
+    Ok(told.or(named).or_else(|| {
+      const COVER: &[u8] = b"cover";
+      self.items.iter().find_map(|item| {
+        let Ok(family) = item.mime.as_ref()?.family();
         match family {
-          "image" => item.identifier.to_lowercase().contains("cover"),
-          _ => false,
+          "image" => item
+            .identifier
+            .as_bytes()
+            .windows(COVER.len())
+            .find_map(|part| part.eq_ignore_ascii_case(COVER).then_some(item)),
+          _ => None,
         }
       })
-    });
-
-    Ok(told.or(named).or(guessed))
+    }))
   }
 }
 
@@ -362,7 +367,7 @@ mod tests {
   fn a_cover_name_with_an_image_type_is_used_when_no_cover_is_declared() {
     let package = r#"<package><manifest>
             <item id="cover-page" href="cover.xhtml" media-type="application/xhtml+xml"/>
-            <item id="cover-image" href="cover.custom" media-type="image/vnd.example"/>
+            <item id="édition-CoVeR-image" href="cover.custom" media-type="image/vnd.example"/>
             <item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>
             </manifest><spine><itemref idref="chapter"/></spine></package>"#;
 

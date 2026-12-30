@@ -12,6 +12,7 @@
 //! with one, and short enough to fit in a label.
 
 use console_core_never::Never;
+use console_core_schema::Text;
 
 pub const LONGEST: u32 = 63;
 
@@ -21,13 +22,28 @@ pub enum Allowed {
   No,
 }
 
-impl From<bool> for Allowed {
-  fn from(valid: bool) -> Self {
-    match valid {
-      true => Self::Yes,
-      false => Self::No,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidName {
+  Length,
+  EdgeHyphen,
+  Character,
+}
+
+pub const NAME: Text<InvalidName> = Text(check_name);
+
+fn check_name(name: &str) -> Result<(), InvalidName> {
+  let Ok(length) = console_core_number_conversion::fitted::<_, u32>(name.len());
+  console_core_arithmetic::checked_in(length, 1..=LONGEST).map_err(|_| InvalidName::Length)?;
+
+  match name.as_bytes() {
+    [b'-', ..] | [.., b'-'] => return Err(InvalidName::EdgeHyphen),
+    _ => {}
   }
+
+  name.bytes().try_for_each(|byte| match byte {
+    b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' => Ok(()),
+    _ => Err(InvalidName::Character),
+  })
 }
 
 pub fn read(said: &str) -> Result<String, Never> {
@@ -35,22 +51,9 @@ pub fn read(said: &str) -> Result<String, Never> {
 }
 
 pub fn allowed(name: &str) -> Result<Allowed, Never> {
-  let letters = name
-    .chars()
-    .all(|letter| matches!(letter, 'a'..='z' | 'A'..='Z' | '0'..='9' | '-'));
-  let ends = matches!(
-    (name.as_bytes().first(), name.as_bytes().last()),
-    (Some(b'-'), _) | (_, Some(b'-'))
-  );
-  let Ok(written) = console_core_number_conversion::fitted::<_, u32>(name.chars().count());
-  let room = (1..=LONGEST).contains(&written);
-
-  Ok(match Allowed::from(letters) {
-    Allowed::Yes => match Allowed::from(room) {
-      Allowed::Yes => Allowed::from(!ends),
-      Allowed::No => Allowed::No,
-    },
-    Allowed::No => Allowed::No,
+  Ok(match NAME.validate_str(name) {
+    Ok(_) => Allowed::Yes,
+    Err(InvalidName::Character | InvalidName::Length | InvalidName::EdgeHyphen) => Allowed::No,
   })
 }
 

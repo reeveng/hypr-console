@@ -21,8 +21,8 @@ use console_program_contract::{Answer, Elapsed, Event, ExitStatus, JobId};
 use console_repository::WorkingDirectory;
 use console_wallpaper::choose::{Selection, Set, Wanted};
 use console_wallpaper::keeping::{
-  self, Chosen, Going, Input, Observation, PinnedFile, Rendered, SceneAction, SceneOutcome, Sun,
-  WallpaperEffect, WallpaperEvent,
+  self, Chosen, Going, Input, Observation, PictureTask, PinnedFile, Rendered, SceneAction,
+  SceneOutcome, SceneTask, Sun, WallpaperEffect, WallpaperEvent, WallpaperTask, WeatherTask,
 };
 use console_wallpaper::place::WallpaperFiles;
 use console_wallpaper::{covered, place, rules, scene};
@@ -173,27 +173,12 @@ impl<Dependency: Host> Interpreter for Desktop<'_, Dependency> {
     acts: &WallpaperEffect,
     clock: &Clock,
   ) -> Result<Vec<Event<WallpaperEvent>>, Never> {
-    match acts {
-      WallpaperEffect::Observe => observed_events(self, clock),
-      WallpaperEffect::Resolve {
-        name,
-        elapsed,
-        covered,
-      } => looked_events(self, name, *elapsed, *covered),
-      WallpaperEffect::WeatherLocation => location_events(self, clock),
-      WallpaperEffect::ReadWeather(answer) => weather_events(self, answer),
-      WallpaperEffect::PublishWeather(weather) => published(self, *weather),
-      WallpaperEffect::Paint(picture) => {
-        let Ok(event) = self.paint(picture, Motion::Play);
-
-        custom_event(event)
+    match WallpaperTask::from(acts) {
+      WallpaperTask::PictureTask(task) => self.picture_task(task, clock),
+      WallpaperTask::WeatherTask(task) => self.weather_task(task, clock),
+      WallpaperTask::SceneTask(SceneTask::ChangeScene { id, action }) => {
+        changed_events(self, *id, *action)
       }
-      WallpaperEffect::Freeze(picture) => {
-        let Ok(event) = self.paint(picture, Motion::Freeze);
-
-        custom_event(event)
-      }
-      WallpaperEffect::ChangeScene { id, action } => changed_events(self, *id, *action),
     }
   }
 }
@@ -207,6 +192,37 @@ impl<'host, Dependency: Host> Desktop<'host, Dependency> {
       compositor: covered::Notified::default(),
       forecast: conditions::Notified::default(),
     })
+  }
+
+  fn picture_task(
+    &mut self,
+    task: PictureTask<'_>,
+    clock: &Clock,
+  ) -> Result<Vec<Event<WallpaperEvent>>, Never> {
+    let (picture, motion) = match task {
+      PictureTask::Observe => return observed_events(self, clock),
+      PictureTask::Resolve {
+        name,
+        elapsed,
+        covered,
+      } => return looked_events(self, name, *elapsed, *covered),
+      PictureTask::Paint(picture) => (picture, Motion::Play),
+      PictureTask::Freeze(picture) => (picture, Motion::Freeze),
+    };
+    let Ok(event) = self.paint(picture, motion);
+    custom_event(event)
+  }
+
+  fn weather_task(
+    &mut self,
+    task: WeatherTask<'_>,
+    clock: &Clock,
+  ) -> Result<Vec<Event<WallpaperEvent>>, Never> {
+    match task {
+      WeatherTask::WeatherLocation => location_events(self, clock),
+      WeatherTask::ReadWeather(answer) => weather_events(self, answer),
+      WeatherTask::PublishWeather(weather) => published(self, *weather),
+    }
   }
 
   fn observe(&mut self, clock: &Clock) -> Result<Observation, Never> {

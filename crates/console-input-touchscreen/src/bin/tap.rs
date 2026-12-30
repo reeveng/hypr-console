@@ -45,7 +45,9 @@ use console_input_event_devices::{
 use console_operating_system::input::LocalInput;
 use console_operating_system::input::{AbsInfo, InputId, Setup, Unmade, VirtualDevice};
 
-use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationError, run_main};
+use console_core_arguments::{
+  Command, Flag, Operands, Presence, Reason, Takes, ValidationError, run_main,
+};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -78,16 +80,22 @@ const STEPS: i64 = 12;
 
 const STEP: console_core_time::Duration = console_core_time::Duration::from_millis(16);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Sweeping {
-  Yes,
-  No,
+#[derive(Debug, PartialEq, Eq)]
+enum Gesture {
+  Taps {
+    first: Point<u32>,
+    rest: Vec<Point<u32>>,
+  },
+  Swipe {
+    from: Point<u32>,
+    to: Point<u32>,
+  },
 }
 
 fn main() -> ExitCode {
   let said: Vec<String> = std::env::args().skip(1).collect();
-  let Ok(code) = run_main(&COMMAND, &said, asked, |(sweeping, places)| {
-    LiveClock::run(run(sweeping, &places))
+  let Ok(code) = run_main(&COMMAND, &said, asked, |gesture| {
+    LiveClock::run(run(gesture))
   });
 
   code
@@ -129,7 +137,7 @@ impl From<console_compositor::HyprctlError> for Untouched {
   }
 }
 
-fn asked(said: &[String]) -> Result<(Sweeping, Vec<Point<u32>>), ValidationError> {
+fn asked(said: &[String]) -> Result<Gesture, ValidationError> {
   let line = console_core_arguments::read(&COMMAND, said)?;
   let Ok(words) = line.operands();
   let Ok(swiping) = line.presence(SWIPE);
@@ -145,34 +153,7 @@ fn asked(said: &[String]) -> Result<(Sweeping, Vec<Point<u32>>), ValidationError
         })
     })
     .collect();
-  let decided = numbers.and_then(|numbers_2| {
-    let (pairs, left_over) = numbers_2.as_chunks::<2>();
-    let places: Vec<Point<u32>> = pairs
-      .iter()
-      .map(|[across, down]| Point {
-        x: *across,
-        y: *down,
-      })
-      .collect();
-    let sweeping = match swiping {
-      console_core_arguments::Presence::Present => Sweeping::Yes,
-      console_core_arguments::Presence::Absent => Sweeping::No,
-    };
-
-    match (sweeping, places.as_slice(), left_over) {
-      (Sweeping::Yes | Sweeping::No, _pairs, [_across]) => Err(Reason::MissingOperands(
-        PLACE.iter().skip(1).copied().collect(),
-      )),
-      (Sweeping::Yes, [] | [_], []) | (Sweeping::No, [], []) => {
-        Err(Reason::MissingOperands(PLACE.to_vec()))
-      }
-      (Sweeping::Yes, [_from, _to, extra, ..], []) => {
-        Err(Reason::ExtraArgument(format!("{} {}", extra.x, extra.y)))
-      }
-      (Sweeping::Yes, [_, _], []) | (Sweeping::No, [_, ..], []) => Ok((sweeping, places)),
-      (Sweeping::Yes | Sweeping::No, _pairs, [_, _, ..]) => Ok((sweeping, places)),
-    }
-  });
+  let decided = numbers.and_then(|values| Gesture::parse(swiping, &values));
 
   decided.map_err(|reason| {
     let Ok(refusal) = line.refusal(reason);
@@ -181,86 +162,112 @@ fn asked(said: &[String]) -> Result<(Sweeping, Vec<Point<u32>>), ValidationError
   })
 }
 
-#[must_use = "this effect does nothing until it is run"]
-fn run<Dependency: Clock>(
-  sweeping: Sweeping,
-  places: &[Point<u32>],
-) -> impl Effect<(), Untouched, Dependency> {
-  move |clock: &mut Dependency| touch(sweeping, places, clock)
-}
+impl Gesture {
+  fn parse(swipe: Presence, values: &[u32]) -> Result<Self, Reason> {
+    let (pairs, leftover) = values.as_chunks::<2>();
 
-fn touch(
-  sweeping: Sweeping,
-  places: &[Point<u32>],
-  clock: &mut impl Clock,
-) -> Result<(), Untouched> {
-  let (spots, mut finger) = touch_spots(places)?;
+    match leftover {
+      [] => {}
+      [_, ..] => {
+        return Err(Reason::MissingOperands(
+          PLACE.iter().skip(1).copied().collect(),
+        ));
+      }
+    }
 
-  let Ok(()) = clock.pause(NOTICED);
+    let mut places = pairs.iter().map(|[across, down]| Point {
+      x: *across,
+      y: *down,
+    });
+    let first = places
+      .next()
+      .ok_or_else(|| Reason::MissingOperands(PLACE.to_vec()))?;
 
-  match sweeping {
-    Sweeping::Yes => match spots.as_slice() {
-      [from, to] => finger.swept(*from, *to, clock)?,
-      [] | [_] | [_, _, _, ..] => {}
-    },
-    Sweeping::No => {
-      for spot in spots {
-        finger.at(spot, clock)?;
-        let Ok(()) = clock.pause(BETWEEN);
+    match swipe {
+      Presence::Present => Self::swipe(first, places),
+      Presence::Absent => Ok(Self::Taps {
+        first,
+        rest: places.collect(),
+      }),
+    }
+  }
+
+  fn swipe(from: Point<u32>, mut rest: impl Iterator<Item = Point<u32>>) -> Result<Self, Reason> {
+    let to = rest
+      .next()
+      .ok_or_else(|| Reason::MissingOperands(PLACE.to_vec()))?;
+
+    match rest.next() {
+      Some(extra) => Err(Reason::ExtraArgument(format!("{} {}", extra.x, extra.y))),
+      None => Ok(Self::Swipe { from, to }),
+    }
+  }
+
+  fn project(self, screen: &console_screen::Screen) -> Result<Self, Untouched> {
+    let convert = |point| on_the_panel(point, screen);
+
+    match self {
+      Self::Swipe { from, to } => {
+        let start = convert(from)?;
+        let end = convert(to)?;
+        Ok(Self::Swipe {
+          from: start,
+          to: end,
+        })
+      }
+      Self::Taps { first, rest } => {
+        let start = convert(first)?;
+        rest
+          .into_iter()
+          .map(convert)
+          .collect::<Result<Vec<_>, _>>()
+          .map(|others| Self::Taps {
+            first: start,
+            rest: others,
+          })
       }
     }
   }
 
-  let Ok(()) = clock.pause(DOWN_FOR);
+  fn perform(self, finger: &mut Touch, clock: &mut impl Clock) -> Result<(), Untouched> {
+    match self {
+      Self::Swipe { from, to } => finger.swept(from, to, clock),
+      Self::Taps { first, rest } => {
+        for spot in std::iter::once(first).chain(rest) {
+          finger.at(spot, clock)?;
+          let Ok(()) = clock.pause(BETWEEN);
+        }
 
-  Ok(())
-}
-
-fn touch_spots(places: &[Point<u32>]) -> Result<(Vec<Point<u32>>, Touch), Untouched> {
-  let shown = LocalCompositor::run(here())?;
-  let screen = shown.ok_or(Untouched::NoScreen)?;
-  let spots = on_the_panel(places, &screen)?;
-  let finger = Touch::new(screen.mode)?;
-  Ok((spots, finger))
-}
-
-enum PanelPlacement {
-  Inside,
-  Outside,
-}
-
-impl From<bool> for PanelPlacement {
-  fn from(inside: bool) -> Self {
-    match inside {
-      true => Self::Inside,
-      false => Self::Outside,
+        Ok(())
+      }
     }
+  }
+}
+
+#[must_use = "this effect does nothing until it is run"]
+fn run<Dependency: Clock>(gesture: Gesture) -> impl Effect<(), Untouched, Dependency> {
+  move |clock: &mut Dependency| {
+    let shown = LocalCompositor::run(here())?;
+    let screen = shown.ok_or(Untouched::NoScreen)?;
+    let spots = gesture.project(&screen)?;
+    let mut finger = Touch::new(screen.mode)?;
+    let Ok(()) = clock.pause(NOTICED);
+    spots.perform(&mut finger, clock)?;
+    let Ok(()) = clock.pause(DOWN_FOR);
+    Ok(())
   }
 }
 
 fn on_the_panel(
-  places: &[Point<u32>],
+  at: Point<u32>,
   screen: &console_screen::Screen,
-) -> Result<Vec<Point<u32>>, Untouched> {
+) -> Result<Point<u32>, Untouched> {
   let Ok(room) = screen.logical();
-  let mut spots: Vec<Point<u32>> = Vec::new();
 
-  for at in places.iter().copied() {
-    match PanelPlacement::from(
-      [(at.x, room.width), (at.y, room.height)]
-        .into_iter()
-        .all(|(lower, upper)| lower <= upper),
-    ) {
-      PanelPlacement::Outside => return Err(Untouched::OffScreen(at, room)),
-      PanelPlacement::Inside => {}
-    }
-
-    let Ok(spot) = screen.on_the_panel(at);
-
-    spots.push(spot);
-  }
-
-  Ok(spots)
+  let position = console_screen::logical_position(at, room)
+    .map_err(|outside| Untouched::OffScreen(outside.at, outside.room))?;
+  let Ok(spot) = screen.on_the_panel(position);
+  Ok(spot)
 }
 
 const HELD: i32 = 1;
@@ -423,4 +430,39 @@ fn touch_event(how: i32) -> Result<InputEvent, Never> {
     code: KeyCode::BTN_TOUCH.0,
     value: how,
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_swipe_requires_exactly_two_complete_points() {
+    let points = [1, 2, 3, 4];
+    let from = Point { x: 1, y: 2 };
+    let to = Point { x: 3, y: 4 };
+    assert!(matches!(
+      Gesture::parse(Presence::Present, &[1, 2]),
+      Err(Reason::MissingOperands(_))
+    ));
+    assert!(matches!(
+      Gesture::parse(Presence::Present, &[1, 2, 3]),
+      Err(Reason::MissingOperands(_))
+    ));
+    assert!(matches!(
+      Gesture::parse(Presence::Present, &[1, 2, 3, 4, 5, 6]),
+      Err(Reason::ExtraArgument(_))
+    ));
+    assert_eq!(
+      Gesture::parse(Presence::Present, &points),
+      Ok(Gesture::Swipe { from, to })
+    );
+    assert_eq!(
+      Gesture::parse(Presence::Absent, &points),
+      Ok(Gesture::Taps {
+        first: from,
+        rest: vec![to]
+      })
+    );
+  }
 }

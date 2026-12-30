@@ -28,9 +28,9 @@ impl Theme {
     let Ok(surface) = Surface::Content.color(&chrome);
     let Ok(lifted) = Surface::Recessed.color(&chrome);
     let Ok(bars) = Surface::Tinted.color(&chrome);
-    let Ok(ink) = Ink::Text.color(&chrome);
-    let Ok(quiet) = Ink::Secondary.color(&chrome);
-    let Ok(accent) = Ink::Accent.color(&chrome);
+    let Ok(ink) = Ink::TEXT.color(&chrome);
+    let Ok(quiet) = Ink::SECONDARY.color(&chrome);
+    let Ok(accent) = Ink::ACCENT.color(&chrome);
 
     Ok(Self {
       chrome,

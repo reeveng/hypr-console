@@ -170,6 +170,7 @@ fn send(byte: u8, ports: &mut impl Ports) -> Result<Transmit, Never> {
 )]
 fn write_register(port: u16, value: u8) -> Result<(), Never> {
   // SAFETY: every port written here is one of COM1's registers, which the kernel owns alone; an `out` touches no memory.
+  // SAFETY REVIEW: owner=kernel COM1 driver | bounds=one byte to a COM1 register | lifetime=one outbound instruction | synchronization=direct hardware I/O without memory operands
   unsafe {
     core::arch::asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags))
   };
@@ -228,6 +229,7 @@ fn read_register(port: u16) -> Result<u8, Never> {
   let value: u8;
 
   // SAFETY: the kernel owns COM1 and reads only its line status or a ready input byte; no memory is touched.
+  // SAFETY REVIEW: owner=kernel COM1 driver | bounds=one status or ready data byte | lifetime=one inbound instruction | synchronization=direct hardware I/O without memory operands
   unsafe {
     core::arch::asm!("in al, dx", out("al") value, in("dx") port, options(nomem, nostack, preserves_flags))
   };

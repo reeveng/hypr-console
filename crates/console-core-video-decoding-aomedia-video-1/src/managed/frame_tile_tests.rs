@@ -51,7 +51,7 @@ fn a_partial_worker_start_joins_the_workers_that_started() -> Result<(), Error> 
     type StartError = io::Error;
 
     fn parallelism(&self) -> Result<NonZeroU32, Never> {
-      Ok(NonZeroU32::MIN.within_limits_add(1))
+      Ok(NonZeroU32::MIN.within_limits_add(2))
     }
 
     fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
@@ -99,7 +99,7 @@ fn closing_a_decoder_joins_each_worker_through_the_executor() -> Result<(), Erro
     type StartError = io::Error;
 
     fn parallelism(&self) -> Result<NonZeroU32, Never> {
-      Ok(NonZeroU32::MIN.within_limits_add(1))
+      Ok(NonZeroU32::MIN.within_limits_add(2))
     }
 
     fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
@@ -134,8 +134,11 @@ const STREAM_MD5: [u8; 16] = [
 ];
 
 fn open_fixture(settings: Settings) -> Result<Decoder, Error> {
-  Decoder::with_workers(settings, &console_concurrency::HostWorkers::default())
-    .map_err(|fault| fault.decompose().0)
+  // These fixtures assert the requested tile layout even on a single-core
+  // test host. Include one slot for the packet parser in the fixture grant.
+  let slots = std::num::NonZeroU32::MIN.within_limits_add(settings.threads);
+  let Ok(grant) = console_concurrency::Cores::limited(slots);
+  Decoder::with_workers(settings, &grant).map_err(|fault| fault.decompose().0)
 }
 
 fn decode_fixture(decoder: &mut Decoder) -> Result<Frame, Error> {
@@ -402,8 +405,7 @@ fn serial_and_threaded_decoders_run_concurrently_with_local_policies() -> Result
         max_frame_delay: 1,
         ..Default::default()
       };
-      let mut decoder = Decoder::with_workers(settings, &console_concurrency::HostWorkers::default())
-        .map_err(|fault| fault.decompose().0)?;
+      let mut decoder = open_fixture(settings)?;
 
       handles.push(scope.spawn(move || {
         drop(start_gate.read());
@@ -428,14 +430,10 @@ fn serial_and_threaded_decoders_run_concurrently_with_local_policies() -> Result
     let mut finished = Vec::new();
 
     for handle in handles {
-      #[cfg_attr(
-        dylint_lib = "explicit057_no_unbounded_wait",
-        expect(
-          explicit057_no_unbounded_wait,
-          reason = "both fixture workers decode a fixed eight-frame stream and are scoped to this test"
-        )
-      )]
-      let joined = match handle.join() {
+      let joined = match console_program_lifetime::threads::join_scoped_within(
+        handle,
+        console_core_time::Duration::from_secs(30),
+      ) {
         Ok(worker_result) => worker_result,
         Err(panic) => std::panic::resume_unwind(panic),
       };
@@ -519,11 +517,18 @@ fn submit_fixture_packet(decoder: &mut Decoder, output: &mut Vec<Frame>) -> Resu
         output.extend(frame);
         return Ok(());
       }
-      Err(fault) if matches!(fault.error(), Error::NeedMoreData) => {
-        let next = decoder.get_frame().map_err(|error| error.decompose().0)?;
-        output.extend(next);
-      }
-      Err(fault) => return Err(fault.decompose().0),
+      Err(fault) => match fault.decompose().0 {
+        Error::NeedMoreData => {
+          let next = decoder.get_frame().map_err(|error| error.decompose().0)?;
+          output.extend(next);
+        }
+        failure @ (Error::InvalidSettings(_)
+        | Error::InitFailed
+        | Error::OutOfMemory
+        | Error::InvalidData
+        | Error::Cancelled
+        | Error::Other(_)) => return Err(failure),
+      },
     }
   }
 

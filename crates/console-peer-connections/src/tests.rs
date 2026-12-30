@@ -98,13 +98,6 @@ fn sockets() -> io::Result<(TcpStream, TcpStream)> {
   Ok((client, server))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  allow(
-    explicit057_no_unbounded_wait,
-    reason = "both ends of this test have a 30-second network budget and the scoped sender must finish before the directory is removed"
-  )
-)]
 fn exchange(
   peers: Peers,
   protocol: Protocol,
@@ -124,7 +117,11 @@ fn exchange(
       .accept(server, Protocol::Copy)
       .and_then(|mut channel| receive_copy(&mut channel, destination, &mut LocalFiles));
 
-    (sender.join(), received)
+    let sent = console_program_lifetime::threads::join_scoped_within(
+      sender,
+      crate::transport::SESSION_LIMIT,
+    );
+    (sent, received)
   });
   let result = sent.map_err(|_| "sender panicked")?;
 

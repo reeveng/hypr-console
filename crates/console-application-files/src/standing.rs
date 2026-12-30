@@ -27,7 +27,9 @@ use std::path::{Path, PathBuf};
 
 use crate::session::{Tab, View};
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, Transition,
+};
 use console_panel_user_interface::page::PagePosition;
 use console_program_contract::{Effect, Event};
 
@@ -35,6 +37,8 @@ use crate::doing::{Holding, ProgramUse};
 use crate::listing::Entry;
 use crate::places::Place;
 use crate::walk::{self, Walk};
+
+pub mod search;
 
 const NOTHING_TYPED: &str = "";
 
@@ -75,6 +79,8 @@ pub struct Standing {
   pub typed: Vec<String>,
   pub walks: Vec<Walk>,
   pub(crate) recalled: View,
+  pub(crate) searches: search::Searches,
+  revision: u64,
   viewports: BTreeMap<Viewport, PagePosition>,
 }
 
@@ -92,6 +98,20 @@ enum Pane {
   Ways(String),
   Editors(String),
   Openers(String),
+}
+
+impl Pane {
+  fn scroll_position(&self) -> Result<ScrollPosition, Never> {
+    Ok(match self {
+      Self::Folder(word) => match word.as_str() {
+        "" => ScrollPosition::Saved,
+        _ => ScrollPosition::Temporary,
+      },
+      Self::Here | Self::Ways(_) | Self::Editors(_) | Self::Openers(_) => {
+        ScrollPosition::Temporary
+      }
+    })
+  }
 }
 
 impl Standing {
@@ -115,6 +135,8 @@ impl Standing {
       typed,
       walks,
       recalled: View::default(),
+      searches: search::Searches::default(),
+      revision: 0,
       viewports: BTreeMap::new(),
     })
   }
@@ -122,18 +144,15 @@ impl Standing {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FilesEvent {
-  Places {
-    now: Vec<Place>,
-    previous: Vec<Option<u32>>,
-  },
-  Typed {
-    tab: u32,
-    word: String,
-  },
-  LookingFor {
-    tab: u32,
-    word: String,
-  },
+  Search(search::Request),
+  Navigation(NavigationEvent),
+  Listing(ListingEvent),
+  Copy(Holding),
+  Paste,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NavigationEvent {
   Opened {
     tab: u32,
     onto: Destination,
@@ -151,14 +170,28 @@ pub enum FilesEvent {
   Up {
     tab: u32,
   },
-  Copy(Holding),
-  Paste,
+  Back {
+    tab: u32,
+  },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListingEvent {
+  Places {
+    now: Vec<Place>,
+    previous: Vec<Option<u32>>,
+  },
+  Typed {
+    tab: u32,
+    word: String,
+  },
+  LookingFor {
+    tab: u32,
+    word: String,
+  },
   Arrived {
     tab: u32,
     names: Vec<String>,
-  },
-  Back {
-    tab: u32,
   },
   Viewed {
     tab: u32,
@@ -168,16 +201,47 @@ pub enum FilesEvent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FilesEffect {
+  Find(search::Ticket),
+  RefreshSearch,
   Replace(u32),
   WantingPictures(PathBuf),
   ForgetTyping,
-  Remember(String),
+  Remember { revision: u64, view: String },
+}
+
+pub(crate) fn session_updates(
+  effects: Vec<Effect<FilesEffect>>,
+) -> Result<impl Iterator<Item = (u64, String)>, Never> {
+  Ok(effects.into_iter().flat_map(|effect| match effect {
+    Effect::Custom(FilesEffect::Remember { revision, view }) => Some((revision, view)),
+    Effect::Custom(
+      FilesEffect::Find(_)
+      | FilesEffect::RefreshSearch
+      | FilesEffect::Replace(_)
+      | FilesEffect::WantingPictures(_)
+      | FilesEffect::ForgetTyping,
+    )
+    | Effect::Run(_)
+    | Effect::Stream(_)
+    | Effect::Fork(_)
+    | Effect::Interrupt(_)
+    | Effect::Prompt(_)
+    | Effect::Spawn(_)
+    | Effect::Subscribe(_)
+    | Effect::Unsubscribe(_)
+    | Effect::Write(_)
+    | Effect::Notify(_)
+    | Effect::Print(_)
+    | Effect::Stop(_) => None,
+  }))
 }
 
 impl EffectDependencies for FilesEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
-      Self::Remember(_) => &[Service::Session, Service::FileSystem],
+      Self::Find(_) => &[Service::FileSystem],
+      Self::RefreshSearch => &[Service::Panels],
+      Self::Remember { .. } => &[Service::Session, Service::FileSystem],
       Self::Replace(_) | Self::ForgetTyping => &[Service::Panels],
       Self::WantingPictures(_) => &[Service::FileSystem, Service::Panels],
     })
@@ -192,7 +256,23 @@ pub enum Closes {
 
 pub struct Files;
 
-impl Machine for Files {
+#[doc = "Owner = The Files actor owns the place list, navigation history and selection for each tab."]
+#[doc = "Lifetime = 1 card session from the supplied opening view until the actor stops."]
+#[doc = "Cost = 3 effects per navigation and at most 120 search results per tab."]
+#[doc = "Failure = A refused search marks only its tab unavailable. Invalid destinations preserve selection."]
+#[doc = "Recovery = A new listing or place update reconciles the stored viewports."]
+#[doc = "Late events = Match tab and generation before publishing. Position writes reject superseded revisions."]
+#[doc = "Authorize Initialize by the card owner -> none"]
+#[doc = "Authorize Custom by the Files navigation and listing handlers -> Custom"]
+#[doc = "Authorize Opened by the runtime -> none"]
+#[doc = "Authorize Modified by the file monitor -> none"]
+#[doc = "Authorize Tick by the clock -> none"]
+#[doc = "Authorize Chosen by the prompt driver -> none"]
+#[doc = "Authorize Replied by the command driver -> none"]
+#[doc = "Authorize Written by the file driver -> none"]
+#[doc = "Authorize Stopping by the runtime -> none"]
+#[doc = "Forbid Fork, Interrupt, Notify, Print, Prompt, Run, Spawn, Stop, Stream, Subscribe, Unsubscribe, Write"]
+impl MultiEffectMachine for Files {
   type Input = Standing;
   type State = Standing;
   type Request = Event<FilesEvent>;
@@ -201,7 +281,7 @@ impl Machine for Files {
   fn initialize(
     opening: &Standing,
     _previous: Option<Standing>,
-    _effects: &mut Effects,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Standing, Never> {
     Ok(opening.clone())
   }
@@ -209,15 +289,13 @@ impl Machine for Files {
   fn handle(
     state: Standing,
     event: Event<FilesEvent>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Standing, Never> {
     let Ok(decided) = decide(state, event);
 
     decided.offered(effects)
   }
 }
-
-type Effects = Queue<Effect<FilesEffect>>;
 
 fn decide(
   state: Standing,
@@ -238,14 +316,17 @@ fn decide(
     }
   };
 
+  apply(state, heard)
+}
+
+fn apply(
+  state: Standing,
+  heard: FilesEvent,
+) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
   match heard {
-    FilesEvent::Places { now, previous } => places_turn(state, &now, &previous),
-    FilesEvent::Typed { tab, word } => typed_turn(state, tab, &word),
-    FilesEvent::LookingFor { tab, word } => looking_turn(state, tab, &word),
-    FilesEvent::Opened { tab, onto, row } => opened_turn(state, &onto, TabAt { tab, at: row }),
-    FilesEvent::Entered { tab, name, at } => entered_turn(state, &name, TabAt { tab, at }),
-    FilesEvent::Walked { tab, steps } => walked_turn(state, tab, &steps),
-    FilesEvent::Up { tab } => went_up(&state, tab),
+    FilesEvent::Search(request) => state.search(request),
+    FilesEvent::Navigation(request) => navigate(state, request),
+    FilesEvent::Listing(request) => update_listing(state, request),
     FilesEvent::Copy(holding) => Transition::without_effects(Standing {
       holding: Some(holding),
       ..state
@@ -257,9 +338,49 @@ fn decide(
       },
       vec![Effect::Custom(FilesEffect::Replace(LINE))],
     ),
-    FilesEvent::Arrived { tab, names } => arrived(&state, tab, &names),
-    FilesEvent::Viewed { tab, position } => viewed(state, tab, position),
-    FilesEvent::Back { tab } => back(&state, tab),
+  }
+}
+
+impl NavigationEvent {
+  fn tab(&self) -> Result<u32, Never> {
+    Ok(match self {
+      NavigationEvent::Opened { tab, .. }
+      | NavigationEvent::Entered { tab, .. }
+      | NavigationEvent::Walked { tab, .. }
+      | NavigationEvent::Up { tab }
+      | NavigationEvent::Back { tab } => *tab,
+    })
+  }
+}
+
+fn navigate(
+  mut state: Standing,
+  request: NavigationEvent,
+) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  let Ok(owner) = request.tab();
+  let Ok(()) = state.searches.invalidate(owner);
+
+  match request {
+    NavigationEvent::Opened { tab, onto, row } => {
+      opened_turn(state, &onto, TabAt { tab, at: row })
+    }
+    NavigationEvent::Entered { tab, name, at } => entered_turn(state, &name, TabAt { tab, at }),
+    NavigationEvent::Walked { tab, steps } => walked_turn(state, tab, &steps),
+    NavigationEvent::Up { tab } => went_up(&state, tab),
+    NavigationEvent::Back { tab } => back(&state, tab),
+  }
+}
+
+fn update_listing(
+  state: Standing,
+  request: ListingEvent,
+) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  match request {
+    ListingEvent::Places { now, previous } => places_turn(state, &now, &previous),
+    ListingEvent::Typed { tab, word } => typed_turn(state, tab, &word),
+    ListingEvent::LookingFor { tab, word } => looking_turn(state, tab, &word),
+    ListingEvent::Arrived { tab, names } => arrived(&state, tab, &names),
+    ListingEvent::Viewed { tab, position } => viewed(state, tab, position),
   }
 }
 
@@ -279,11 +400,11 @@ fn typed_turn(
   word: &str,
 ) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
   let Ok(typed) = search_text(&state, tab);
-  let Ok(with) = with_typed(&state, tab, word);
 
   match typed.as_str().cmp(word) {
     core::cmp::Ordering::Equal => Transition::without_effects(state),
     core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+      let Ok(with) = with_typed(&state, tab, word);
       Transition::new(with, vec![Effect::Custom(FilesEffect::Replace(0))])
     }
   }
@@ -327,14 +448,12 @@ fn entered_turn(
     std::slice::from_ref(&named),
     Line(place.at),
   );
-  let Ok(here) = here(&held, place.tab);
-
-  Transition::new(
+  opened_folder(
     held,
-    vec![
-      Effect::Custom(FilesEffect::Replace(row)),
-      Effect::Custom(FilesEffect::WantingPictures(here)),
-    ],
+    TabAt {
+      tab: place.tab,
+      at: row,
+    },
   )
 }
 
@@ -345,15 +464,37 @@ fn walked_turn(
 ) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
   let Ok(row) = first_thing(&state, tab);
   let Ok(held) = walked(&state, tab, steps, Line(row));
-  let Ok(here) = here(&held, tab);
+  opened_folder(held, TabAt { tab, at: row })
+}
 
-  Transition::new(
-    held,
-    vec![
-      Effect::Custom(FilesEffect::Replace(row)),
-      Effect::Custom(FilesEffect::WantingPictures(here)),
-    ],
-  )
+fn opened_folder(
+  held: Standing,
+  TabAt { tab, at: row }: TabAt,
+) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
+  let Ok(here) = here(&held, tab);
+  let mut effects = vec![
+    Effect::Custom(FilesEffect::Replace(row)),
+    Effect::Custom(FilesEffect::WantingPictures(here)),
+  ];
+  let Ok(view) = viewport(&held, tab);
+  let Ok(scroll) = view.pane.scroll_position();
+
+  match scroll {
+    ScrollPosition::Temporary => return Transition::new(held, effects),
+    ScrollPosition::Saved => {}
+  }
+
+  let Ok(last) = position(&held, tab);
+  let at = match last {
+    Some(saved) => saved,
+    None => PagePosition {
+      key: None,
+      scroll: 0,
+    },
+  };
+  let Ok(changed) = viewed(held, tab, at);
+  effects.extend(changed.effects);
+  Transition::new(changed.state, effects)
 }
 
 fn changed_places(
@@ -362,6 +503,8 @@ fn changed_places(
   previous: &[Option<u32>],
 ) -> Result<Standing, Never> {
   let Ok(mut changed) = Standing::of(places.to_vec());
+  changed.searches = state.searches;
+  let Ok(()) = changed.searches.reset();
   let retained: BTreeMap<_, _> = previous
     .iter()
     .enumerate()
@@ -419,6 +562,7 @@ fn changed_places(
       .iter()
       .all(|path| !path.ancestors().any(|ancestor| removed.contains(ancestor)))
   });
+  changed.revision = state.revision;
   changed.recalled = state.recalled;
   changed
     .recalled
@@ -546,10 +690,10 @@ fn store_view(
   current: Viewport,
   position: PagePosition,
 ) -> Result<Transition<Standing, Effect<FilesEffect>>, Never> {
-  let remember = matches!(&current.pane, Pane::Folder(word) if word.is_empty());
+  let Ok(scroll) = current.pane.scroll_position();
 
-  match ScrollPosition::from(remember) {
-    ScrollPosition::Persisted => keep_saved(state, path, current, position),
+  match scroll {
+    ScrollPosition::Saved => keep_saved(state, path, current, position),
     ScrollPosition::Temporary => {
       let _ = state.viewports.insert(current, position);
 
@@ -577,7 +721,13 @@ fn keep_saved(
       state.recalled.active = Some(path.clone());
       state.recalled.tabs.insert(path, saved);
       let Ok(encoded) = state.recalled.encode();
-      let effects = encoded.map(|text| Effect::Custom(FilesEffect::Remember(text)));
+      state.revision = state.revision.within_limits_add(1);
+      let effects = encoded.map(|view| {
+        Effect::Custom(FilesEffect::Remember {
+          revision: state.revision,
+          view,
+        })
+      });
 
       Transition::new(state, effects.into_iter().collect())
     }
@@ -585,6 +735,11 @@ fn keep_saved(
 }
 
 fn saved_view(state: &Standing, path: &Path, saved: &Tab) -> Result<SavedViewport, Never> {
+  match state.revision {
+    0 => return Ok(SavedViewport::Modified),
+    1.. => {}
+  }
+
   Ok(SavedViewport::from(
     (
       state.recalled.active.as_deref(),
@@ -594,17 +749,8 @@ fn saved_view(state: &Standing, path: &Path, saved: &Tab) -> Result<SavedViewpor
 }
 
 enum ScrollPosition {
-  Persisted,
+  Saved,
   Temporary,
-}
-
-impl From<bool> for ScrollPosition {
-  fn from(persist: bool) -> Self {
-    match persist {
-      true => Self::Persisted,
-      false => Self::Temporary,
-    }
-  }
 }
 
 enum SavedViewport {
@@ -753,16 +899,9 @@ fn risen(
     walks,
     ..state.clone()
   };
-  let here = here(&held, tab)?;
 
   match back_to {
-    Some(row) => Transition::new(
-      held,
-      vec![
-        Effect::Custom(FilesEffect::Replace(row)),
-        Effect::Custom(FilesEffect::WantingPictures(here)),
-      ],
-    ),
+    Some(row) => opened_folder(held, TabAt { tab, at: row }),
     None => Transition::without_effects(held),
   }
 }
@@ -828,6 +967,7 @@ fn replace_tab<T>(values: &mut [T], tab: u32, replacement: T) -> Result<(), Neve
 
 fn with_typed(state: &Standing, tab: u32, word: &str) -> Result<Standing, Never> {
   let mut next = state.clone();
+  let Ok(()) = next.searches.invalidate(tab);
   let Ok(()) = replace_tab(&mut next.typed, tab, word.to_owned());
   Ok(next)
 }
@@ -1018,6 +1158,113 @@ mod tests {
   }
 
   #[test]
+  fn search_progress_survives_redraws_but_never_a_replacement()
+  -> Result<(), Box<dyn std::error::Error>> {
+    use search::{Request, View};
+    let Ok(start) = standing();
+    let typed = |word: &str| {
+      FilesEvent::Listing(ListingEvent::Typed {
+        tab: 0,
+        word: word.to_owned(),
+      })
+    };
+    let Ok(owner) = start.searches.page(0);
+    let read = FilesEvent::Search(Request::Read(owner));
+    let Ok(first) = said(&start, &[typed("note"), read.clone()]);
+    let Ok(pending) = first.state.searches.ticket(0);
+    let ticket = pending.ok_or("no worker")?;
+    let Ok(file) = thing("notes.txt");
+    let found = crate::looking::Found {
+      thing: file,
+      within: PathBuf::new(),
+    };
+    let batch = FilesEvent::Search(Request::Append {
+      ticket,
+      offset: 0,
+      rows: vec![found.clone()],
+    });
+    let Ok(visible) = said(&first.state, &[batch.clone(), batch.clone(), read.clone()]);
+    assert!(
+      matches!(visible.state.searches.view(0), Ok(View::Searching(rows)) if rows == [found.clone()])
+    );
+    assert_eq!(
+      visible.effects(),
+      Ok(vec![Effect::Custom(FilesEffect::RefreshSearch)])
+    );
+    let Ok(retry) = said(&visible.state, &[typed(""), typed("note"), read]);
+    let Ok(retried) = retry.state.searches.ticket(0);
+    let replacement = retried.ok_or("no replacement")?;
+    assert_ne!(replacement, ticket);
+    let late = FilesEvent::Search(Request::Finished(ticket, vec![found]));
+    let Ok(ignored) = said(
+      &retry.state,
+      &[batch, late, FilesEvent::Search(Request::Failed(ticket))],
+    );
+    assert_eq!(ignored.effects(), Ok(Vec::new()));
+    assert!(
+      matches!(ignored.state.searches.view(0), Ok(View::Searching(rows)) if rows.is_empty())
+    );
+    let final_reply = FilesEvent::Search(Request::Finished(replacement, Vec::new()));
+    let Ok(done) = said(&ignored.state, &[final_reply.clone(), final_reply]);
+    assert_eq!(
+      done.effects(),
+      Ok(vec![Effect::Custom(FilesEffect::RefreshSearch)])
+    );
+    assert!(matches!(done.state.searches.view(0), Ok(View::Ready(rows)) if rows.is_empty()));
+    Ok(())
+  }
+
+  #[test]
+  fn search_refusal_and_mount_replacement_retire_their_own_tickets()
+  -> Result<(), Box<dyn std::error::Error>> {
+    use search::{Request, View};
+    let Ok(start) = standing();
+    let Ok(owner) = start.searches.page(1);
+    let read = FilesEvent::Search(Request::Read(owner));
+    let typed = FilesEvent::Listing(ListingEvent::Typed {
+      tab: 1,
+      word: "file".to_owned(),
+    });
+    let Ok(first) = said(&start, &[typed.clone(), read.clone()]);
+    let Ok(pending) = first.state.searches.ticket(1);
+    let ticket = pending.ok_or("missing search")?;
+    let Ok(failed) = said(&first.state, &[FilesEvent::Search(Request::Failed(ticket))]);
+    assert!(matches!(
+      failed.state.searches.view(1),
+      Ok(View::Unavailable)
+    ));
+    let Ok(now) = places();
+    let mounts = FilesEvent::Listing(ListingEvent::Places {
+      now,
+      previous: vec![Some(0), None],
+    });
+    let Ok(remounted) = said(&failed.state, &[mounts, typed, read]);
+    assert_eq!(remounted.state.searches.ticket(1), Ok(None));
+    assert!(matches!(remounted.state.snapshot(owner), Ok(None)));
+    let Ok(new_owner) = remounted.state.searches.page(1);
+    let Ok(replaced) = said(
+      &remounted.state,
+      &[FilesEvent::Search(Request::Read(new_owner))],
+    );
+    let Ok(next) = replaced.state.searches.ticket(1);
+    let active = next.ok_or("missing new search")?;
+    assert_ne!(active, ticket);
+    let Ok(stale) = said(
+      &replaced.state,
+      &[
+        FilesEvent::Search(Request::Failed(ticket)),
+        FilesEvent::Search(Request::Invalidate(owner)),
+      ],
+    );
+    assert_eq!(stale.effects(), Ok(Vec::new()));
+    assert_eq!(stale.state.searches.ticket(1), Ok(Some(active)));
+    let back = FilesEvent::Navigation(NavigationEvent::Back { tab: 1 });
+    let Ok(left) = said(&stale.state, &[back]);
+    assert_eq!(left.state.searches.ticket(1), Ok(None));
+    Ok(())
+  }
+
+  #[test]
   fn removing_a_mount_does_not_move_another_drives_folder()
   -> Result<(), Box<dyn std::error::Error>> {
     let Ok(mut before) = places();
@@ -1026,10 +1273,10 @@ mod tests {
     let Ok(mut opened) = Standing::of(before);
     let Ok(walked) = Files::transition(
       opened,
-      Event::Custom(FilesEvent::Walked {
+      Event::Custom(FilesEvent::Navigation(NavigationEvent::Walked {
         tab: 2,
         steps: vec!["Pictures".to_owned()],
-      }),
+      })),
     );
     opened = walked.state;
     let Ok(places) = places();
@@ -1037,10 +1284,10 @@ mod tests {
     let home_place = home.clone();
     let Ok(updated) = Files::transition(
       opened,
-      Event::Custom(FilesEvent::Places {
+      Event::Custom(FilesEvent::Listing(ListingEvent::Places {
         now: vec![home_place, other],
         previous: vec![Some(0), Some(2)],
-      }),
+      })),
     );
     assert_eq!(
       here(&updated.state, 1),
@@ -1057,16 +1304,16 @@ mod tests {
     let Ok(after) = said(
       &standing,
       &[
-        FilesEvent::Entered {
+        FilesEvent::Navigation(NavigationEvent::Entered {
           tab: 0,
           name: "Music".to_string(),
           at: 3,
-        },
-        FilesEvent::Entered {
+        }),
+        FilesEvent::Navigation(NavigationEvent::Entered {
           tab: 1,
           name: "DCIM".to_string(),
           at: 3,
-        },
+        }),
       ],
     );
 
@@ -1081,20 +1328,79 @@ mod tests {
   }
 
   #[test]
+  fn navigation_and_scroll_share_one_revision_sequence_without_search_or_command_text()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(start) = standing();
+    let Ok(changed) = said(
+      &start,
+      &[
+        FilesEvent::Navigation(NavigationEvent::Entered {
+          tab: 0,
+          name: "Music".to_owned(),
+          at: 1,
+        }),
+        FilesEvent::Listing(ListingEvent::Viewed {
+          tab: 0,
+          position: PagePosition {
+            key: Some("private-command".to_owned()),
+            scroll: 20,
+          },
+        }),
+        FilesEvent::Listing(ListingEvent::Typed {
+          tab: 0,
+          word: "private-search".to_owned(),
+        }),
+        FilesEvent::Listing(ListingEvent::Viewed {
+          tab: 0,
+          position: PagePosition {
+            key: Some("private-result".to_owned()),
+            scroll: 40,
+          },
+        }),
+      ],
+    );
+    let Ok(effects) = changed.effects();
+    let Ok(updates) = session_updates(effects);
+    let captures: Vec<_> = updates.collect();
+
+    let (first, last) = match captures.as_slice() {
+      [(1, initial), (2, latest)] => (initial, latest),
+      _ => {
+        return Err(Box::<dyn std::error::Error>::from(
+          "unexpected recovery revisions",
+        ));
+      }
+    };
+
+    assert!(first.contains("Music"));
+    assert!(!last.contains("private"));
+    let Ok(decoded) = View::decode(last);
+    let restored = decoded.ok_or("invalid recovery position")?;
+    let tab = restored
+      .tabs
+      .get(Path::new("/home/someone"))
+      .ok_or("missing tab")?;
+    assert_eq!(tab.folder, Path::new("/home/someone/Music"));
+    assert_eq!(tab.position.scroll, 20);
+    assert_eq!(tab.position.key, None);
+    Ok(())
+  }
+
+  #[test]
   fn what_is_typed_in_one_tab_is_still_there_after_the_other_one() {
     let Ok(standing) = standing();
 
     let Ok(after) = said(
       &standing,
       &[
-        FilesEvent::Typed {
+        FilesEvent::Listing(ListingEvent::Typed {
           tab: 0,
           word: "beach".to_string(),
-        },
-        FilesEvent::Typed {
+        }),
+        FilesEvent::Listing(ListingEvent::Typed {
           tab: 1,
           word: "holiday".to_string(),
-        },
+        }),
       ],
     );
 
@@ -1112,13 +1418,16 @@ mod tests {
 
     let Ok(down) = said(
       &standing,
-      &[FilesEvent::Entered {
+      &[FilesEvent::Navigation(NavigationEvent::Entered {
         tab: 0,
         name: "Music".to_string(),
         at: 7,
-      }],
+      })],
     );
-    let Ok(up) = said(&down.state, &[FilesEvent::Up { tab: 0 }]);
+    let Ok(up) = said(
+      &down.state,
+      &[FilesEvent::Navigation(NavigationEvent::Up { tab: 0 })],
+    );
 
     assert_eq!(here(&up.state, 0), Ok(PathBuf::from("/home/someone")));
 
@@ -1140,11 +1449,11 @@ mod tests {
 
     let Ok(down) = said(
       &standing,
-      &[FilesEvent::Entered {
+      &[FilesEvent::Navigation(NavigationEvent::Entered {
         tab: 0,
         name: "Music".to_string(),
         at: 3,
-      }],
+      })],
     );
 
     assert_eq!(closes(&down.state, 0), Ok(Closes::No));
@@ -1157,14 +1466,14 @@ mod tests {
 
     let Ok(opened) = said(
       &standing,
-      &[FilesEvent::Opened {
+      &[FilesEvent::Navigation(NavigationEvent::Opened {
         tab: 0,
         onto: Destination::Ways {
           thing: beach,
           from: 5,
         },
         row: WAYS_START,
-      }],
+      })],
     );
 
     assert_eq!(
@@ -1172,7 +1481,10 @@ mod tests {
       Ok(vec![Effect::Custom(FilesEffect::Replace(WAYS_START))])
     );
 
-    let Ok(out) = said(&opened.state, &[FilesEvent::Back { tab: 0 }]);
+    let Ok(out) = said(
+      &opened.state,
+      &[FilesEvent::Navigation(NavigationEvent::Back { tab: 0 })],
+    );
 
     assert_eq!(onto(&out.state, 0), Ok(Destination::Folder));
     assert_eq!(
@@ -1193,27 +1505,27 @@ mod tests {
       key: None,
       scroll: 121,
     };
-    let detail = FilesEvent::Opened {
+    let detail = FilesEvent::Navigation(NavigationEvent::Opened {
       tab: 0,
       onto: Destination::Ways {
         thing: beach,
         from: 8,
       },
       row: WAYS_START,
-    };
+    });
     let Ok(out) = said(
       &initial,
       &[
-        FilesEvent::Viewed {
+        FilesEvent::Listing(ListingEvent::Viewed {
           tab: 0,
           position: folder_position.clone(),
-        },
+        }),
         detail.clone(),
-        FilesEvent::Viewed {
+        FilesEvent::Listing(ListingEvent::Viewed {
           tab: 0,
           position: detail_position.clone(),
-        },
-        FilesEvent::Back { tab: 0 },
+        }),
+        FilesEvent::Navigation(NavigationEvent::Back { tab: 0 }),
       ],
     );
     assert_eq!(position(&out.state, 0), Ok(Some(folder_position)));
@@ -1230,7 +1542,7 @@ mod tests {
 
     let Ok(opened) = said(
       &standing,
-      &[FilesEvent::Opened {
+      &[FilesEvent::Navigation(NavigationEvent::Opened {
         tab: 0,
         onto: Destination::Programs {
           thing: beach.clone(),
@@ -1238,10 +1550,13 @@ mod tests {
           use_: ProgramUse::Edit,
         },
         row: 0,
-      }],
+      })],
     );
 
-    let Ok(out) = said(&opened.state, &[FilesEvent::Back { tab: 0 }]);
+    let Ok(out) = said(
+      &opened.state,
+      &[FilesEvent::Navigation(NavigationEvent::Back { tab: 0 })],
+    );
 
     assert_eq!(
       onto(&out.state, 0),
@@ -1282,11 +1597,11 @@ mod tests {
 
     let Ok(down) = said(
       &top,
-      &[FilesEvent::Entered {
+      &[FilesEvent::Navigation(NavigationEvent::Entered {
         tab: 0,
         name: "Music".to_string(),
         at: 3,
-      }],
+      })],
     );
 
     assert_eq!(first_thing(&down.state, 0), Ok(LINE.within_limits_add(2)));
@@ -1311,11 +1626,11 @@ mod tests {
     let Ok(standing) = standing();
     let Ok(music) = said(
       &standing,
-      &[FilesEvent::Entered {
+      &[FilesEvent::Navigation(NavigationEvent::Entered {
         tab: 0,
         name: "Music".to_string(),
         at: 3,
-      }],
+      })],
     );
     let asked = Standing {
       stand_on: Some((0, "song.opus".to_string())),
@@ -1325,10 +1640,10 @@ mod tests {
 
     let Ok(after) = said(
       &asked,
-      &[FilesEvent::Arrived {
+      &[FilesEvent::Listing(ListingEvent::Arrived {
         tab: 0,
         names: names.clone(),
-      }],
+      })],
     );
 
     let Ok(first) = first_thing(&asked, 0);
@@ -1341,7 +1656,10 @@ mod tests {
     );
     assert_eq!(after.state.stand_on, None);
 
-    let Ok(again) = said(&after.state, &[FilesEvent::Arrived { tab: 0, names }]);
+    let Ok(again) = said(
+      &after.state,
+      &[FilesEvent::Listing(ListingEvent::Arrived { tab: 0, names })],
+    );
     let Ok(effects) = again.effects();
 
     assert!(effects.is_empty());
@@ -1356,10 +1674,10 @@ mod tests {
     };
     let Ok(after) = said(
       &asked,
-      &[FilesEvent::Arrived {
+      &[FilesEvent::Listing(ListingEvent::Arrived {
         tab: 0,
         names: Vec::new(),
-      }],
+      })],
     );
     let Ok(effects) = after.effects();
 

@@ -4,6 +4,7 @@
 //! real input devices for as long as the program runs: the desktop in front of
 //! you is reading them, and `press a` clicks whatever the pointer is on.
 
+use console_core_never::Never;
 use console_input_event_devices::{
   AbsoluteAxisCode, BusType, EventType, InputEvent, KeyCode, MiscCode, PropType, RelativeAxisCode,
 };
@@ -106,7 +107,7 @@ impl Sink for Uinput {
   }
 
   fn has(&self, role: &str) -> Has {
-    Has::from(self.made.contains_key(role))
+    Has::from(self.made.get(role))
   }
 
   fn write(&mut self, role: &str, kind: EventType, code: u16, value: i32) {
@@ -117,24 +118,33 @@ impl Sink for Uinput {
   }
 
   fn syn(&mut self, role: &str) {
-    let made = match self.made.get_mut(role) {
-      Some(made) => made,
-      None => return,
-    };
-    let frame = std::mem::take(&mut made.frame);
-
-    match frame.as_slice() {
-      [] => return,
-      [_, ..] => {}
-    }
-
-    match console_operating_system::Effect::run(VirtualDevice::emit(&frame), &mut made.device) {
-      Ok(()) => {}
-      Err(fault) => console_core_logging::warn!("could not emit a frame for {role}: {fault}"),
+    match self.made.get_mut(role) {
+      Some(made) => {
+        let Ok(()) = made.flush(role);
+      }
+      None => {}
     }
   }
 
   fn close(&mut self) {
     self.made.clear();
+  }
+}
+
+impl Made {
+  fn flush(&mut self, role: &str) -> Result<(), Never> {
+    let frame = std::mem::take(&mut self.frame);
+
+    match frame.as_slice() {
+      [] => return Ok(()),
+      [_, ..] => {}
+    }
+
+    match console_operating_system::Effect::run(VirtualDevice::emit(&frame), &mut self.device) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("could not emit a frame for {role}: {fault}"),
+    }
+
+    Ok(())
   }
 }

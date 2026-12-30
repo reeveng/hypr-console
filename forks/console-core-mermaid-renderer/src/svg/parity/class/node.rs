@@ -1592,7 +1592,7 @@ mod typography_tests {
 
             let mut svg = String::new();
             render_class_svg_node_runs_group(&mut svg, "members-group text", 0.0, 0.0, &runs, "");
-            let document = roxmltree::Document::parse(&svg).unwrap();
+            let document = crate::xml_dom::Document::parse(&svg).unwrap();
             let labels: Vec<_> = document.root_element().children().collect();
             assert_eq!(
                 labels[0].attribute("transform"),
@@ -1626,13 +1626,13 @@ mod typography_tests {
         assert_eq!(runs[0].metrics.line_count, 6);
         let mut svg = String::new();
         render_class_svg_node_runs_group(&mut svg, "members-group text", 0.0, 0.0, &runs, "");
-        let document = roxmltree::Document::parse(&svg).unwrap();
+        let document = crate::xml_dom::Document::parse(&svg).unwrap();
         let rows: Vec<_> = document
             .descendants()
             .reject(|node| node.attribute("class") != Some("row text-outer-tspan"))
             .collect();
         assert_eq!(rows.len(), runs[0].metrics.line_count);
-        let baseline_em = |row: &roxmltree::Node<'_, '_>| {
+        let baseline_em = |row: &crate::xml_dom::Node<'_, '_>| {
             ["y", "dy"]
                 .into_iter()
                 .map(|name| {
@@ -1702,7 +1702,7 @@ mod typography_tests {
         assert!(runs.iter().all(|run| run.metrics.height == 32.0));
         let mut svg = String::new();
         render_class_svg_node_runs_group(&mut svg, "members-group text", 0.0, 0.0, &runs, "");
-        let document = roxmltree::Document::parse(&svg).unwrap();
+        let document = crate::xml_dom::Document::parse(&svg).unwrap();
         assert!(
             !document
                 .descendants()

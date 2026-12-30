@@ -1,9 +1,7 @@
 //! What the desktop has said, asked for.
 //!
-//! Draw the notification inbox through the resident panel host.
-//! This is the program someone types and the desktop opens: it takes the
-//! screen, asks the host to draw the card on it, and holds the screen until
-//! the card is gone.
+//! This program holds the picker lease and draws the notification inbox
+//! in its own process. The shared panel host never receives the inbox card.
 
 use std::process::ExitCode;
 

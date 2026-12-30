@@ -394,7 +394,7 @@ impl<'a> Sbix<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Sbix::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Sbix::MIN_SIZE;
 
 impl Default for Sbix<'_> {
     fn default() -> Self {
@@ -532,7 +532,7 @@ impl<'a> Strike<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Strike::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Strike::MIN_SIZE;
 
 impl Default for Strike<'_> {
     fn default() -> Self {
@@ -664,7 +664,7 @@ impl<'a> GlyphData<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(GlyphData::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - GlyphData::MIN_SIZE;
 
 impl Default for GlyphData<'_> {
     fn default() -> Self {

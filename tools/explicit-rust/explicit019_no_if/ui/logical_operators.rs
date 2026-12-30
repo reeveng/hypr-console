@@ -25,7 +25,7 @@ fn main() {
     //~v EXPLICIT019_NO_IF
     let _ = (0..10).any(|n| n == 1 || n == 3);
 
-    // Macro-generated branches, borrows, closures and bitwise operations.
+    // A local macro still owns its short circuit.
     let _ = generated!(true, false);
     let borrow = &&value;
     let bits = || (**borrow & 3) | 4;

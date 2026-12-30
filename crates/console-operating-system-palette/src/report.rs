@@ -3,10 +3,10 @@
 use console_core_color::{Ansi, Ground};
 use console_core_never::Never;
 
+use crate::configuration::{Configuration, LightnessContrast, Ratio};
 use crate::measure::Row;
-use console_operating_system_palette::configuration::{Configuration, LightnessContrast, Ratio};
-use console_operating_system_palette::palette::Palette;
-use console_operating_system_palette::terminal::{SLOTS, Shade, Terminal};
+use crate::palette::Palette;
+use crate::terminal::{SLOTS, Shade, Terminal};
 
 pub fn ratio(Ratio(value): Ratio) -> Result<String, Never> {
   Ok(format!("{value}"))
@@ -141,10 +141,10 @@ fn sixteen(terminal: &Terminal) -> Result<impl Iterator<Item = String> + '_, Nev
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::configuration::Configuration;
   use crate::measure::measure;
+  use crate::palette;
   use console_core_iteration::reject::*;
-  use console_operating_system_palette::configuration::Configuration;
-  use console_operating_system_palette::palette;
   use std::error::Error;
 
   const DECLARED: &str = include_str!("../../../theme/palette.toml");

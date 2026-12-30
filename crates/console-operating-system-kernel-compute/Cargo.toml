@@ -27,15 +27,17 @@ console-kernel = { path = "../console-kernel" }
 console-operating-system = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-console-core-computer-concepts.workspace = true
-console-core-number-conversion.workspace = true
 console-core-time.workspace = true
 console-operating-system-files-local.workspace = true
 console-program-contract.workspace = true
-console-waiting.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 console-core-arithmetic.workspace = true
+console-core-computer-concepts.workspace = true
+console-core-number-conversion.workspace = true
+console-core-state-machine.workspace = true
+console-kernel = { path = "../console-kernel" }
+console-waiting.workspace = true

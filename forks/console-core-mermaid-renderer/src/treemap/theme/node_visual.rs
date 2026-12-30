@@ -1275,11 +1275,18 @@ mod tests {
             )
             .unwrap()
             .resolve(crate::DiagramFamilyId::TREEMAP);
-        for (emit_node, wrong_node, wrong_label, succeeds) in [
-            (true, false, false, true),
-            (false, false, false, false),
-            (true, true, false, false),
-            (true, false, true, false),
+        enum TerminalPaint {
+            Matching,
+            MissingNode,
+            WrongStroke,
+            WrongLabel,
+        }
+
+        for paint in [
+            TerminalPaint::Matching,
+            TerminalPaint::MissingNode,
+            TerminalPaint::WrongStroke,
+            TerminalPaint::WrongLabel,
         ] {
             let work = std::sync::Arc::new(OperationWorkMeter::new(
                 crate::resources::RenderResourcePolicy::unbounded_for_trusted_input(),
@@ -1300,18 +1307,17 @@ mod tests {
                 &plan.css.label_color,
                 &plan.css.value_color,
             ));
-            if emit_node {
-                receipt.record_node(
-                    false,
-                    0,
-                    &visual.fill,
-                    if wrong_node {
-                        "#000000"
-                    } else {
-                        &visual.stroke
-                    },
-                    &visual.rect_style,
-                );
+            let stroke = visual.stroke.as_str();
+            let label = visual.fitted_label_fill.as_str();
+            let (stroke, label) = match paint {
+                TerminalPaint::Matching => (Some(stroke), label),
+                TerminalPaint::MissingNode => (None, label),
+                TerminalPaint::WrongStroke => (Some("#000000"), label),
+                TerminalPaint::WrongLabel => (Some(stroke), "#000000"),
+            };
+            match stroke {
+                Some(color) => receipt.record_node(false, 0, &visual.fill, color, &visual.rect_style),
+                None => {}
             }
             receipt.record_text(
                 TreemapTextRole::LeafLabel,
@@ -1319,16 +1325,20 @@ mod tests {
                 visual.text_fill_ownership,
                 &plan.leaf_text_style(0, 38.0),
                 true,
-                if wrong_label {
-                    "#000000"
-                } else {
-                    &visual.fitted_label_fill
-                },
+                label,
             );
-            assert_eq!(
-                plan.record_terminal(receipt, Some(&theme), &work).unwrap(),
-                succeeds
-            );
+            let result = plan.record_terminal(receipt, Some(&theme), &work);
+            match paint {
+                TerminalPaint::Matching => assert!(matches!(result, Ok(())), "{result:?}"),
+                TerminalPaint::MissingNode
+                | TerminalPaint::WrongStroke
+                | TerminalPaint::WrongLabel => {
+                    assert!(
+                        matches!(result, Err(crate::Error::InvalidModel { .. })),
+                        "{result:?}"
+                    );
+                }
+            }
         }
     }
 }

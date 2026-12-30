@@ -139,6 +139,8 @@ mod security_laws;
 
 mod accounting;
 mod backing;
+mod creation;
+use creation::{Creation, Reserved};
 mod message_handles;
 mod waiting_messages;
 
@@ -163,7 +165,7 @@ use accounting::{
   message_cost, refund_charge, waiting_room,
 };
 use backing::{Backing, BackingLimits, Span};
-use waiting_messages::{QueueStatus, WaitingMessages};
+use waiting_messages::WaitingMessages;
 
 pub const MESSAGE_BYTES_LIMIT: u32 = 65_536;
 
@@ -453,7 +455,10 @@ struct Endpoint {
   travelling_in: Option<ObjectId>,
 }
 
-const _: () = assert!(core::mem::size_of::<Endpoint>() <= 256 && OBJECT_COST.0 == 256);
+const _: () = assert!(matches!(
+  (core::mem::size_of::<Endpoint>(), OBJECT_COST.0),
+  (..=256, 256)
+));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum JobState {
@@ -471,7 +476,32 @@ struct Task {
   charged: u64,
 }
 
+enum Reclamation {
+  Keep,
+  Narrow(Budget),
+  Forget(ByteCount),
+}
+
 impl Task {
+  #[doc = "A killed job may still have holders. Once the last one leaves, outstanding charges keep only the share needed to settle them."]
+  fn reclamation(&self, references: u64) -> Result<Reclamation, Never> {
+    Ok(
+      match (
+        references,
+        self.jobs.is_empty(),
+        self.processes.is_empty(),
+        self.charged,
+      ) {
+        (0, true, true, 0) => Reclamation::Forget(ByteCount(self.share)),
+        (0, true, true, 1..) => {
+          let Ok(budget) = self.budget();
+          Reclamation::Narrow(budget)
+        }
+        (1.., _, _, _) | (0, false, _, _) | (0, true, false, _) => Reclamation::Keep,
+      },
+    )
+  }
+
   fn kill(&mut self) -> Result<(), Never> {
     self.state = JobState::Killed;
     Ok(())
@@ -801,15 +831,25 @@ impl Kernel {
     parent: HandleValue,
     share: ByteCount,
   ) -> Result<HandleValue, HandleError> {
-    let (above, paying) = self.create_paying(by, parent)?;
+    self.allowed(by, Condition::NewJob)?;
+    let above = self.running_job(by, parent)?;
     let over = self.job(above)?;
     let policy = over.policy;
-    self.create_made(share, above, paying)?;
+    let Reserved {
+      kernel,
+      paying,
+      object_cost,
+    } = Creation::Job {
+      parent: above,
+      share,
+    }
+    .reserve(self, by)?;
+    kernel.charge(above, share.0)?;
 
     let Ok(empty) = empty_job(Some(above), policy, share);
-    let child = self.new_object(empty, paying, OBJECT_COST.0)?;
-    let held = self.job(above)?;
-    let _fresh = held.jobs.insert(child);
+    let child = kernel.new_object(empty, paying, object_cost)?;
+    let held = kernel.job(above)?;
+    let _ = held.jobs.insert(child);
     let Ok(managing) = rights(&[
       Right::ManageJob,
       Right::Destroy,
@@ -817,42 +857,7 @@ impl Kernel {
       Right::Transfer,
     ]);
 
-    self.install(by, child, managing)
-  }
-
-  fn create_paying(
-    &mut self,
-    by: ProcessId,
-    parent: HandleValue,
-  ) -> Result<(ObjectId, ObjectId), HandleError> {
-    self.allowed(by, Condition::NewJob)?;
-
-    let above = self.running_job(by, parent)?;
-    let asking = self.process(by)?;
-    let paying = asking.job;
-    Ok((above, paying))
-  }
-
-  fn create_made(
-    &mut self,
-    share: ByteCount,
-    above: ObjectId,
-    paying: ObjectId,
-  ) -> Result<(), HandleError> {
-    let made = total(&[OBJECT_COST, HANDLE_COST])?;
-
-    self.charge(above, share.0)?;
-
-    match self.afford(paying, made) {
-      Ok(()) => {}
-      Err(fault) => {
-        self.uncharge(above, share.0)?;
-
-        return Err(fault);
-      }
-    }
-
-    Ok(())
+    kernel.install(by, child, managing)
   }
 
   pub fn set_policy(
@@ -891,43 +896,12 @@ impl Kernel {
     by: ProcessId,
     job: HandleValue,
   ) -> Result<CreatedProcess, HandleError> {
-    let (into, paying) = self.create_process_for_paying(by, job)?;
-    let made = total(&[
-      OBJECT_COST,
-      OBJECT_COST,
-      OBJECT_COST,
-      HANDLE_COST,
-      HANDLE_COST,
-    ])?;
-
-    match Equality::from(paying == into) {
-      Equality::Equal => {
-        let both = total(&[ByteCount(made), HANDLE_COST])?;
-
-        self.afford(paying, both)?;
-      }
-      Equality::Unequal => {
-        self.afford(paying, made)?;
-        self.afford(into, HANDLE_COST.0)?;
-      }
-    }
-
-    let (id, channel) = self.create_process_for_channel(by, into, paying)?;
-    self.create_process_with_channel(by, paying, id, channel)
-  }
-
-  fn create_process_for_paying(
-    &mut self,
-    by: ProcessId,
-    job: HandleValue,
-  ) -> Result<(ObjectId, ObjectId), HandleError> {
     self.allowed(by, Condition::NewProcess)?;
     self.allowed(by, Condition::NewChannel)?;
-
     let into = self.running_job(by, job)?;
-    let asking = self.process(by)?;
-    let paying = asking.job;
-    Ok((into, paying))
+    let Reserved { kernel, paying, .. } = Creation::Process { into }.reserve(self, by)?;
+    let (id, channel) = kernel.create_process_for_channel(by, into, paying)?;
+    kernel.create_process_with_channel(by, paying, id, channel)
   }
 
   fn create_process_for_channel(
@@ -970,11 +944,10 @@ impl Kernel {
     &mut self,
     by: ProcessId,
   ) -> Result<(HandleValue, HandleValue), HandleError> {
-    let paying = self.create_channel_for_paying(by)?;
-
-    let endpoints = self.joined_endpoints(paying)?;
-
-    self.install_endpoints(endpoints, by, by)
+    self.allowed(by, Condition::NewChannel)?;
+    let Reserved { kernel, paying, .. } = Creation::Channel.reserve(self, by)?;
+    let endpoints = kernel.joined_endpoints(paying)?;
+    kernel.install_endpoints(endpoints, by, by)
   }
 
   fn install_endpoints(
@@ -988,17 +961,6 @@ impl Kernel {
     let second = self.install(peer, far, speaking)?;
 
     Ok((first, second))
-  }
-
-  fn create_channel_for_paying(&mut self, by: ProcessId) -> Result<ObjectId, HandleError> {
-    self.allowed(by, Condition::NewChannel)?;
-
-    let asking = self.process(by)?;
-    let paying = asking.job;
-    let made = total(&[OBJECT_COST, OBJECT_COST, HANDLE_COST, HANDLE_COST])?;
-
-    self.afford(paying, made)?;
-    Ok(paying)
   }
 
   pub fn write(
@@ -1136,24 +1098,56 @@ impl Kernel {
     }
   }
 
-  #[doc = "Checks a fixed-size packet sent directly to a waiting reader. The caller must complete delivery in the same serialized kernel turn."]
-  pub fn admit_direct_packet(
+  #[doc = "Recheck the live endpoints for an already admitted command without charging another packet or inspecting the queue."]
+  pub fn check_packet_route(&mut self, route: PacketRoute) -> Result<(), HandleError> {
+    let _jobs = self.packet_jobs(route)?;
+    Ok(())
+  }
+
+  fn packet_jobs(
     &mut self,
     PacketRoute { writer, reader }: PacketRoute,
-  ) -> Result<DirectPacket, HandleError> {
+  ) -> Result<(ObjectId, ObjectId, ObjectId), HandleError> {
     let (writer_job, peer) = self.admit_direct_packet_writer_job(writer)?;
-
     let reader_job = self.admit_direct_packet_reader_job(reader, peer)?;
+    Ok((writer_job, reader_job, peer))
+  }
 
+  #[doc = "Checks a fixed-size packet sent directly to a waiting reader. The caller must complete delivery in the same serialized kernel turn."]
+  pub fn admit_direct_packet(&mut self, route: PacketRoute) -> Result<DirectPacket, HandleError> {
+    self.admit_direct_packet_with_payload(route, 0)
+  }
+
+  #[doc = "The dispatcher supplies the payload length in addition to the fixed packet. Both count against the channel limit and the writer's available budget. Direct delivery must finish in this serialized turn and retains no queue charge."]
+  pub fn admit_direct_packet_with_payload(
+    &mut self,
+    route: PacketRoute,
+    bytes: u32,
+  ) -> Result<DirectPacket, HandleError> {
+    let (writer_job, reader_job, peer) = self.packet_jobs(route)?;
+    let Ok(fixed) = fixed_index(core::mem::size_of::<ChannelPacket>());
+    let length = fixed
+      .checked_add(u64::from(bytes))
+      .ok_or(HandleError::MessageTooLarge)?;
+    let cost = message_cost(MessageSize {
+      bytes: length,
+      handles: 0,
+    })?;
     let endpoint = self.endpoint(peer)?;
-    let Ok(status) = endpoint.waiting.status();
 
-    match status {
-      QueueStatus::Occupied => return Ok(DirectPacket::QueueRequired),
-      QueueStatus::Empty => {}
+    match endpoint.waiting {
+      WaitingMessages::Occupied { .. } => return Ok(DirectPacket::QueueRequired),
+      WaitingMessages::Empty => {}
     }
 
-    self.admit_direct_packet_with_reader_job(writer_job, reader_job)
+    self.afford(writer_job, cost)?;
+
+    match Equality::from(writer_job == reader_job) {
+      Equality::Equal => {}
+      Equality::Unequal => self.afford(reader_job, 0)?,
+    }
+
+    Ok(DirectPacket::Admitted)
   }
 
   fn admit_direct_packet_writer_job(
@@ -1182,26 +1176,6 @@ impl Kernel {
       .then_some(())
       .ok_or(HandleError::BadHandle)?;
     Ok(reader_job)
-  }
-
-  fn admit_direct_packet_with_reader_job(
-    &mut self,
-    writer_job: ObjectId,
-    reader_job: ObjectId,
-  ) -> Result<DirectPacket, HandleError> {
-    let Ok(length) = fixed_index(core::mem::size_of::<ChannelPacket>());
-    let cost = message_cost(MessageSize {
-      bytes: length,
-      handles: 0,
-    })?;
-    self.afford(writer_job, cost)?;
-
-    match Equality::from(writer_job == reader_job) {
-      Equality::Equal => {}
-      Equality::Unequal => self.afford(reader_job, 0)?,
-    }
-
-    Ok(DirectPacket::Admitted)
   }
 
   fn take_message(
@@ -1403,7 +1377,7 @@ impl Kernel {
     let copier = self.process(recipient)?;
     let made = copier.get(copy)?;
 
-    let _fresh = self.derived.entry(handle.id).or_default().insert(made.id);
+    let _ = self.derived.entry(handle.id).or_default().insert(made.id);
     let _first = self.derived_from.insert(made.id, handle.id);
 
     Ok(copy)
@@ -1422,34 +1396,20 @@ impl Kernel {
   ) -> Result<HandleValue, HandleError> {
     self.allowed(by, Condition::NewMemoryObject)?;
 
-    let asking = self.process(by)?;
-    let paying = asking.job;
-    let _next_local = next_id(asking.next_handle)?;
-    let _next_handle = next_id(self.next_handle)?;
-    let _next_object = next_id(self.next_object)?;
-    self.create_memory_with_paying(by, size, paying)
-  }
-
-  fn create_memory_with_paying(
-    &mut self,
-    by: ProcessId,
-    size: ByteCount,
-    paying: ObjectId,
-  ) -> Result<HandleValue, HandleError> {
-    let cost = total(&[OBJECT_COST, size])?;
-    let made = total(&[ByteCount(cost), HANDLE_COST])?;
-
-    self.afford(paying, made)?;
-
-    let span = self.backing.claim(size)?;
+    let Reserved {
+      kernel,
+      paying,
+      object_cost,
+    } = Creation::Memory { size }.reserve(self, by)?;
+    let span = kernel.backing.claim(size)?;
     let memory = Memory {
       span,
       access: MemoryAccess::Writable,
     };
-    let object = self.new_object(Object::Memory(memory), paying, cost)?;
+    let object = kernel.new_object(Object::Memory(memory), paying, object_cost)?;
     let Ok(owning) = rights(&[Right::Read, Right::Write, Right::Duplicate, Right::Transfer]);
 
-    self.install(by, object, owning)
+    kernel.install(by, object, owning)
   }
 
   #[doc = "Borrows the bytes of a memory object for the lifetime of the kernel borrow."]
@@ -1468,42 +1428,41 @@ impl Kernel {
   ) -> Result<HandleValue, HandleError> {
     self.allowed(by, Condition::NewMemoryObject)?;
 
-    let paying = self.record_paying(by, address)?;
-    let cost = self.record_cost(paying)?;
-
-    let object = self.new_object(Object::PhysicalFrame(address), paying, cost)?;
+    self.check_frame(address)?;
+    let Reserved {
+      kernel,
+      paying,
+      object_cost,
+    } = Creation::Memory {
+      size: ByteCount(4096),
+    }
+    .reserve(self, by)?;
+    let object = kernel.new_object(Object::PhysicalFrame(address), paying, object_cost)?;
     let Ok(owning) = rights(&[Right::Read, Right::Write, Right::Duplicate, Right::Transfer]);
 
-    self.install(by, object, owning)
+    kernel.install(by, object, owning)
   }
 
-  fn record_paying(&mut self, by: ProcessId, address: u64) -> Result<ObjectId, HandleError> {
-    (address != 0 && address & 0x000f_ffff_ffff_f000 == address)
+  fn check_frame(&self, address: u64) -> Result<(), HandleError> {
+    (matches!((address, address & !0x000f_ffff_ffff_f000), (1.., 0)))
       .then_some(())
       .ok_or(HandleError::BadState)?;
 
-    let already_recorded = self.objects.values().any(
-      |entry| matches!(entry.object, Object::PhysicalFrame(recorded) if recorded == address),
-    );
+    for entry in self.objects.values() {
+      match &entry.object {
+        Object::PhysicalFrame(recorded) => match Equality::from(*recorded == address) {
+          Equality::Equal => return Err(HandleError::BadState),
+          Equality::Unequal => {}
+        },
+        Object::Endpoint(_)
+        | Object::Memory(_)
+        | Object::ExecutableResource
+        | Object::TaskObj(_)
+        | Object::Process(_) => {}
+      }
+    }
 
-    (!(already_recorded))
-      .then_some(())
-      .ok_or(HandleError::BadState)?;
-
-    let owner = self.process(by)?;
-    let paying = owner.job;
-    let _next_local = next_id(owner.next_handle)?;
-    Ok(paying)
-  }
-
-  fn record_cost(&mut self, paying: ObjectId) -> Result<u64, HandleError> {
-    let _next_handle = next_id(self.next_handle)?;
-    let _next_object = next_id(self.next_object)?;
-    let cost = total(&[OBJECT_COST, ByteCount(4096)])?;
-    let made = total(&[ByteCount(cost), HANDLE_COST])?;
-
-    self.afford(paying, made)?;
-    Ok(cost)
+    Ok(())
   }
 
   pub fn authorize_mapping(
@@ -1643,7 +1602,7 @@ impl Kernel {
     let one = self.new_object(
       Object::Endpoint(Endpoint {
         peer: None,
-        waiting: WaitingMessages::EMPTY,
+        waiting: WaitingMessages::Empty,
         travelling_in: None,
       }),
       paid_by,
@@ -1652,7 +1611,7 @@ impl Kernel {
     let other = self.new_object(
       Object::Endpoint(Endpoint {
         peer: Some(one),
-        waiting: WaitingMessages::EMPTY,
+        waiting: WaitingMessages::Empty,
         travelling_in: None,
       }),
       paid_by,
@@ -1763,7 +1722,7 @@ impl Kernel {
     };
     let job = self.job(gone.job)?;
 
-    let _was_there = job.processes.remove(&process);
+    let _ = job.processes.remove(&process);
 
     for handle in gone.handles.into_values() {
       self.release(Charged {
@@ -1794,7 +1753,7 @@ impl Kernel {
         Some(end) => end,
         None => break,
       };
-      let _fresh = above.insert(end);
+      let _ = above.insert(end);
       let Ok(next) = self.travelling_in(end);
 
       current = next;
@@ -1866,21 +1825,20 @@ impl Kernel {
   }
 
   fn reaped(&mut self, job: ObjectId, waiting: &mut Vec<ObjectId>) -> Result<(), HandleError> {
-    let (parent, share, owed) = match self.objects.get(&job) {
+    let (held, references) = match self.objects.get(&job) {
       Some(Entry {
         object: Object::TaskObj(held),
-        references: 0,
+        references,
         ..
-      }) => match (held.jobs.is_empty(), held.processes.is_empty()) {
-        (true, true) => (held.parent, held.share, held.charged),
-        (false, _) | (_, false) => return Ok(()),
-      },
+      }) => (held, *references),
       Some(Entry { .. }) | None => return Ok(()),
     };
+    let Ok(work) = held.reclamation(references);
 
-    match owed {
-      0 => self.forgotten(job, parent, share, waiting),
-      1.. => self.narrowed(job, parent, ByteCount(share), ByteCount(owed)),
+    match work {
+      Reclamation::Keep => Ok(()),
+      Reclamation::Forget(share) => self.forgotten(job, held.parent, share.0, waiting),
+      Reclamation::Narrow(budget) => self.narrowed(job, held.parent, budget),
     }
   }
 
@@ -1888,10 +1846,9 @@ impl Kernel {
     &mut self,
     job: ObjectId,
     parent: Option<ObjectId>,
-    share: ByteCount,
-    owed: ByteCount,
+    Budget { share, charged }: Budget,
   ) -> Result<(), HandleError> {
-    let released = refund_charge(share, owed.0)?;
+    let released = refund_charge(share, charged.0)?;
 
     match parent {
       Some(above) => {
@@ -1901,7 +1858,7 @@ impl Kernel {
     }
 
     let held = self.job(job)?;
-    held.share = owed.0;
+    held.share = charged.0;
 
     Ok(())
   }
@@ -1919,7 +1876,7 @@ impl Kernel {
       Some(above) => {
         self.uncharge(above, share)?;
         let held = self.job(above)?;
-        let _was_there = held.jobs.remove(&job);
+        let _ = held.jobs.remove(&job);
         waiting.push(above);
       }
       None => {}
@@ -2190,7 +2147,7 @@ impl Kernel {
     let Ok(empty) = Process::empty(job);
     let _fresh = self.processes.insert(id, empty);
     let held = self.job(job)?;
-    let _joined = held.processes.insert(id);
+    let _ = held.processes.insert(id);
 
     Ok(id)
   }
@@ -2201,10 +2158,9 @@ impl Kernel {
     paid_by: ObjectId,
     cost: u64,
   ) -> Result<ObjectId, HandleError> {
-    self.charge(paid_by, cost)?;
-
     let id = ObjectId(self.next_object);
     let next = next_id(self.next_object)?;
+    self.charge(paid_by, cost)?;
 
     self.next_object = next;
 
@@ -2321,7 +2277,7 @@ impl Kernel {
         endpoint,
         Endpoint {
           peer: None,
-          waiting: WaitingMessages::EMPTY,
+          waiting: WaitingMessages::Empty,
           travelling_in: None,
         },
       ),
@@ -2394,7 +2350,7 @@ impl Kernel {
         }
 
         let siblings = self.derived.entry(above).or_default();
-        let _was_there = siblings.remove(&gone);
+        let _ = siblings.remove(&gone);
 
         siblings.extend(orphans);
 

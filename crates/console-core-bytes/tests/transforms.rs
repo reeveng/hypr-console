@@ -71,6 +71,43 @@ mod allocation {
   }
 
   #[test]
+  fn canonical_base64_accepts_only_one_complete_payload() -> Result<(), base64::InvalidBase64> {
+    for (spelling, expected) in [
+      ("", b"".as_slice()),
+      ("Zg==", b"f"),
+      ("Zm8=", b"fo"),
+      ("Zm9v", b"foo"),
+      ("Zm9vYg==", b"foob"),
+      ("+/8=", &[0xfb, 0xff]),
+    ] {
+      let actual = base64::decode_canonical(spelling.as_bytes())?;
+      assert_eq!(actual.as_ref(), expected);
+      let Ok(encoded) = base64::encode(expected);
+      assert_eq!(encoded, spelling);
+    }
+
+    for invalid in [
+      "Zg",
+      "Zg=",
+      "Zg==Zg==",
+      "Zm8=Zm9v",
+      "Zm9vZg==Zm9v",
+      "Z===",
+      "Zg-/",
+      "Z g=",
+      "Zh==",
+      "Zm9=",
+    ] {
+      assert!(
+        matches!(base64::decode_canonical(invalid.as_bytes()), Err(_invalid)),
+        "{invalid}"
+      );
+    }
+
+    Ok(())
+  }
+
+  #[test]
   fn padded_base64_preserves_the_cover_art_format() -> Result<(), base64::InvalidBase64> {
     let empty = base64::decode_padded(b"")?;
     let blocks = base64::decode_padded(b"+/8=AAECZg==Zw==")?;

@@ -1,4 +1,16 @@
 error: a match over a boolean needs an enum that names the outcomes
+  --> $DIR/enum_conversion.rs:10:9
+   |
+LL | /         match present {
+LL | |             true => Self::Present,
+LL | |             false => Self::Missing,
+LL | |         }
+   | |_________^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+   = note: `#[deny(explicit019_no_if)]` on by default
+
+error: a match over a boolean needs an enum that names the outcomes
   --> $DIR/enum_conversion.rs:20:9
    |
 LL | /         match present {
@@ -7,8 +19,7 @@ LL | |             false => Self::Missing,
 LL | |         }
    | |_________^
    |
-   = help: match on an enum that names the outcomes
-   = note: `#[deny(explicit019_no_if)]` on by default
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: a match over a boolean needs an enum that names the outcomes
   --> $DIR/enum_conversion.rs:35:9
@@ -22,18 +33,42 @@ LL | |             false => Self::Stay,
 LL | |         }
    | |_________^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
-error: this match only renames the outcomes of a boolean conversion
-  --> $DIR/enum_conversion.rs:47:5
+error: converting a boolean cannot recover the original state
+  --> $DIR/enum_conversion.rs:47:11
    |
-LL | /     match Presence::from(present) {
-LL | |         Presence::Present => Destination::Stay,
-LL | |         Presence::Missing => Destination::Leave,
-LL | |     }
-   | |_____^
+LL |     match Presence::from(present) {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: return the domain outcome directly where the decision is made
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
-error: aborting due to 3 previous errors
+error: a match over a boolean needs an enum that names the outcomes
+  --> $DIR/enum_conversion.rs:67:9
+   |
+LL | /         match granted {
+LL | |             true => Self::Granted,
+LL | |             false => Self::Refused,
+LL | |         }
+   | |_________^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: converting a boolean cannot recover the original state
+  --> $DIR/enum_conversion.rs:75:11
+   |
+LL |     match Permission::from(granted) {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: converting a boolean cannot recover the original state
+  --> $DIR/enum_conversion.rs:82:5
+   |
+LL |     Permission::from(granted)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: aborting due to 7 previous errors
 

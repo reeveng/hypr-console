@@ -52,7 +52,7 @@ impl Storage {
     )
   )]
   #[cfg_attr(
-    dylint_lib = "explicit066_no_heap_after_init",
+    all(target_os = "uefi", dylint_lib = "explicit066_no_heap_after_init"),
     expect(
       explicit066_no_heap_after_init,
       reason = "the boot processor reserves the tables and emergency stack once before enabling interrupts"

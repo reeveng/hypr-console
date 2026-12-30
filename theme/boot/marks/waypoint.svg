@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="-4 -4 320 320" fill="currentColor">
+  <title>Waypoint</title>
+  <style>
+    .waypoint-keep { fill: #f3ddb5 }
+    .waypoint-star { fill: #ffc340 }
+    .waypoint-steps { fill: #f06936 }
+    .waypoint-wall { fill: #df6740 }
+  </style>
+  <path class="waypoint-keep" d="M8 80L64 55V104L105 86V38L156 15L207 38V86L248 104V55L304 80V145L269 164L288 262L212 234L222 186Q222 138 156 103Q90 138 90 186L100 234L24 262L43 164L8 145Z"/>
+  <path class="waypoint-star" d="M156 130Q162 169 197 174Q162 180 156 213Q150 180 115 174Q150 169 156 130Z"/>
+  <path class="waypoint-steps" d="M133 226H179L190 237H122ZM108 249H204L218 264H94ZM78 277H234L253 297H59Z"/>
+  <path class="waypoint-wall" d="M156 15L207 38V86L248 104V55L304 80V145L269 164L288 262L212 234L222 186Q222 138 156 103Z"/>
+</svg>

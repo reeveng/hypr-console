@@ -694,12 +694,6 @@ impl From<bool> for XHeightClass {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CompactFontVersion {
-  Second,
-  First,
-}
-
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContourKind {

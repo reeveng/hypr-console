@@ -61,6 +61,21 @@ pub struct Screen {
   pub transform: Transform,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OffScreen {
+  pub at: Point<u32>,
+  pub room: Size<u32>,
+}
+
+#[doc = "Absolute input includes both endpoints. The far corner maps to the device maximum."]
+pub fn logical_position(at: Point<u32>, room: Size<u32>) -> Result<Point<u32>, OffScreen> {
+  use console_core_arithmetic::checked_in;
+  let outside = OffScreen { at, room };
+  let x = checked_in(at.x, ..=room.width).map_err(|_| outside)?;
+  let y = checked_in(at.y, ..=room.height).map_err(|_| outside)?;
+  Ok(Point { x, y })
+}
+
 pub const CONFIGURATION: &str = "files/home/@user@/.config/console/hypr/hyprland.lua";
 
 pub fn from_hyprland_config() -> Result<Screen, Undeclared> {
@@ -173,11 +188,14 @@ impl Canvas {
 pub const INTERNAL: &str = "eDP";
 
 pub fn panel(monitors: &[Monitor]) -> Result<Option<&Monitor>, Never> {
-  let built_in = monitors
-    .iter()
-    .find(|monitor| monitor.named.starts_with(INTERNAL));
+  preferred(monitors, |monitor| &monitor.named)
+}
 
-  Ok(built_in.or_else(|| monitors.first()))
+fn preferred<T>(panels: &[T], name: impl Fn(&T) -> &str) -> Result<Option<&T>, Never> {
+  let internal = panels
+    .iter()
+    .find_map(|panel| name(panel).strip_prefix(INTERNAL).map(|_| panel));
+  Ok(internal.or_else(|| panels.first()))
 }
 
 pub fn from_monitor(monitor: &Monitor) -> Result<Option<Screen>, Never> {
@@ -457,6 +475,21 @@ mod tests {
       .shape(),
       Ok(Shape::Taller)
     );
+  }
+
+  #[test]
+  fn input_positions_reach_the_far_edge_without_overflowing() {
+    let room = Size {
+      width: u32::MAX,
+      height: 10,
+    };
+    let corner = Point {
+      x: room.width,
+      y: room.height,
+    };
+    assert_eq!(logical_position(corner, room), Ok(corner));
+    let at = Point { x: 0, y: 11 };
+    assert_eq!(logical_position(at, room), Err(OffScreen { at, room }));
   }
 
   #[test]

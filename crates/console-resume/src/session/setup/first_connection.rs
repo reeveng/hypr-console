@@ -56,9 +56,14 @@ impl Specifications {
         None => return Ok(Agreement::Different),
       };
     let Ok(size_match) = similar_size(size, other_size);
-    let resembles = resolution == other_resolution
-      && refresh.abs_diff(other_refresh).within_limits_multiply(5) <= refresh.min(other_refresh)
-      && matches!(size_match, Agreement::Same);
+    let resembles = matches!(
+      (
+        resolution == other_resolution,
+        refresh.abs_diff(other_refresh).within_limits_multiply(5) <= refresh.min(other_refresh),
+        size_match
+      ),
+      (true, true, Agreement::Same)
+    );
     Ok(Agreement::from(resembles))
   }
 }
@@ -69,7 +74,14 @@ fn similar_size(
 ) -> Result<Agreement, Never> {
   let near = |first: i64, second: i64| {
     let least = first.min(second);
-    least >= 0 && first.abs_diff(second).within_limits_multiply(10) <= least.unsigned_abs()
+
+    matches!(
+      (
+        least,
+        first.abs_diff(second).within_limits_multiply(10) <= least.unsigned_abs()
+      ),
+      (0.., true)
+    )
   };
 
   Ok(match Agreement::from(near(wide, other_wide)) {
@@ -124,12 +136,17 @@ fn preference<'a>(
         .connector
         .as_deref()
         .is_some_and(|connector| matches!(built_in(connector), Ok(Panel::BuiltIn)));
-      screen.specifications.built_in != Panel::External || existing_builtin
+      !matches!(
+        (screen.specifications.built_in, existing_builtin),
+        (Panel::External, false)
+      )
     });
   let same_model = |screen: &&Screen| {
-    !display.model.trim().is_empty()
-      && display.make == screen.display.make
-      && display.model == screen.display.model
+    (
+      !display.model.trim().is_empty(),
+      &display.make,
+      &display.model,
+    ) == (true, &screen.display.make, &screen.display.model)
   };
   let known = screens.clone().find(|screen| screen.display == *display);
   let by_model = known.or_else(|| screens.clone().find(same_model));
@@ -151,12 +168,13 @@ fn scale_fits(
 ) -> Result<Agreement, Never> {
   let Ok(pixel_width) = width.float();
   let Ok(pixel_height) = height.float();
-  let fits = scale.is_finite()
-    && scale >= 0.25
-    && [pixel_width, pixel_height].iter().all(|pixels| {
+  let fits = match Agreement::from((0.25..f64::INFINITY).contains(&scale)) {
+    Agreement::Same => [pixel_width, pixel_height].iter().all(|pixels| {
       let points = *pixels / scale;
       (points - points.round()).abs() < 0.0001
-    });
+    }),
+    Agreement::Different => false,
+  };
   Ok(Agreement::from(fits))
 }
 
@@ -173,9 +191,13 @@ fn preferred_rule<'a>(
   let current_scale = previous.scale;
   let supported = output.available_modes.iter().find(|mode| {
     let Ok(agreement) = requested.matches(**mode);
-    agreement == ModeMatch::Same
-      && (matches!(scale_fits(mode.size, saved_scale), Ok(Agreement::Same))
-        || matches!(scale_fits(mode.size, current_scale), Ok(Agreement::Same)))
+
+    match agreement {
+      ModeMatch::Same => [saved_scale, current_scale]
+        .into_iter()
+        .any(|scale| matches!(scale_fits(mode.size, scale), Ok(Agreement::Same))),
+      ModeMatch::Different => false,
+    }
   });
   let (mode, refresh) = supported.map_or((previous.mode, previous.refresh), |mode| {
     (mode.size, mode.refresh)

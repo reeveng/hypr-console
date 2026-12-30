@@ -1,7 +1,9 @@
 use super::{Activity, DAY, Instant, Sample, Span, between, report};
 use console_core_arithmetic::WithinLimitsDivide;
 use console_core_state_machine::distinct::Distinct;
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service,
+};
 
 #[derive(Default)]
 pub(super) struct Sampling {
@@ -22,13 +24,19 @@ pub(super) enum Request {
   },
 }
 
-pub(super) enum Work {
-  RefreshNames,
-  Observe(u64),
-  Warn(String),
-  Retain(Span),
-  Publish(report::Recorder),
-  Wait(Instant),
+console_core_state_machine::message_groups! {
+  pub(super) enum Work => pub(super) enum Operation {
+    Capture {
+      RefreshNames,
+      Observe(wall: u64),
+      Wait(started: Instant),
+    },
+    Report {
+      Warn(message: String),
+      Retain(span: Span),
+      Publish(recorder: report::Recorder),
+    },
+  }
 }
 
 impl EffectDependencies for Work {
@@ -47,20 +55,37 @@ impl EffectDependencies for Work {
   }
 }
 
-impl Machine for Sampling {
+#[doc = "Owner = Habits recorder"]
+#[doc = "Lifetime = 1 recording session"]
+#[doc = "Cost = 1 observation in flight per recorder"]
+#[doc = "Failure = An observation error can report a changed warning."]
+#[doc = "Recovery = Publish the recorder state and wait for another sample."]
+#[doc = "Late events = Ignore ticks while observing and replies with no pending sample."]
+#[doc = "Authorize Initialize by recorder -> none"]
+#[doc = "Authorize Tick by sampling clock -> RefreshNames, Observe"]
+#[doc = "Authorize Observed by activity observer -> Retain, Publish, Wait, Warn"]
+impl MultiEffectMachine for Sampling {
   type State = Self;
   type Input = u64;
   type Request = Request;
   type Effect = Work;
 
-  fn initialize(wall: &u64, _: Option<Self>, _: &mut Queue<Work>) -> Result<Self, Never> {
+  fn initialize(
+    wall: &u64,
+    _: Option<Self>,
+    _: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<Self, Never> {
     Ok(Self {
       day: wall.within_limits_divide(DAY),
       ..Self::default()
     })
   }
 
-  fn handle(mut state: Self, request: Request, effects: &mut Queue<Work>) -> Result<Self, Never> {
+  fn handle(
+    mut state: Self,
+    request: Request,
+    effects: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<Self, Never> {
     match (request, state.pending) {
       (Request::Tick { .. }, Some(_)) | (Request::Observed { .. }, None) => return Ok(state),
       (Request::Tick { wall, interval }, None) => {
@@ -73,24 +98,17 @@ impl Machine for Sampling {
       }
       (Request::Observed { at, result }, Some((wall, interval))) => {
         state.pending = None;
-        let (activity, status) = match result {
-          Ok(observation) => {
-            let Ok(()) = state.last_fault.invalidate();
-            observation
-          }
-          Err(message) => {
-            let Ok(changed) = state.last_fault.changed(message);
-            let Ok(()) = effects.offer_all(changed.cloned().map(Work::Warn));
-            (None, "Waiting for Hyprland")
-          }
-        };
+        let Ok((activity, status)) = state.observation(result, effects);
         let current = Sample {
           wall,
           monotonic: at,
           activity,
         };
         let span = match state.previous.take() {
-          Some(previous) => between(previous, &current, interval)?,
+          Some(previous) => {
+            let Ok(measured) = between(previous, &current, interval);
+            measured
+          }
           None => None,
         };
 
@@ -112,7 +130,29 @@ impl Machine for Sampling {
 }
 
 impl Sampling {
-  fn handle_tick(state: &mut Self, effects: &mut Queue<Work>, day: u64) -> Result<(), Never> {
+  fn observation(
+    &mut self,
+    result: Result<(Option<Activity>, &'static str), String>,
+    effects: &mut impl EffectCollector<Work>,
+  ) -> Result<(Option<Activity>, &'static str), Never> {
+    match result {
+      Ok(observation) => {
+        let Ok(()) = self.last_fault.invalidate();
+        Ok(observation)
+      }
+      Err(message) => {
+        let Ok(changed) = self.last_fault.changed(message);
+        let Ok(()) = effects.offer_all(changed.cloned().map(Work::Warn));
+        Ok((None, "Waiting for Hyprland"))
+      }
+    }
+  }
+
+  fn handle_tick(
+    state: &mut Self,
+    effects: &mut impl EffectCollector<Work>,
+    day: u64,
+  ) -> Result<(), Never> {
     match day.cmp(&state.day) {
       std::cmp::Ordering::Equal => {}
       std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {

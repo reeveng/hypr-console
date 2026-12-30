@@ -1,4 +1,3 @@
-use console_core_iteration::reject::*;
 use core::cmp::Ordering;
 
 use console_concurrency::pair::Completions;
@@ -8,9 +7,11 @@ use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
 
-use crate::{ApplicationWork, Observation, ServiceError, Wait};
+use crate::{ApplicationWork, Observation, ServiceError, ServiceStop, Wait};
 
-pub(crate) struct NetworkMachine<HostFault>(core::marker::PhantomData<HostFault>);
+pub(crate) struct NetworkMachine<HostFault, ProtocolFault>(
+  core::marker::PhantomData<(HostFault, ProtocolFault)>,
+);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReceiveWork {
@@ -19,7 +20,13 @@ pub(crate) enum ReceiveWork {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum State<HostFault> {
+pub(crate) enum AfterTransmit {
+  Continue(ReceiveWork),
+  PollDeadline,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum State<HostFault, ProtocolFault> {
   Waiting {
     previous: Instant,
     receive: ReceiveWork,
@@ -31,14 +38,14 @@ pub(crate) enum State<HostFault> {
   },
   Transmitting {
     observed_at: Instant,
-    receive: ReceiveWork,
-    application: ApplicationWork,
+    then: AfterTransmit,
   },
   Scheduling {
     observed_at: Instant,
     transmitted: SocketPollOutcome,
   },
-  Stopped(Result<(), ServiceError<HostFault>>),
+  Draining,
+  Stopped(Result<ServiceStop, ServiceError<HostFault, ProtocolFault>>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -48,12 +55,13 @@ pub(crate) enum Effect {
   ProcessApplication(Instant),
   Transmit(Instant),
   PollDeadline(Instant),
+  Drain,
 }
 
 impl EffectDependencies for Effect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
-      Self::Wait(_) => &[Service::Clock, Service::Network],
+      Self::Wait(_) | Self::Drain => &[Service::Clock, Service::Network],
       Self::Receive(_)
       | Self::ProcessApplication(_)
       | Self::Transmit(_)
@@ -62,32 +70,33 @@ impl EffectDependencies for Effect {
   }
 }
 
-pub(crate) enum Reply<HostFault> {
+pub(crate) enum Reply<HostFault, ProtocolFault> {
   Observed(Observation, Completions),
   Received(ReceivePollOutcome),
   Processed(ApplicationWork),
   Transmitted(SocketPollOutcome),
   Deadline(Option<Instant>),
-  Failed(HostFault),
+  Drained,
+  Failed(ServiceError<HostFault, ProtocolFault>),
 }
 
-type Turn<HostFault> = SingleTransition<State<HostFault>, Effect>;
+type Turn<HostFault, ProtocolFault> = SingleTransition<State<HostFault, ProtocolFault>, Effect>;
 
-fn wait<HostFault>(
+fn wait<HostFault, ProtocolFault>(
   previous: Instant,
   receive: ReceiveWork,
   plan: Wait,
-) -> Result<Turn<HostFault>, Never> {
+) -> Result<Turn<HostFault, ProtocolFault>, Never> {
   Ok(SingleTransition {
     state: State::Waiting { previous, receive },
     effect: Some(Effect::Wait(plan)),
   })
 }
 
-fn process<HostFault>(
+fn process<HostFault, ProtocolFault>(
   observed_at: Instant,
   receive: ReceiveWork,
-) -> Result<Turn<HostFault>, Never> {
+) -> Result<Turn<HostFault, ProtocolFault>, Never> {
   Ok(SingleTransition {
     state: State::Processing {
       observed_at,
@@ -97,57 +106,68 @@ fn process<HostFault>(
   })
 }
 
-fn stop<HostFault>(
-  result: Result<(), ServiceError<HostFault>>,
-) -> Result<Turn<HostFault>, Never> {
+fn stop<HostFault, ProtocolFault>(
+  result: Result<ServiceStop, ServiceError<HostFault, ProtocolFault>>,
+) -> Result<Turn<HostFault, ProtocolFault>, Never> {
   Ok(SingleTransition {
     state: State::Stopped(result),
     effect: None,
   })
 }
 
-impl<HostFault> SingleEffectMachine for NetworkMachine<HostFault> {
+#[doc = "Owner = the service driver holding the interface, sockets and device lease"]
+#[doc = "Lifetime = 1 outstanding poll until shutdown, failure or a completed drain"]
+#[doc = "Cost = 1 device or protocol action per reply"]
+#[doc = "Failure = stop and return the first fault to the device scope for release"]
+#[doc = "Recovery = open a new interface with a fresh link generation"]
+#[doc = "Late events = a mismatched reply stops the driver and a stopped driver stays stopped"]
+#[doc = "Authorize Initialize by the link owner -> Wait"]
+#[doc = "Authorize Observed by the wake driver -> Receive, ProcessApplication"]
+#[doc = "Authorize Received by the device poller -> ProcessApplication"]
+#[doc = "Authorize Processed by the protocol owner -> Drain, Transmit"]
+#[doc = "Authorize Transmitted by the socket poller -> Wait, PollDeadline"]
+#[doc = "Authorize Deadline by the interface timer -> Wait"]
+#[doc = "Authorize Drained by the link owner -> none"]
+#[doc = "Authorize Failed by the current action -> none"]
+impl<HostFault, ProtocolFault> SingleEffectMachine for NetworkMachine<HostFault, ProtocolFault> {
   type Input = ();
-  type State = State<HostFault>;
-  type Request = Reply<HostFault>;
+  type State = State<HostFault, ProtocolFault>;
+  type Request = Reply<HostFault, ProtocolFault>;
   type Effect = Effect;
 
-  fn initialize(_: &(), _previous: Option<Self::State>) -> Result<Turn<HostFault>, Never> {
+  fn initialize(
+    _: &(),
+    _previous: Option<Self::State>,
+  ) -> Result<Turn<HostFault, ProtocolFault>, Never> {
     wait(Instant::ZERO, ReceiveWork::Drain, Wait::Continue)
   }
 
-  fn handle(state: Self::State, reply: Self::Request) -> Result<Turn<HostFault>, Never> {
+  fn handle(
+    state: Self::State,
+    reply: Self::Request,
+  ) -> Result<Turn<HostFault, ProtocolFault>, Never> {
     match (state, reply) {
       (State::Stopped(result), _) => stop(result),
-      (_, Reply::Failed(error)) => stop(Err(ServiceError::Host(error))),
-      (State::Waiting { .. }, Reply::Observed(Observation::Shutdown, _)) => stop(Ok(())),
+      (_, Reply::Failed(error)) => stop(Err(error)),
+      (State::Waiting { .. }, Reply::Observed(Observation::Shutdown, _)) => {
+        stop(Ok(ServiceStop::Shutdown))
+      }
       (
         State::Waiting { previous, receive },
         Reply::Observed(Observation::Ready(now), sources),
       ) => Self::handle_observed(previous, receive, now, sources),
       (State::Receiving(now), Reply::Received(outcome)) => Self::handle_receiving(now, outcome),
+      (State::Draining, Reply::Drained) => stop(Ok(ServiceStop::Drained)),
       (
         State::Processing {
           observed_at,
           receive,
         },
         Reply::Processed(application),
-      ) => Ok(SingleTransition {
-        state: State::Transmitting {
-          observed_at,
-          receive,
-          application,
-        },
-        effect: Some(Effect::Transmit(observed_at)),
-      }),
-      (
-        State::Transmitting {
-          observed_at,
-          receive,
-          application,
-        },
-        Reply::Transmitted(transmitted),
-      ) => Self::handle_transmitted(observed_at, receive, application, transmitted),
+      ) => Self::handle_processed(observed_at, receive, application),
+      (State::Transmitting { observed_at, then }, Reply::Transmitted(transmitted)) => {
+        Self::handle_transmitted(observed_at, then, transmitted)
+      }
       (
         State::Scheduling {
           observed_at,
@@ -160,24 +180,26 @@ impl<HostFault> SingleEffectMachine for NetworkMachine<HostFault> {
         | State::Receiving(_)
         | State::Processing { .. }
         | State::Transmitting { .. }
-        | State::Scheduling { .. },
+        | State::Scheduling { .. }
+        | State::Draining,
         Reply::Observed(..)
         | Reply::Received(_)
         | Reply::Processed(_)
         | Reply::Transmitted(_)
-        | Reply::Deadline(_),
+        | Reply::Deadline(_)
+        | Reply::Drained,
       ) => stop(Err(ServiceError::UnexpectedCompletion)),
     }
   }
 }
 
-impl<HostFault> NetworkMachine<HostFault> {
+impl<HostFault, ProtocolFault> NetworkMachine<HostFault, ProtocolFault> {
   fn handle_observed(
     previous: Instant,
     receive: ReceiveWork,
     now: Instant,
     sources: Completions,
-  ) -> Result<Turn<HostFault>, Never> {
+  ) -> Result<Turn<HostFault, ProtocolFault>, Never> {
     match now.cmp(&previous) {
       Ordering::Less => stop(Err(ServiceError::ClockMovedBackward)),
       Ordering::Equal | Ordering::Greater => match (receive, sources) {
@@ -197,7 +219,7 @@ impl<HostFault> NetworkMachine<HostFault> {
   fn handle_receiving(
     now: Instant,
     outcome: ReceivePollOutcome,
-  ) -> Result<Turn<HostFault>, Never> {
+  ) -> Result<Turn<HostFault, ProtocolFault>, Never> {
     let receive = match outcome {
       ReceivePollOutcome::None => ReceiveWork::WaitForDevice,
       ReceivePollOutcome::PacketProcessed | ReceivePollOutcome::SocketStateChanged => {
@@ -207,17 +229,39 @@ impl<HostFault> NetworkMachine<HostFault> {
     process(now, receive)
   }
 
-  fn handle_transmitted(
+  fn handle_processed(
     observed_at: Instant,
     receive: ReceiveWork,
     application: ApplicationWork,
-    transmitted: SocketPollOutcome,
-  ) -> Result<Turn<HostFault>, Never> {
-    match (&receive, application) {
-      (ReceiveWork::Drain, _) | (_, ApplicationWork::MorePending) => {
-        wait(observed_at, receive, Wait::Continue)
+  ) -> Result<Turn<HostFault, ProtocolFault>, Never> {
+    let then = match (application, receive) {
+      (ApplicationWork::Finished, _) => {
+        return Ok(SingleTransition {
+          state: State::Draining,
+          effect: Some(Effect::Drain),
+        });
       }
-      (ReceiveWork::WaitForDevice, ApplicationWork::Drained) => Ok(SingleTransition {
+      (ApplicationWork::MorePending, next) => AfterTransmit::Continue(next),
+      (ApplicationWork::Drained, ReceiveWork::Drain) => {
+        AfterTransmit::Continue(ReceiveWork::Drain)
+      }
+      (ApplicationWork::Drained, ReceiveWork::WaitForDevice) => AfterTransmit::PollDeadline,
+    };
+
+    Ok(SingleTransition {
+      state: State::Transmitting { observed_at, then },
+      effect: Some(Effect::Transmit(observed_at)),
+    })
+  }
+
+  fn handle_transmitted(
+    observed_at: Instant,
+    then: AfterTransmit,
+    transmitted: SocketPollOutcome,
+  ) -> Result<Turn<HostFault, ProtocolFault>, Never> {
+    match then {
+      AfterTransmit::Continue(receive) => wait(observed_at, receive, Wait::Continue),
+      AfterTransmit::PollDeadline => Ok(SingleTransition {
         state: State::Scheduling {
           observed_at,
           transmitted,
@@ -231,10 +275,13 @@ impl<HostFault> NetworkMachine<HostFault> {
     observed_at: Instant,
     transmitted: SocketPollOutcome,
     deadline: Option<Instant>,
-  ) -> Result<Turn<HostFault>, Never> {
+  ) -> Result<Turn<HostFault, ProtocolFault>, Never> {
     let until = match transmitted {
       SocketPollOutcome::TransmitBufferUnavailable => {
-        deadline.reject(|when| when.cmp(&observed_at) != Ordering::Greater)
+        deadline.and_then(|when| match when.cmp(&observed_at) {
+          Ordering::Greater => Some(when),
+          Ordering::Less | Ordering::Equal => None,
+        })
       }
       SocketPollOutcome::None | SocketPollOutcome::SocketStateChanged => deadline,
     };

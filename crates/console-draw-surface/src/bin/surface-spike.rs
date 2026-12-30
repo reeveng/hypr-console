@@ -27,7 +27,7 @@ use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_draw_surface::standing::{Anchor, Closed, Keyboard, Margin, Room, Under, Wanted};
-use console_draw_surface::{Scale, Surface};
+use console_draw_surface::{Scale, Surface, SurfaceError};
 
 const NAMESPACE: &str = "console-draw-surface-spike";
 
@@ -38,12 +38,6 @@ const EDGE: [u8; 4] = [0xf0, 0xf0, 0xf0, 0xff];
 const CHECK: [u8; 4] = [0x90, 0x90, 0x90, 0xff];
 
 const TURNS: u32 = 40;
-
-enum Color {
-  Edge,
-  Check,
-  Ground,
-}
 
 fn main() -> ExitCode {
   let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -56,60 +50,38 @@ fn main() -> ExitCode {
     }
   };
 
-  let mut surface = match Surface::run(Surface::connect()) {
-    Ok(surface) => surface,
-    Err(why) => {
-      eprintln!("surface-spike: {why}");
-
-      return ExitCode::FAILURE;
-    }
-  };
-
-  match surface.perform(Surface::show(&wanted)) {
-    Ok(()) => {}
-    Err(why) => {
-      eprintln!("surface-spike: {why}");
-
-      return ExitCode::FAILURE;
+  match run(&wanted) {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(fault) => {
+      eprintln!("surface-spike: {fault}");
+      ExitCode::FAILURE
     }
   }
+}
 
+fn run(wanted: &Wanted) -> Result<(), SurfaceError> {
+  let mut surface = Surface::run(Surface::connect())?;
+  surface.perform(Surface::show(wanted))?;
   let Ok(panel) = describe_screen();
-
   println!("{panel}");
+  draw_turns(&mut surface)
+}
 
+fn draw_turns(surface: &mut Surface) -> Result<(), SurfaceError> {
   for _turn in 0..TURNS {
-    match surface.perform(Surface::draw(paint)) {
-      Ok(()) => {}
-      Err(why) => {
-        eprintln!("surface-spike: {why}");
-
-        return ExitCode::FAILURE;
-      }
-    }
-
-    let Ok(said) = describe(&surface);
-
+    surface.perform(Surface::draw(paint))?;
+    let Ok(said) = describe(surface);
     println!("{said}");
-
-    match surface.perform(Surface::wait(&[], Some(Duration::from_millis(250)))) {
-      Ok(()) => {}
-      Err(why) => {
-        eprintln!("surface-spike: {why}");
-
-        return ExitCode::FAILURE;
-      }
-    }
-
+    surface.perform(Surface::wait(&[], Some(Duration::from_millis(250))))?;
     let Ok(closed) = surface.closed();
 
     match closed {
-      Closed::Yes => return ExitCode::SUCCESS,
+      Closed::Yes => return Ok(()),
       Closed::No => {}
     }
   }
 
-  ExitCode::SUCCESS
+  Ok(())
 }
 
 const SIZE: Flag = Flag {
@@ -150,31 +122,25 @@ fn parse_arguments(arguments: &[String]) -> Result<Wanted, ValidationError> {
 
     refusal
   };
-  let size = match sized {
-    None => Size {
-      width: 0,
-      height: 0,
+  let size = sized.map_or_else(
+    || {
+      Ok(Size {
+        width: 0,
+        height: 0,
+      })
     },
-    Some(said) => {
-      let Ok(read) = parse_size(said);
-
-      match read {
-        Some(size) => size,
-        None => return Err(refused(SIZE, said)),
-      }
-    }
-  };
-  let anchor = match anchored {
-    None => Anchor::Whole,
-    Some(said) => {
-      let Ok(read) = parse_anchor(said);
-
-      match read {
-        Some(anchor) => anchor,
-        None => return Err(refused(ANCHOR, said)),
-      }
-    }
-  };
+    |said| {
+      let Ok(size) = parse_size(said);
+      size.ok_or_else(|| refused(SIZE, said))
+    },
+  )?;
+  let anchor = anchored.map_or_else(
+    || Ok(Anchor::Whole),
+    |said| {
+      let Ok(anchor) = parse_anchor(said);
+      anchor.ok_or_else(|| refused(ANCHOR, said))
+    },
+  )?;
   let Ok(margin_3) = parse_margin(margin);
 
   Ok(Wanted {
@@ -292,11 +258,7 @@ fn paint(pixels: &mut [u8], device: Size<u32>, _scale: Scale) -> Result<(), Neve
         height: tall,
       });
 
-      *pixel = match ink {
-        Color::Edge => EDGE,
-        Color::Check => CHECK,
-        Color::Ground => GROUND,
-      };
+      *pixel = ink;
     }
   }
 
@@ -310,41 +272,25 @@ struct At {
   height: u32,
 }
 
-enum PixelRegion {
-  Edge,
-  Interior,
-}
-
-impl From<bool> for PixelRegion {
-  fn from(edge: bool) -> Self {
-    match edge {
-      true => Self::Edge,
-      false => Self::Interior,
-    }
-  }
-}
-
-fn ink(at: At) -> Result<Color, Never> {
+fn ink(at: At) -> Result<[u8; 4], Never> {
   let At {
     x: across,
     y: down,
     width: wide,
     height: tall,
   } = at;
-  let region = match PixelRegion::from([&across, &down].contains(&&0)) {
-    PixelRegion::Edge => PixelRegion::Edge,
-    PixelRegion::Interior => match PixelRegion::from(across.within_limits_add(1) == wide) {
-      PixelRegion::Edge => PixelRegion::Edge,
-      PixelRegion::Interior => PixelRegion::from(down.within_limits_add(1) == tall),
+  let edges = [
+    across == 0,
+    down == 0,
+    across.within_limits_add(1) == wide,
+    down.within_limits_add(1) == tall,
+  ];
+  Ok(match edges {
+    [false, false, false, false] => match across.within_limits_add(down).checked_rem(2) {
+      Some(0) => CHECK,
+      Some(_) | None => GROUND,
     },
-  };
-
-  Ok(match region {
-    PixelRegion::Edge => Color::Edge,
-    PixelRegion::Interior => match across.within_limits_add(down).checked_rem(2) {
-      Some(0) => Color::Check,
-      Some(_) | None => Color::Ground,
-    },
+    _ => EDGE,
   })
 }
 

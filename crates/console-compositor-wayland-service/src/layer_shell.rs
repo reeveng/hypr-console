@@ -120,6 +120,46 @@ mod tests {
   use super::*;
 
   #[test]
+  fn requested_size_uses_the_extent_only_for_zero() {
+    assert_eq!(Axis::place_size(0, -5), Ok(1));
+    assert_eq!(Axis::place_size(0, 40), Ok(40));
+    assert_eq!(Axis::place_size(72, 40), Ok(72));
+    assert_eq!(Axis::place_size(u32::MAX, 40), Ok(i32::MAX));
+  }
+
+  #[test]
+  fn extreme_panel_margins_preserve_the_last_workspace_pixel() {
+    let mut area = Rectangle {
+      origin: Point { x: -40, y: 0 },
+      size: Size {
+        width: 40,
+        height: 24,
+      },
+    };
+    let left = Reservation {
+      side: Edge::Left,
+      zone: i32::MAX,
+      margin: 1,
+    };
+    let top = Reservation {
+      side: Edge::Top,
+      zone: 1,
+      margin: i32::MIN,
+    };
+    let Ok(()) = left.apply(&mut area);
+    let Ok(()) = left.apply(&mut area);
+    let Ok(()) = top.apply(&mut area);
+    assert_eq!(area.origin, Point { x: -1, y: 0 });
+    assert_eq!(
+      area.size,
+      Size {
+        width: 1,
+        height: 24
+      }
+    );
+  }
+
+  #[test]
   fn an_old_acknowledgement_cannot_complete_a_resize() -> Result<(), Error> {
     let first = Configure {
       serial: 1,
@@ -418,68 +458,48 @@ impl Axis {
   }
 
   fn place_size(requested: u32, extent: i32) -> core::result::Result<i32, Never> {
-    Ok(match requested {
-      0 => extent.clamp(1, i32::MAX),
-      1.. => match i32::try_from(requested) {
-        Ok(size) => size,
-        Err(_exceeds_signed_coordinates) => i32::MAX,
-      },
-    })
+    match requested {
+      0 => Ok(extent.clamp(1, i32::MAX)),
+      1.. => fitted(requested),
+    }
   }
 }
 
 impl Reservation {
+  #[doc = "Clip the panel and its signed margin to the available pixels, keeping one pixel for the workspace."]
   pub(crate) fn apply(&self, area: &mut Rectangle<i32>) -> Result<(), Never> {
-    let Ok(extent) = self.apply_extent(area);
-    let Ok(reserved) = reservation(ReservationArguments {
-      zone: self.zone,
-      margin: self.margin,
-      extent,
-    });
+    let (origin, extent) = match self.side {
+      Edge::Top => (Some(&mut area.origin.y), &mut area.size.height),
+      Edge::Bottom => (None, &mut area.size.height),
+      Edge::Left => (Some(&mut area.origin.x), &mut area.size.width),
+      Edge::Right => (None, &mut area.size.width),
+    };
+    let limit = match extent.checked_sub(1) {
+      Some(room @ 1..) => room,
+      Some(..=0) | None => return Ok(()),
+    };
+    let reserved = match self.zone.checked_add(self.margin) {
+      Some(requested) => requested.clamp(0, limit),
+      None => limit,
+    };
+    let remaining = match extent.checked_sub(reserved) {
+      Some(pixels) => pixels,
+      None => return Ok(()),
+    };
 
-    match self.side {
-      Edge::Top => {
-        area.origin.y = area.origin.y.within_limits_add(reserved);
-        area.size.height = area.size.height.within_limits_subtract(reserved);
+    match origin {
+      Some(start) => {
+        *start = match start.checked_add(reserved) {
+          Some(position) => position,
+          None => i32::MAX,
+        };
       }
-      Edge::Bottom => area.size.height = area.size.height.within_limits_subtract(reserved),
-      Edge::Left => {
-        area.origin.x = area.origin.x.within_limits_add(reserved);
-        area.size.width = area.size.width.within_limits_subtract(reserved);
-      }
-      Edge::Right => area.size.width = area.size.width.within_limits_subtract(reserved),
+      None => {}
     }
 
+    *extent = remaining;
     Ok(())
   }
-
-  fn apply_extent(&self, area: &mut Rectangle<i32>) -> Result<i32, Never> {
-    Ok(match self.side {
-      Edge::Top | Edge::Bottom => area.size.height,
-      Edge::Left | Edge::Right => area.size.width,
-    })
-  }
-}
-
-#[must_use]
-fn reservation(
-  ReservationArguments {
-    zone,
-    margin,
-    extent,
-  }: ReservationArguments,
-) -> ::core::result::Result<i32, ::console_core_never::Never> {
-  ::core::result::Result::Ok(
-    zone
-      .within_limits_add(margin)
-      .clamp(0, extent.within_limits_subtract(1).max(0)),
-  )
-}
-
-struct ReservationArguments {
-  zone: i32,
-  margin: i32,
-  extent: i32,
 }
 
 pub fn register(display: &DisplayHandle) -> core::result::Result<(), console_core_never::Never> {

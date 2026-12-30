@@ -8,21 +8,14 @@ const PLAYER_PREFIX: &str = "org.mpris.MediaPlayer2.";
 const OBJECT: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, console_core_words::Words)]
 pub enum Playback {
+  #[words(method = "PlayPause")]
   PlayPause,
+  #[words(method = "Next")]
   Next,
+  #[words(method = "Previous")]
   Previous,
-}
-
-impl Playback {
-  fn method(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::PlayPause => "PlayPause",
-      Self::Next => "Next",
-      Self::Previous => "Previous",
-    })
-  }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]

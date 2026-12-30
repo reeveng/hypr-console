@@ -61,6 +61,7 @@ console_core_failures::failure! {
     NixSetup { command: String, diagnostic: String } => "{command} failed: {diagnostic}",
     Restore(fell: Vec<String>) =>
       ("put back: {} would not run what this was about to install.", fell.join(", ")),
+    GenerationExhausted => "all generation numbers have been used. Preserve the existing history and check the generation records before retrying.",
     CargoRefused => "cargo could not build what the manifest asks for.",
     NoProgram => "cargo was asked for with no program to run",
     NotAnExecutable(at: PathBuf) => ("{} must be a regular executable", at.display()),

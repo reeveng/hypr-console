@@ -30,14 +30,13 @@
 //! over it, and a test that starts a program by writing its name is a test that
 //! passes on the machine it was written on.
 
-use console_core_iteration::reject::*;
-
 mod reading;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use console_core_external_programs::{EVERY, Origin};
+use console_core_never::Never;
 use console_manifest_engine::machines;
 use console_repository::sources::{LocalSources, Spelled, Word, of_every_crate, spells};
 use reading::{Failure, Section, read, root, section};
@@ -81,8 +80,7 @@ fn all_said() -> Result<String, Failure> {
 #[test]
 fn every_package_a_program_comes_from_is_in_the_manifest() -> Result<(), Failure> {
   let held = read("desktop.conf")?;
-  let named = section(&held, Section::Packages)?;
-  let packages: BTreeSet<String> = named.into_iter().collect();
+  let packages = reading::names(&held, Section::Packages)?;
   let missing: Vec<&str> = EVERY
     .iter()
     .flat_map(|program| {
@@ -93,7 +91,10 @@ fn every_package_a_program_comes_from_is_in_the_manifest() -> Result<(), Failure
         Origin::Arch | Origin::Developing | Origin::Handheld | Origin::Optional => None,
       }
     })
-    .reject(|package| packages.contains(*package))
+    .flat_map(|package| match packages.get(package) {
+      Some(_) => None,
+      None => Some(package),
+    })
     .collect();
 
   assert!(missing.is_empty(), "[packages] does not name: {missing:?}");
@@ -111,12 +112,14 @@ fn every_program_of_ours_that_is_run_is_in_the_manifest() -> Result<(), Failure>
   let built: BTreeSet<String> = named.into_iter().chain(machine_builds).collect();
   let missing: Vec<&str> = console_core_internal_programs::EVERY
     .iter()
-    .map(|ours| {
+    .flat_map(|ours| {
       let Ok(name) = ours.name();
 
-      name
+      match built.get(name) {
+        Some(_) => None,
+        None => Some(name),
+      }
     })
-    .reject(|named_2| built.contains(*named_2))
     .collect();
 
   assert!(missing.is_empty(), "[build] does not name: {missing:?}");
@@ -140,7 +143,7 @@ fn nothing_starts_a_program_by_writing_its_name() -> Result<(), Failure> {
         at.ends_with("crates/console-kernel/examples/kernel-entry-audit.rs"),
       ) {
         ("llvm-objdump", true) => continue 'programs,
-        _otherwise => strange.push(format!("{}: {name}", at.display())),
+        _ => strange.push(format!("{}: {name}", at.display())),
       }
     }
   }
@@ -155,20 +158,37 @@ fn nothing_starts_a_program_by_writing_its_name() -> Result<(), Failure> {
   Ok(())
 }
 
-const SPELLED: [&str; 2] = ["Program", "ExternalProgram"];
+fn reference(
+  source: &str,
+  kinds: &[&str],
+  program: &impl std::fmt::Debug,
+) -> Result<Spelled, Never> {
+  for kind in kinds {
+    let candidate = format!("{kind}::{program:?}");
+    let Ok(found) = spells(source, Word(&candidate));
+
+    match found {
+      Spelled::Yes => return Ok(Spelled::Yes),
+      Spelled::No => {}
+    }
+  }
+
+  Ok(Spelled::No)
+}
 
 #[test]
 fn nothing_of_ours_named_here_has_stopped_being_run() -> Result<(), Failure> {
   let said = all_said()?;
   let gone: Vec<&str> = console_core_internal_programs::EVERY
     .iter()
-    .reject(|ours| {
-      spells(&said, Word(&format!("{}::{ours:?}", "InternalProgram"))) != Ok(Spelled::No)
-    })
-    .map(|ours| {
+    .flat_map(|ours| {
+      let Ok(found) = reference(&said, &["InternalProgram"], ours);
       let Ok(name) = ours.name();
 
-      name
+      match found {
+        Spelled::Yes => None,
+        Spelled::No => Some(name),
+      }
     })
     .collect();
 
@@ -185,15 +205,14 @@ fn nothing_named_here_has_stopped_being_run() -> Result<(), Failure> {
   let said = all_said()?;
   let gone: Vec<&str> = EVERY
     .iter()
-    .reject(|program| {
-      SPELLED.iter().any(|spelled| {
-        spells(&said, Word(&format!("{spelled}::{program:?}"))) == Ok(Spelled::Yes)
-      })
-    })
-    .map(|program| {
+    .flat_map(|program| {
+      let Ok(found) = reference(&said, &["Program", "ExternalProgram"], program);
       let Ok(name) = program.name();
 
-      name
+      match found {
+        Spelled::Yes => None,
+        Spelled::No => Some(name),
+      }
     })
     .collect();
 

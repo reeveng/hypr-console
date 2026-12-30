@@ -2,7 +2,6 @@
 //!
 //! Krita also advertises formats through separate desktop entries for its import filters.
 
-use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 
 use console_applications::DesktopFiles;
@@ -12,13 +11,27 @@ use console_core_atomic_writes::{Effect, filesystem};
 pub use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Installed, Programs};
 use console_core_never::Never;
+use console_core_schema::{Equivalence, Identity, Schema, Text};
 pub use console_defaults::LocalDefaults;
-use console_defaults::{Setting, Store};
+use console_defaults::{Preference, Store};
 
 use crate::DesktopPreferences;
 
 const KRITA: &str = "org.kde.krita.desktop";
 const KATE: &str = "org.kde.kate.desktop";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InvalidEditor;
+
+fn desktop_id(id: &str) -> Result<(), InvalidEditor> {
+  let stem = id.strip_suffix(".desktop").ok_or(InvalidEditor)?;
+  let Ok(trimmed) = Identity::SCHEMA.equivalent(&id, &id.trim());
+
+  match (trimmed, stem.find(['/', '\0', '\n', '\r'])) {
+    (Equivalence::Equal, None) => Ok(()),
+    (Equivalence::Different, _) | (_, Some(_)) => Err(InvalidEditor),
+  }
+}
 
 const KRITA_PICTURES: &[&str] = &[
   "application/x-krita",
@@ -45,15 +58,6 @@ pub enum Support {
   No,
 }
 
-impl From<bool> for Support {
-  fn from(supported: bool) -> Self {
-    match supported {
-      true => Self::Yes,
-      false => Self::No,
-    }
-  }
-}
-
 impl Kind {
   pub fn of(mime: &MimeType) -> Result<Option<Self>, Never> {
     Ok(match mime.as_ref() {
@@ -75,30 +79,23 @@ impl Kind {
 
   fn by_family(mime: &MimeType) -> Result<Option<Self>, Never> {
     let Ok((family, subtype)) = mime.parts();
-    Ok(
-      match (
-        family == "image",
-        family == "text" || subtype.ends_with("+json") || subtype.ends_with("+xml"),
-      ) {
-        (true, _) => Some(Self::Pictures),
-        (false, true) => Some(Self::Text),
-        (false, false) => None,
-      },
-    )
-  }
-
-  fn key(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Pictures => "picture-editor",
-      Self::WebPages => "web-page-editor",
-      Self::Text => "text-editor",
+    Ok(match (family, subtype.rsplit_once('+')) {
+      ("image", _) => Some(Self::Pictures),
+      ("text", _) | (_, Some((_, "json" | "xml"))) => Some(Self::Text),
+      _ => None,
     })
   }
 
-  fn shipped(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Pictures => KRITA,
-      Self::Text | Self::WebPages => KATE,
+  pub fn preference(self) -> Result<Preference<Text<InvalidEditor>>, Never> {
+    let (key, shipped) = match self {
+      Self::Pictures => ("picture-editor", KRITA),
+      Self::WebPages => ("web-page-editor", KATE),
+      Self::Text => ("text-editor", KATE),
+    };
+    Ok(Preference {
+      key,
+      schema: Text(desktop_id),
+      fallback: shipped.to_owned(),
     })
   }
 
@@ -109,10 +106,9 @@ impl Kind {
     applications: &'applications [Application],
   ) -> impl Effect<Option<&'applications Application>, Never, SettingsStore> {
     move |settings: &mut SettingsStore| {
-      let key = self.key()?;
-      let saved = console_defaults::setting(key).run(settings)?;
-
-      self.preferred_from(mime, applications, saved.as_deref())
+      let preference = self.preference()?;
+      let chosen = preference.current().run(settings)?;
+      self.preferred_from(mime, applications, Some(&chosen))
     }
   }
 
@@ -120,17 +116,28 @@ impl Kind {
     self,
     mime: &MimeType,
     applications: &'a [Application],
-    saved: Option<&str>,
+    saved: Option<&String>,
   ) -> Result<Option<&'a Application>, Never> {
-    let shipped = self.shipped()?;
+    let Ok(preference) = self.preference();
+    let candidates = [saved, Some(&preference.fallback)];
 
-    Ok([saved, Some(shipped)].into_iter().flatten().find_map(|id| {
-      applications.iter().reject(|app| app.id != id).find(|app| {
+    for id in candidates.into_iter().flatten() {
+      'apps: for app in applications {
+        match preference.schema.equivalent(&app.id, id) {
+          Ok(Equivalence::Equal) => {}
+          Ok(Equivalence::Different) | Err(InvalidEditor) => continue 'apps,
+        }
+
         let Ok(support) = app.edits(self, mime);
 
-        support == Support::Yes
-      })
-    }))
+        match support {
+          Support::Yes => return Ok(Some(app)),
+          Support::No => continue 'apps,
+        }
+      }
+    }
+
+    Ok(None)
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -138,12 +145,10 @@ impl Kind {
     self,
     application: &str,
   ) -> impl Effect<(), Never, SettingsStore> {
-    let Ok(key) = self.key();
-
-    console_defaults::set(Setting {
-      key,
-      value: application,
-    })
+    move |settings: &mut SettingsStore| {
+      let Ok(preference) = self.preference();
+      preference.choose_encoded(application).run(settings)
+    }
   }
 }
 
@@ -156,20 +161,6 @@ pub struct Application {
   categories: String,
   launchable: Installed,
   window_classes: Vec<String>,
-}
-
-enum WindowClassSource {
-  DesktopEntry,
-  None,
-}
-
-impl From<bool> for WindowClassSource {
-  fn from(use_entry: bool) -> Self {
-    match use_entry {
-      true => Self::DesktopEntry,
-      false => Self::None,
-    }
-  }
 }
 
 impl Application {
@@ -229,28 +220,33 @@ impl Application {
     entry: &DesktopEntry<'_>,
     launchable: Installed,
   ) -> Result<Vec<String>, Never> {
-    let uses_entry = launchable == Installed::Yes
-      && !entry
-        .terminal
-        .is_some_and(|value| value.eq_ignore_ascii_case("true"));
+    let terminal = entry.terminal.map(str::to_ascii_lowercase);
 
-    match WindowClassSource::from(uses_entry) {
-      WindowClassSource::DesktopEntry => {
-        let class = id.strip_suffix(".desktop");
-        let startup = entry
-          .startup_wm_class
-          .reject(|name| name.is_empty())
-          .reject(|name| Some(*name) == class);
-        Ok(
-          class
-            .into_iter()
-            .chain(startup)
-            .map(str::to_owned)
-            .collect(),
-        )
-      }
-      WindowClassSource::None => Ok(Vec::new()),
+    match (launchable, terminal.as_deref()) {
+      (Installed::No, _) | (_, Some("true")) => return Ok(Vec::new()),
+      (Installed::Yes, _) => {}
     }
+
+    let class = id.strip_suffix(".desktop");
+    let startup = match entry.startup_wm_class {
+      None | Some("") => None,
+      Some(name) => {
+        let Ok(duplicate) = Identity::SCHEMA.equivalent(&Some(name), &class);
+
+        match duplicate {
+          Equivalence::Equal => None,
+          Equivalence::Different => Some(name),
+        }
+      }
+    };
+
+    Ok(
+      class
+        .into_iter()
+        .chain(startup)
+        .map(str::to_owned)
+        .collect(),
+    )
   }
 
   #[must_use]
@@ -259,7 +255,12 @@ impl Application {
   }
 
   pub fn opens(&self, mime: &MimeType) -> Result<Support, Never> {
-    Ok(Support::from(self.opens.contains(mime)))
+    let Ok(found) = Identity::SCHEMA.first_in(&self.opens, mime).run(&mut ());
+
+    Ok(match found {
+      Some(_) => Support::Yes,
+      None => Support::No,
+    })
   }
 
   pub fn edits(&self, kind: Kind, mime: &MimeType) -> Result<Support, Never> {
@@ -277,43 +278,50 @@ impl Application {
   }
 
   fn edits_picture(&self, mime: &MimeType, opens: Support) -> Result<Support, Never> {
-    let krita = self.id == KRITA && KRITA_PICTURES.contains(&mime.as_ref());
-    let mut categories = self.categories.split(';');
-    let graphics = categories.clone().any(|category| {
-      matches!(
-        category,
-        "RasterGraphics" | "VectorGraphics" | "Photography"
-      )
-    });
-    let viewer = categories.any(|category| category == "Viewer");
-    Ok(match Support::from(krita) {
-      Support::Yes => Support::Yes,
-      Support::No => match Support::from(opens == Support::Yes) {
-        Support::Yes => match Support::from(graphics) {
-          Support::Yes => Support::from(!viewer),
-          Support::No => Support::No,
-        },
-        Support::No => Support::No,
-      },
-    })
+    let Ok(format) = Identity::SCHEMA
+      .first_in(KRITA_PICTURES, &mime.as_ref())
+      .run(&mut ());
+
+    match (self.id.as_str(), format, opens) {
+      (KRITA, Some(_), _) => return Ok(Support::Yes),
+      (_, _, Support::No) => return Ok(Support::No),
+      (_, _, Support::Yes) => {}
+    }
+
+    let mut graphics = Support::No;
+
+    for category in self.categories.split(';') {
+      match category {
+        "Viewer" => return Ok(Support::No),
+        "RasterGraphics" | "VectorGraphics" | "Photography" => graphics = Support::Yes,
+        _ => {}
+      }
+    }
+
+    Ok(graphics)
   }
 
   fn edits_text(&self, opens: Support) -> Result<Support, Never> {
     let editor = self
       .categories
       .split(';')
-      .any(|entry| matches!(entry, "TextEditor" | "IDE"));
-    let plain = self
-      .opens
-      .iter()
-      .any(|claim| [MimeType::PLAIN_TEXT, MimeType::TEXT_WILDCARD].contains(claim));
-    Ok(match Support::from(editor) {
-      Support::Yes => match Support::from(opens == Support::Yes) {
-        Support::Yes => Support::Yes,
-        Support::No => Support::from(plain),
-      },
-      Support::No => Support::No,
-    })
+      .find_map(|category| match category {
+        "TextEditor" | "IDE" => Some(()),
+        _ => None,
+      });
+
+    match (editor, opens) {
+      (None, _) => return Ok(Support::No),
+      (Some(()), Support::Yes) => return Ok(Support::Yes),
+      (Some(()), Support::No) => {}
+    }
+
+    let Ok(plain) = self.opens(&MimeType::PLAIN_TEXT);
+
+    match plain {
+      Support::Yes => Ok(Support::Yes),
+      Support::No => self.opens(&MimeType::TEXT_WILDCARD),
+    }
   }
 }
 
@@ -365,10 +373,13 @@ fn choices_with(
   Ok(
     applications
       .into_iter()
-      .reject(|app| {
+      .flat_map(|app| {
         let Ok(support) = app.edits(kind, mime);
 
-        support != Support::Yes
+        match support {
+          Support::Yes => Some(app),
+          Support::No => None,
+        }
       })
       .collect(),
   )
@@ -377,6 +388,21 @@ fn choices_with(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_schema::Codec;
+
+  #[test]
+  fn editor_ids_are_file_names_and_preserve_installed_names() {
+    let Ok(preference) = Kind::Text.preference();
+    let schema = preference.schema;
+    let id = String::from("My Editor.desktop");
+    assert_eq!(schema.decode(&id), Ok(id.clone()));
+    assert_eq!(schema.encode(&id), Ok(id));
+
+    for invalid in ["", "editor", "folder/app.desktop", "one\ntwo.desktop"] {
+      assert_eq!(schema.decode(invalid), Err(InvalidEditor));
+      assert_eq!(schema.encode(&invalid.to_owned()), Err(InvalidEditor));
+    }
+  }
 
   #[derive(Debug)]
   enum FixtureError {
@@ -406,8 +432,9 @@ mod tests {
       "Categories=Viewer;RasterGraphics;\nMimeType=image/png;\n",
     ))?;
     let applications = [krita, png, viewer];
-    let chosen = |mime, saved| {
-      let Ok(preferred) = Kind::Pictures.preferred_from(mime, &applications, saved);
+    let chosen = |mime, saved: Option<&str>| {
+      let id = saved.map(str::to_owned);
+      let Ok(preferred) = Kind::Pictures.preferred_from(mime, &applications, id.as_ref());
 
       preferred.map(|app| app.id.as_str())
     };
@@ -421,6 +448,24 @@ mod tests {
     assert_eq!(chosen(&MimeType::PNG, Some("removed.desktop")), Some(KRITA));
     assert_eq!(chosen(&MimeType::PNG, Some("viewer.desktop")), Some(KRITA));
 
+    Ok(())
+  }
+
+  #[test]
+  fn a_duplicate_id_can_supply_a_usable_editor_and_distinct_window_classes()
+  -> Result<(), FixtureError> {
+    let first = app((KATE, "Categories=Viewer;\nStartupWMClass=org.kde.kate\n"))?;
+    let second = app((
+      KATE,
+      "Categories=IDE;\nMimeType=text/*;\nStartupWMClass=Kate\n",
+    ))?;
+    let terminal = app(("cli.desktop", "Terminal=TrUe\nStartupWMClass=Console\n"))?;
+    assert_eq!(first.window_classes, ["org.kde.kate"]);
+    assert_eq!(second.window_classes, ["org.kde.kate", "Kate"]);
+    assert!(terminal.window_classes.is_empty());
+    let applications = [first, second];
+    let Ok(preferred) = Kind::Text.preferred_from(&MimeType::PLAIN_TEXT, &applications, None);
+    assert_eq!(preferred, applications.last());
     Ok(())
   }
 

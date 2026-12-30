@@ -43,6 +43,64 @@ impl From<bool> for Spelled {
   }
 }
 
+#[doc = "Only target selectors and native adapters may inspect the operating system."]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlatformRole {
+  Independent,
+  Adapter,
+}
+
+impl PlatformRole {
+  #[doc = "Distribution names select build presets and cannot select implementations."]
+  pub fn permits(self, name: &str) -> Result<Option<()>, Never> {
+    Ok(match name {
+      "consoleos" | "consoleos-test" | "cachyos" | "nixos" | "omarchy" => None,
+      "target_os" | "target_family" | "target_vendor" | "target_env" | "unix" | "windows"
+      | "linux" | "macos" | "android" | "ios" | "uefi" => match self {
+        Self::Adapter => Some(()),
+        Self::Independent => None,
+      },
+      _ => Some(()),
+    })
+  }
+
+  pub fn of(package: &str) -> Result<Self, Never> {
+    match package.strip_prefix("console-operating-system-") {
+      Some(service) => Self::operating_system(service),
+      None => Ok(Self::Independent),
+    }
+  }
+
+  fn operating_system(service: &str) -> Result<Self, Never> {
+    Ok(match service {
+      "hosted"
+      | "unified-extensible-firmware-interface"
+      | "calendar-local"
+      | "files-local"
+      | "process-supervision-local"
+      | "processor-budget-local"
+      | "wall-clock-local"
+      | "standard-library-processor-budget"
+      | "standard-library-wall-clock"
+      | "audio"
+      | "dependency-check"
+      | "descriptors"
+      | "error-numbers"
+      | "error-reporting"
+      | "error-upload"
+      | "fonts"
+      | "kernel-compute"
+      | "palette"
+      | "processes"
+      | "randomness" => Self::Adapter,
+      _ => match service.split('-').next() {
+        Some("linux" | "macos" | "unix" | "windows") => Self::Adapter,
+        Some(_) | None => Self::Independent,
+      },
+    })
+  }
+}
+
 pub struct LocalSources;
 
 impl LocalSources {
@@ -120,22 +178,7 @@ fn collect_crates(
   };
 
   for crate_ in crates.flatten().map(|entry| entry.path()) {
-    let build_script = crate_.join("build.rs");
-    let script = match filesystem::metadata(&build_script).run(files) {
-      Ok(metadata) => metadata.is_file().then_some(build_script),
-      Err(_unavailable_script) => None,
-    };
-    found.extend(script);
-
-    'directories: for directory in COMPILED {
-      let relative = match RelativePath::new(Path::new(directory)) {
-        Ok(relative) => relative,
-        Err(_directory_outside_crate) => continue 'directories,
-      };
-      let Ok(inside) = collect(&crate_.join(relative), files, directories);
-
-      found.extend(inside);
-    }
+    let Ok(()) = collect_crate(&crate_, files, directories, &mut found);
   }
 
   for out in leaving_out {
@@ -145,6 +188,32 @@ fn collect_crates(
   found.sort();
 
   Ok(found)
+}
+
+fn collect_crate(
+  root: &Path,
+  files: &mut impl FileSystem,
+  directories: &impl Directories,
+  found: &mut Vec<PathBuf>,
+) -> Result<(), Never> {
+  let build_script = root.join("build.rs");
+  let script = match filesystem::metadata(&build_script).run(files) {
+    Ok(metadata) => metadata.is_file().then_some(build_script),
+    Err(_unavailable_script) => None,
+  };
+  found.extend(script);
+
+  for directory in COMPILED {
+    let relative = match RelativePath::new(Path::new(directory)) {
+      Ok(relative) => relative,
+      Err(_directory_outside_crate) => continue,
+    };
+    let Ok(inside) = collect(&root.join(relative), files, directories);
+
+    found.extend(inside);
+  }
+
+  Ok(())
 }
 
 pub fn spells(said: &str, word: Word<'_>) -> Result<Spelled, Never> {

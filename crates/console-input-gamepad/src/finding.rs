@@ -11,6 +11,8 @@
 use crate::devices::Has;
 use crate::targets::{Identity, Target};
 use console_core_never::Never;
+use console_core_schema::{Effect, Schema};
+use console_core_search::{Match, Query};
 use console_input_event_devices::{AbsoluteAxisCode, KeyCode};
 use console_operating_system::input::Device;
 
@@ -33,11 +35,17 @@ pub struct DeviceInfo {
 
 impl DeviceInfo {
   fn has_key(&self, key: KeyCode) -> Result<Has, Never> {
-    Ok(Has::from(self.keys.contains(&key.0)))
+    let Ok(found) = console_core_schema::Identity::SCHEMA
+      .first_in(&self.keys, &key.0)
+      .run(&mut ());
+    Ok(Has::from(found))
   }
 
   fn has_axis(&self, axis: AbsoluteAxisCode) -> Result<Has, Never> {
-    Ok(Has::from(self.axes.contains(&axis.0)))
+    let Ok(found) = console_core_schema::Identity::SCHEMA
+      .first_in(&self.axes, &axis.0)
+      .run(&mut ());
+    Ok(Has::from(found))
   }
 
   fn origin(&self) -> Result<Made, Never> {
@@ -48,9 +56,12 @@ impl DeviceInfo {
   }
 
   fn matches(&self, identity: Identity) -> Result<Has, Never> {
-    Ok(Has::from(
-      (&self.vendor, &self.product) == (&identity.vendor, &identity.product),
-    ))
+    let actual = Identity {
+      vendor: self.vendor,
+      product: self.product,
+    };
+    let Ok(relation) = console_core_schema::Identity::SCHEMA.equivalent(&actual, &identity);
+    Ok(Has::from(relation))
   }
 }
 
@@ -94,7 +105,10 @@ pub fn gamepad(among: &[DeviceInfo]) -> Result<Option<&DeviceInfo>, Never> {
     let Ok(across) = device.has_axis(AbsoluteAxisCode::ABS_RX);
     let Ok(down) = device.has_axis(AbsoluteAxisCode::ABS_RY);
 
-    Ok(Has::from(matches!((across, down), (Has::Yes, Has::Yes))))
+    Ok(match (across, down) {
+      (Has::Yes, Has::Yes) => Has::Yes,
+      (Has::No, _) | (_, Has::No) => Has::No,
+    })
   })
 }
 
@@ -103,7 +117,10 @@ pub fn keyboard(among: &[DeviceInfo]) -> Result<Option<&DeviceInfo>, Never> {
     let Ok(paddle) = device.has_key(KeyCode::KEY_F13);
     let Ok(escape) = device.has_key(KeyCode::KEY_ESC);
 
-    Ok(Has::from(matches!((paddle, escape), (Has::Yes, Has::Yes))))
+    Ok(match (paddle, escape) {
+      (Has::Yes, Has::Yes) => Has::Yes,
+      (Has::No, _) | (_, Has::No) => Has::No,
+    })
   })
 }
 
@@ -132,8 +149,7 @@ pub fn keyboards(among: &[DeviceInfo]) -> Result<Vec<&DeviceInfo>, Never> {
   let mut found = Vec::new();
 
   for says in among {
-    let first = says.has_key(KeyCode::KEY_A)?;
-    let letters_has = keyboards_for_says(says, first)?;
+    let Ok(letters_has) = physical_keyboard(says);
 
     match letters_has {
       Has::Yes => found.push(says),
@@ -144,22 +160,31 @@ pub fn keyboards(among: &[DeviceInfo]) -> Result<Vec<&DeviceInfo>, Never> {
   Ok(found)
 }
 
-fn keyboards_for_says(says: &DeviceInfo, first: Has) -> Result<Has, Never> {
-  let last = says.has_key(KeyCode::KEY_Z)?;
-  let escape = says.has_key(KeyCode::KEY_ESC)?;
-  let letters = matches!((first, last, escape), (Has::Yes, Has::Yes, Has::Yes));
+fn physical_keyboard(says: &DeviceInfo) -> Result<Has, Never> {
+  let Ok(made) = says.origin();
 
-  let made = says.origin()?;
+  match made {
+    Made::Virtual => return Ok(Has::No),
+    Made::Plugged => {}
+  }
 
-  Ok(match Has::from(letters) {
-    Has::Yes => Has::from(made == Made::Plugged),
-    Has::No => Has::No,
-  })
+  for key in [KeyCode::KEY_A, KeyCode::KEY_Z, KeyCode::KEY_ESC] {
+    let Ok(found) = says.has_key(key);
+
+    match found {
+      Has::No => return Ok(Has::No),
+      Has::Yes => {}
+    }
+  }
+
+  Ok(Has::Yes)
 }
 
 pub fn touchpad(among: &[DeviceInfo]) -> Result<Option<&DeviceInfo>, Never> {
+  let Ok(name) = Query::new("touchpad");
+
   for says in among {
-    let touch_has = touchpad_on_says(says)?;
+    let Ok(touch_has) = touchpad_on_says(says, &name);
 
     match touch_has {
       Has::Yes => return Ok(Some(says)),
@@ -170,20 +195,20 @@ pub fn touchpad(among: &[DeviceInfo]) -> Result<Option<&DeviceInfo>, Never> {
   Ok(None)
 }
 
-fn touchpad_on_says(says: &DeviceInfo) -> Result<Has, Never> {
-  let (touched, across) = touchpad_for_says(says)?;
-  let touch = matches!((touched, across), (Has::Yes, Has::Yes));
+fn touchpad_on_says(says: &DeviceInfo, name: &Query) -> Result<Has, Never> {
+  let Ok(touched) = says.has_key(KeyCode::BTN_TOUCH);
+  let Ok(across) = says.has_axis(AbsoluteAxisCode::ABS_X);
 
-  Ok(match Has::from(touch) {
-    Has::Yes => Has::from(says.name.to_lowercase().contains("touchpad")),
-    Has::No => Has::No,
-  })
-}
-
-fn touchpad_for_says(says: &DeviceInfo) -> Result<(Has, Has), Never> {
-  let touched = says.has_key(KeyCode::BTN_TOUCH)?;
-  let across = says.has_axis(AbsoluteAxisCode::ABS_X)?;
-  Ok((touched, across))
+  match (touched, across) {
+    (Has::Yes, Has::Yes) => {
+      let Ok(found) = name.matches_text(&says.name);
+      Ok(match found {
+        Match::Found => Has::Yes,
+        Match::Absent => Has::No,
+      })
+    }
+    (Has::No, _) | (_, Has::No) => Ok(Has::No),
+  }
 }
 
 #[cfg(test)]

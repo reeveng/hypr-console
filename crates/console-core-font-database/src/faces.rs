@@ -236,7 +236,8 @@ fn parse_names(raw_face: &FontRef<'_>) -> Result<Option<Naming>, Never> {
   }
 
   let post_script = names.find(|name| {
-    name.identifier == NameId::POSTSCRIPT_NAME && name.encoding != NameEncoding::Unsupported
+    (name.identifier, name.encoding != NameEncoding::Unsupported)
+      == (NameId::POSTSCRIPT_NAME, true)
   });
   parse_post_script(families, post_script)
 }

@@ -54,34 +54,10 @@ pub fn rows(
   look: Handler,
   each: &dyn Fn(u32, &Found) -> Row,
 ) -> Result<Vec<Row>, Never> {
-  let mut rows: Vec<Row> = Vec::new();
-  let word = typed.trim();
-
-  let can_search = match asking {
-    Some(out) => word != out,
-    None => (word, looked.fault.is_empty()) != (looked.asked.as_str(), true),
-  };
-
-  match (can_search, word.as_bytes()) {
-    (true, [_, ..]) => {
-      let Ok(row) = Row::new(&format!("{LOOK_FOR} {word}"), Aside(""), look);
-
-      rows.push(row);
-    }
-    (false, _) | (true, []) => {}
-  }
-
-  match asking {
-    Some(out) => {
-      let Ok(row) = Row::text(&format!("{LOOKING} {out}"), Aside(YET));
-
-      rows.push(row);
-    }
-    ::core::option::Option::None => {}
-  }
+  let Ok(mut rows) = search_rows(typed.trim(), asking, looked, look);
 
   match looked.found.len() {
-    0 => {}
+    0 => return empty_rows(rows, looked),
     1.. => {
       let Ok(naming) = Row::naming(&looked.asked, Aside(""));
 
@@ -92,11 +68,69 @@ pub fn rows(
 
         rows.push(each(many.within_limits_add(LINE), found));
       }
-
-      return Ok(rows);
     }
   }
 
+  Ok(rows)
+}
+
+fn search_rows(
+  word: &str,
+  asking: Option<&str>,
+  looked: &Looked,
+  look: Handler,
+) -> Result<Vec<Row>, Never> {
+  let mut rows: Vec<Row> = Vec::new();
+
+  let Ok(can_search) = search_available(word, asking, looked);
+
+  match (can_search, word.as_bytes()) {
+    (Availability::Ready, [_, ..]) => {
+      let Ok(row) = Row::new(&format!("{LOOK_FOR} {word}"), Aside(""), look);
+
+      rows.push(row);
+    }
+    (Availability::Waiting, _) | (Availability::Ready, []) => {}
+  }
+
+  match asking {
+    Some(out) => {
+      let Ok(row) = Row::text(&format!("{LOOKING} {out}"), Aside(YET));
+
+      rows.push(row);
+    }
+    None => {}
+  }
+
+  Ok(rows)
+}
+
+enum Availability {
+  Ready,
+  Waiting,
+}
+
+impl From<bool> for Availability {
+  fn from(available: bool) -> Self {
+    match available {
+      true => Self::Ready,
+      false => Self::Waiting,
+    }
+  }
+}
+
+fn search_available(
+  word: &str,
+  asking: Option<&str>,
+  looked: &Looked,
+) -> Result<Availability, Never> {
+  Ok(Availability::from(match asking {
+    Some(out) => word != out,
+    None => (word, looked.fault.is_empty()) != (looked.asked.as_str(), true),
+  }))
+}
+
+fn empty_rows(mut rows: Vec<Row>, looked: &Looked) -> Result<Vec<Row>, Never> {
   match (
     looked.fault.is_empty(),
     looked.asked.is_empty(),

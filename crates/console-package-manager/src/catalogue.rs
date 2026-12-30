@@ -1,6 +1,6 @@
 //! Common package catalogue and transactions for the supported managers.
 
-use console_core_iteration::reject::*;
+use console_core_schema::{Identity, Schema};
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -11,9 +11,15 @@ use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_external_programs::{Effect, Installed, LocalPrograms, Programs};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+use console_core_search::{Match, Query, Term};
 
 use crate::user::{self, Installable, Profile, ProfileEntry};
 use crate::{flatpak, system, tools};
+
+mod installation;
+mod problem;
+pub use installation::InstallationKey;
+pub use problem::Problem;
 
 pub trait PackageServices {
   type Nix: user::NixService;
@@ -90,12 +96,18 @@ impl PackageServices for LocalPackages {
   }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, console_core_words::Words)]
+#[schema(label)]
 pub enum Manager {
+  #[words(label = "pacman")]
   Pacman,
+  #[words(label = "Flatpak")]
   Flatpak,
+  #[words(label = "mise")]
   Mise,
+  #[words(label = "Nixpkgs")]
   Nix,
+  #[words(label = "AUR")]
   Aur,
 }
 
@@ -108,14 +120,11 @@ impl Manager {
     Self::Aur,
   ];
 
-  pub fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Pacman => "pacman",
-      Self::Flatpak => "Flatpak",
-      Self::Mise => "mise",
-      Self::Nix => "Nixpkgs",
-      Self::Aur => "AUR",
-    })
+  fn selected(self, requested: Option<Self>) -> Result<Option<Self>, Never> {
+    match requested {
+      None => Ok(Some(self)),
+      Some(manager) => Identity::SCHEMA.when_equivalent(&self, &manager, || self),
+    }
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -265,6 +274,71 @@ pub struct Package {
   pub version: String,
 }
 
+impl Package {
+  fn keywords(&self) -> Result<Term, Never> {
+    let Ok(name) = self.source.name();
+    Term::new(&format!("{name} {} {}", self.title, self.description))
+  }
+}
+
+#[doc = "Each literal word must occur in the package name, title or description."]
+#[doc = "Prepare once per query. Empty input leaves an existing list unfiltered."]
+pub struct PackageFilter {
+  words: Vec<Query>,
+}
+
+impl PackageFilter {
+  pub fn new(text: &str) -> Result<Self, Never> {
+    let words = text
+      .split_whitespace()
+      .map(|word| {
+        let Ok(query) = Query::new(word);
+        query
+      })
+      .collect();
+    Ok(Self { words })
+  }
+
+  pub fn matching<P: Borrow<Package>>(&self, package: P) -> Result<Option<P>, Never> {
+    match self.words.as_slice() {
+      [] => return Ok(Some(package)),
+      [_, ..] => {}
+    }
+
+    let Ok(keywords) = package.borrow().keywords();
+    let Ok(found) = self.matches(&keywords);
+
+    Ok(match found {
+      Match::Found => Some(package),
+      Match::Absent => None,
+    })
+  }
+
+  fn indexed<'a>(
+    &self,
+    (keywords, package): &'a (Term, Package),
+  ) -> Result<Option<&'a Package>, Never> {
+    let Ok(found) = self.matches(keywords);
+    Ok(match found {
+      Match::Found => Some(package),
+      Match::Absent => None,
+    })
+  }
+
+  fn matches(&self, keywords: &Term) -> Result<Match, Never> {
+    for word in &self.words {
+      let Ok(found) = word.matches(keywords);
+
+      match found {
+        Match::Found => {}
+        Match::Absent => return Ok(Match::Absent),
+      }
+    }
+
+    Ok(Match::Found)
+  }
+}
+
 #[derive(Default)]
 pub struct Matches {
   pub packages: Vec<Package>,
@@ -276,7 +350,7 @@ pub struct Registered {
   pub launcher: Option<PathBuf>,
 }
 
-type PackageIndex = BTreeMap<Manager, Vec<(String, Package)>>;
+type PackageIndex = BTreeMap<Manager, Vec<(Term, Package)>>;
 
 #[derive(Default)]
 pub struct Available {
@@ -391,7 +465,10 @@ impl Catalogue {
         .managers
         .iter()
         .copied()
-        .reject(|manager| !matches!(manager, Manager::Nix | Manager::Aur)),
+        .flat_map(|manager| match manager {
+          Manager::Nix | Manager::Aur => Some(manager),
+          Manager::Pacman | Manager::Flatpak | Manager::Mise => None,
+        }),
     )
   }
 
@@ -417,8 +494,7 @@ impl Catalogue {
       _ => {}
     }
 
-    let lower = query.to_lowercase();
-    let words: Vec<_> = lower.split_whitespace().collect();
+    let Ok(filter) = PackageFilter::new(query);
     let installed: BTreeSet<_> = self
       .installed
       .iter()
@@ -427,51 +503,84 @@ impl Catalogue {
         identity
       })
       .collect();
-    let available_candidates = self
-      .managers
-      .iter()
-      .reject(|source| !manager.is_none_or(|requested| **source == requested))
-      .flat_map(|source| self.available.cached.get(source))
-      .flatten();
     let local = self
       .cached
       .iter()
-      .reject(|(source, _)| !manager.is_none_or(|requested| **source == requested))
-      .flat_map(|(_, packages)| packages);
-    let matching =
-      |(keywords, _): &&(String, Package)| words.iter().all(|word| keywords.contains(word));
-    let available_matches =
-      available_candidates
-        .reject(|item| !matching(item))
-        .reject(|(_, row)| !match &row.source {
-          Source::Pacman(name) => !self.arch_packages.contains(name),
-          source @ (Source::Nix(_)
-          | Source::Aur(_)
-          | Source::Flatpak(_)
-          | Source::Mise { .. }) => {
-            let Ok(identity) = AvailableIdentity::of(source);
-            identity.is_none_or(|key| !installed.contains(&key))
-          }
-        });
-    let candidates: Vec<_> = local
-      .reject(|item| !matching(item))
-      .chain(available_matches)
-      .map(|(_, package)| package)
+      .flat_map(|(source, rows)| {
+        let Ok(selected) = source.selected(manager);
+        selected.map(|_| rows)
+      })
+      .flatten();
+    let available = self
+      .managers
+      .iter()
+      .flat_map(|source| {
+        let Ok(selected) = source.selected(manager);
+        selected.and_then(|key| self.available.cached.get(&key))
+      })
+      .flatten();
+    let offers = available
+      .flat_map(|row| {
+        let Ok(matched) = filter.indexed(row);
+        matched
+      })
+      .flat_map(|package| {
+        let Ok(offer) = self.offer(package, &installed);
+        offer
+      });
+    let candidates = local
+      .flat_map(|row| {
+        let Ok(matched) = filter.indexed(row);
+        matched
+      })
+      .chain(offers)
       .collect();
     rank(candidates, query)
+  }
+
+  fn offer<'a>(
+    &self,
+    package: &'a Package,
+    installed: &BTreeSet<AvailableIdentity<'_>>,
+  ) -> Result<Option<&'a Package>, Never> {
+    let present = match &package.source {
+      Source::Pacman(name) => self.arch_packages.get(name).map(|_| ()),
+      source @ (Source::Nix(_) | Source::Aur(_) | Source::Flatpak(_) | Source::Mise { .. }) => {
+        let Ok(identity) = AvailableIdentity::of(source);
+        identity.and_then(|key| installed.get(&key).map(|_| ()))
+      }
+    };
+
+    Ok(match present {
+      Some(()) => None,
+      None => Some(package),
+    })
   }
 
   pub fn includes(&self, package: &Package) -> Result<Option<()>, Never> {
     let Ok(manager) = package.source.manager();
 
-    Ok(self.managers.contains(&manager).then_some(()).reject(|_| {
-      !(match &package.source {
-        Source::Aur(name) => {
-          !self.arch_packages.contains(name) && !self.available.arch_packages.contains(name)
+    let Ok(enabled) = Identity::SCHEMA
+      .first_in(&self.managers, &manager)
+      .run(&mut ());
+
+    Ok(match (enabled, &package.source) {
+      (None, _) => None,
+      (Some(_), Source::Aur(name)) => {
+        match self
+          .arch_packages
+          .get(name)
+          .or_else(|| self.available.arch_packages.get(name))
+        {
+          Some(_) => None,
+          None => Some(()),
         }
-        Source::Nix(_) | Source::Pacman(_) | Source::Flatpak(_) | Source::Mise { .. } => true,
-      })
-    }))
+      }
+      (
+        Some(_),
+        Source::Nix(_) | Source::Pacman(_) | Source::Flatpak(_) | Source::Mise { .. },
+      ) => Some(()),
+    })
   }
 
   fn index(&mut self, package: Package) -> Result<(), Never> {
@@ -496,9 +605,8 @@ impl<'a> AvailableIdentity<'a> {
 }
 
 fn index(index: &mut PackageIndex, package: Package) -> Result<(), Never> {
-  let Ok(name) = package.source.name();
   let Ok(manager) = package.source.manager();
-  let keywords = format!("{name} {} {}", package.title, package.description).to_lowercase();
+  let Ok(keywords) = package.keywords();
   index.entry(manager).or_default().push((keywords, package));
   Ok(())
 }
@@ -534,7 +642,10 @@ fn aur_results(services: &mut impl PackageServices, query: &str) -> io::Result<M
 
   let packages: Vec<_> = names
     .into_iter()
-    .reject(|name| arch.contains(name))
+    .flat_map(|name| match arch.get(&name) {
+      Some(_) => None,
+      None => Some(name),
+    })
     .map(|name| Package {
       source: Source::Aur(name.clone()),
       title: name,
@@ -561,6 +672,13 @@ fn nix_results(entries: Vec<user::SearchMatch>, query: &str) -> Result<Matches, 
   rank(packages, query)
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Relevance {
+  Exact,
+  Prefix,
+  Other,
+}
+
 fn rank<T: Borrow<Package>>(mut packages: Vec<T>, query: &str) -> Result<Matches, Never> {
   let lower = query.to_lowercase();
   packages.sort_by_cached_key(|package| {
@@ -569,12 +687,12 @@ fn rank<T: Borrow<Package>>(mut packages: Vec<T>, query: &str) -> Result<Matches
     let id = name.to_lowercase();
     let title = row.title.to_lowercase();
 
-    (
-      ![&title, &id].contains(&&lower),
-      !title.starts_with(&lower) && !id.starts_with(&lower),
-      title,
-      id,
-    )
+    let relevance = match (title.strip_prefix(&lower), id.strip_prefix(&lower)) {
+      (Some(""), _) | (_, Some("")) => Relevance::Exact,
+      (Some(_), _) | (_, Some(_)) => Relevance::Prefix,
+      (None, None) => Relevance::Other,
+    };
+    (relevance, title, id)
   });
   let Ok(total) = fitted::<_, u32>(packages.len());
   packages.truncate(150);
@@ -604,15 +722,28 @@ fn package(source: Source, details: Details) -> Result<Package, Never> {
 }
 
 pub fn desktop_fields(entry: &str) -> Result<BTreeMap<&str, &str>, Never> {
-  Ok(
-    entry
-      .lines()
-      .skip_while(|line| line.trim() != "[Desktop Entry]")
-      .skip(1)
-      .take_while(|line| !line.trim_start().starts_with('['))
-      .flat_map(|line| line.trim().split_once('='))
-      .collect(),
-  )
+  let mut lines = entry.lines().map(str::trim);
+
+  for line in lines.by_ref() {
+    match line {
+      "[Desktop Entry]" => break,
+      _ => continue,
+    }
+  }
+
+  let mut fields = BTreeMap::new();
+
+  for line in lines {
+    match (line.strip_prefix('['), line.split_once('=')) {
+      (Some(_), _) => break,
+      (None, None) => continue,
+      (None, Some((key, value))) => {
+        let _previous = fields.insert(key, value);
+      }
+    }
+  }
+
+  Ok(fields)
 }
 
 fn record_arch(
@@ -696,18 +827,9 @@ struct Desktop {
   path: std::path::PathBuf,
 }
 
-enum DesktopVisibility {
+pub enum DesktopVisibility {
   ListedApplication,
   HiddenOrUnsupported,
-}
-
-impl From<bool> for DesktopVisibility {
-  fn from(listed: bool) -> Self {
-    match listed {
-      true => Self::ListedApplication,
-      false => Self::HiddenOrUnsupported,
-    }
-  }
 }
 
 fn desktop_text(
@@ -723,13 +845,20 @@ fn desktop_text(
   }
 }
 
-fn listed(fields: &BTreeMap<&str, &str>) -> Result<DesktopVisibility, Never> {
-  let shown = fields.get("Type") == Some(&"Application")
-    && !["Hidden", "NoDisplay", "Terminal"]
-      .iter()
-      .any(|key| fields.get(key) == Some(&"true"));
+pub fn listed(fields: &BTreeMap<&str, &str>) -> Result<DesktopVisibility, Never> {
+  match fields.get("Type") {
+    Some(&"Application") => {}
+    Some(_) | None => return Ok(DesktopVisibility::HiddenOrUnsupported),
+  }
 
-  Ok(DesktopVisibility::from(shown))
+  for key in ["Hidden", "NoDisplay", "Terminal"] {
+    match fields.get(key) {
+      Some(&"true") => return Ok(DesktopVisibility::HiddenOrUnsupported),
+      Some(_) | None => {}
+    }
+  }
+
+  Ok(DesktopVisibility::ListedApplication)
 }
 
 fn comment_of(fields: &BTreeMap<&str, &str>) -> Result<String, Never> {
@@ -917,6 +1046,43 @@ impl Available {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn cached_and_unindexed_packages_match_the_same_literal_words() {
+    let package = Package {
+      source: Source::Pacman("ink-tool".to_owned()),
+      title: "Éditeur".to_owned(),
+      description: "Draw vector art".to_owned(),
+      version: "version-only".to_owned(),
+    };
+    let mut catalogue = Catalogue::default();
+    let Ok(()) = catalogue.index(package.clone());
+
+    for (text, expected) in [
+      ("  VeCt\téDIT\nK-TO ", Some(&package)),
+      ("draw DRAW", Some(&package)),
+      ("art -tool", Some(&package)),
+      ("draw missing", None),
+      ("version-only", None),
+      ("ink.*", None),
+    ] {
+      let Ok(filter) = PackageFilter::new(text);
+      let Ok(direct) = filter.matching(&package);
+      let Ok(cached) = catalogue.cached_matches(text, None);
+      assert_eq!(direct, expected, "{text}");
+      assert_eq!(
+        cached.packages.iter().collect::<Vec<_>>(),
+        expected.as_slice(),
+        "{text}"
+      );
+    }
+
+    let Ok(blank) = PackageFilter::new(" \t");
+    assert_eq!(blank.matching(&package), Ok(Some(&package)));
+    let Ok(empty) = catalogue.cached_matches(" \t", None);
+    assert_eq!(empty.total, 0);
+    assert!(empty.packages.is_empty());
+  }
 
   #[test]
   fn browse_cache_prefers_current_installed_versions_and_survives_inventory_refresh() {

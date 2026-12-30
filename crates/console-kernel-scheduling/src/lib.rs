@@ -58,7 +58,7 @@ mod replay;
 mod round_robin;
 
 pub use lavd::Lavd;
-pub use replay::{JobBudget, Latency, Outcome, Task, Wake, Workload, replay};
+pub use replay::{JobBudget, Latency, Outcome, Phase, Replay, Task, Wake, Workload, replay};
 pub use round_robin::RoundRobin;
 
 use console_core_time::Duration;
@@ -147,6 +147,7 @@ pub enum Throttle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulingError {
   UnknownTask(TaskId),
+  EnergyOverflow,
 }
 
 pub trait Scheduler {
@@ -181,10 +182,7 @@ impl Energy {
       .within_limits_multiply(over.as_micros())
       .within_limits_divide(1000);
 
-    let microjoules = match u64::try_from(product) {
-      Ok(microjoules) => microjoules,
-      Err(_too_large) => u64::MAX,
-    };
+    let Ok(microjoules) = console_core_number_conversion::fitted(product);
 
     Ok(Energy { microjoules })
   }
@@ -193,6 +191,7 @@ impl Energy {
 impl fmt::Display for SchedulingError {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
+      SchedulingError::EnergyOverflow => write!(to, "replay energy exceeds the accounting range"),
       SchedulingError::UnknownTask(TaskId(id)) => {
         write!(to, "the workload wakes task {id}, which it never declared")
       }

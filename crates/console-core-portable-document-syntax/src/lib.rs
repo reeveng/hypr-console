@@ -57,7 +57,7 @@ When the `unsafe` feature is disabled, there is only use of `unsafe` in `console
 
 For better performance, it is strongly recommended to enable the `unsafe` feature,
 which does result in slightly more unsafe code being, but does give better performance:
-- We will use the `flate2` crate for decoding flate streams.
+- Flate streams use the shared bounded DEFLATE decoder before damaged-stream recovery.
 - SIMD will be enabled to accelerate decoding of images.
 - `memchr` will be used to accelerate some of the fallback parsing code.
 

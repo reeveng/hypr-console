@@ -1,11 +1,8 @@
 //! Only a reviewed and still-live read can call the document provider.
-use super::{ClientIo, Documents, Error, Field, NO, OPEN, RESTART, SAVE, YES, line};
+use super::{DocumentAction, DocumentReading, Error, Field, StorageReplacement, line};
 use console_operating_system_consoleos::interprocess_communication::{
   RequestIdentifier, storage::ReadQueue,
 };
-
-const DELIVER: u16 = 0x28;
-const REVOKE: u16 = 0x1b;
 
 #[derive(Default)]
 pub(super) struct Reading {
@@ -23,55 +20,87 @@ enum Phase {
 }
 
 impl Reading {
+  pub(super) fn page(&self) -> Result<super::Page, super::Never> {
+    Ok(match self.phase {
+      Phase::Idle => super::Page::Reader,
+      Phase::Review => super::Page::ReadReview,
+      Phase::Queued => super::Page::ReadQueued,
+    })
+  }
+
+  fn change(&mut self, phase: Phase) -> Result<(), super::Never> {
+    use super::{FirmwareDisplay, Output, Paint};
+    self.phase = phase;
+    let Ok(page) = self.page();
+    let Ok(_) = FirmwareDisplay.paint(Paint::Actions(page));
+    Ok(())
+  }
+
   pub(super) fn dismiss(&mut self) -> Result<(), Error> {
     self.phase = Phase::Idle;
     self.queue.restart().map_err(|_| Error::InvalidData)
   }
 
-  pub(super) fn key(&mut self, code: u16, disk: &mut impl ClientIo) -> Result<Route, Error> {
-    let Ok(()) = match code {
-      SAVE => line(format_args!("Reader write denied")),
-      RESTART => return self.restart(disk),
-      _ => return self.input(code, disk),
+  pub(super) fn act(
+    &mut self,
+    action: DocumentAction,
+    disk: &mut (impl DocumentReading + StorageReplacement),
+  ) -> Result<Route, Error> {
+    let Ok(()) = match action {
+      DocumentAction::Save => line(format_args!("Reader write denied")),
+      DocumentAction::Restart => return self.restart(disk),
+      _ => return self.input(action, disk),
     };
     Ok(Route::Consumed)
   }
 
-  fn restart(&mut self, disk: &mut impl ClientIo) -> Result<Route, Error> {
+  fn restart(
+    &mut self,
+    disk: &mut (impl DocumentReading + StorageReplacement),
+  ) -> Result<Route, Error> {
     self.dismiss()?;
+    let Ok(()) = self.change(Phase::Idle);
     disk.replace_service()?;
     let _current = disk.reopen()?;
     let Ok(()) = line(format_args!("Reopened storage. Reader grants cleared"));
     Ok(Route::Consumed)
   }
 
-  fn input(&mut self, code: u16, disk: &mut impl ClientIo) -> Result<Route, Error> {
-    match (self.phase, code) {
-      (Phase::Idle, OPEN) => {
-        self.phase = Phase::Review;
+  fn input(
+    &mut self,
+    action: DocumentAction,
+    disk: &mut impl DocumentReading,
+  ) -> Result<Route, Error> {
+    match (self.phase, action) {
+      (Phase::Idle, DocumentAction::Open) => {
+        let Ok(()) = self.change(Phase::Review);
         let Ok(()) = line(format_args!("Allow Reader to read draft once? Y or N"));
         Ok(Route::Consumed)
       }
-      (Phase::Review, _) => self.review(code),
-      (Phase::Queued, _) => self.queued(code, disk),
-      (Phase::Idle, DELIVER) => self.deliver(disk),
+      (Phase::Review, _) => self.review(action),
+      (Phase::Queued, _) => self.queued(action, disk),
+      (Phase::Idle, DocumentAction::Deliver) => self.deliver(disk),
       (Phase::Idle, _) => Ok(Route::Forward),
     }
   }
 
-  fn queued(&mut self, code: u16, disk: &mut impl ClientIo) -> Result<Route, Error> {
-    match code {
-      REVOKE => self.revoke(),
-      DELIVER => self.deliver(disk),
+  fn queued(
+    &mut self,
+    action: DocumentAction,
+    disk: &mut impl DocumentReading,
+  ) -> Result<Route, Error> {
+    match action {
+      DocumentAction::Revoke => self.revoke(),
+      DocumentAction::Deliver => self.deliver(disk),
       _ => Ok(Route::Consumed),
     }
   }
 
-  fn review(&mut self, code: u16) -> Result<Route, Error> {
-    match code {
-      YES => self.approve(),
-      NO => {
-        self.phase = Phase::Idle;
+  fn review(&mut self, action: DocumentAction) -> Result<Route, Error> {
+    match action {
+      DocumentAction::Approve => self.approve(),
+      DocumentAction::Deny => {
+        let Ok(()) = self.change(Phase::Idle);
         let Ok(()) = line(format_args!("Reader access denied"));
         Ok(Route::Consumed)
       }
@@ -86,7 +115,7 @@ impl Reading {
       .allow_once(RequestIdentifier(next))
       .map_err(|_| Error::InvalidData)?;
     self.latest = next;
-    self.phase = Phase::Queued;
+    let Ok(()) = self.change(Phase::Queued);
     let Ok(()) = line(format_args!("Read queued. Enter delivers, X revokes"));
     Ok(Route::Consumed)
   }
@@ -96,16 +125,18 @@ impl Reading {
       .queue
       .revoke(RequestIdentifier(self.latest))
       .map_err(|_| Error::InvalidData)?;
-    self.phase = Phase::Idle;
+    let Ok(()) = self.change(Phase::Idle);
     let Ok(()) = line(format_args!("Reader grant revoked"));
     Ok(Route::Consumed)
   }
 
-  fn deliver(&mut self, disk: &mut impl ClientIo) -> Result<Route, Error> {
-    self.phase = Phase::Idle;
-    let result = self
-      .queue
-      .deliver(RequestIdentifier(self.latest), disk, Documents::reopen);
+  fn deliver(&mut self, disk: &mut impl DocumentReading) -> Result<Route, Error> {
+    let Ok(()) = self.change(Phase::Idle);
+    let result = self.queue.deliver(
+      RequestIdentifier(self.latest),
+      disk,
+      DocumentReading::reopen,
+    );
     let Ok(()) = match result {
       Err(_denied) => line(format_args!("Reader stale request denied")),
       Ok(Ok(Some(saved))) => {

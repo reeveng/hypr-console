@@ -18,6 +18,7 @@ use console_application_settings_general::defaults::{self, Kind};
 use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError};
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
+use console_core_schema::Codec;
 use console_core_words::Words;
 use console_default_applications::clock::Clock;
 use console_default_applications::engines;
@@ -91,20 +92,6 @@ enum TimeRequest {
 struct Opening<'a> {
   kind: &'a str,
   id: &'a str,
-}
-
-enum KnownEngine {
-  Known,
-  Unknown,
-}
-
-impl From<bool> for KnownEngine {
-  fn from(known: bool) -> Self {
-    match known {
-      true => Self::Known,
-      false => Self::Unknown,
-    }
-  }
 }
 
 enum GeneralFault {
@@ -294,17 +281,13 @@ fn set_clock(next: Clock) -> Result<Vec<String>, GeneralFault> {
 }
 
 fn set_engine(key: &str) -> Result<Vec<String>, GeneralFault> {
-  match KnownEngine::from(engines::EVERY.iter().any(|engine| engine.key == key)) {
-    KnownEngine::Known => {}
-    KnownEngine::Unknown => {
-      return Err(GeneralFault::NoEngine {
-        key: key.to_string(),
-      });
-    }
-  }
+  let Ok(known) = engines::one(key);
+  let selected = known.ok_or_else(|| GeneralFault::NoEngine {
+    key: key.to_string(),
+  })?;
 
-  let Ok(()) = Linux::set_engine(key);
-  let Ok(command) = Linux::engine_command(key);
+  let Ok(()) = Linux::set_engine(selected.key);
+  let Ok(command) = Linux::engine_command(selected.key);
   run_contract(command)?;
 
   engine()
@@ -376,10 +359,9 @@ fn kind_word(kind: &Kind) -> Result<String, Never> {
 }
 
 fn hour_word(said: &str) -> Result<Clock, Reason> {
-  match said {
-    "24" => Ok(Clock::TwentyFour),
-    "12" => Ok(Clock::Twelve),
-    _unknown => Operand("24 or 12").invalid(said),
+  match Clock::SCHEMA.decode(said) {
+    Ok(clock) => Ok(clock),
+    Err(_unknown) => Operand("24 or 12").invalid(said),
   }
 }
 

@@ -77,13 +77,13 @@ use console_core_places::LocalPlaces;
 use console_core_time::Duration;
 use console_operating_system::program_lifetime::{LocalSignals, ProcessHandle};
 use console_program_lifetime::{Insistence, Reached};
+use console_waiting::clock::Instant;
 use console_waiting::clock::SystemMonotonicClock;
 use console_waiting::{Outcome, Ready, Schedule, until, until_some_handed};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
 
 const NO_ONE_NAMED: &str = "";
 
@@ -113,6 +113,18 @@ struct Holding {
   handle: File,
   name: String,
   lock: Lock,
+  restart: Restart,
+}
+
+#[doc = "Only the process holding the picker publishes a standalone restart record."]
+#[doc = "The resident host keeps its own journal for hosted panels."]
+enum Restart {
+  Untracked,
+  Waiting(crate::left_open::LeftOpen),
+  Visible {
+    panel: crate::left_open::LeftOpen,
+    journal: crate::left_open::Journal,
+  },
 }
 
 enum Lock {
@@ -172,6 +184,18 @@ pub fn showing_nothing() -> Result<(), Never> {
 
 pub fn where_() -> Result<PathBuf, Never> {
   locked("picker")
+}
+
+#[doc = "A restarted panel host must leave an existing picker alone."]
+pub fn try_picker() -> std::io::Result<Took> {
+  let Ok(path) = where_();
+  try_picker_at(&path)
+}
+
+fn try_picker_at(path: &Path) -> std::io::Result<Took> {
+  let handle = open_picker(path)?;
+  let Ok(taken) = take(&handle);
+  Ok(taken)
 }
 
 pub fn where_for(app: &str) -> Result<PathBuf, Never> {
@@ -366,11 +390,11 @@ fn told_to_go(where_: &Path) -> Result<Away, Never> {
     Took::Not => {}
   }
 
-  dismiss_holder(&handle)
+  dismiss_holder(handle)
 }
 
-fn dismiss_holder(handle: &File) -> Result<Away, Never> {
-  let Ok(said) = read(handle);
+fn dismiss_holder(handle: File) -> Result<Away, Never> {
+  let Ok(said) = read(&handle);
   let Ok(resident) = resident_door(&said);
 
   match resident.map(|_| dismiss_resident()) {
@@ -381,19 +405,44 @@ fn dismiss_holder(handle: &File) -> Result<Away, Never> {
   request_dismissal(handle, &said)
 }
 
-fn request_dismissal(handle: &File, said: &str) -> Result<Away, Never> {
+fn request_dismissal(handle: File, said: &str) -> Result<Away, Never> {
   let Ok((pid, _door)) = holder(said);
 
   let owner = match open_owner(pid) {
     Ok(owner) => owner,
     Err(_unavailable) => return Ok(Away::None),
   };
-  let Ok(contact) = notify_owner(handle, &owner, Insistence::Ask);
+  let Ok(contact) = notify_owner(&handle, &owner, Insistence::Ask);
 
   Ok(match contact {
-    Contact::Notified => Away::Notified,
+    Contact::Notified => {
+      let Ok(()) = forget_dismissed(handle, said);
+      Away::Notified
+    }
     Contact::Free | Contact::Unavailable => Away::None,
   })
+}
+
+#[doc = "An interrupted process may exit without running its close handler."]
+#[doc = "Clear its record only while owning the lock and only if nobody replaced it."]
+fn forget_dismissed(handle: File, said: &str) -> Result<(), Never> {
+  match given_up(&handle, COMING) {
+    Ok(Outcome::Happened) => {}
+    Ok(Outcome::RanOut) => return Ok(()),
+  }
+
+  let Ok(current) = read(&handle);
+
+  match crate::page::Same::from(current == said) {
+    crate::page::Same::Yes => forget_and_release(handle),
+    crate::page::Same::No => Ok(()),
+  }
+}
+
+fn forget_and_release(handle: File) -> Result<(), Never> {
+  crate::left_open::LocalNotes::run(crate::left_open::remember_directly(None, move || {
+    drop(handle)
+  }))
 }
 
 fn open_owner(pid: i32) -> std::io::Result<ProcessHandle> {
@@ -434,11 +483,7 @@ fn lock() -> Result<std::sync::MutexGuard<'static, Option<Holding>>, Never> {
   )]
   let acquired = HELD.lock();
 
-  Ok(match acquired {
-    Ok(held) => held,
-
-    Err(poisoned) => poisoned.into_inner(),
-  })
+  Ok(console_core_synchronization::nonpoison::unpoison(acquired))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -481,16 +526,18 @@ fn existing_owner(path: &Path, app: &str) -> Result<WindowOwner, Never> {
   let Ok((pid, name)) = holder(&record);
 
   match (pid, name.cmp(app)) {
-    (1.., std::cmp::Ordering::Equal) => {
-      Ok(match filesystem::try_lock_shared().run(&mut &handle) {
-        Err(std::fs::TryLockError::WouldBlock) => WindowOwner::Live,
-        Ok(()) | Err(std::fs::TryLockError::Error(_)) => WindowOwner::Absent,
-      })
-    }
+    (1.., std::cmp::Ordering::Equal) => window_lock(&handle),
     (..=0, _) | (_, std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => {
       Ok(WindowOwner::Absent)
     }
   }
+}
+
+fn window_lock(mut handle: &File) -> Result<WindowOwner, Never> {
+  Ok(match filesystem::try_lock_shared().run(&mut handle) {
+    Err(std::fs::TryLockError::WouldBlock) => WindowOwner::Live,
+    Ok(()) | Err(std::fs::TryLockError::Error(_)) => WindowOwner::Absent,
+  })
 }
 
 pub fn alone_as(app: &str, asked: &[String]) -> Result<Alone, Never> {
@@ -638,6 +685,7 @@ fn transfer_picker(
         handle,
         name: door_name.to_string(),
         lock: Lock::AfterDrawing(owner),
+        restart: Restart::Untracked,
       });
 
       return Ok(Alone::Yes);
@@ -663,10 +711,7 @@ fn replace_picker(
 
   match holding.cmp(door_name) {
     std::cmp::Ordering::Equal => {
-      let Ok(()) =
-        crate::left_open::LocalNotes::run(crate::left_open::remember_directly(None, move || {
-          drop(handle)
-        }));
+      let Ok(()) = forget_and_release(handle);
 
       return Ok(Alone::No);
     }
@@ -702,6 +747,7 @@ fn choosing_after_resident(
         handle,
         name: wanted.to_owned(),
         lock: Lock::AfterResident,
+        restart: Restart::Untracked,
       });
 
       Ok(Alone::Yes)
@@ -866,9 +912,81 @@ fn take_ownership(
     handle,
     name: name.to_string(),
     lock: Lock::Acquired,
+    restart: Restart::Untracked,
   });
 
   Ok(Alone::Yes)
+}
+
+#[doc = "Keep the previous picker until mark_drawn confirms a successful first frame."]
+pub(crate) fn draw_locally(who: &str, arguments: &[String]) -> Result<(), Never> {
+  let Ok(mut held) = lock();
+  let holding = match held.as_mut() {
+    Some(holding) => holding,
+    None => return Ok(()),
+  };
+
+  match holding.restart {
+    Restart::Untracked => {
+      holding.restart = Restart::Waiting(crate::left_open::LeftOpen {
+        who: who.to_owned(),
+        arguments: arguments.to_vec(),
+      });
+    }
+    Restart::Visible { .. } | Restart::Waiting(_) => {}
+  }
+
+  Ok(())
+}
+
+pub(crate) fn local_closed() -> Result<(), Never> {
+  let Ok(mut held) = lock();
+  let restart = match held.as_mut() {
+    Some(holding) => std::mem::replace(&mut holding.restart, Restart::Untracked),
+    None => return Ok(()),
+  };
+  drop(held);
+  restart.close()
+}
+
+impl Restart {
+  #[doc = "A replacement may already have published its first frame."]
+  fn close(self) -> Result<(), Never> {
+    let (panel, journal) = match self {
+      Self::Visible { panel, journal } => (panel, journal),
+      Self::Untracked | Self::Waiting(_) => return Ok(()),
+    };
+    let Ok(current) = crate::left_open::LocalNotes::run(crate::left_open::load());
+
+    match crate::page::Same::from(current == Some(panel)) {
+      crate::page::Same::Yes => {
+        let Ok(()) = crate::left_open::LocalNotes::run(journal.remember(None));
+      }
+      crate::page::Same::No => {}
+    }
+
+    journal.close()
+  }
+
+  fn first_frame(&mut self) -> Result<(), Never> {
+    let open = match self {
+      Self::Waiting(open) => open,
+      Self::Visible { .. } | Self::Untracked => return Ok(()),
+    };
+
+    match crate::left_open::LocalNotes::run(crate::left_open::Journal::start()) {
+      Ok(journal) => {
+        let Ok(()) = crate::left_open::LocalNotes::run(journal.remember(Some(open)));
+        *self = Self::Visible {
+          panel: open.clone(),
+          journal,
+        };
+      }
+      Err(fault) => console_core_logging::warn!("opening the picker journal: {fault}"),
+    }
+
+    Ok(())
+  }
 }
 
 pub fn mark_drawn() -> Result<(), Never> {
@@ -885,6 +1003,7 @@ pub fn mark_drawn() -> Result<(), Never> {
   match holding.lock {
     Lock::Acquired => {
       let Ok(()) = write_owner(&mut holding.handle, &name);
+      let Ok(()) = holding.restart.first_frame();
     }
     Lock::AfterDrawing(_) | Lock::AfterResident => {}
   }
@@ -913,6 +1032,24 @@ pub fn gone() -> Result<(), Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn an_existing_picker_survives_host_restart_but_a_stale_record_does_not_block_restore()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("picker-restore"),
+    )?;
+    let path = fresh.join("picker.lock");
+    let mut held = open_picker(&path)?;
+    assert_eq!(take(&held), Ok(Took::It));
+    write_lock_record(&mut held, "settings-panel Sound")?;
+    let busy = try_picker_at(&path)?;
+    assert_eq!(busy, Took::Not);
+    drop(held);
+    let free = try_picker_at(&path)?;
+    assert_eq!(free, Took::It);
+    Ok(())
+  }
 
   #[test]
   fn a_handoff_never_signals_a_former_owner() -> Result<(), Box<dyn std::error::Error>> {

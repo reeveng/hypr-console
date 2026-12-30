@@ -29,9 +29,8 @@ use console_core_portable_document_rasterizer::console_core_portable_document_sy
 use console_core_portable_document_rasterizer::console_core_portable_document_syntax::{
   LoadPdfError, Pdf,
 };
-use console_core_portable_document_rasterizer::vello_cpu::color::{AlphaColor, Srgb};
 use console_core_portable_document_rasterizer::{
-  RenderCache, RenderError, RenderSettings, ScaleFactor, render,
+  Color, RenderCache, RenderError, RenderSettings, ScaleFactor, render,
 };
 use console_core_portable_document_text::{GlyphSpacing, PageText, extract_page};
 use console_panel_user_interface::ui::shapes::Pixels;
@@ -128,7 +127,7 @@ impl Document {
     let settings = RenderSettings {
       x_scale: ScaleFactor(factor),
       y_scale: ScaleFactor(factor),
-      bg_color: AlphaColor::<Srgb>::WHITE,
+      bg_color: Color::WHITE,
       ..RenderSettings::default()
     };
     let Ok(mut cache) = RenderCache::new();
@@ -139,11 +138,12 @@ impl Document {
       &settings,
     )
     .map_err(DocumentError::Render)?;
-    let width = u32::from(pixmap.width());
-    let height = u32::from(pixmap.height());
+    let Ok(width) = pixmap.width();
+    let Ok(height) = pixmap.height();
     let size = console_core_geometry::Size { width, height };
 
-    let Ok(pixels) = Pixels::packed(size, pixmap.data_as_u8_slice().to_vec());
+    let Ok(bytes) = pixmap.take();
+    let Ok(pixels) = Pixels::packed(size, bytes);
 
     Ok(Some(pixels))
   }
@@ -287,6 +287,20 @@ impl From<bool> for ParagraphFlow {
 }
 
 impl Reading {
+  fn extend_word(&mut self, flow: WordFlow, text: &str, corners: Corners) -> Result<(), Never> {
+    match (flow, &mut self.word) {
+      (WordFlow::Finished, _) => {}
+      (WordFlow::Continued, Some((said, held))) => {
+        let Ok(grown) = held.with(corners);
+        said.push_str(text);
+        *held = grown;
+      }
+      (WordFlow::Continued, None) => self.word = Some((text.to_owned(), corners)),
+    }
+
+    Ok(())
+  }
+
   fn finish_word(&mut self, sheet: Sheet) -> Result<(), Never> {
     let finished = self.word.take();
 
@@ -385,16 +399,7 @@ fn paragraphs(text: &PageText, sheet: Sheet) -> Result<Vec<Paragraph>, Never> {
 
     reading.line = reading.line.map(|(at, _corners)| (at, along));
 
-    match (blank, reading.word.take()) {
-      (true, held) => reading.word = held,
-      (false, Some((mut said, held))) => {
-        let Ok(grown) = held.with(corners);
-
-        said.push_str(&glyph.text);
-        reading.word = Some((said, grown));
-      }
-      (false, None) => reading.word = Some((glyph.text.clone(), corners)),
-    }
+    let Ok(()) = reading.extend_word(WordFlow::from(blank), &glyph.text, corners);
   }
 
   let Ok(()) = reading.finish_word(sheet);

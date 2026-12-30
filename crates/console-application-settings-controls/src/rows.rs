@@ -5,6 +5,7 @@ use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_panel_user_interface::page::{Answer, Aside, Choices, Handler, Level, Row, Showing};
 use console_panel_user_interface::page::{Page, Rows};
+use console_panel_user_interface::settings::SettingsTab;
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::Command;
 use std::sync::Arc;
@@ -181,17 +182,15 @@ pub fn one_of_with<T: Copy + PartialEq>(
 }
 
 pub fn tabs() -> Result<[String; 13], Never> {
-  Ok(
-    console_panel_user_interface::settings::SettingsTab::EVERY.map(|tab| {
-      let Ok(title) = tab.title();
+  Ok(SettingsTab::EVERY.map(|tab| {
+    let Ok(title) = tab.title();
 
-      title
-    }),
-  )
+    title
+  }))
 }
 
 pub fn the_language() -> Result<String, Never> {
-  LocalLocale::run(text(&Word::Language))
+  SettingsTab::Language.title()
 }
 
 pub fn where_you_are() -> Result<String, Never> {
@@ -203,7 +202,7 @@ pub fn the_clock() -> Result<String, Never> {
 }
 
 pub fn configuration() -> Result<String, Never> {
-  LocalLocale::run(text(&Word::General))
+  SettingsTab::General.title()
 }
 
 pub fn leading(says: &str, back: impl Chosen) -> Result<Vec<Row>, Never> {

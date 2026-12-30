@@ -1,7 +1,6 @@
 use proc_macro2::TokenStream;
 use quote::quote;
 use std::mem;
-use syn::Attribute;
 use syn::Error;
 use syn::ItemEnum;
 use syn::Meta;
@@ -51,18 +50,22 @@ pub(crate) fn expand(input: proc_macro::TokenStream) -> Result<TokenStream, Erro
 }
 
 fn severity_of(variant: &mut Variant) -> Result<Path, Error> {
-  let held = mem::take(&mut variant.attrs);
-  let (said, kept): (Vec<Attribute>, Vec<Attribute>) =
-    held
-      .into_iter()
-      .partition(|attribute| match &attribute.meta {
-        Meta::NameValue(written) => written.path.is_ident("severity"),
-        Meta::Path(_) | Meta::List(_) => false,
-      });
+  let mut severity = None;
 
-  variant.attrs = kept;
+  for attribute in mem::take(&mut variant.attrs) {
+    match &attribute.meta {
+      Meta::NameValue(written) => match written.path.get_ident() {
+        Some(name) => match name.to_string().as_str() {
+          "severity" => severity = Some(attribute.meta),
+          _ => variant.attrs.push(attribute),
+        },
+        None => variant.attrs.push(attribute),
+      },
+      Meta::Path(_) | Meta::List(_) => variant.attrs.push(attribute),
+    }
+  }
 
-  match said.last().map(|attribute| &attribute.meta) {
+  match severity {
     Some(Meta::NameValue(written)) => {
       let value = &written.value;
 

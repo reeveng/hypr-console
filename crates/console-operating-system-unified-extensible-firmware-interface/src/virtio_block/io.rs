@@ -155,6 +155,7 @@ impl Ports {
     let port = self.0.within_limits_add(register.offset);
 
     // SAFETY: the boot driver validates the BAR or fixed board port range before enabling port access.
+    // SAFETY REVIEW: owner=boot device driver | bounds=one width-selected register in validated port range | lifetime=bound device session | synchronization=synchronous port input
     Ok(unsafe {
       match register.width {
         Width::Word => {
@@ -181,6 +182,7 @@ impl Ports {
     let [low, high, _, _] = value.to_le_bytes();
 
     // SAFETY: the boot driver validates the BAR or fixed board ports, and all values supplied fit their register width.
+    // SAFETY REVIEW: owner=boot device driver | bounds=one width-selected register in validated port range | lifetime=bound device session | synchronization=synchronous port output
     unsafe {
       match register.width {
         Width::Word => {
@@ -292,6 +294,7 @@ impl Dma {
     let Ok(pointer) = console_core_number_conversion::index(address);
 
     // SAFETY: the driver supplies initialized, in-bounds, aligned DMA fields. DmaValue has only integer wire layouts.
+    // SAFETY REVIEW: owner=DMA queue driver | bounds=initialized aligned integer field inside arena | lifetime=while descriptor memory is retained | synchronization=volatile load after device ownership check
     Ok(unsafe { ptr::with_exposed_provenance::<Value>(pointer).read_volatile() })
   }
 
@@ -307,13 +310,14 @@ impl Dma {
     let Ok(pointer) = console_core_number_conversion::index(address);
 
     // SAFETY: each offset selects a suitably aligned field within the owned DMA allocation. The driver writes only fields currently owned by the CPU.
+    // SAFETY REVIEW: owner=DMA queue driver | bounds=aligned field inside reserved buffer | lifetime=before publication to device | synchronization=volatile store by CPU owner
     unsafe { ptr::with_exposed_provenance_mut::<Value>(pointer).write_volatile(value) };
 
     Ok(())
   }
 }
 
-#[cfg(feature = "consoleos")]
+#[cfg(feature = "installed-generation")]
 impl Register {
   pub(super) const MIXER_MASTER: Self = Self {
     offset: 2,
@@ -339,10 +343,7 @@ impl Register {
     offset: 0x1b,
     width: Width::Byte,
   };
-}
 
-#[cfg(feature = "consoleos")]
-impl Register {
   pub(super) const SELECT_BRIDGE: Self = Self {
     offset: 16,
     width: Width::Word,
@@ -355,10 +356,7 @@ impl Register {
     offset: 8,
     width: Width::Word,
   };
-}
 
-#[cfg(feature = "consoleos")]
-impl Register {
   pub(super) const PM1_STATUS: Self = Self {
     offset: 0,
     width: Width::Half,
@@ -367,10 +365,7 @@ impl Register {
     offset: 2,
     width: Width::Half,
   };
-}
 
-#[cfg(feature = "consoleos")]
-impl Register {
   pub(super) const PIT_CHANNEL_TWO: Self = Self {
     offset: 2,
     width: Width::Byte,

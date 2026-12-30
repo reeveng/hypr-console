@@ -243,8 +243,8 @@ fn language_switch_updates_the_seat_and_running_applications() -> Result<()> {
 #[test]
 fn task_manager_disconnects_only_the_selected_client() -> Result<()> {
   use console_compositor::{
-    Action, ActiveWindow, Clients, DispatchResult, RequestedDirection, TileChange, WindowAction,
-    ask,
+    Action, ActiveWindow, Clients, DispatchResult, RequestedDirection, ResizeScope, TileChange,
+    WindowAction, ask,
   };
   let mut server = Server::start()?;
   let (mut survivor, _first) = Client::with_window(&server, "notes")?;
@@ -255,9 +255,12 @@ fn task_manager_disconnects_only_the_selected_client() -> Result<()> {
   };
   let run = ask(ActiveWindow).run(&mut desktop)?;
   let selected = run.ok_or("no focused window")?;
-  let dispatch_run = Action::Tile(TileChange::Resize(RequestedDirection::Right))
-    .dispatch()
-    .run(&mut desktop)?;
+  let dispatch_run = Action::Tile(TileChange::Resize(
+    ResizeScope::Window,
+    RequestedDirection::Right,
+  ))
+  .dispatch()
+  .run(&mut desktop)?;
   assert_eq!(dispatch_run, DispatchResult::Success);
   let ask_run = ask(ActiveWindow).run(&mut desktop)?;
   let resized = ask_run.ok_or("no resized window")?;
@@ -326,6 +329,59 @@ fn overview_resizes_a_named_tile_in_either_axis_without_changing_focus() -> Resu
   let after_height = focus_after_height.ok_or("lost focus")?;
   assert_eq!(after_height.address, second.address);
   server.stop()
+}
+
+#[test]
+fn aligned_resizing_moves_both_stacks_and_their_shared_split_once() -> Result<()> {
+  let mut server = Server::borderless(None)?;
+  let mut desktop = ConsoleClient {
+    at: server.display.with_extension("control"),
+    places: LocalPlaces,
+  };
+  let (mut app, _first) = Client::with_window(&server, "first")?;
+  let _stacks = complete_grid(&mut app, &mut desktop)?;
+  resize_grid(&mut desktop)?;
+  server.tiles(&[
+    ("first", 0, 0, 432, 208),
+    ("second", 432, 0, 368, 208),
+    ("third", 432, 208, 368, 272),
+    ("fourth", 0, 208, 432, 272),
+  ])?;
+  server.stop()
+}
+
+fn complete_grid(app: &mut Client, desktop: &mut ConsoleClient) -> Result<[Window; 3]> {
+  use console_compositor::{ActiveWindow, DispatchResult, WindowAction, ask};
+  let selected = ask(ActiveWindow).run(desktop)?;
+  let first = selected.ok_or("no first window")?;
+  let second = app.window("second")?;
+  let third = app.window("third")?;
+  let focused = WindowAction::Focus.dispatch(&first.address).run(desktop)?;
+
+  match focused {
+    DispatchResult::Success => {}
+    DispatchResult::Failure(reason) => return Err(Failure::from(reason)),
+  }
+
+  let fourth = app.window("fourth")?;
+  Ok([second, third, fourth])
+}
+
+fn resize_grid(desktop: &mut ConsoleClient) -> Result<()> {
+  use console_compositor::{Action, DispatchResult, RequestedDirection, ResizeScope, TileChange};
+
+  for direction in [RequestedDirection::Down, RequestedDirection::Right] {
+    let result = Action::Tile(TileChange::Resize(ResizeScope::Aligned, direction))
+      .dispatch()
+      .run(desktop)?;
+
+    match result {
+      DispatchResult::Success => {}
+      DispatchResult::Failure(reason) => return Err(Failure::from(reason)),
+    }
+  }
+
+  Ok(())
 }
 
 #[test]
@@ -549,15 +605,15 @@ fn desktop_events_preserve_window_identity_through_title_changes_and_logout() ->
   use console_compositor::{
     ActiveWindow, DispatchResult, ask,
     events::{self, CompositorEvent},
-    native::Changes,
+    workspace_snapshot::Provider,
   };
   let mut server = Server::start()?;
   let mut desktop = ConsoleClient {
     at: server.display.with_extension("control"),
     places: LocalPlaces,
   };
-  let mut changes = Changes::default();
-  let _initial = changes.refresh(&desktop.at)?;
+  let provider = Provider::Console(desktop.at.clone());
+  let (_, initial) = provider.capture().run(&mut desktop)?;
   let mut app = Client::connect(&server)?;
   let window = app.configure_window("notes")?;
   window.toplevel.set_title("Untitled".to_owned());
@@ -565,7 +621,10 @@ fn desktop_events_preserve_window_identity_through_title_changes_and_logout() ->
   app.roundtrip()?;
   let run = ask(ActiveWindow).run(&mut desktop)?;
   let opened = run.ok_or("no current window")?;
-  let opened_updates = changes.refresh(&desktop.at)?;
+  let (snapshot, shell) = provider.capture().run(&mut desktop)?;
+  assert_eq!(snapshot.focused.as_ref(), Some(&opened.address));
+  let previous = shell.ok_or("no native observation")?;
+  let opened_updates = previous.compatibility(initial.as_ref())?;
   assert!(opened_updates.iter().any(|text|events::read(text)==Ok(CompositorEvent::WindowOpened(opened.address.clone()))));
   window.toplevel.set_title("Notes".to_owned());
   app.roundtrip()?;
@@ -573,7 +632,10 @@ fn desktop_events_preserve_window_identity_through_title_changes_and_logout() ->
   let renamed = ask_run.ok_or("no renamed window")?;
   assert_eq!(renamed.first_title, "Untitled");
   assert_eq!(renamed.title, "Notes");
-  let updates = changes.refresh(&desktop.at)?;
+  let (_, shell) = provider.capture().run(&mut desktop)?;
+  let updates = shell
+    .ok_or("no native observation")?
+    .compatibility(Some(&previous))?;
   assert!(
     updates.iter().any(
       |text| events::read(text) == Ok(CompositorEvent::WindowRenamed(opened.address.clone()))

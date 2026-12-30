@@ -26,6 +26,7 @@ pub struct Classification {
 #[doc = "Declare a failure and its Display message together. Tuple fields keep their"]
 #[doc = "positions. Their names bind references while formatting. A single field name"]
 #[doc = "delegates Display and a parenthesized format string accepts explicit arguments."]
+#[doc = "A variant's cfg condition applies to both the variant and its Display arm."]
 #[doc = "An optional `fn name;` after the enum produces a private formatter of that"]
 #[doc = "name for crates that write their own Display implementation."]
 #[macro_export]
@@ -41,7 +42,7 @@ macro_rules! failure {
     $(#[$attribute:meta])*
     $visibility:vis enum $name:ident {
       $(
-        $(#[doc = $description:literal])*
+        $(#[$kind:ident $(= $description:literal)? $(($condition:meta))?])*
         $variant:ident
         $(($($binding:ident: $payload:ty),+ $(,)?))?
         $({$($field:ident: $value:ty),+ $(,)?})?
@@ -53,7 +54,7 @@ macro_rules! failure {
     $(#[$attribute])*
     $visibility enum $name {
       $(
-        $(#[doc = $description])*
+        $(#[$kind $(= $description)? $(($condition))?])*
         $variant $(($($payload),+))? $({$($field: $value),+})?,
       )+
     }
@@ -61,6 +62,7 @@ macro_rules! failure {
     $crate::failure!(@format $name [$($formatter)?] (value, output) {
       match value {
         $(
+          $($(#[cfg($condition)])?)*
           $name::$variant $(($($binding),+))? $({$($field),+})? =>
             $crate::failure!(@write output, $message),
         )+
@@ -107,6 +109,9 @@ mod tests {
     enum ReadFailure {
       #[doc = "The input has no header."]
       Empty => "no header",
+      #[cfg(any())]
+      Omitted(value: MissingType) => value,
+      #[cfg(test)]
       Size(bytes: u32) => "only {bytes} bytes",
       Record { row: u32, field: u8 } => ("field {} on line {row}", field),
       Code(code: u16) => code,

@@ -14,7 +14,7 @@ use core::error::Error;
 use core::fmt;
 
 use console_core_never::Never;
-use console_core_state_machine::{Machine, Transition};
+use console_core_state_machine::{MultiEffectMachine, Transition};
 
 use crate::TransitionExecutor;
 
@@ -72,7 +72,7 @@ const fn mix(mut bits: u64) -> Result<u64, Never> {
 
 impl<M, A, B> TransitionExecutor<M> for Seeded<A, B>
 where
-  M: Machine,
+  M: MultiEffectMachine,
   A: TransitionExecutor<M>,
   B: TransitionExecutor<M>,
 {

@@ -78,8 +78,7 @@ impl Turning<'_> {
       Visible::Yes => Ok(()),
       Visible::NotYet => redraw_card(
         &mut self.surface,
-        &self.state,
-        &self.panelled,
+        (&self.state, &self.panelled),
         (layout.target.logical, wearing, hover),
         &layout.card,
         self.reported,
@@ -172,8 +171,7 @@ impl Turning<'_> {
       |(surface, report), target| {
         redraw_card(
           surface,
-          &self.state,
-          &self.panelled,
+          (&self.state, &self.panelled),
           (target.logical, self.palette.colors, scene.hover),
           &layout.card,
           report,

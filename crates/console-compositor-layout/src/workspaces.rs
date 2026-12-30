@@ -1185,29 +1185,7 @@ impl Workspaces {
 
     match (owner, owner.cmp(&Some(output))) {
       (Some(id), Ordering::Less | Ordering::Greater) => {
-        let other = self
-          .other_outputs
-          .get_mut(&id)
-          .ok_or(Rejected::UnknownOutput)?;
-
-        match workspace {
-          WorkspaceId::Special(_) => {
-            core::mem::swap(&mut other.special, &mut self.current.special)
-          }
-          WorkspaceId::Number(_) | WorkspaceId::Named(_) => {
-            let Ok(here) = Self::take_pins(&mut self.groups, &self.current.active);
-            let Ok(there) = Self::take_pins(&mut self.groups, &other.active);
-            core::mem::swap(&mut other.active, &mut self.current.active);
-            let Ok(()) = Self::place_pins(
-              &mut self.groups,
-              &mut self.membership,
-              &self.current.active,
-              here,
-            );
-            let Ok(()) =
-              Self::place_pins(&mut self.groups, &mut self.membership, &other.active, there);
-          }
-        }
+        self.exchange_views(workspace, id)?;
       }
       (Some(_), Ordering::Equal) => {}
       (None, _) => {
@@ -1216,6 +1194,32 @@ impl Workspaces {
     }
 
     self.move_to_output_visibility(previous)
+  }
+
+  fn exchange_views(&mut self, workspace: WorkspaceId, id: OutputId) -> Result<(), Rejected> {
+    let other = self
+      .other_outputs
+      .get_mut(&id)
+      .ok_or(Rejected::UnknownOutput)?;
+
+    match workspace {
+      WorkspaceId::Special(_) => core::mem::swap(&mut other.special, &mut self.current.special),
+      WorkspaceId::Number(_) | WorkspaceId::Named(_) => {
+        let Ok(here) = Self::take_pins(&mut self.groups, &self.current.active);
+        let Ok(there) = Self::take_pins(&mut self.groups, &other.active);
+        core::mem::swap(&mut other.active, &mut self.current.active);
+        let Ok(()) = Self::place_pins(
+          &mut self.groups,
+          &mut self.membership,
+          &self.current.active,
+          here,
+        );
+        let Ok(()) =
+          Self::place_pins(&mut self.groups, &mut self.membership, &other.active, there);
+      }
+    }
+
+    Ok(())
   }
 
   fn move_to_output_visibility(
@@ -1292,34 +1296,30 @@ impl Workspaces {
     change: BranchChange,
     area: Rectangle<f64>,
   ) -> Result<(), LayoutError> {
-    match window {
+    let owner = match window {
       Some(selected) => {
         let Ok(floating) = self.floating(selected);
-
-        match floating.map_or(WindowPlacement::Tiled, WindowPlacement::Floating) {
-          WindowPlacement::Floating(_) => return Ok(()),
-          WindowPlacement::Tiled => {}
-        }
+        self
+          .membership
+          .get(&selected)
+          .reject(|_| floating.is_some())
       }
-      ::core::option::Option::None => {}
-    }
-
-    let workspace = match window {
-      Some(selected) => match self.membership.get(&selected) {
-        Some(owner) => owner,
-        None => return Ok(()),
-      },
       None => {
         let Ok(foreground) = self.current.foreground();
-        foreground
+        Some(foreground)
       }
+    };
+
+    let workspace = match owner {
+      Some(id) => id,
+      None => return Ok(()),
     };
     let Ok(work_area) = layout_area(workspace, area);
 
-    match self.groups.get_mut(workspace) {
-      Some(group) => group.tree.adjust(window, change, work_area),
-      None => Ok(()),
-    }
+    self
+      .groups
+      .get_mut(workspace)
+      .map_or(Ok(()), |group| group.tree.adjust(window, change, work_area))
   }
 }
 
@@ -1359,6 +1359,56 @@ fn open_group(
   })
 }
 
+impl Direction {
+  fn center(self, area: Rectangle<f64>) -> Result<(f64, f64), Never> {
+    let x = area.origin.x + area.size.width / 2.0;
+    let y = area.origin.y + area.size.height / 2.0;
+    Ok(match self {
+      Self::Left | Self::Right => (x, y),
+      Self::Up | Self::Down => (y, x),
+    })
+  }
+
+  fn near_edge(self, tile: Tile) -> Result<(f64, f64, f64), Never> {
+    let Ok(tile_end) = tile.area.end();
+    Ok(match self {
+      Direction::Left => (tile_end.x, tile.area.origin.y, tile_end.y),
+      Direction::Right => (tile.area.origin.x, tile.area.origin.y, tile_end.y),
+      Direction::Up => (tile_end.y, tile.area.origin.x, tile_end.x),
+      Direction::Down => (tile.area.origin.y, tile.area.origin.x, tile_end.x),
+    })
+  }
+
+  fn offset_distance(self, from: (f64, f64), tile: Tile) -> Result<Option<f64>, Never> {
+    let Ok(to) = self.center(tile.area);
+    let along = to.0 - from.0;
+    let across = to.1 - from.1;
+    let ahead = match self {
+      Direction::Left | Direction::Up => along < 0.0,
+      Direction::Right | Direction::Down => along > 0.0,
+    };
+    Ok(ahead.then_some(along * along + across * across))
+  }
+
+  fn alignment(self, basis: (f64, f64, f64), tile: Tile) -> Result<Option<(f64, f64)>, Never> {
+    let Ok((near, start, stop)) = self.near_edge(tile);
+    let distance = match self {
+      Direction::Left | Direction::Up => basis.0 - near,
+      Direction::Right | Direction::Down => near - basis.0,
+    };
+    let overlap = basis.2.min(stop) - basis.1.max(start);
+
+    Ok(
+      match (distance.partial_cmp(&0.0), overlap.partial_cmp(&0.0)) {
+        (Some(Ordering::Equal | Ordering::Greater), Some(Ordering::Greater)) => {
+          Some((distance, overlap))
+        }
+        _offset => None,
+      },
+    )
+  }
+}
+
 pub fn neighbor(
   tiles: impl Iterator<Item = Tile>,
   origin: Tile,
@@ -1366,70 +1416,32 @@ pub fn neighbor(
   search: Neighbors,
 ) -> Result<Option<u64>, Never> {
   let Ok(end) = origin.area.end();
-  let center = |area: Rectangle<f64>| match direction {
-    Direction::Left | Direction::Right => (
-      area.origin.x + area.size.width / 2.0,
-      area.origin.y + area.size.height / 2.0,
-    ),
-    Direction::Up | Direction::Down => (
-      area.origin.y + area.size.height / 2.0,
-      area.origin.x + area.size.width / 2.0,
-    ),
-  };
-  let from = center(origin.area);
+  let Ok(from) = direction.center(origin.area);
   let Ok(basis) = neighbor_basis(origin, direction, end);
   let rank = |tile: Tile| {
-    match tile.window.cmp(&origin.window) {
-      Ordering::Equal => return None,
-      Ordering::Less | Ordering::Greater => {}
-    }
+    let Ok(alignment) = direction.alignment(basis, tile);
 
-    let Ok(tile_end) = tile.area.end();
-    let (near, start, stop) = match direction {
-      Direction::Left => (tile_end.x, tile.area.origin.y, tile_end.y),
-      Direction::Right => (tile.area.origin.x, tile.area.origin.y, tile_end.y),
-      Direction::Up => (tile_end.y, tile.area.origin.x, tile_end.x),
-      Direction::Down => (tile.area.origin.y, tile.area.origin.x, tile_end.x),
-    };
-    let distance = match direction {
-      Direction::Left | Direction::Up => basis.0 - near,
-      Direction::Right | Direction::Down => near - basis.0,
-    };
-    let overlap = basis.2.min(stop) - basis.1.max(start);
-
-    match (distance.partial_cmp(&0.0), overlap.partial_cmp(&0.0)) {
-      (Some(Ordering::Equal | Ordering::Greater), Some(Ordering::Greater)) => {
-        return Some((tile.window, Preference::Aligned, distance, overlap));
+    match (alignment, search) {
+      (Some((distance, overlap)), _) => {
+        Some((tile.window, Preference::Aligned, distance, overlap))
       }
-      _offset => {}
+      (None, Neighbors::Adjacent) => None,
+      (None, Neighbors::Directional) => {
+        let Ok(distance) = direction.offset_distance(from, tile);
+        distance.map(|squared| (tile.window, Preference::Offset, squared, 0.0))
+      }
     }
-
-    match search {
-      Neighbors::Adjacent => return None,
-      Neighbors::Directional => {}
-    }
-
-    let to = center(tile.area);
-    let along = to.0 - from.0;
-    let across = to.1 - from.1;
-    let ahead = match direction {
-      Direction::Left | Direction::Up => along < 0.0,
-      Direction::Right | Direction::Down => along > 0.0,
-    };
-    ahead.then_some((
-      tile.window,
-      Preference::Offset,
-      along * along + across * across,
-      0.0,
-    ))
   };
-  let candidate = tiles.flat_map(rank).min_by(|left, right| {
-    left
-      .1
-      .cmp(&right.1)
-      .then_with(|| left.2.total_cmp(&right.2))
-      .then_with(|| right.3.total_cmp(&left.3))
-  });
+  let candidate = tiles
+    .reject(|tile| tile.window == origin.window)
+    .flat_map(rank)
+    .min_by(|left, right| {
+      left
+        .1
+        .cmp(&right.1)
+        .then_with(|| left.2.total_cmp(&right.2))
+        .then_with(|| right.3.total_cmp(&left.3))
+    });
 
   Ok(candidate.map(|(window, _, _, _)| window))
 }

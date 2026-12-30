@@ -9,6 +9,7 @@ use console_core_arguments::{
   Command, Flag, Operands, Presence, Takes, ValidationError, run_main,
 };
 use console_core_external_programs::Program;
+use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_input_gamepad::allowing::{
   DEVICE, InstallError, InstallUinputConfiguration, LocalUinputInstaller,
 };
@@ -81,7 +82,9 @@ fn run(request: Request) -> Result<(), Error> {
       Ok(())
     }
     (Request::Configure, Privilege::Ordinary) => {
-      let executable = std::env::current_exe().map_err(Error::LocateInstaller)?;
+      let executable = LocalInternalPrograms
+        .current_executable()
+        .map_err(Error::LocateInstaller)?;
       let Ok(mut sudo) = Program::Sudo.command_from(Path::new("/usr/bin"));
       let status = console_program_lifetime::Effect::run(
         console_program_lifetime::wait_for_exit(),

@@ -4,9 +4,9 @@
 
 use super::{Attempt, Publisher, Worker, monitor::Work, refresh, start};
 use console_bus::connection::{Bus, ConnectionError, Effect, LocalBus};
-use console_core_effect::{Cause, LiveClock};
+use console_core_effect::reconnect::Round;
+use console_core_effect::{Cause, LiveClock, Step, iterate_effect_with};
 use console_core_never::Never;
-use console_core_reconnect::Round;
 use console_core_state_machine::{SingleEffectMachine, SingleTransition};
 use console_logind_client::{SleepSignal, sleep_match, sleep_signal};
 use console_operating_system::latch::Wakeups;
@@ -37,6 +37,16 @@ enum Input {
 }
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = sleep event monitor"]
+#[doc = "Lifetime = 1 sleep or connection observation"]
+#[doc = "Cost = 1 refresh per event"]
+#[doc = "Failure = Retire the disconnected subscription"]
+#[doc = "Recovery = Refresh after resume or reconnection"]
+#[doc = "Late events = Repeated resume while active is silent"]
+#[doc = "Authorize Initialize by source driver -> none"]
+#[doc = "Authorize Connected by transport -> Refresh"]
+#[doc = "Authorize Lost by transport -> none"]
+#[doc = "Authorize Sleep by session manager -> Refresh"]
 impl SingleEffectMachine for Sleep {
   type State = Self;
   type Input = ();
@@ -93,27 +103,40 @@ impl Sleep {
     let mut bus = Bus::system_until(stop).run(&mut LocalBus)?;
     let Ok(rule) = sleep_match();
     Bus::subscribe(&rule).run(&mut bus)?;
-    let mut input = Some(Input::Connected);
+    self.receive(&mut bus, say)
+  }
 
-    #[cfg_attr(
-      dylint_lib = "explicit054_no_loop",
-      expect(
-        explicit054_no_loop,
-        reason = "the stop descriptor interrupts the blocking bus receive"
-      )
-    )]
-    loop {
-      match input {
-        Some(observed) => match self.update(observed, say) {
-          Ok(Round::Finished) => return Ok(Round::Finished),
-          Ok(Round::Another) => {}
-        },
-        None => {}
-      }
+  fn receive(&mut self, bus: &mut Bus, say: &Publisher) -> Result<Round, ConnectionError> {
+    let Ok(start) = self.update(Input::Connected, say);
 
-      let message = Bus::receive().run(&mut bus)?;
-      let Ok(received) = sleep_signal(&message);
-      input = received.map(Input::Sleep);
+    match start {
+      Round::Finished => return Ok(Round::Finished),
+      Round::Another => {}
+    }
+
+    iterate_effect_with(
+      self,
+      |sleep| {
+        move |connection: &mut Bus| {
+          let message = Bus::receive().run(connection)?;
+          let Ok(signal) = sleep_signal(&message);
+          let Ok(next) = sleep.signal(signal, say);
+
+          Ok(match next {
+            Round::Finished => Step::Halt(Round::Finished),
+            Round::Another => Step::Again(sleep),
+          })
+        }
+      },
+      |_| ConnectionError::Ended,
+    )
+    .run(bus)
+  }
+
+  fn signal(&mut self, signal: Option<SleepSignal>, say: &Publisher) -> Result<Round, Never> {
+    match signal {
+      Some(edge) => self.update(Input::Sleep(edge), say),
+      None => Ok(Round::Another),
     }
   }
 

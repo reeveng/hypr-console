@@ -1,13 +1,18 @@
 //! A single writer publishes the newest pending browser session checkpoint.
 
-use console_core_iteration::Reject;
 use std::io;
-use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 
-use console_concurrency::{LatestValue, WorkerStopped, Workers};
-use console_core_atomic_writes::{Effect, Unwritten};
+use console_waiting::clock::Instant;
+
+use console_concurrency::{WorkerStopped, Workers};
+use console_core_atomic_writes::Effect;
 use console_core_never::Never;
-use console_core_places::session::{Sessions, publish};
+use console_core_places::session::Sessions;
+use console_core_schema::{Equivalence, Identity, Schema};
+use console_core_time::MonotonicClock;
+use console_operating_system::recovery;
+use console_panel_user_interface::window::Policy;
+use console_panel_user_interface::window::session::{Arguments, Background};
 
 use crate::renderer::Renderer;
 use crate::session;
@@ -30,7 +35,6 @@ struct Checkpoint {
 enum Restore {
   Window(String),
   Private,
-  Blank,
 }
 
 impl Checkpoint {
@@ -39,56 +43,82 @@ impl Checkpoint {
     active: &super::Tab,
     background: &[super::Tab],
   ) -> Result<Self, Never> {
-    let Ok(tabs) = tabs(active, background);
+    let Ok(visible) = tabs(active, background);
+    let tabs: Vec<_> = visible
+      .map(|(id, renderer, current)| {
+        let Ok(address) = session::session_address(current);
+        (id, renderer, address)
+      })
+      .collect();
+    let active_id = tabs.first().map_or(0, |(id, _, _)| *id);
 
     Ok(Self {
       default_engine,
-      active: active.id,
-      tabs: tabs
-        .map(|(id, renderer, address)| (id, renderer, address.to_owned()))
-        .collect(),
+      active: active_id,
+      tabs,
     })
   }
 
-  fn matches(&self, window: &Browser) -> Result<Change, Never> {
-    let Ok(current) = tabs(&window.active, &window.background);
-    let prior = self
-      .tabs
-      .iter()
-      .map(|(id, renderer, address)| (*id, *renderer, address.as_str()));
+  fn matches(&self, window: &Browser) -> Result<Equivalence, Never> {
+    let Ok(mut current) = tabs(&window.active, &window.background);
 
-    let selection = (&self.default_engine, &self.active);
-    let active = (&window.default_engine, &window.active.id);
+    for tab in &self.tabs {
+      let Ok(change) = tab_change(tab, current.next());
 
-    Ok(match Change::from(selection != active) {
-      Change::Different => Change::Different,
-      Change::Same => Change::from(!prior.eq(current)),
-    })
+      match change {
+        Equivalence::Different => return Ok(Equivalence::Different),
+        Equivalence::Equal => {}
+      }
+    }
+
+    match current.next() {
+      Some(_) => Ok(Equivalence::Different),
+      None => Identity::SCHEMA.equivalent(&self.default_engine, &window.default_engine),
+    }
   }
 
-  fn encode(&self) -> Result<Restore, Never> {
-    let first = match self.tabs.first() {
-      Some((id, _, _)) => *id,
-      None => return Ok(Restore::Private),
-    };
-    let active = self
-      .tabs
-      .iter()
-      .find(|(id, _, _)| *id == self.active)
-      .map_or(first, |(id, _, _)| *id);
+  fn encode(&self) -> io::Result<Restore> {
+    match self.tabs.as_slice() {
+      [_, ..] => {}
+      [] => return Ok(Restore::Private),
+    }
+
     let Ok(encoded) = session::encode(
       self.default_engine,
-      active,
+      self.active,
       self
         .tabs
         .iter()
         .map(|(id, renderer, address)| (*id, *renderer, address.as_str()))
         .collect(),
     );
-    Ok(match encoded {
-      Some(window) => Restore::Window(window),
-      None => Restore::Blank,
-    })
+    encoded
+      .map(Restore::Window)
+      .ok_or_else(|| io::Error::other("browser checkpoint exceeds session limits"))
+  }
+}
+
+fn tab_change(saved: &Tab, current: Option<(u32, Renderer, &str)>) -> Result<Equivalence, Never> {
+  let (id, renderer, address) = saved;
+  let (next, engine, location) = match current {
+    Some(tab) => tab,
+    None => return Ok(Equivalence::Different),
+  };
+  let Ok(identity) = Identity::SCHEMA.equivalent(&(*id, *renderer), &(next, engine));
+
+  match identity {
+    Equivalence::Different => return Ok(Equivalence::Different),
+    Equivalence::Equal => {}
+  }
+
+  let Ok(raw) = Identity::SCHEMA.equivalent(&address.as_str(), &location);
+
+  match raw {
+    Equivalence::Equal => Ok(Equivalence::Equal),
+    Equivalence::Different => {
+      let Ok(cleaned) = session::session_address(location);
+      Identity::SCHEMA.equivalent(address, &cleaned)
+    }
   }
 }
 
@@ -96,70 +126,25 @@ fn tabs<'a>(
   active: &'a super::Tab,
   background: &'a [super::Tab],
 ) -> Result<impl Iterator<Item = (u32, Renderer, &'a str)>, Never> {
-  Ok(
-    std::iter::once(active)
-      .chain(background)
-      .reject(|tab| tab.mode != Browsing::Standard)
-      .map(|tab| {
-        let current = match tab.opener.as_deref() {
-          Some(opener) => opener,
-          None => tab.address.as_str(),
-        };
-        let Ok(address) = session::address(current);
-
-        (tab.id, tab.renderer, address)
-      }),
-  )
-}
-
-enum Change {
-  Same,
-  Different,
-}
-
-impl From<bool> for Change {
-  fn from(changed: bool) -> Self {
-    match changed {
-      true => Self::Different,
-      false => Self::Same,
-    }
-  }
-}
-
-struct Write {
-  checkpoint: Checkpoint,
-  completion: std::sync::mpsc::SyncSender<Outcome>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Outcome {
-  Published,
-  Failed,
-}
-
-struct Offered {
-  checkpoint: Checkpoint,
-  pending: Option<Receiver<Outcome>>,
-}
-
-impl Offered {
-  fn change(&mut self, window: &Browser) -> Result<Change, WorkerStopped> {
-    match self.pending.as_ref().map(Receiver::try_recv) {
-      Some(Ok(Outcome::Failed)) => return Ok(Change::Different),
-      Some(Err(TryRecvError::Disconnected)) => return Err(WorkerStopped),
-      Some(Ok(Outcome::Published)) => self.pending = None,
-      Some(Err(TryRecvError::Empty)) | None => {}
+  Ok(std::iter::once(active).chain(background).flat_map(|tab| {
+    match tab.mode {
+      Browsing::Private => return None,
+      Browsing::Standard => {}
     }
 
-    let Ok(difference) = self.checkpoint.matches(window);
+    let current = match tab.opener.as_deref() {
+      Some(opener) => opener,
+      None => tab.address.as_str(),
+    };
+    let Ok(address) = session::address(current);
 
-    Ok(difference)
-  }
+    Some((tab.id, tab.renderer, address))
+  }))
 }
 
 pub(super) struct SessionWriter {
-  offered: Option<Offered>,
-  worker: LatestValue<Write>,
+  offered: Option<(u64, Checkpoint)>,
+  worker: Background<Checkpoint>,
 }
 
 impl SessionWriter {
@@ -191,35 +176,22 @@ impl SessionWriter {
 
   fn with_sessions(
     overrides: Vec<String>,
-    mut sessions: impl Sessions + Send + 'static,
+    sessions: impl Sessions + Send + 'static,
     workers: &mut impl Workers<StartError = io::Error>,
   ) -> io::Result<Self> {
-    let mut writer = Saved {
-      encoded: None,
-      overrides,
-    };
-    let worker = LatestValue::start(
-      "browser session writer".to_owned(),
-      move |Write {
-              checkpoint,
-              completion,
-            }| {
-        let outcome = match writer.publish(&checkpoint, &mut sessions) {
-          Ok(()) => Outcome::Published,
-          Err(fault) => {
-            console_core_logging::warn!(
-              "console-application-browser: saving the open tabs: {fault}"
-            );
-            Outcome::Failed
-          }
+    let worker = Background::start(
+      env!("CARGO_PKG_NAME"),
+      sessions,
+      workers,
+      move |checkpoint: &Checkpoint| {
+        let policy = match checkpoint.tabs.as_slice() {
+          [] => Policy::Ephemeral,
+          _ => Policy::Reopen,
         };
-        let _superseded_or_closed = completion.try_send(outcome);
-
-        Ok(())
+        let arguments = checkpoint.arguments(&overrides)?;
+        Ok((arguments, policy))
       },
-    )
-    .run(workers)?;
-
+    )?;
     Ok(Self {
       offered: None,
       worker,
@@ -230,13 +202,16 @@ impl SessionWriter {
   pub(super) fn remember(window: &Browser) -> impl Effect<(), WorkerStopped, Self> {
     move |writer: &mut Self| {
       let change = match &mut writer.offered {
-        Some(prior) => prior.change(window)?,
-        None => Change::Different,
+        Some((_, checkpoint)) => {
+          let Ok(change) = checkpoint.matches(window);
+          change
+        }
+        None => Equivalence::Different,
       };
 
       match change {
-        Change::Same => Ok(()),
-        Change::Different => {
+        Equivalence::Equal => Ok(()),
+        Equivalence::Different => {
           let Ok(newest) =
             Checkpoint::from_tabs(window.default_engine, &window.active, &window.background);
           writer.offer(newest)
@@ -246,90 +221,70 @@ impl SessionWriter {
   }
 
   fn offer(&mut self, checkpoint: Checkpoint) -> Result<(), WorkerStopped> {
-    let (completion, pending) = sync_channel(1);
-    self.worker.submit(Write {
-      checkpoint: checkpoint.clone(),
-      completion,
-    })?;
-    self.offered = Some(Offered {
-      checkpoint,
-      pending: Some(pending),
-    });
+    let revision = match &self.offered {
+      Some((prior, _)) => prior.checked_add(1).ok_or(WorkerStopped)?,
+      None => 1,
+    };
+    self.worker.offer(revision, Some(checkpoint.clone()))?;
+    self.offered = Some((revision, checkpoint));
     Ok(())
   }
 
   #[must_use = "this effect does nothing until it is run"]
+  pub(super) fn prepare(
+    deadline: Instant,
+    clock: &dyn MonotonicClock<Instant = Instant>,
+  ) -> impl Effect<recovery::Outcome, Never, Self> {
+    move |writer: &mut Self| {
+      writer.offered.as_ref().map_or_else(
+        || Ok(recovery::Outcome::AtRisk),
+        |_| writer.worker.prepare(deadline, clock),
+      )
+    }
+  }
+
+  #[must_use = "this effect does nothing until it is run"]
   pub(super) fn close<Executor: Workers>(self) -> impl Effect<(), Never, Executor> {
-    move |workers: &mut Executor| {
-      match self.worker.drain().run(workers) {
-        Ok(()) => {}
-        Err(_defect) => {
-          console_core_logging::warn!("console-application-browser: session writer failed")
-        }
-      }
-
-      Ok(())
-    }
+    move |workers: &mut Executor| self.worker.drain(workers)
   }
 }
 
-struct Saved {
-  encoded: Option<Restore>,
-  overrides: Vec<String>,
-}
-
-impl Restore {
-  fn arguments<'a>(&'a self, overrides: &'a [String]) -> Result<Vec<&'a str>, Never> {
-    let mut arguments = match self {
-      Self::Window(window) => vec![RESUME.spelling, window.as_str()],
-      Self::Private => vec![PRIVATE.spelling],
-      Self::Blank => Vec::new(),
+impl Checkpoint {
+  fn arguments(&self, overrides: &[String]) -> io::Result<Arguments> {
+    let encoded = self.encode()?;
+    let mut words = match encoded {
+      Restore::Window(window) => vec![RESUME.spelling.to_owned(), window],
+      Restore::Private => vec![PRIVATE.spelling.to_owned()],
     };
-    arguments.extend(overrides.iter().map(String::as_str));
-    Ok(arguments)
-  }
-}
-
-impl Saved {
-  fn publish(
-    &mut self,
-    checkpoint: &Checkpoint,
-    sessions: &mut impl Sessions,
-  ) -> Result<(), Unwritten> {
-    let Ok(encoded) = checkpoint.encode();
-
-    match Change::from(self.encoded.as_ref() != Some(&encoded)) {
-      Change::Same => return Ok(()),
-      Change::Different => {}
-    }
-
-    let Ok(arguments) = encoded.arguments(&self.overrides);
-    self.encoded = None;
-    publish(env!("CARGO_PKG_NAME"), &arguments).run(sessions)?;
-    self.encoded = Some(encoded);
-
-    Ok(())
+    words.extend(overrides.iter().cloned());
+    Ok(Arguments(words))
   }
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_time::Duration;
+  use console_panel_user_interface::window::session::Launch;
   use std::error::Error;
   use std::path::PathBuf;
-  use std::sync::mpsc::SyncSender;
+  use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 
-  use console_core_time::Duration;
+  use console_core_atomic_writes::Unwritten;
+  use console_waiting::clock::SystemMonotonicClock;
 
   use super::*;
 
   enum NextWrite {
     Fail,
+    Skip,
+    Hold(SyncSender<()>, Receiver<()>),
     Publish,
   }
 
   struct TestSessions {
     next: NextWrite,
     written: SyncSender<Vec<String>>,
+    held: Option<Vec<String>>,
   }
 
   impl Sessions for TestSessions {
@@ -337,22 +292,30 @@ mod tests {
       assert_eq!(application, "console-application-browser");
 
       match std::mem::replace(&mut self.next, NextWrite::Publish) {
-        NextWrite::Fail => Err(Unwritten::Naming(
-          PathBuf::from("browser-session"),
-          io::Error::other("could not sync the directory"),
-        )),
-        NextWrite::Publish => {
-          let _test_may_have_ended = self
-            .written
-            .try_send(arguments.iter().map(|arg| (*arg).to_owned()).collect());
-
-          Ok(())
+        NextWrite::Fail => {
+          return Err(Unwritten::Naming(
+            PathBuf::from("browser-session"),
+            io::Error::other("could not sync the directory"),
+          ));
         }
+        NextWrite::Skip => return Ok(()),
+        NextWrite::Hold(started, release) => {
+          let _test_may_have_ended = started.try_send(());
+          let _released = release.recv_timeout(Duration::from_secs(2));
+        }
+        NextWrite::Publish => {}
       }
+
+      let saved: Vec<_> = arguments.iter().map(|arg| (*arg).to_owned()).collect();
+      self.held = Some(saved.clone());
+      let _test_may_have_ended = self.written.try_send(saved);
+      Ok(())
     }
 
-    fn arguments(&mut self, _pid: u32, _application: &str) -> Result<Option<Vec<String>>, Never> {
-      Ok(None)
+    fn arguments(&mut self, pid: u32, application: &str) -> Result<Option<Vec<String>>, Never> {
+      assert_eq!(application, "console-browser-window");
+      assert_eq!(pid, std::process::id());
+      Ok(self.held.clone())
     }
 
     fn forget(&mut self) -> Result<(), Never> {
@@ -398,24 +361,180 @@ mod tests {
 
     let Ok(mixed) = Checkpoint::from_tabs(engine, &private, &[regular]);
     assert_eq!(mixed.tabs.len(), 1);
+    assert_eq!(mixed.active, 1);
     let (written, records) = sync_channel(2);
     let mut store = TestSessions {
       next: NextWrite::Publish,
       written,
+      held: None,
     };
-    let mut writer = Saved {
-      encoded: None,
-      overrides: Vec::new(),
-    };
-    writer.publish(&mixed, &mut store)?;
-    let first = records.try_recv()?;
+    let Ok(mut writer) = Launch::new(env!("CARGO_PKG_NAME"));
+    let first = saved_arguments(&mut writer, &mut store, &records, mixed)?;
     check_regular_window(&first)?;
 
     let Ok(only_private) = Checkpoint::from_tabs(engine, &private, &[]);
     assert!(only_private.tabs.is_empty());
-    writer.publish(&only_private, &mut store)?;
-    let remaining = records.try_recv()?;
+    assert_eq!(only_private.active, 0);
+    let remaining = saved_arguments(&mut writer, &mut store, &records, only_private)?;
     assert_eq!(remaining, ["--private"]);
+    Ok(())
+  }
+
+  fn saved_arguments(
+    writer: &mut Launch<Arguments>,
+    store: &mut TestSessions,
+    records: &Receiver<Vec<String>>,
+    checkpoint: Checkpoint,
+  ) -> Result<Vec<String>, Box<dyn Error>> {
+    let arguments = checkpoint.arguments(&[])?;
+    writer.prepare(arguments).run(store)?;
+    let saved = records.try_recv()?;
+    Ok(saved)
+  }
+
+  #[test]
+  fn checkpoint_comparison_uses_the_tab_identity_and_only_the_saved_address() {
+    let saved = (7, Renderer::Chromium, "about:blank".to_owned());
+    let private = "https://example.org/callback?code=secret";
+
+    for location in ["about:blank", private, "file:///private/report"] {
+      let Ok(change) = tab_change(&saved, Some((7, Renderer::Chromium, location)));
+      assert!(matches!(change, Equivalence::Equal));
+    }
+
+    for current in [
+      None,
+      Some((8, Renderer::Chromium, private)),
+      Some((7, Renderer::WebKit, private)),
+      Some((7, Renderer::Chromium, "https://example.org/read")),
+    ] {
+      let Ok(change) = tab_change(&saved, current);
+      assert!(matches!(change, Equivalence::Different));
+    }
+  }
+
+  #[test]
+  fn sensitive_addresses_are_removed_before_staging_or_submitting_work() {
+    let engine = Renderer::Chromium;
+
+    for location in [
+      "https://example.org/callback?code=secret",
+      "file:///private/report",
+    ] {
+      let Ok(tab) = super::super::Tab::new(1, Browsing::Standard, engine, location.to_owned());
+      let Ok(checkpoint) = Checkpoint::from_tabs(engine, &tab, &[]);
+      assert_eq!(checkpoint.tabs, [(1, engine, "about:blank".to_owned())]);
+    }
+  }
+
+  fn deadline() -> Result<Instant, Box<dyn Error>> {
+    let Ok(now) = SystemMonotonicClock::observe();
+    now
+      .checked_add(Duration::from_secs(2))
+      .ok_or_else(|| Box::from("invalid deadline"))
+  }
+
+  fn offer_page(writer: &mut SessionWriter, path: &str) -> io::Result<()> {
+    let engine = Renderer::WebKit;
+    writer
+      .offer(Checkpoint {
+        default_engine: engine,
+        active: 1,
+        tabs: vec![(1, engine, format!("https://example.org/{path}"))],
+      })
+      .map_err(|WorkerStopped| io::Error::other("writer stopped"))
+  }
+
+  #[test]
+  fn preparing_confirms_only_the_latest_revision_and_never_replays_a_clean_write()
+  -> Result<(), Box<dyn Error>> {
+    let (written, records) = sync_channel(3);
+    let (started, active) = sync_channel(1);
+    let (resume, release) = sync_channel(1);
+    let mut writer = SessionWriter::with_sessions(
+      Vec::new(),
+      TestSessions {
+        next: NextWrite::Hold(started, release),
+        written,
+        held: None,
+      },
+      &mut console_concurrency::HostWorkers::default(),
+    )?;
+    offer_while_busy(&mut writer, active)?;
+    confirm_latest(writer, resume)?;
+    check_records(records)
+  }
+
+  fn offer_while_busy(
+    writer: &mut SessionWriter,
+    active: Receiver<()>,
+  ) -> Result<(), Box<dyn Error>> {
+    offer_page(writer, "old")?;
+    active.recv_timeout(Duration::from_secs(2))?;
+    offer_page(writer, "skipped")?;
+    offer_page(writer, "newest")?;
+    Ok(())
+  }
+
+  fn confirm_latest(
+    mut writer: SessionWriter,
+    resume: SyncSender<()>,
+  ) -> Result<(), Box<dyn Error>> {
+    let Ok(expired) = SystemMonotonicClock::observe();
+    let Ok(late) = SessionWriter::prepare(expired, &SystemMonotonicClock).run(&mut writer);
+    assert_eq!(late, recovery::Outcome::AtRisk);
+    let Ok(now) = SystemMonotonicClock::observe();
+    let soon = now
+      .checked_add(Duration::from_millis(5))
+      .ok_or("invalid deadline")?;
+    let Ok(unconfirmed) = SessionWriter::prepare(soon, &SystemMonotonicClock).run(&mut writer);
+    assert_eq!(unconfirmed, recovery::Outcome::AtRisk);
+    resume.try_send(())?;
+    let until = deadline()?;
+    let Ok(confirmed) = SessionWriter::prepare(until, &SystemMonotonicClock).run(&mut writer);
+    assert_eq!(confirmed, recovery::Outcome::Committed(3));
+    let Ok(current) = SessionWriter::prepare(until, &SystemMonotonicClock).run(&mut writer);
+    assert_eq!(current, recovery::Outcome::Current);
+    let Ok(()) = console_concurrency::HostWorkers::run(writer.close());
+    Ok(())
+  }
+
+  fn check_records(records: Receiver<Vec<String>>) -> Result<(), Box<dyn Error>> {
+    let first = records.try_recv()?;
+    let last = records.try_recv()?;
+    assert!(first.iter().find_map(|arg| arg.find("/old")).is_some());
+    assert!(last.iter().find_map(|arg| arg.find("/newest")).is_some());
+    assert_eq!(records.try_recv(), Err(TryRecvError::Disconnected));
+    Ok(())
+  }
+
+  #[test]
+  fn a_missing_private_marker_is_at_risk_until_read_back() -> Result<(), Box<dyn Error>> {
+    let (written, records) = sync_channel(1);
+    let mut writer = SessionWriter::with_sessions(
+      Vec::new(),
+      TestSessions {
+        next: NextWrite::Skip,
+        written,
+        held: None,
+      },
+      &mut console_concurrency::HostWorkers::default(),
+    )?;
+    writer
+      .offer(Checkpoint {
+        default_engine: Renderer::WebKit,
+        active: 0,
+        tabs: Vec::new(),
+      })
+      .map_err(|WorkerStopped| io::Error::other("writer stopped"))?;
+    let until = deadline()?;
+    let Ok(first) = SessionWriter::prepare(until, &SystemMonotonicClock).run(&mut writer);
+    assert_eq!(first, recovery::Outcome::AtRisk);
+    let Ok(retry) = SessionWriter::prepare(until, &SystemMonotonicClock).run(&mut writer);
+    assert_eq!(retry, recovery::Outcome::Ephemeral);
+    let arguments = records.try_recv()?;
+    assert_eq!(arguments, ["--private"]);
+    let Ok(()) = console_concurrency::HostWorkers::run(writer.close());
     Ok(())
   }
 
@@ -428,6 +547,7 @@ mod tests {
       TestSessions {
         next: NextWrite::Fail,
         written,
+        held: None,
       },
       &mut console_concurrency::HostWorkers::default(),
     )?;
@@ -459,13 +579,10 @@ mod tests {
     let stopped = |WorkerStopped| io::Error::other("session writer stopped");
 
     writer.offer(checkpoint.clone()).map_err(stopped)?;
-    let receiver = writer
-      .offered
-      .as_ref()
-      .and_then(|offer| offer.pending.as_ref())
-      .ok_or("missing checkpoint")?;
-    let outcome = receiver.recv_timeout(bound)?;
-    assert_eq!(outcome, Outcome::Failed);
+    let Ok(now) = SystemMonotonicClock::observe();
+    let until = now.checked_add(bound).ok_or("invalid deadline")?;
+    let Ok(outcome) = SessionWriter::prepare(until, &SystemMonotonicClock).run(writer);
+    assert_eq!(outcome, recovery::Outcome::AtRisk);
     writer.offer(checkpoint).map_err(stopped)?;
     Ok(())
   }

@@ -64,10 +64,12 @@ pub(super) enum Scope {
   VirtualBlock,
   #[cfg(feature = "native-network")]
   VirtualNetwork,
-  #[cfg(feature = "consoleos")]
+  #[cfg(feature = "installed-generation")]
   VirtualAudio,
-  #[cfg(feature = "consoleos")]
+  #[cfg(feature = "installed-generation")]
   VirtualDisplay,
+  #[cfg(feature = "installed-generation")]
+  Viewer,
 }
 
 pub(super) enum Master {
@@ -261,8 +263,9 @@ fn matches(scope: Scope, ClassCode(class): ClassCode, id: u32) -> Result<Match, 
     (Scope::VirtualBlock, _, VIRTIO_TRANSITIONAL_BLOCK) => Match::Controller,
     #[cfg(feature = "native-network")]
     (Scope::VirtualNetwork, 0x02_00_00, 0x1000_1af4) => Match::Controller,
-    #[cfg(feature = "consoleos")]
+    #[cfg(feature = "installed-generation")]
     (Scope::VirtualDisplay, 0x03_80_00, 0x1111_1234)
+    | (Scope::Viewer, 0x05_00_00, 0x1110_1af4)
     | (Scope::VirtualAudio, 0x04_01_00, 0x2415_8086) => Match::Controller,
     (_, _, _) => Match::Other,
   })
@@ -297,6 +300,7 @@ impl Configuration for LocalConfiguration {
     let value;
 
     // SAFETY: select latched this aligned DWORD in configuration space.
+    // SAFETY REVIEW: owner=PCI configuration driver | bounds=selected DWORD in configuration space | lifetime=one read after address selection | synchronization=boot CPU with interrupts masked
     unsafe {
       asm!("in eax, dx", in("dx") CONFIG_DATA, out("eax") value,
         options(nostack, preserves_flags));
@@ -321,6 +325,7 @@ impl Configuration for LocalConfiguration {
     let Ok(()) = select(function, offset);
 
     // SAFETY: this is an aligned DWORD in this function's PCI capability space.
+    // SAFETY REVIEW: owner=PCI configuration driver | bounds=one aligned capability DWORD | lifetime=one write after address selection | synchronization=boot CPU with interrupts masked
     unsafe {
       asm!("out dx, eax", in("dx") CONFIG_DATA, in("eax") word,
         options(nostack, preserves_flags));
@@ -340,6 +345,7 @@ impl Configuration for LocalConfiguration {
     let Ok(()) = select(function, 4);
 
     // SAFETY: CONFIG_DATA addresses the command register. The word write leaves PCI status alone.
+    // SAFETY REVIEW: owner=PCI configuration driver | bounds=one command word excluding status | lifetime=while command register selected | synchronization=boot CPU with interrupts masked
     unsafe {
       asm!("out dx, ax", in("dx") CONFIG_DATA, in("ax") command,
         options(nostack, preserves_flags));
@@ -360,6 +366,7 @@ fn select(function: Function, offset: u32) -> Result<(), Never> {
   let address = 0x8000_0000 | u32::from(function.0).wrapping_shl(8) | offset;
 
   // SAFETY: only the boot CPU performs the paired PCI config accesses, with interrupts masked.
+  // SAFETY REVIEW: owner=PCI configuration driver | bounds=one configuration address latch | lifetime=through the paired data operation | synchronization=boot CPU with interrupts masked
   unsafe {
     asm!("out dx, eax", in("dx") CONFIG_ADDRESS, in("eax") address,
       options(nostack, preserves_flags));

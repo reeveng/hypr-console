@@ -85,6 +85,7 @@ pub struct Heap<'memory> {
     reason = "moving the heap transfers its exclusive borrow of the regions; allocator metadata is accessible only through the new owner"
   )
 )]
+// SAFETY REVIEW: owner=moved Heap | bounds=links stay inside the borrowed regions | lifetime=region loans move with the heap | synchronization=Send transfers sole metadata access
 unsafe impl Send for Heap<'_> {}
 
 impl<'memory> Heap<'memory> {
@@ -165,6 +166,7 @@ impl<'memory> Heap<'memory> {
     let region = header.cast::<Region>();
 
     // SAFETY: the reserved header is aligned, writable, and not part of any allocation.
+    // SAFETY REVIEW: owner=Heap receiving the slice | bounds=aligned Region in the reserved leading unit | lifetime=header reserved until heap drop | synchronization=exclusive slice and heap borrows
     unsafe {
       region.as_ptr().write(Region {
         end,
@@ -225,6 +227,7 @@ impl<'memory> Heap<'memory> {
       };
 
       // SAFETY: region headers remain initialized and reserved for the entire lifetime of the heap.
+      // SAFETY REVIEW: owner=heap region list | bounds=one initialized aligned Region per link | lifetime=reserved throughout the heap borrow | synchronization=shared traversal excludes mutation
       let held = unsafe { pointer.as_ref() };
       let Ok(start) = region_start(pointer);
 
@@ -260,6 +263,7 @@ impl<'memory> Heap<'memory> {
       let pointer = current.ok_or(HeapError::Exhausted)?;
 
       // SAFETY: every free-list link names an initialized header in exclusively borrowed, unallocated memory.
+      // SAFETY REVIEW: owner=heap free list | bounds=one initialized Free header at the block start | lifetime=copied before any split | synchronization=shared heap borrow excludes allocation
       let block = unsafe { *pointer.as_ref() };
       let found = blocks::fit(pointer, block, request)?;
 
@@ -284,6 +288,7 @@ impl<'memory> Heap<'memory> {
 
   #[doc = "# Safety"]
   #[doc = "Pass a live allocation from this heap with its original layout. End all access to its bytes before returning it."]
+  // SAFETY REVIEW: owner=caller returning a live block | bounds=original layout within one owned region | lifetime=caller ends access before return | synchronization=exclusive heap borrow during reinsertion
   pub unsafe fn deallocate(&mut self, at: NonNull<u8>, layout: Layout) -> Result<(), HeapError> {
     let request = Request::new(layout)?;
     let Ok(ownership) = self.owns(at);
@@ -362,6 +367,7 @@ impl<'memory> Heap<'memory> {
     match previous {
       Some(mut node) => {
         // SAFETY: the predecessor is a live free-list node exclusively held through this mutable heap borrow.
+        // SAFETY REVIEW: owner=free list predecessor | bounds=one next link in the retained header | lifetime=node stays free during relink | synchronization=mutable heap borrow
         unsafe { node.as_mut().next = next };
       }
       None => self.free = next,
@@ -391,6 +397,7 @@ impl<'memory> Heap<'memory> {
         Ordering::Less => {
           previous = Some(pointer);
           // SAFETY: the node is initialized free-list metadata and the heap is exclusively borrowed.
+          // SAFETY REVIEW: owner=heap free list | bounds=next link of the initialized predecessor | lifetime=read before merging neighbors | synchronization=exclusive insertion
           next = unsafe { pointer.as_ref().next };
         }
         Ordering::Equal | Ordering::Greater => break,
@@ -417,6 +424,7 @@ impl<'memory> Heap<'memory> {
     let (merged, block) = blocks::merge(at, Free { bytes, next }, previous)?;
 
     // SAFETY: add supplies exclusive borrowed memory and deallocate requires a live allocation; merge retains only unallocated neighboring blocks.
+    // SAFETY REVIEW: owner=heap after reclaim or region admission | bounds=aligned Free header fits the merged span | lifetime=written before publishing the link | synchronization=exclusive list mutation
     unsafe { merged.as_ptr().write(block) };
 
     self.link_merged(previous, merged)
@@ -457,6 +465,7 @@ fn split_free_block(
       let suffix = tail.cast::<Free>();
 
       // SAFETY: the aligned suffix is at least a header long, lies within this free block, and does not overlap the allocation.
+      // SAFETY REVIEW: owner=heap retaining the suffix | bounds=fit leaves a full aligned header beyond requested bytes | lifetime=initialized before linking | synchronization=exclusive split
       unsafe {
         suffix.as_ptr().write(Free {
           bytes: fit.after,
@@ -472,6 +481,7 @@ fn split_free_block(
     0 => {}
     _remaining => {
       // SAFETY: the prefix is an aligned free block at least a header long, and the allocation starts after it.
+      // SAFETY REVIEW: owner=heap retaining the prefix | bounds=fit leaves a full aligned header before the allocation | lifetime=initialized before relinking | synchronization=exclusive split
       unsafe {
         pointer.as_ptr().write(Free {
           bytes: fit.before,

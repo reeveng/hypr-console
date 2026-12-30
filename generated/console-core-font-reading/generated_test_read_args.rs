@@ -128,7 +128,7 @@ impl<'a> BaseArray<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(BaseArray::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - BaseArray::MIN_SIZE;
 
 impl Default for BaseArray<'_> {
     fn default() -> Self {
@@ -374,7 +374,7 @@ impl<'a> Face<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Face::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Face::MIN_SIZE;
 
 impl Default for Face<'_> {
     fn default() -> Self {

@@ -1,0 +1,103 @@
+error: a boolean query hides the current state
+  --> $DIR/current_state.rs:20:13
+   |
+LL |     let _ = result.is_ok();
+   |             ^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+   = note: `#[deny(explicit019_no_if)]` on by default
+
+error: a boolean query hides the current state
+  --> $DIR/current_state.rs:21:13
+   |
+LL |     let _ = Result::is_err(&result);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/current_state.rs:22:18
+   |
+LL |     let _ = left == right;
+   |                  ^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/current_state.rs:23:18
+   |
+LL |     let _ = left != right;
+   |                  ^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/current_state.rs:24:18
+   |
+LL |     let _ = left < right;
+   |                  ^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/current_state.rs:25:18
+   |
+LL |     let _ = left <= right;
+   |                  ^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/current_state.rs:26:18
+   |
+LL |     let _ = left > right;
+   |                  ^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/current_state.rs:27:18
+   |
+LL |     let _ = left >= right;
+   |                  ^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a boolean query hides the current state
+  --> $DIR/current_state.rs:28:13
+   |
+LL |     let _ = PartialEq::eq(&left, &right);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a boolean query hides the current state
+  --> $DIR/current_state.rs:29:13
+   |
+LL |     let _ = left.lt(&right);
+   |             ^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: `matches!` discards every state except the one being queried
+  --> $DIR/current_state.rs:38:13
+   |
+LL |     let _ = matches!(state, State::Idle);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a catch-all silently handles future states or events
+  --> $DIR/current_state.rs:39:5
+   |
+LL | /     match (state, event) {
+LL | |         (State::Idle, Event::Start) => State::Busy,
+LL | |         (_, Event::Stop) => State::Idle,
+LL | |         _ => State::Busy,
+LL | |     }
+   | |_____^
+   |
+   = help: name every state and event in the transition, including events that leave the state unchanged
+
+error: aborting due to 12 previous errors
+

@@ -41,6 +41,18 @@ impl EffectDependencies for Work {
   }
 }
 
+#[doc = "Owner = Xwayland startup driver"]
+#[doc = "Lifetime = 3 seconds for both readiness signals"]
+#[doc = "Cost = 1 descriptor poll per time observation"]
+#[doc = "Failure = Timeout or reject an unexpected client"]
+#[doc = "Recovery = Create a fresh readiness join on restart"]
+#[doc = "Late events = Terminal failures ignore further signals"]
+#[doc = "Authorize Initialize by display owner -> none"]
+#[doc = "Authorize Client by startup driver -> none"]
+#[doc = "Authorize ManagerReady by startup driver -> none"]
+#[doc = "Authorize Number by startup driver -> none"]
+#[doc = "Authorize Polled by startup driver -> none"]
+#[doc = "Authorize Time by startup clock -> PollBoth, PollManager"]
 impl SingleEffectMachine for Startup {
   type Input = ();
   type State = State;

@@ -10,7 +10,9 @@ use console_core_number_conversion::{fixed_index, index};
 use core::cmp::Ordering;
 use core::ops::ControlFlow;
 
-use crate::{Machine, Never, Observation, SingleEffectMachine, SingleTransition, transcript};
+use crate::{
+  MultiEffectMachine, Never, Observation, SingleEffectMachine, SingleTransition, transcript,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -57,14 +59,14 @@ pub trait Model {
 }
 
 #[doc = "Reuse the observation checks from verify with a deterministic production machine."]
-pub struct Contract<'a, M: Machine, Check> {
+pub struct Contract<'a, M: MultiEffectMachine, Check> {
   pub input: &'a M::Input,
   pub check: Check,
 }
 
 impl<M, Check, Fault> Model for Contract<'_, M, Check>
 where
-  M: Machine<State: Clone, Request: Clone>,
+  M: MultiEffectMachine<State: Clone, Request: Clone>,
   Check: Fn(Observation<'_, M>) -> Result<(), Fault>,
 {
   type State = M::State;

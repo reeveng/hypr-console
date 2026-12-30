@@ -3,16 +3,17 @@
 use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
+use console_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, TryLockError};
-use std::time::Instant;
 
 use console_concurrency::HostWorkers;
 use console_core_computer_concepts::Equality;
 use console_core_parallel_execution::{Worker, Workers};
+use console_core_state_machine::identity::{Generation, Tagged};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
@@ -23,11 +24,13 @@ use crate::{Paths, xdg};
 
 const INTERVAL: Duration = Duration::from_secs(30);
 
+type Scan = Tagged<Generation, Bounds>;
+
 #[derive(Clone, Copy)]
 enum State {
-  Idle,
-  Running(Bounds),
-  Current { bounds: Bounds, at: Instant },
+  Idle(Generation),
+  Running(Scan),
+  Current { scan: Scan, at: Instant },
 }
 
 enum Request {
@@ -36,12 +39,12 @@ enum Request {
     at: Instant,
   },
   Progress {
-    requested: Bounds,
+    requested: Scan,
     current: Bounds,
     history: History,
   },
   Finished {
-    requested: Bounds,
+    requested: Scan,
     current: Bounds,
     at: Instant,
     history: History,
@@ -49,7 +52,7 @@ enum Request {
 }
 
 enum Effect {
-  Scan(Bounds),
+  Scan(Scan),
   Present(History),
 }
 
@@ -65,14 +68,95 @@ impl EffectDependencies for Effect {
 struct Schedule;
 
 impl Schedule {
-  fn scan(bounds: Bounds) -> Result<SingleTransition<State, Effect>, Never> {
+  fn scan(
+    previous: Generation,
+    bounds: Bounds,
+  ) -> Result<SingleTransition<State, Effect>, Never> {
+    let next = match previous.0.checked_add(1) {
+      Some(next) => next,
+      None => {
+        return Ok(SingleTransition {
+          state: State::Idle(previous),
+          effect: None,
+        });
+      }
+    };
+    let scan = Tagged {
+      id: Generation(next),
+      value: bounds,
+    };
+
     Ok(SingleTransition {
-      state: State::Running(bounds),
-      effect: Some(Effect::Scan(bounds)),
+      state: State::Running(scan),
+      effect: Some(Effect::Scan(scan)),
     })
+  }
+
+  fn poll(
+    state: State,
+    desired: Bounds,
+    now: Instant,
+  ) -> Result<SingleTransition<State, Effect>, Never> {
+    match state {
+      State::Idle(last) => return Self::scan(last, desired),
+      State::Running(_) => {}
+      State::Current { scan, at } => {
+        let age = now.time_since_or_zero(at);
+
+        match (Equality::from(scan.value == desired), age.cmp(&INTERVAL)) {
+          (Equality::Equal, Ordering::Less) => {}
+          (Equality::Unequal, _) | (_, Ordering::Equal | Ordering::Greater) => {
+            return Self::scan(scan.id, desired);
+          }
+        }
+      }
+    }
+
+    Ok(SingleTransition {
+      state,
+      effect: None,
+    })
+  }
+
+  fn finished(
+    scan: Scan,
+    requested: Scan,
+    current: Bounds,
+    at: Instant,
+    history: History,
+  ) -> Result<SingleTransition<State, Effect>, Never> {
+    Ok(
+      match (
+        Equality::from(scan == requested),
+        Equality::from(current == requested.value),
+      ) {
+        (Equality::Equal, Equality::Equal) => SingleTransition {
+          state: State::Current { scan, at },
+          effect: Some(Effect::Present(history)),
+        },
+        (Equality::Equal, Equality::Unequal) => SingleTransition {
+          state: State::Idle(scan.id),
+          effect: None,
+        },
+        (Equality::Unequal, _) => SingleTransition {
+          state: State::Running(scan),
+          effect: None,
+        },
+      },
+    )
   }
 }
 
+#[doc = "Owner = Habits history reader"]
+#[doc = "Lifetime = 1 history panel session"]
+#[doc = "Cost = 1 scan in flight at a time"]
+#[doc = "Failure = A mismatched reporting range cannot replace the requested view."]
+#[doc = "Recovery = A poll can restart scanning after a range change or expiry."]
+#[doc = "Late events = Progress and completion must match the active scan generation and displayed bounds."]
+#[doc = "Authorize Initialize by history reader -> none"]
+#[doc = "Authorize Poll by history clock -> Scan"]
+#[doc = "Authorize Progress by history worker -> Present"]
+#[doc = "Authorize Finished by history worker -> Present"]
 impl SingleEffectMachine for Schedule {
   type Input = ();
   type State = State;
@@ -84,39 +168,16 @@ impl SingleEffectMachine for Schedule {
     _previous: Option<State>,
   ) -> Result<SingleTransition<State, Effect>, Never> {
     Ok(SingleTransition {
-      state: State::Idle,
+      state: State::Idle(Generation(0)),
       effect: None,
     })
   }
 
   fn handle(state: State, request: Request) -> Result<SingleTransition<State, Effect>, Never> {
     Ok(match (state, request) {
-      (State::Running(_), Request::Poll { .. }) => SingleTransition {
-        state,
-        effect: None,
-      },
+      (_, Request::Poll { bounds, at }) => return Self::poll(state, bounds, at),
       (
-        State::Current { bounds, at },
-        Request::Poll {
-          bounds: desired,
-          at: now,
-        },
-      ) => {
-        let age = now.time_since_or_zero(at);
-
-        match (Equality::from(bounds == desired), age.cmp(&INTERVAL)) {
-          (Equality::Equal, Ordering::Less) => SingleTransition {
-            state,
-            effect: None,
-          },
-          (Equality::Unequal, _) | (_, Ordering::Equal | Ordering::Greater) => {
-            return Self::scan(desired);
-          }
-        }
-      }
-      (State::Idle, Request::Poll { bounds, .. }) => return Self::scan(bounds),
-      (
-        State::Running(bounds),
+        State::Running(scan),
         Request::Progress {
           requested,
           current,
@@ -124,36 +185,20 @@ impl SingleEffectMachine for Schedule {
         },
       ) => SingleTransition {
         state,
-        effect: ((&bounds, &requested) == (&requested, &current))
+        effect: ((scan, requested.value) == (requested, current))
           .then_some(Effect::Present(history)),
       },
       (
-        State::Running(bounds),
+        State::Running(scan),
         Request::Finished {
           requested,
           current,
           at,
           history,
         },
-      ) => match (
-        Equality::from(bounds == requested),
-        Equality::from(current == requested),
-      ) {
-        (Equality::Equal, Equality::Equal) => SingleTransition {
-          state: State::Current { bounds, at },
-          effect: Some(Effect::Present(history)),
-        },
-        (Equality::Equal, Equality::Unequal) => SingleTransition {
-          state: State::Idle,
-          effect: None,
-        },
-        (Equality::Unequal, _) => SingleTransition {
-          state,
-          effect: None,
-        },
-      },
+      ) => return Self::finished(scan, requested, current, at, history),
       (
-        State::Idle | State::Current { .. },
+        State::Idle(_) | State::Current { .. },
         Request::Finished { .. } | Request::Progress { .. },
       ) => SingleTransition {
         state,
@@ -164,7 +209,7 @@ impl SingleEffectMachine for Schedule {
 }
 
 struct Pending {
-  bounds: Bounds,
+  scan: Scan,
   worker: Worker,
   reply: Receiver<History>,
   #[cfg_attr(
@@ -185,48 +230,53 @@ impl Pending {
       reason = "the scan and its window share one latest snapshot, which the window can take without blocking"
     )
   )]
-  fn start(home: &Path, config: &Path, bounds: Bounds) -> io::Result<Self> {
+  fn start(home: &Path, config: &Path, scan: Scan) -> io::Result<Self> {
     let browser_home = home.to_path_buf();
     let browser_config = config.to_path_buf();
     let (send, reply) = mpsc::sync_channel(1);
     let progress = Arc::new(Mutex::new(None));
     let latest = Arc::clone(&progress);
-    let worker = HostWorkers::default().start(String::from("habits-browser-history"), move || {
-      let Ok(history) = read(&browser_home, &browser_config, bounds, |update| {
-        #[cfg_attr(
-          dylint_lib = "explicit057_no_unbounded_wait",
-          expect(
-            explicit057_no_unbounded_wait,
-            reason = "the window acquires this mutex only to take an owned snapshot before releasing it"
-          )
-        )]
-        match latest.lock() {
-          Ok(mut slot) => *slot = Some(update),
-          Err(_interrupted) => {
-            console_core_logging::warn!("Habits browser history progress was interrupted")
+    let worker =
+      HostWorkers::default().start(String::from("habits-browser-history"), move || {
+        let Ok(history) = read(&browser_home, &browser_config, scan.value, |update| {
+          Self::publish(&latest, update)
+        });
+
+        match send.try_send(history) {
+          Ok(()) => {}
+          Err(mpsc::TrySendError::Disconnected(_)) => {
+            console_core_logging::debug!("Habits closed before the browser scan finished")
+          }
+          Err(mpsc::TrySendError::Full(_)) => {
+            console_core_logging::warn!("Habits history result slot was already occupied")
           }
         }
-
-        Ok(())
-      });
-
-      match send.try_send(history) {
-        Ok(()) => {}
-        Err(mpsc::TrySendError::Disconnected(_)) => {
-          console_core_logging::debug!("Habits closed before the browser scan finished")
-        }
-        Err(mpsc::TrySendError::Full(_)) => {
-          console_core_logging::warn!("Habits history result slot was already occupied")
-        }
-      }
-    })?;
+      })?;
 
     Ok(Self {
-      bounds,
+      scan,
       worker,
       reply,
       progress,
     })
+  }
+
+  fn publish(latest: &Mutex<Option<History>>, update: History) -> Result<(), Never> {
+    #[cfg_attr(
+      dylint_lib = "explicit057_no_unbounded_wait",
+      expect(
+        explicit057_no_unbounded_wait,
+        reason = "the window acquires this mutex only to take an owned snapshot before releasing it"
+      )
+    )]
+    match latest.lock() {
+      Ok(mut slot) => *slot = Some(update),
+      Err(_interrupted) => {
+        console_core_logging::warn!("Habits browser history progress was interrupted")
+      }
+    }
+
+    Ok(())
   }
 
   fn progress(&self) -> Result<Option<History>, Never> {
@@ -287,26 +337,30 @@ impl RefreshHistory {
       Ok(history) => history,
       Err(TryRecvError::Disconnected) => History::Invalid,
       Err(TryRecvError::Empty) => {
-        let Ok(update) = pending.progress();
-        let requested = pending.bounds;
-        self.pending = Some(pending);
-
-        return match update {
-          Some(history) => self.update_pending(requested, bounds, history),
-          None => Ok(Refresh::Unchanged),
-        };
+        return self.receive_progress(pending, bounds);
       }
     };
 
-    let requested = pending.bounds;
+    let requested = pending.scan;
     let Ok(()) = pending.join();
 
     self.finish(requested, bounds, at, history)
   }
 
+  fn receive_progress(&mut self, pending: Pending, bounds: Bounds) -> Result<Refresh, Never> {
+    let Ok(update) = pending.progress();
+    let requested = pending.scan;
+    self.pending = Some(pending);
+
+    match update {
+      Some(history) => self.update_pending(requested, bounds, history),
+      None => Ok(Refresh::Unchanged),
+    }
+  }
+
   fn update_pending(
     &mut self,
-    requested: Bounds,
+    requested: Scan,
     current: Bounds,
     history: History,
   ) -> Result<Refresh, Never> {
@@ -373,7 +427,7 @@ impl RefreshHistory {
 
   fn finish(
     &mut self,
-    requested: Bounds,
+    requested: Scan,
     current: Bounds,
     at: Instant,
     history: History,
@@ -421,6 +475,50 @@ mod tests {
   use super::*;
 
   #[test]
+  fn a_late_scan_cannot_replace_a_newer_scan_of_the_same_days() {
+    let Ok(at) = console_operating_system::unix_stream::SystemMonotonicClock::run(
+      console_core_time::monotonic_time(),
+    );
+    let current = Bounds {
+      month: 1,
+      week: 2,
+      today: 3,
+      end: 4,
+    };
+    let requested = Tagged {
+      id: Generation(1),
+      value: current,
+    };
+    let Ok(latest) = Schedule::scan(requested.id, current);
+    let Ok(progress) = Schedule::handle(
+      latest.state,
+      Request::Progress {
+        requested,
+        current,
+        history: History::NoProfiles,
+      },
+    );
+    let Ok(stale) = Schedule::handle(
+      progress.state,
+      Request::Finished {
+        requested,
+        current,
+        at,
+        history: History::Invalid,
+      },
+    );
+    assert!(progress.effect.is_none());
+    assert!(stale.effect.is_none());
+    assert!(matches!(
+      stale.state,
+      State::Running(Tagged {
+        id: Generation(2),
+        ..
+      })
+    ));
+  }
+
+  #[test]
   fn refresh_coalesces_and_discards_results_for_yesterday() {
     let Ok(at) = console_operating_system::unix_stream::SystemMonotonicClock::run(
       console_core_time::monotonic_time(),
@@ -439,13 +537,16 @@ mod tests {
     };
     let Ok(initial) = Schedule::initialize(&(), None);
     let Ok(started) = Schedule::handle(initial.state, Request::Poll { bounds: first, at });
-    assert!(matches!(started.effect, Some(Effect::Scan(bounds)) if bounds == first));
+    assert!(matches!(started.effect, Some(Effect::Scan(scan)) if scan.value == first));
     let Ok(pending) = Schedule::handle(started.state, Request::Poll { bounds: second, at });
     assert!(pending.effect.is_none());
     let Ok(stale) = Schedule::handle(
       pending.state,
       Request::Finished {
-        requested: first,
+        requested: Tagged {
+          id: Generation(1),
+          value: first,
+        },
         current: second,
         at,
         history: History::NoProfiles,
@@ -453,11 +554,28 @@ mod tests {
     );
     assert!(stale.effect.is_none());
     let Ok(retry) = Schedule::handle(stale.state, Request::Poll { bounds: second, at });
-    assert!(matches!(retry.effect, Some(Effect::Scan(bounds)) if bounds == second));
-    let Ok(finished) = Schedule::handle(
+    assert!(matches!(retry.effect, Some(Effect::Scan(scan)) if scan.value == second));
+    let Ok(late) = Schedule::handle(
       retry.state,
       Request::Finished {
-        requested: second,
+        requested: Tagged {
+          id: Generation(1),
+          value: first,
+        },
+        current: second,
+        at,
+        history: History::Invalid,
+      },
+    );
+    assert!(matches!(late.state, State::Running(scan) if scan.value == second));
+    assert!(late.effect.is_none());
+    let Ok(finished) = Schedule::handle(
+      late.state,
+      Request::Finished {
+        requested: Tagged {
+          id: Generation(2),
+          value: second,
+        },
         current: second,
         at,
         history: History::NoProfiles,

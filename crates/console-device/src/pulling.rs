@@ -11,7 +11,7 @@
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_core_state_machine::{Machine, Queue, Transition};
+use console_core_state_machine::{EffectCollector, MultiEffectMachine, Transition};
 use console_program_contract::{Command, Effect, Event, Exit, ExitStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +43,23 @@ impl Named {
 
 pub struct Pull;
 
-impl Machine for Pull {
+#[doc = "Owner = the pull run owns the selected remote and checkout"]
+#[doc = "Lifetime = 1 turn per command reply"]
+#[doc = "Cost = 1 command per step"]
+#[doc = "Failure = stop on missing device or command failure"]
+#[doc = "Recovery = recheck the checkout on the next pull"]
+#[doc = "Late events = ignore replies outside the pending step"]
+#[doc = "Authorize Initialize by runtime -> none"]
+#[doc = "Authorize Chosen by runtime -> none"]
+#[doc = "Authorize Custom by runtime -> none"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Opened by pull driver -> Run, Stop"]
+#[doc = "Authorize Replied by command runner -> Run, Print, Stop"]
+#[doc = "Authorize Stopping by runtime -> none"]
+#[doc = "Authorize Tick by runtime -> none"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Forbid Custom, Fork, Interrupt, Notify, Prompt, Spawn, Stream, Subscribe, Unsubscribe, Write"]
+impl MultiEffectMachine for Pull {
   type Input = Named;
   type State = Pulling;
   type Request = Event<console_core_never::Never>;
@@ -52,7 +68,7 @@ impl Machine for Pull {
   fn initialize(
     named: &Named,
     _previous: Option<Pulling>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Pulling, Never> {
     let Ok(opening) = initial(named);
 
@@ -62,15 +78,13 @@ impl Machine for Pull {
   fn handle(
     state: Pulling,
     event: Event<console_core_never::Never>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Pulling, Never> {
     let Ok(decided) = decide(&state, &event);
 
     decided.offered(effects)
   }
 }
-
-type Effects = Queue<Effect<console_core_never::Never>>;
 
 fn initial(
   named: &Named,

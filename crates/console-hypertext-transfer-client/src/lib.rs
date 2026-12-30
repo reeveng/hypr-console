@@ -98,7 +98,7 @@ fn target(value: &str) -> Result<(), InvalidRequest> {
 fn header(value: &str) -> Result<(), InvalidRequest> {
   value
     .bytes()
-    .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'"' | b'\\'))
+    .all(|byte| matches!(byte, b'!' | b'#'..=b'[' | b']'..=b'~'))
     .then_some(())
     .ok_or(InvalidRequest::Header)
 }

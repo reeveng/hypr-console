@@ -1,0 +1,51 @@
+warning: `std::thread::available_parallelism` bypasses workspace concurrency policy
+  --> $DIR/workers.rs:1:1
+   |
+LL | pub use std::thread::available_parallelism as width;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: request `console_operating_system_processor_budget::worker_limit` or use the supplied `console_core_parallel_execution::Workers::parallelism`. Pass the budget to `console_concurrency::map`
+   = note: `#[warn(explicit125_owned_concurrency)]` on by default
+
+warning: `std::thread::ScopedJoinHandle::join` bypasses workspace concurrency policy
+  --> $DIR/workers.rs:5:20
+   |
+LL |     let _ = worker.join();
+   |                    ^^^^
+   |
+   = help: use `console_program_lifetime::threads::join_scoped` for supervised shutdown, or `console_concurrency::map` for independent work
+
+warning: `std::sync::PoisonError::into_inner` bypasses workspace concurrency policy
+  --> $DIR/workers.rs:9:19
+   |
+LL |     let _ = error.into_inner();
+   |                   ^^^^^^^^^^
+   |
+   = help: when the protected state is safe to reuse, use `console_core_synchronization::nonpoison::unpoison` or `try_guard` on the lock result. Otherwise handle the failure explicitly
+
+warning: `std::sync::PoisonError::into_inner` bypasses workspace concurrency policy
+  --> $DIR/workers.rs:10:13
+   |
+LL |     let _ = Poison::<u16>::into_inner;
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: when the protected state is safe to reuse, use `console_core_synchronization::nonpoison::unpoison` or `try_guard` on the lock result. Otherwise handle the failure explicitly
+
+warning: `std::thread::available_parallelism` bypasses workspace concurrency policy
+  --> $DIR/workers.rs:21:13
+   |
+LL |     let _ = width();
+   |             ^^^^^
+   |
+   = help: request `console_operating_system_processor_budget::worker_limit` or use the supplied `console_core_parallel_execution::Workers::parallelism`. Pass the budget to `console_concurrency::map`
+
+warning: `std::thread::available_parallelism` bypasses workspace concurrency policy
+  --> $DIR/workers.rs:22:13
+   |
+LL |     let _ = std::thread::available_parallelism;
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: request `console_operating_system_processor_budget::worker_limit` or use the supplied `console_core_parallel_execution::Workers::parallelism`. Pass the budget to `console_concurrency::map`
+
+warning: 6 warnings emitted
+

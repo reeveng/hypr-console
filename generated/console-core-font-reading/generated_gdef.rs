@@ -198,7 +198,7 @@ impl<'a> Gdef<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Gdef::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Gdef::MIN_SIZE;
 
 impl Default for Gdef<'_> {
     fn default() -> Self {
@@ -424,7 +424,7 @@ impl<'a> AttachList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(AttachList::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - AttachList::MIN_SIZE;
 
 impl Default for AttachList<'_> {
     fn default() -> Self {
@@ -529,7 +529,7 @@ impl<'a> AttachPoint<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(AttachPoint::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - AttachPoint::MIN_SIZE;
 
 impl Default for AttachPoint<'_> {
     fn default() -> Self {
@@ -660,7 +660,7 @@ impl<'a> LigCaretList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(LigCaretList::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - LigCaretList::MIN_SIZE;
 
 impl Default for LigCaretList<'_> {
     fn default() -> Self {
@@ -772,7 +772,7 @@ impl<'a> LigGlyph<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(LigGlyph::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - LigGlyph::MIN_SIZE;
 
 impl Default for LigGlyph<'_> {
     fn default() -> Self {
@@ -984,9 +984,7 @@ impl<'a> CaretValueFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    CaretValueFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - CaretValueFormat1::MIN_SIZE;
 
 impl Default for CaretValueFormat1<'_> {
     fn default() -> Self {
@@ -1320,7 +1318,7 @@ impl<'a> MarkGlyphSets<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(MarkGlyphSets::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MarkGlyphSets::MIN_SIZE;
 
 impl Default for MarkGlyphSets<'_> {
     fn default() -> Self {

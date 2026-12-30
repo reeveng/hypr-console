@@ -1,0 +1,15 @@
+[package]
+name = "console-core-effect-reactivity"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-effect-sink = { path = "../console-core-effect-sink" }
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-effect-queue = { path = "../console-core-effect-queue" }
+console-core-effect-pull = { path = "../console-core-effect-pull" }
+
+[lints]
+workspace = true

@@ -240,10 +240,15 @@ static LISTENERS: Mutex<Vec<UnixStream>> = Mutex::new(Vec::new());
 pub struct WakeReceiver(UnixStream);
 
 impl WakeReceiver {
-  pub fn open() -> io::Result<Self> {
+  fn socket_pair() -> io::Result<(UnixStream, UnixStream)> {
     let (receiver, sender) = UnixStream::pair()?;
     receiver.set_nonblocking(true)?;
     sender.set_nonblocking(true)?;
+    Ok((receiver, sender))
+  }
+
+  pub fn open() -> io::Result<Self> {
+    let (receiver, sender) = Self::socket_pair()?;
     let mut registered = listeners()?;
     registered.retain(|peer| {
       let mut watch = [WatchSource::from((peer, Conditions::EMPTY))];
@@ -395,25 +400,23 @@ fn read_wakes(told: BorrowedFd<'_>) -> Result<WakeState, Never> {
     }
   });
 
-  Ok(
-    read
-      .flatten()
-      .fold(WakeState::default(), |heard, byte| match byte {
-        b'f' => WakeState {
-          frame: FrameReceived::Yes,
-          ..heard
-        },
-        b'c' => WakeState {
-          card: FrameReceived::Yes,
-          ..heard
-        },
-        b'r' => WakeState {
-          rows: FrameReceived::Yes,
-          ..heard
-        },
-        _somebody_else => heard,
-      }),
-  )
+  Ok(read.flatten().fold(WakeState::default(), |heard, byte| {
+    let Ok(updated) = heard.receive(byte);
+    updated
+  }))
+}
+
+impl WakeState {
+  fn receive(mut self, byte: u8) -> Result<Self, Never> {
+    match byte {
+      b'f' => self.frame = FrameReceived::Yes,
+      b'c' => self.card = FrameReceived::Yes,
+      b'r' => self.rows = FrameReceived::Yes,
+      _other => {}
+    }
+
+    Ok(self)
+  }
 }
 
 pub fn current(of: &Path, room: Size<u32>) -> Result<Option<Pixels>, Never> {
@@ -465,10 +468,7 @@ pub(crate) fn with_current<Context, T>(
     Some(looked) => {
       looked.room = room;
 
-      return match &looked.held {
-        FrameState::Decoded(pixels) => view(context, pixels, &looked.said).map(Some),
-        FrameState::Decoding | FrameState::Failed => Ok(None),
-      };
+      return looked.view(context, view);
     }
     None => {}
   }
@@ -552,26 +552,44 @@ pub fn sharpened(of: &Path, within: Size<u32>) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  let looked = match holding.frame.as_mut() {
-    Some(looked) => looked,
-    None => return Ok(()),
-  };
+  let Ok(plan) = holding.sharpen(of, within);
 
-  match (
-    looked.of.as_path() == of,
-    &looked.held,
-    within.width.cmp(&looked.asked.width),
-    within.height.cmp(&looked.asked.height),
-  ) {
-    (true, FrameState::Decoded(_), std::cmp::Ordering::Greater, _)
-    | (true, FrameState::Decoded(_), _, std::cmp::Ordering::Greater) => {}
-    _ => return Ok(()),
+  match plan {
+    Resize::Keep => Ok(()),
+    Resize::Decode => {
+      let request = holding.request(of, within);
+      submit_decode(holding, request)
+    }
   }
+}
 
-  looked.asked = within;
+enum Resize {
+  Keep,
+  Decode,
+}
 
-  let request = holding.request(of, within);
-  submit_decode(holding, request)
+impl Resident {
+  fn sharpen(&mut self, of: &Path, within: Size<u32>) -> Result<Resize, Never> {
+    let looked = match self.frame.as_mut() {
+      Some(looked) => looked,
+      None => return Ok(Resize::Keep),
+    };
+
+    match (
+      looked.of.as_path() == of,
+      &looked.held,
+      within.width.cmp(&looked.asked.width),
+      within.height.cmp(&looked.asked.height),
+    ) {
+      (true, FrameState::Decoded(_), std::cmp::Ordering::Greater, _)
+      | (true, FrameState::Decoded(_), _, std::cmp::Ordering::Greater) => {}
+      _ => return Ok(Resize::Keep),
+    }
+
+    looked.asked = within;
+
+    Ok(Resize::Decode)
+  }
 }
 
 pub fn room(of: &Path) -> Result<Option<Size<u32>>, Never> {
@@ -651,35 +669,59 @@ pub(crate) fn set_device_target(path: Option<&Path>) -> Result<DeviceRetired, Ne
     Some(holding) => holding,
     None => return Ok(DeviceRetired::No),
   };
-  let looked = match holding.frame.as_mut() {
-    Some(looked) => looked,
-    None => return Ok(DeviceRetired::No),
-  };
 
-  match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(path),
-    &::core::convert::identity(Some(looked.of.as_path())),
-  ) {
-    ::core::cmp::Ordering::Equal => set_looked(looked),
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-      set_device_target_with_looked(looked)
+  match holding.frame.as_mut() {
+    Some(looked) => looked.retarget(path),
+    None => Ok(DeviceRetired::No),
+  }
+}
+
+impl Looked {
+  fn view<Context, T>(
+    &self,
+    context: Context,
+    view: impl FnOnce(Context, &Pixels, &[String]) -> Result<T, Never>,
+  ) -> Result<Option<T>, Never> {
+    match &self.held {
+      FrameState::Decoded(pixels) => view(context, pixels, &self.said).map(Some),
+      FrameState::Decoding | FrameState::Failed => Ok(None),
     }
   }
-}
 
-fn set_looked(looked: &mut Looked) -> Result<DeviceRetired, Never> {
-  match looked.device {
-    DeviceTarget::Inactive => looked.device = DeviceTarget::Waiting,
-    DeviceTarget::Waiting | DeviceTarget::Frame(_) => {}
+  fn retarget(&mut self, path: Option<&Path>) -> Result<DeviceRetired, Never> {
+    match path.cmp(&Some(self.of.as_path())) {
+      std::cmp::Ordering::Equal => self.device.activate(),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => self.device.retire(),
+    }
   }
 
-  Ok(DeviceRetired::No)
+  fn deliver(&mut self, frame: DeviceFrame) -> Result<DeviceInsertion, Never> {
+    match self.device {
+      DeviceTarget::Inactive => return Ok(DeviceInsertion::NotTargeted),
+      DeviceTarget::Waiting | DeviceTarget::Frame(_) => {}
+    }
+
+    self.device = DeviceTarget::Frame(frame);
+    self.said.clear();
+    Ok(DeviceInsertion::Stored)
+  }
 }
 
-fn set_device_target_with_looked(looked: &mut Looked) -> Result<DeviceRetired, Never> {
-  match std::mem::replace(&mut looked.device, DeviceTarget::Inactive) {
-    DeviceTarget::Frame(_) => Ok(DeviceRetired::Yes),
-    DeviceTarget::Inactive | DeviceTarget::Waiting => Ok(DeviceRetired::No),
+impl DeviceTarget {
+  fn activate(&mut self) -> Result<DeviceRetired, Never> {
+    match self {
+      Self::Inactive => *self = Self::Waiting,
+      Self::Waiting | Self::Frame(_) => {}
+    }
+
+    Ok(DeviceRetired::No)
+  }
+
+  fn retire(&mut self) -> Result<DeviceRetired, Never> {
+    match std::mem::replace(self, Self::Inactive) {
+      Self::Frame(_) => Ok(DeviceRetired::Yes),
+      Self::Inactive | Self::Waiting => Ok(DeviceRetired::No),
+    }
   }
 }
 
@@ -728,25 +770,30 @@ pub fn insert_device(
     Some(holding) => holding,
     None => return Ok(DeviceInsertion::NotTargeted),
   };
-  let looked = match holding
-    .frame
-    .as_mut()
-    .reject(|frame| frame.of.as_path() != of)
-  {
-    Some(frame) => frame,
-    None => return Ok(DeviceInsertion::NotTargeted),
-  };
+  let Ok(insertion) = holding.deliver_device(of, DeviceFrame { fd, size, stride });
+  drop(holding);
 
-  match looked.device {
-    DeviceTarget::Inactive => return Ok(DeviceInsertion::NotTargeted),
-    DeviceTarget::Waiting | DeviceTarget::Frame(_) => {}
+  match insertion {
+    DeviceInsertion::Stored => {
+      let Ok(()) = tell(Notice::Frame);
+    }
+    DeviceInsertion::NotTargeted => {}
   }
 
-  looked.device = DeviceTarget::Frame(DeviceFrame { fd, size, stride });
-  looked.said.clear();
-  drop(holding);
-  let Ok(()) = tell(Notice::Frame);
-  Ok(DeviceInsertion::Stored)
+  Ok(insertion)
+}
+
+impl Resident {
+  fn deliver_device(&mut self, of: &Path, frame: DeviceFrame) -> Result<DeviceInsertion, Never> {
+    match self
+      .frame
+      .as_mut()
+      .reject(|current| current.of.as_path() != of)
+    {
+      Some(looked) => looked.deliver(frame),
+      None => Ok(DeviceInsertion::NotTargeted),
+    }
+  }
 }
 
 #[cfg(test)]
@@ -777,10 +824,7 @@ pub(crate) fn serial_fixture() -> Result<MutexGuard<'static, ()>, Never> {
   )]
   let turn = ONE_TEST_AT_A_TIME.lock();
 
-  Ok(match turn {
-    Ok(occupied) => occupied,
-    Err(previous_case_panicked) => previous_case_panicked.into_inner(),
-  })
+  Ok(console_core_synchronization::nonpoison::unpoison(turn))
 }
 
 #[cfg(test)]

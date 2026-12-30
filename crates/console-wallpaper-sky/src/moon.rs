@@ -108,7 +108,10 @@ mod tests {
       let apart = (later - first).abs();
 
       assert!(
-        !apart.is_nan() && !(0.001..=0.999).contains(&apart),
+        matches!(
+          (apart.is_nan(), (0.001..=0.999).contains(&apart)),
+          (false, false)
+        ),
         "{cycles} cycles on it was {apart} through"
       );
     }

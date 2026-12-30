@@ -34,8 +34,17 @@ impl Contact {
     &mut self,
     [buttons, xl, xh, yl, yh, _, _, _]: [u8; 8],
   ) -> Result<Option<Raw>, Never> {
-    let x = u32::from(u16::from_le_bytes([xl, xh]));
-    let y = u32::from(u16::from_le_bytes([yl, yh]));
+    let position = Point {
+      x: u16::from_le_bytes([xl, xh]),
+      y: u16::from_le_bytes([yl, yh]),
+    };
+    self.sample(buttons, position)
+  }
+
+  #[doc = "Apply the same contact validation to decoded USB and VM input."]
+  pub fn sample(&mut self, buttons: u8, position: Point<u16>) -> Result<Option<Raw>, Never> {
+    let x = u32::from(position.x);
+    let y = u32::from(position.y);
     let (phase, tap) = match (&self.0, buttons, x, y) {
       (Phase::Released, 1, 0..=32767, 0..=32767) => {
         (Phase::Held, Some(Raw(Point { x, y }, Edge::Press)))
@@ -52,20 +61,7 @@ impl Contact {
   }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Panel {
-  Network,
-  Sound,
-  Power,
-  Clock,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Target {
-  Tab(Panel),
-  Control,
-  Outside,
-}
+pub use console_program_contract::services::desktop::controls::{Panel, Target};
 
 impl Raw {
   pub fn oriented(self, panel: Size<u64>) -> Result<Touch, Never> {
@@ -87,26 +83,7 @@ impl Raw {
 
 impl Touch {
   pub fn target(self) -> Result<Target, Never> {
-    let point = self.position;
-    Ok(match point.y {
-      0..1638 => {
-        let Ok(tab) = Panel::at(point.x);
-        Target::Tab(tab)
-      }
-      1638..3277 => Target::Control,
-      _ => Target::Outside,
-    })
-  }
-}
-
-impl Panel {
-  fn at(x: u32) -> Result<Self, Never> {
-    Ok(match x {
-      0..8192 => Self::Network,
-      8192..16384 => Self::Sound,
-      16384..24576 => Self::Power,
-      24576.. => Self::Clock,
-    })
+    Target::at(self.position)
   }
 }
 
@@ -183,6 +160,28 @@ mod tests {
         _ => Panel::Clock,
       };
       assert_eq!(normal, Target::Tab(expected));
+    }
+  }
+
+  #[test]
+  fn decoded_coordinates_follow_the_same_contact_lifetime_as_usb() {
+    let mut decoded = Contact::default();
+    let mut usb = Contact::default();
+    for (buttons, x, y) in [
+      (1, 123_u16, 456_u16),
+      (1, 300, 900),
+      (0, 32767, 32767),
+      (1, 32768, 0),
+      (1, 0, 0),
+      (0, 0, 0),
+      (1, 0, 0),
+    ] {
+      let [xl, xh] = x.to_le_bytes();
+      let [yl, yh] = y.to_le_bytes();
+      let Ok(expected) = usb.report([buttons, xl, xh, yl, yh, 0, 0, 0]);
+      let Ok(actual) = decoded.sample(buttons, Point { x, y });
+      let unpack = |Raw(position, edge)| (position, edge);
+      assert_eq!(actual.map(unpack), expected.map(unpack));
     }
   }
 

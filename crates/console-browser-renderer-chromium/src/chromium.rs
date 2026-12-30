@@ -39,7 +39,8 @@ use std::io::{self, BufRead, BufReader};
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use console_waiting::clock::Instant;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use console_browser_renderer::keys::PageKey;
 use console_browser_renderer::privacy::Browsing;
@@ -809,17 +810,21 @@ enum Message {
 struct Reply {
   id: u64,
   session: Option<String>,
-  result: Option<Value>,
-  error: Option<Value>,
+  body: ReplyBody,
+}
+
+enum ReplyBody {
+  Result(Value),
+  Error(Value),
+  Missing,
 }
 
 impl Reply {
   fn outcome(self, method: &str) -> io::Result<Value> {
-    match self.error {
-      Some(error) => Err(io::Error::other(format!("{method}: {error}"))),
-      None => self
-        .result
-        .ok_or_else(|| invalid("Chromium returned a reply without a result")),
+    match self.body {
+      ReplyBody::Result(value) => Ok(value),
+      ReplyBody::Error(error) => Err(io::Error::other(format!("{method}: {error}"))),
+      ReplyBody::Missing => Err(invalid("Chromium returned a reply without a result")),
     }
   }
 }
@@ -1599,20 +1604,24 @@ impl Chromium {
 
   fn reply(&mut self, pipe: &mut Pipe, reply: Reply) -> io::Result<()> {
     let Ok(purpose) = self.reply_purpose(reply.id);
+    let result = match reply.body {
+      ReplyBody::Result(value) => Some(value),
+      ReplyBody::Error(_) | ReplyBody::Missing => None,
+    };
 
     match purpose {
-      ReplyPurpose::Snapshot => self.snapshot_reply(reply.result),
-      ReplyPurpose::Navigation => self.navigation_reply(reply.result),
+      ReplyPurpose::Snapshot => self.snapshot_reply(result),
+      ReplyPurpose::Navigation => self.navigation_reply(result),
       ReplyPurpose::Article => self.advance_reader(
         pipe,
         reading::Request::Reply {
-          command: reply.id,
-          result: reply.result,
+          command_id: reply.id,
+          result,
         },
       ),
       ReplyPurpose::History(direction) => {
         self.history = None;
-        self.visit_history(pipe, direction, reply.result.as_ref())
+        self.visit_history(pipe, direction, result.as_ref())
       }
       ReplyPurpose::Other => Ok(()),
     }
@@ -1757,7 +1766,7 @@ impl Chromium {
   fn page_event(&mut self, pipe: &mut Pipe, event: PageEvent) -> io::Result<()> {
     match event {
       PageEvent::Screencast(frame) => self.frame(pipe, frame),
-      PageEvent::Finished => self.load_completed(pipe),
+      PageEvent::LoadEventFired => self.load_completed(pipe),
       PageEvent::TitleChanged(title) => self.event(&Event::Title(title), None),
       PageEvent::FileChooser(id) => {
         self.file_chooser = Some(id);

@@ -51,10 +51,10 @@ impl ExpectedFace {
 
 #[derive(Clone)]
 pub(super) enum DiscoveryProvider {
-    Bounded(Arc<system::SystemCatalog>),
+    Bounded(Arc<system::SystemCatalogue>),
     #[cfg(feature = "experimental-system-font-query")]
     Platform {
-        catalog: Arc<platform::PlatformCatalog>,
+        catalogue: Arc<platform::PlatformCatalogue>,
         explicit: Arc<Database>,
     },
 }
@@ -67,12 +67,12 @@ impl DiscoveryProvider {
         accept: &mut dyn FnMut(FontSelection, bool) -> Result<Option<ID>, NativeFontError>,
     ) -> Result<Option<ID>, NativeFontError> {
         match self {
-            Self::Bounded(catalog) => match catalog.select(font, control)? {
+            Self::Bounded(catalogue) => match catalogue.select(font, control)? {
                 Some(selection) => accept(selection, false),
                 None => Ok(None),
             },
             #[cfg(feature = "experimental-system-font-query")]
-            Self::Platform { catalog, explicit } => catalog.select(font, explicit, control, accept),
+            Self::Platform { catalogue, explicit } => catalogue.select(font, explicit, control, accept),
         }
     }
 
@@ -85,9 +85,9 @@ impl DiscoveryProvider {
         accept: &mut dyn FnMut(FontCandidate) -> Result<Option<ID>, NativeFontError>,
     ) -> Result<Option<ID>, NativeFontError> {
         match self {
-            Self::Bounded(catalog) => catalog.fallback(character, base, excluded, control, accept),
+            Self::Bounded(catalogue) => catalogue.fallback(character, base, excluded, control, accept),
             #[cfg(feature = "experimental-system-font-query")]
-            Self::Platform { catalog, explicit } => {
+            Self::Platform { catalogue, explicit } => {
                 for face in explicit.faces() {
                     control.terminal_checkpoint_at(OperationPhase::Layout)?;
                     if excluded.iter().any(|used| system::same_face(used, face)) {
@@ -97,7 +97,7 @@ impl DiscoveryProvider {
                         return Ok(Some(id));
                     }
                 }
-                for candidate in catalog.fallback_candidates(character, base, control)? {
+                for candidate in catalogue.fallback_candidates(character, base, control)? {
                     control.terminal_checkpoint_at(OperationPhase::Layout)?;
                     if let Some(id) = accept(platform::candidate(candidate)?)? {
                         return Ok(Some(id));
@@ -108,9 +108,9 @@ impl DiscoveryProvider {
         }
     }
 
-    pub(super) fn catalog_face_count(&self) -> Option<usize> {
+    pub(super) fn catalogue_face_count(&self) -> Option<usize> {
         match self {
-            Self::Bounded(catalog) => Some(catalog.database.faces().count()),
+            Self::Bounded(catalogue) => Some(catalogue.database.faces().count()),
             #[cfg(feature = "experimental-system-font-query")]
             Self::Platform { .. } => None,
         }

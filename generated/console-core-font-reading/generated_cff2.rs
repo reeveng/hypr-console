@@ -143,7 +143,7 @@ impl<'a> Cff2Header<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Cff2Header::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Cff2Header::MIN_SIZE;
 
 impl Default for Cff2Header<'_> {
     fn default() -> Self {
@@ -282,7 +282,7 @@ impl<'a> Index<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Index::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Index::MIN_SIZE;
 
 impl Default for Index<'_> {
     fn default() -> Self {

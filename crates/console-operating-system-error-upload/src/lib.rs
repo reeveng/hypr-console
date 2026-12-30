@@ -4,14 +4,18 @@ use std::io;
 
 use console_core_never::Never;
 
-#[cfg(target_os = "linux")]
-mod linux;
-
 pub type Upload = fn() -> io::Result<()>;
 
-pub fn local() -> Result<Option<Upload>, Never> {
-  cfg_select! {
-    target_os = "linux" => Ok(Some(linux::upload)),
-    _ => Ok(None),
+cfg_select! {
+  target_os = "linux" => {
+    mod linux;
+    const UPLOAD: Option<Upload> = Some(linux::upload);
   }
+  _ => {
+    const UPLOAD: Option<Upload> = None;
+  }
+}
+
+pub fn local() -> Result<Option<Upload>, Never> {
+  Ok(UPLOAD)
 }

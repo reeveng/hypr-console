@@ -248,7 +248,7 @@ enum ColorFrame<'a> {
 }
 
 impl ColorFrame<'_> {
-  fn complete(
+  fn resolve_color_space(
     self,
     base: Option<ColorSpaceType>,
     cache: &Cache,
@@ -325,7 +325,7 @@ fn finish_color(
   cache: &Cache,
 ) -> Result<Option<ColorSpaceType>, console_core_never::Never> {
   for frame in held.into_iter().rev() {
-    let Ok(completed) = frame.complete(base, cache);
+    let Ok(completed) = frame.resolve_color_space(base, cache);
     base = completed;
   }
 

@@ -87,7 +87,7 @@ use console_core_time::Duration;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 pub const CPUS: &str = "/sys/devices/system/cpu";
 

@@ -14,12 +14,15 @@
 use core::cell::UnsafeCell;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicU8, Ordering};
 
 use console_core_never::Never;
 
+const AVAILABLE: u8 = 0;
+const LOCKED: u8 = 1;
+
 pub struct SpinLock<T> {
-  held: AtomicBool,
+  ownership: AtomicU8,
   value: UnsafeCell<T>,
 }
 
@@ -28,7 +31,7 @@ pub struct SpinLock<T> {
   dylint_lib = "explicit069_lock_discipline",
   expect(
     explicit069_lock_discipline,
-    reason = "the acquire and release of held make the UnsafeCell exclusive to a single Guard, and T can move between guards on different threads"
+    reason = "the acquire and release of ownership make the UnsafeCell exclusive to a single Guard, and T can move between guards on different threads"
   )
 )]
 #[cfg_attr(
@@ -38,6 +41,7 @@ pub struct SpinLock<T> {
     reason = "the guard transfers exclusive access to the cell with an acquire-release protocol and a Send bound"
   )
 )]
+// SAFETY REVIEW: owner=SpinLock holding a Send value | bounds=one UnsafeCell per lock | lifetime=guard borrows the lock | synchronization=successful Acquire pairs with Release on drop
 unsafe impl<T: Send> Sync for SpinLock<T> {}
 
 pub struct Guard<'lock, T> {
@@ -49,7 +53,7 @@ impl<T> SpinLock<T> {
   #[must_use]
   pub const fn new(value: T) -> Result<Self, Never> {
     Ok(SpinLock {
-      held: AtomicBool::new(false),
+      ownership: AtomicU8::new(AVAILABLE),
       value: UnsafeCell::new(value),
     })
   }
@@ -64,15 +68,17 @@ impl<T> SpinLock<T> {
   )]
   pub fn try_lock(&self) -> Result<Option<Guard<'_, T>>, Never> {
     Ok(
-      match self
-        .held
-        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-      {
-        Ok(_unheld) => Some(Guard {
+      match self.ownership.compare_exchange(
+        AVAILABLE,
+        LOCKED,
+        Ordering::Acquire,
+        Ordering::Relaxed,
+      ) {
+        Ok(_available) => Some(Guard {
           lock: self,
           local: PhantomData,
         }),
-        Err(_held) => None,
+        Err(_locked) => None,
       },
     )
   }
@@ -109,6 +115,7 @@ impl<T> Deref for Guard<'_, T> {
   )]
   fn deref(&self) -> &T {
     // SAFETY: this guard holds the acquired flag, and a shared guard borrow cannot overlap a mutable guard borrow.
+    // SAFETY REVIEW: owner=current guard | bounds=one initialized value in the lock cell | lifetime=shared borrow ends before guard drop | synchronization=held flag excludes competing guards
     unsafe { &*self.lock.value.get() }
   }
 }
@@ -123,6 +130,7 @@ impl<T> DerefMut for Guard<'_, T> {
   )]
   fn deref_mut(&mut self) -> &mut T {
     // SAFETY: only the guard holding the acquired flag can reach the cell, and this mutable guard borrow excludes all other access.
+    // SAFETY REVIEW: owner=current guard | bounds=one initialized value in the lock cell | lifetime=unique borrow ends before guard drop | synchronization=exclusive guard borrow and acquired flag
     unsafe { &mut *self.lock.value.get() }
   }
 }
@@ -133,9 +141,9 @@ impl<T> Drop for Guard<'_, T> {
       dylint_lib = "explicit069_lock_discipline",
       expect(
         explicit069_lock_discipline,
-        reason = "Release publishes the protected value to the next successful Acquire of held"
+        reason = "Release publishes the protected value to the next successful Acquire of ownership"
       )
     )]
-    self.lock.held.store(false, Ordering::Release);
+    self.lock.ownership.store(AVAILABLE, Ordering::Release);
   }
 }

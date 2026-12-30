@@ -26,7 +26,7 @@ fn shared_support_vectors_match_renderer_projection() {
 }
 
 #[test]
-fn unknown_catalog_ids_remain_visible_and_resolve_to_unverified() {
+fn unknown_catalogue_ids_remain_visible_and_resolve_to_unverified() {
     let query: ThemeSupportQueryV1 = serde_json::from_str(
         r#"{
             "schema_version": 1,
@@ -35,7 +35,7 @@ fn unknown_catalog_ids_remain_visible_and_resolve_to_unverified() {
             "subject": {"kind": "rule", "target": "future-target", "facet": "future-facet"}
         }"#,
     )
-    .expect("unknown catalog ids remain valid discovery input");
+    .expect("unknown catalogue ids remain valid discovery input");
 
     let support = describe_theme_support(&query);
 

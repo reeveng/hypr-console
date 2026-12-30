@@ -391,7 +391,10 @@ fn word_part(cluster: &str) -> Result<WordPart, Never> {
       cluster.chars().all(char::is_whitespace).then_some(()),
       cluster
         .chars()
-        .any(|part| part.is_alphanumeric() || part == '_')
+        .any(|part| match part {
+          '_' => true,
+          _ => part.is_alphanumeric(),
+        })
         .then_some(()),
     ) {
       (Some(()), _) => WordPart::Space,

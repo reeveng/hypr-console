@@ -25,8 +25,9 @@
 
 use console_core_atomic_writes::Effect;
 use console_core_never::Never;
+use console_core_schema::{Choices, Sentinel};
 use console_core_words::Words;
-use console_defaults::{Setting, Store};
+use console_defaults::{Preference, Store};
 use console_login_window::protocol::{FromGreeter, ToGreeter};
 use console_login_window::stored_pattern::{
   self, Hash, PatternAttempts, PatternStoreError, StoredPattern,
@@ -47,6 +48,7 @@ pub const SETTING: &str = "lock-screen";
 const METHOD_SETTING: &str = "lock-screen-method";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Words)]
+#[schema(key)]
 pub enum Method {
   #[default]
   #[words(key = "pattern", label = "Pattern")]
@@ -61,25 +63,33 @@ impl Method {
   pub const ALL: [Self; 3] = [Self::Fingerprint, Self::Pattern, Self::Password];
 }
 
-#[must_use = "this effect does nothing until it is run"]
-pub fn preferred<Dependency: Store>() -> impl Effect<Option<Method>, Never, Dependency> {
-  |settings: &mut Dependency| {
-    let Ok(value) = console_defaults::setting(METHOD_SETTING).run(settings);
+pub const METHOD: Preference<Sentinel<Choices<Method>>> = Preference {
+  key: METHOD_SETTING,
+  schema: Sentinel {
+    schema: Method::SCHEMA,
+    none: "automatic",
+  },
+  fallback: None,
+};
 
-    value.as_deref().map_or(Ok(None), Method::from_key)
-  }
+pub const LOCK: Preference<Choices<LockScreen>> = Preference {
+  key: SETTING,
+  schema: LockScreen::SCHEMA,
+  fallback: LockScreen::On,
+};
+
+#[must_use = "read the selected unlock method"]
+pub fn preferred<Dependency: Store>() -> impl Effect<Option<Method>, Never, Dependency> {
+  METHOD.current()
 }
 
-#[must_use = "this effect does nothing until it is run"]
+#[must_use = "save the selected unlock method"]
 pub fn prefer<Dependency: Store>(method: Option<Method>) -> impl Effect<(), Never, Dependency> {
-  let Ok(value) = method.map_or(Ok("automatic"), |choice| choice.key());
-  console_defaults::set(Setting {
-    key: METHOD_SETTING,
-    value,
-  })
+  METHOD.choose(method)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
+#[schema(key)]
 pub enum LockScreen {
   #[words(key = "on")]
   On,
@@ -97,33 +107,24 @@ impl LockScreen {
 }
 
 pub fn read(setting: Option<&str>) -> Result<LockScreen, Never> {
-  read_switch(SETTING, setting)
+  LOCK.read(setting)
 }
 
-fn read_switch(key: &str, setting: Option<&str>) -> Result<LockScreen, Never> {
-  let said = match setting {
-    Some(text) => text,
-    None => return Ok(LockScreen::On),
-  };
-  let Ok(found) = LockScreen::from_key(said);
-
-  match found {
-    Some(chosen) => Ok(chosen),
-    None => {
-      console_core_logging::warn!("{key}={said} is invalid; using on");
-
-      Ok(LockScreen::On)
-    }
-  }
+pub fn from_snapshot(
+  profile: &console_defaults::Profile,
+  pattern: &Result<StoredPattern, PatternStoreError>,
+) -> Result<LockScreen, Never> {
+  let Ok(method) = METHOD.resolve(profile);
+  let Ok(told) = profile.value(LOCK.key);
+  configured(told, pattern, method)
 }
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn current<Dependency: Preferences>() -> impl Effect<LockScreen, Never, Dependency> {
   |services: &mut Dependency| {
     let Ok(pattern) = session_pattern().run(services);
-    let Ok(method) = preferred().run(services);
-
-    for_method(&pattern, method).run(services)
+    let Ok(profile) = console_defaults::snapshot().run(services);
+    from_snapshot(&profile, &pattern)
   }
 }
 
@@ -165,24 +166,14 @@ fn configured(
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn choose<Dependency: Store>(chosen: LockScreen) -> impl Effect<(), Never, Dependency> {
-  set_switch(SETTING, chosen)
-}
-
-#[must_use = "this effect does nothing until it is run"]
-fn set_switch<Dependency: Store>(
-  key: &str,
-  chosen: LockScreen,
-) -> impl Effect<(), Never, Dependency> {
-  let Ok(value) = chosen.key();
-
-  console_defaults::set(Setting { key, value })
+  LOCK.choose(chosen)
 }
 
 pub fn respond(
   said: &FromGreeter,
   hash: Option<&Hash>,
   attempts: &mut PatternAttempts,
-  now: std::time::Instant,
+  now: console_waiting::clock::Instant,
 ) -> Result<Option<ToGreeter>, Never> {
   Ok(match said {
     FromGreeter::Login(letters) => {
@@ -200,6 +191,27 @@ pub fn respond(
 mod tests {
   use super::*;
   use console_login_window::stored_pattern::{self, NOT_THE_PATTERN};
+
+  #[test]
+  fn automatic_method_and_absent_lock_are_distinct_from_explicit_choices() {
+    use console_core_schema::{Codec, laws};
+    assert_eq!(METHOD.schema.decode("automatic"), Ok(None));
+
+    for method in Method::ALL {
+      assert_eq!(laws::round_trip(&METHOD.schema, &Some(method)), Ok(()));
+    }
+
+    let Ok(profile) = console_defaults::Profile::from_text("lock-screen-method=password");
+    assert_eq!(
+      from_snapshot(&profile, &Ok(StoredPattern::Absent)),
+      Ok(LockScreen::On)
+    );
+    let Ok(automatic) = console_defaults::Profile::from_text("lock-screen-method=automatic");
+    assert_eq!(
+      from_snapshot(&automatic, &Ok(StoredPattern::Absent)),
+      Ok(LockScreen::Off)
+    );
+  }
 
   #[test]
   fn alternate_unlock_methods_can_enable_locking_without_a_pattern() {

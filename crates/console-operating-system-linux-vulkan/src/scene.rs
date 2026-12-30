@@ -32,12 +32,17 @@ impl Image<'_> {
     let Ok(pixels) = fixed_index(self.pixels.len());
     let Ok(columns) = fixed_index(self.columns.len());
     let Ok(rows) = fixed_index(self.rows.len());
-    let valid = pixels == area
-      && area > 0
-      && columns == u64::from(size.width)
-      && rows == u64::from(size.height)
-      && self.columns.iter().all(|&x| x < upright.width)
-      && self.rows.iter().all(|&y| y < upright.height);
+    let valid = match (
+      pixels == area,
+      area,
+      columns == u64::from(size.width),
+      rows == u64::from(size.height),
+    ) {
+      (true, 1.., true, true) => [(self.columns, upright.width), (self.rows, upright.height)]
+        .into_iter()
+        .all(|(samples, bound)| samples.iter().all(|&sample| sample < bound)),
+      _ => false,
+    };
     valid
       .then_some(())
       .ok_or_else(|| io::Error::other("invalid Vulkan image bounds or samples"))?;

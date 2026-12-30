@@ -45,12 +45,14 @@ console-onscreen.workspace = true
 console-operating-system.workspace = true
 console-draw-painting.workspace = true
 console-draw-surface.workspace = true
+console-input-configuration = { workspace = true, features = ["panel"] }
 console-response-times.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+console-input-event-devices.workspace = true
 criterion.workspace = true
 
 [[bench]]

@@ -1,6 +1,7 @@
 //! Host process lifetimes and detached child handles.
 
 use console_core_never::Never;
+pub use console_core_state_machine::process::{Insistence, Interruption};
 use std::io;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output};
 
@@ -45,34 +46,9 @@ impl Children for LocalChildren {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Insistence {
-  Ask,
-  Insist,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reached {
   Yes,
   Gone,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum Interruption {
-  #[default]
-  None,
-  Requested,
-  Insisting,
-}
-
-impl Interruption {
-  pub fn again(self) -> Result<(Insistence, Interruption), Never> {
-    Ok(match self {
-      Interruption::None => (Insistence::Ask, Interruption::Requested),
-      Interruption::Requested | Interruption::Insisting => {
-        (Insistence::Insist, Interruption::Insisting)
-      }
-    })
-  }
 }
 
 #[derive(Debug)]

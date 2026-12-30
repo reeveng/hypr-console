@@ -1,4 +1,6 @@
 use super::*;
+use console_core_places::Base;
+use console_core_search::{Match, Query};
 use console_package_manager::{flatpak, system};
 
 pub(super) const DESKTOP: [&str; 6] =
@@ -66,7 +68,7 @@ fn engine_argument(names: &[String]) -> Result<String> {
 
 pub(super) fn install_engines(user: &Account, names: &[String]) -> Result<()> {
   let selection = engine_argument(names)?;
-  let state = user.home.join(STATE);
+  let Ok(state) = user.setup_state();
   LocalFiles::run(filesystem::create_private_folders(&state))?;
   let link = state.join("browser-engines");
   let entry = existing(&link)?;
@@ -110,17 +112,25 @@ fn probe(path: impl AsRef<Path>) -> Result<String, Never> {
 pub(super) fn platform() -> Result<Platform, Never> {
   let Ok(product) = probe("/sys/class/dmi/id/product_name");
   let Ok(family) = probe("/sys/class/dmi/id/product_family");
-  let legion = [product, family]
-    .iter()
-    .any(|name| name.to_lowercase().contains("legion go"));
-
-  Ok(match Membership::from(legion) {
-    Membership::Included => Platform::Handheld,
-    Membership::Excluded => Platform::Desktop,
-  })
+  Platform::identified([&product, &family])
 }
 
 impl Platform {
+  fn identified(names: [&str; 2]) -> Result<Self, Never> {
+    let Ok(legion) = Query::new("Legion Go");
+
+    for name in names {
+      let Ok(found) = legion.matches_text(name);
+
+      match found {
+        Match::Found => return Ok(Self::Handheld),
+        Match::Absent => {}
+      }
+    }
+
+    Ok(Self::Desktop)
+  }
+
   fn groups(self) -> Result<&'static [&'static str], Never> {
     Ok(match self {
       Self::Handheld => &["services", "launchers"],
@@ -134,7 +144,10 @@ impl Platform {
     Ok(match (key, self, manager) {
       ("login", Self::Desktop, "sddm") => Membership::Included,
       ("login", _, _) => Membership::Excluded,
-      _ => Membership::from(!DESKTOP.contains(&key) || allowed.contains(&key)),
+      _ => Membership::from(!matches!(
+        (DESKTOP.contains(&key), allowed.contains(&key)),
+        (true, false)
+      )),
     })
   }
 }
@@ -184,10 +197,8 @@ fn device() -> Result<Device> {
 
 fn service(user: &Account, name: &str) -> Result<Presence> {
   let unit = desktop::service_unit(name)?;
-  let link = under(
-    &user.home.join(".config/systemd/user/console.target.wants"),
-    name,
-  )?;
+  let Ok(config) = Base::Configuration.under(&user.home);
+  let link = under(&config.join("systemd/user/console.target.wants"), name)?;
   let entry = current(&link)?;
   let Ok(installed) = file(&unit);
   Ok(match Presence::from(installed == Presence::Present) {
@@ -317,19 +328,20 @@ fn apps(user: &Account) -> Result<()> {
     file(&p.join("inputplumber.service")) == Ok(Presence::Present)
   });
   let Ok(pamac) = file(Path::new("/usr/bin/pamac-manager"));
-  let freetube = file(Path::new("/usr/bin/freetube")) == Ok(Presence::Present)
-    || [
-      PathBuf::from("/var/lib/flatpak"),
-      user.home.join(".local/share/flatpak"),
-    ]
-    .iter()
-    .any(|base| {
-      existing(&base.join("app").join(FREETUBE).join("current")).is_ok_and(|m| m.is_some())
-    });
+  let Ok(data) = Base::Share.under(&user.home);
+  let freetube = match file(Path::new("/usr/bin/freetube")) {
+    Ok(Presence::Present) => true,
+    Ok(Presence::Absent) => [PathBuf::from("/var/lib/flatpak"), data.join("flatpak")]
+      .iter()
+      .any(|base| {
+        existing(&base.join("app").join(FREETUBE).join("current")).is_ok_and(|m| m.is_some())
+      }),
+  };
   println!(
     "InputPlumber enabled {plumber:?}. Pamac installed {pamac:?}. FreeTube installed {freetube}"
   );
-  let folder = user.home.join(STATE).join("browser-engines/bin");
+  let Ok(state) = user.setup_state();
+  let folder = state.join("browser-engines/bin");
 
   for engine in ENGINES {
     let binary = under(&folder, format!("console-browser-renderer-{engine}"))?;
@@ -450,13 +462,15 @@ fn defaults(user: &Account) -> Result<Answers> {
 }
 
 fn preserve(user: &Account, answers: &mut Answers) -> Result<()> {
+  let Ok(config) = Base::Configuration.under(&user.home);
+
   for (key, name) in [
-    ("gtk", ".config/gtk-3.0/gtk.css"),
-    ("qt", ".config/kdeglobals"),
-    ("terminal", ".config/alacritty/alacritty.toml"),
-    ("handlers", ".config/mimeapps.list"),
+    ("gtk", "gtk-3.0/gtk.css"),
+    ("qt", "kdeglobals"),
+    ("terminal", "alacritty/alacritty.toml"),
+    ("handlers", "mimeapps.list"),
   ] {
-    let path = under(&user.home, name)?;
+    let path = under(&config, name)?;
     let Ok(present) = file(&path);
 
     match present {
@@ -467,11 +481,11 @@ fn preserve(user: &Account, answers: &mut Answers) -> Result<()> {
     let _old = answers.insert(key.to_owned(), false);
   }
 
-  preserve_terminal(user, answers)
+  preserve_terminal(&config, answers)
 }
 
-fn preserve_terminal(user: &Account, answers: &mut Answers) -> Result<()> {
-  let terminals = optional(user.home.join(".config/xdg-terminals.list"))?;
+fn preserve_terminal(config: &Path, answers: &mut Answers) -> Result<()> {
+  let terminals = optional(config.join("xdg-terminals.list"))?;
   let other = terminals
     .as_bytes()
     .first()
@@ -487,7 +501,8 @@ fn preserve_terminal(user: &Account, answers: &mut Answers) -> Result<()> {
 }
 
 fn restore_choices(user: &Account, answers: &mut Answers) -> Result<()> {
-  let choices = user.home.join(STATE).join("choices.json");
+  let Ok(state) = user.setup_state();
+  let choices = state.join("choices.json");
   let Ok(present) = file(&choices);
 
   match present {
@@ -527,7 +542,8 @@ fn save(user: &Account, answers: &Answers) -> Result<()> {
     .collect::<Vec<_>>();
   desktop::apply(user, &groups)?;
   let data = serde_json::to_vec_pretty(answers)?;
-  write(&user.home.join(STATE).join("choices.json"), &data, 0o600)
+  let Ok(state) = user.setup_state();
+  write(&state.join("choices.json"), &data, 0o600)
 }
 
 fn chosen(answers: &Answers, options: [&str; 3]) -> Result<Vec<String>, Never> {
@@ -663,7 +679,8 @@ fn first_run(user: &Account, id: &str) -> Result<Choice> {
     .as_array::<32>()
     .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
     .require("Invalid machine ID")?;
-  let stamp = under(&user.home.join(STATE), format!("first-run-{machine}"))?;
+  let Ok(state) = user.setup_state();
+  let stamp = under(&state, format!("first-run-{machine}"))?;
   stamp_first_visit(&stamp)
 }
 
@@ -752,7 +769,8 @@ mod tests {
     let tree = crate::tests::scratch()?;
     let Ok(user) = crate::tests::user(&tree);
     check_visits(&user)?;
-    let Ok(choices) = file(&user.home.join(STATE).join("choices.json"));
+    let Ok(state) = user.setup_state();
+    let Ok(choices) = file(&state.join("choices.json"));
     assert_eq!(choices, Presence::Absent);
     let entry = existing(&user.config)?;
     assert!(entry.is_none());
@@ -773,6 +791,23 @@ mod tests {
   }
 
   #[test]
+  fn product_or_family_can_identify_a_handheld() {
+    assert_eq!(
+      Platform::identified(["Lenovo Legion GO", ""]),
+      Ok(Platform::Handheld)
+    );
+    assert_eq!(
+      Platform::identified(["83E1", "LEGION Go"]),
+      Ok(Platform::Handheld)
+    );
+    assert_eq!(
+      Platform::identified(["Legion", "Go"]),
+      Ok(Platform::Desktop)
+    );
+    assert_eq!(Platform::identified(["", ""]), Ok(Platform::Desktop));
+  }
+
+  #[test]
   fn setup_policy_for_each_platform_and_manager() {
     for platform in [Platform::Handheld, Platform::Desktop] {
       for manager in ["sddm", "Console", "unknown"] {
@@ -788,9 +823,12 @@ mod tests {
   fn expected_offer(device: Platform, inputs: (&str, &str)) -> Result<Membership, Never> {
     let (key, manager) = inputs;
     let restricted = ["login", "gtk", "qt", "terminal", "handlers"].contains(&key);
-    let blocked = restricted && device == Platform::Handheld;
-    let unsupported = key == "login" && manager != "sddm";
-    Ok(Membership::from(!blocked && !unsupported))
+    let blocked = matches!((restricted, device), (true, Platform::Handheld));
+    let unsupported = matches!((key, manager != "sddm"), ("login", true));
+    Ok(Membership::from(matches!(
+      (blocked, unsupported),
+      (false, false)
+    )))
   }
 
   #[test]

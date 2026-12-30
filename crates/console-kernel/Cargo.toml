@@ -14,19 +14,14 @@ name = "console_kernel"
 path = "src/lib.rs"
 
 [features]
-native-session = ["dep:console-kernel-files", "dep:console-kernel-programs", "dep:console-kernel-software"]
 paravirtual-devices = ["dep:console-kernel-paravirtual-devices"]
 
 [dependencies]
 console-core-application-programming-interface-compatibility.workspace = true
 console-core-universally-unique-identifiers.workspace = true
-console-kernel-files = { workspace = true, optional = true }
-console-kernel-programs = { workspace = true, optional = true }
-console-kernel-software = { workspace = true, optional = true }
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-kernel-paravirtual-devices = { workspace = true, optional = true }
-console-kernel-site-isolation.workspace = true
 console-core-bitmap-font.workspace = true
 console-core-checksums.workspace = true
 console-core-geometry.workspace = true
@@ -35,8 +30,6 @@ console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 console-core-operation-slots = { path = "../console-core-operation-slots" }
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
-console-core-uniform-resource-locators = { path = "../console-core-uniform-resource-locators", default-features = false, features = ["alloc"] }
-console-core-web-engine.workspace = true
 console-kernel-handles.workspace = true
 console-core-computer-concepts.workspace = true
 

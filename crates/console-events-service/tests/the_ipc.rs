@@ -4,13 +4,13 @@ mod fixture;
 pub mod pool;
 
 use console_core_time::Duration;
+use console_waiting::clock::Instant;
 use std::cell::Cell;
 use std::io::{BufReader, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::Path;
 use std::sync::mpsc::{TrySendError, sync_channel};
-use std::time::Instant;
 
 use console_compositor::workspace_snapshot::{QueryPlan, capture_at_with_clock};
 use console_core_atomic_writes::{LocalFiles, filesystem};
@@ -27,17 +27,17 @@ use console_program_lifetime::threads::{Cause, Exit, Fiber};
 use console_waiting::clock::{SystemMonotonicClock, TestClock};
 use pool::{BEFORE_LONG, Failure, change, serve_at, socket, up};
 
+const INVOCATION: &str = "0123456789abcdef0123456789abcdef";
+
 #[test]
 fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
   let binary = Path::new(env!("CARGO_BIN_EXE_console-events"));
-  let invocation = "0123456789abcdef0123456789abcdef";
   let runtime = fixture::Runtime::named("relay-stop")?;
   let Ok(directory) = runtime.directory();
   let application = directory.join("console");
   console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::create_directory(&application),
   )?;
-  let control = application.join("stop");
   let socket = application.join("events.sock");
 
   let Ok(mut absent) = command_for(binary);
@@ -51,11 +51,20 @@ fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
     managed
       .arg("--managed")
       .env("XDG_RUNTIME_DIR", directory)
-      .env("INVOCATION_ID", invocation),
+      .env("INVOCATION_ID", INVOCATION),
     &socket,
   )?;
   let ready = ping(&socket)?;
   assert_eq!(ready, Reply::Pong);
+  stop_managed(directory, &mut relay)
+}
+
+#[cfg(test)]
+fn stop_managed(directory: &Path, relay: &mut fixture::Process) -> Result<(), Failure> {
+  let binary = Path::new(env!("CARGO_BIN_EXE_console-events"));
+  let application = directory.join("console");
+  let control = application.join("stop");
+  let socket = application.join("events.sock");
   let Ok(pid) = relay.pid();
   #[cfg_attr(
     dylint_lib = "explicit086_no_climbing_join",
@@ -64,7 +73,7 @@ fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
       reason = "the only interpolated value is the numeric PID"
     )
   )]
-  let listener = control.join(format!("0123456789abcdef0123456789abcdef-{pid}.sock"));
+  let listener = control.join(format!("{INVOCATION}-{pid}.sock"));
   let entry = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::link_metadata(&listener),
   )?;
@@ -80,7 +89,7 @@ fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
     stop
       .args(["--stop", &pid.to_string()])
       .env("XDG_RUNTIME_DIR", directory)
-      .env("INVOCATION_ID", invocation),
+      .env("INVOCATION_ID", INVOCATION),
   )?;
   assert!(stopped.success());
   let exited = relay.try_wait()?;
@@ -151,6 +160,13 @@ fn check_reading(
 fn fragmented_and_pipelined_requests_are_answered_in_order() -> Result<(), Failure> {
   let at = socket("ipc-fragmented")?;
   let _source = serve_at(&at)?;
+  let client = send_fragments(&at)?;
+  read_pipeline(client)?;
+  LocalFiles::run(filesystem::remove_file(&at))?;
+  Ok(())
+}
+
+fn send_fragments(at: &Path) -> Result<std::os::unix::net::UnixStream, Failure> {
   let mut client = console_operating_system::unix_stream::LocalSocket::run(
     console_operating_system::unix_stream::connect(at.as_ref()),
   )?;
@@ -158,6 +174,11 @@ fn fragmented_and_pipelined_requests_are_answered_in_order() -> Result<(), Failu
   client.write_all(b"ipc 1 1 1")?;
   client.write_all(b" -\nipc 4 1 2 -\nipc 1 1 3 -\n")?;
 
+  Ok(client)
+}
+
+#[cfg(test)]
+fn read_pipeline(client: std::os::unix::net::UnixStream) -> Result<(), Failure> {
   let mut reading = BufReader::new(client);
   let limit = u32::try_from(REQUEST_BYTES)?;
   let Ok(mut frame) = Line::new(limit, LineEnding::Required);
@@ -171,10 +192,6 @@ fn fragmented_and_pipelined_requests_are_answered_in_order() -> Result<(), Failu
     assert_eq!(arrived, Some(expected.as_bytes()));
     let Ok(()) = frame.clear();
   }
-
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(&at),
-  )?;
 
   Ok(())
 }
@@ -289,7 +306,30 @@ fn ping_beside_partial_request(
 #[test]
 fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Result<(), Failure> {
   let at = socket("scoped-restart")?;
-  let endpoint = at.clone();
+  let (scope, handed) = blocked_relay(at.clone())?;
+  let _subscriber = subscribe_sound(&at)?;
+  let publisher = handed.recv_timeout(BEFORE_LONG)?;
+  interrupt_queued(scope, publisher)?;
+  assert!(
+    matches!(LocalFiles::run(filesystem::link_metadata(&at)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+  );
+  restart(&at)
+}
+
+fn subscribe_sound(at: &Path) -> Result<std::os::unix::net::UnixStream, Failure> {
+  up(at)?;
+  let mut subscriber = console_operating_system::unix_stream::LocalSocket::run(
+    console_operating_system::unix_stream::connect(at.as_ref()),
+  )?;
+  subscriber.write_all(b"subscribe sound\n")?;
+  Ok(subscriber)
+}
+
+type Relay = Fiber<std::fs::File, (), console_events_service::Unserved>;
+
+fn blocked_relay(
+  endpoint: std::path::PathBuf,
+) -> Result<(Relay, std::sync::mpsc::Receiver<serving::Publisher>), Failure> {
   let stop = latch::LocalWakeups::run(latch::pipe())?;
   let (handing, handed) = sync_channel(1);
   let deadline = BEFORE_LONG;
@@ -312,12 +352,11 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
         Err(cause) => Exit::Failure(cause),
       }
     }))?;
-  up(&at)?;
-  let mut subscriber = console_operating_system::unix_stream::LocalSocket::run(
-    console_operating_system::unix_stream::connect(at.as_ref()),
-  )?;
-  subscriber.write_all(b"subscribe sound\n")?;
-  let publisher = handed.recv_timeout(BEFORE_LONG)?;
+  Ok((scope, handed))
+}
+
+#[cfg(test)]
+fn interrupt_queued(scope: Relay, publisher: serving::Publisher) -> Result<(), Failure> {
   let Ok(word) = change("queued before shutdown");
 
   for _ in 0..256 {
@@ -333,12 +372,26 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
     publisher.try_send(word),
     Err(TrySendError::Disconnected(_))
   ));
-  assert!(
-    matches!(LocalFiles::run(filesystem::link_metadata(&at)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
-  );
+  Ok(())
+}
 
+#[cfg(test)]
+fn restart(at: &Path) -> Result<(), Failure> {
+  let restarted = restart_relay(at.to_owned())?;
+  up(at)?;
+  let reply = ping(at)?;
+  assert_eq!(reply, Reply::Pong);
+  assert!(matches!(
+    restarted.interrupt(),
+    Exit::Failure(Cause::Interrupt)
+  ));
+
+  Ok(())
+}
+
+fn restart_relay(restart_at: std::path::PathBuf) -> Result<Relay, Failure> {
   let new_stop = latch::LocalWakeups::run(latch::pipe())?;
-  let restart_at = at.clone();
+
   let restarted = console_program_lifetime::threads::LocalThreads::run(Fiber::start(
     new_stop.saying,
     move || match serving::LocalRelay::run(serving::serve_until(
@@ -352,15 +405,7 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
       Err(cause) => Exit::Failure(cause),
     },
   ))?;
-  up(&at)?;
-  let reply = ping(&at)?;
-  assert_eq!(reply, Reply::Pong);
-  assert!(matches!(
-    restarted.interrupt(),
-    Exit::Failure(Cause::Interrupt)
-  ));
-
-  Ok(())
+  Ok(restarted)
 }
 
 fn ping(at: &Path) -> Result<Reply, Failure> {
@@ -483,10 +528,103 @@ fn workspace_snapshot_plans_measure_socket_and_decode_time_separately() -> Resul
   assert_eq!(batch.requests, 1);
   assert_eq!(batch.socket, Duration::from_millis(1));
   assert_eq!(batch.decode, Duration::from_millis(3));
-  assert_eq!(separate.requests, 4);
-  assert_eq!(separate.socket, Duration::from_millis(28));
-  assert_eq!(separate.decode, Duration::from_millis(36));
-  assert_eq!(batch.bytes, separate.bytes.within_limits_add(9));
+  assert_eq!(separate.requests, 6);
+  assert_eq!(separate.socket, Duration::from_millis(66));
+  assert_eq!(separate.decode, Duration::from_millis(78));
+  assert_eq!(batch.bytes, separate.bytes.within_limits_add(15));
 
+  Ok(())
+}
+
+#[test]
+fn console_subscribers_share_one_validated_desktop_capture() -> Result<(), Failure> {
+  use console_events_client::ipc::{Client, LocalEvents, Request, Workspace};
+  use console_operating_system::{run_shared, unix_datagram, unix_stream};
+
+  let runtime = fixture::Runtime::named("shared-desktop")?;
+  let Ok(directory) = runtime.directory();
+  let control = directory.join("custom-endpoint");
+  let events =
+    unix_stream::LocalSocket::run(unix_stream::bind(control.with_extension("events")))?;
+  let requests = unix_datagram::LocalDatagrams::run(unix_datagram::bind(&control))?;
+  run_shared(
+    unix_datagram::timeouts(unix_datagram::Timeouts {
+      receive: BEFORE_LONG,
+      send: BEFORE_LONG,
+    }),
+    &requests,
+  )?;
+  let socket = directory.join("console/events.sock");
+  let Ok(mut command) = command_for(Path::new(env!("CARGO_BIN_EXE_console-events")));
+  let _service = fixture::Process::start(
+    command
+      .env("XDG_RUNTIME_DIR", directory)
+      .env(console_compositor::native::CONTROL_ENV, &control),
+    &socket,
+  )?;
+  let watch = || -> Result<Client, Failure> {
+    let mut client = LocalEvents::run(Client::at(&socket, Trace::Disabled))?;
+    let reply = Client::call(Request::WatchWorkspace, BEFORE_LONG).run(&mut client)?;
+    assert_eq!(reply, Reply::Workspace(Workspace::Stale));
+    Ok(client)
+  };
+  let mut first = watch()?;
+  let mut second = watch()?;
+  let mut incoming = [WatchSource::from((&events, Conditions::READABLE))];
+  assert_eq!(wait_sources(&mut incoming, Some(&BEFORE_LONG))?, 1);
+  let (mut upstream, _) = unix_stream::LocalSocket::run(unix_stream::accept(&events))?;
+  upstream.set_write_timeout(Some(BEFORE_LONG))?;
+  upstream.write_all(&[1])?;
+  let mut packet = [0; 128];
+  let (_, peer) = run_shared(unix_datagram::receive_from(&mut packet), &requests)?;
+  let reply = br#"{"version":1,"reply":{"status":"shell","windows":[],"focused":null,"workspaces":[],"outputs":[],"layers":[{"namespace":"calendar-panel","x":0,"y":0,"width":640,"height":480}],"shortcuts":[],"keyboard":null}}"#;
+  run_shared(unix_datagram::send_to_address(reply, &peer), &requests)?;
+  let Ok(now) = SystemMonotonicClock::run(monotonic_time());
+  let until = now.checked_add(BEFORE_LONG).ok_or("clock overflow")?;
+  let observed = Client::next_workspace(Some(until)).run(&mut first)?;
+  assert!(matches!(
+    observed,
+    Workspace::Fresh {
+      generation: 1,
+      revision: 1,
+      ..
+    }
+  ));
+  assert_eq!(
+    Client::next_workspace(Some(until)).run(&mut second)?,
+    observed
+  );
+  let console_events_client::ipc::DesktopUpdate::Fresh(desktop) = observed.into() else {
+    return Err("missing desktop".into());
+  };
+  assert_eq!(
+    desktop
+      .state
+      .layers
+      .first()
+      .map(|layer| layer.namespace.as_str()),
+    Some("calendar-panel")
+  );
+  let mut legacy = unix_stream::LocalSocket::run(unix_stream::connect(&socket))?;
+  legacy.set_read_timeout(Some(BEFORE_LONG))?;
+  legacy.write_all(b"subscribe compositor\n")?;
+  let Ok(mut frame) = Line::new(1024, LineEnding::Required);
+  let mut reading = BufReader::new(legacy);
+  let event = frame
+    .read()
+    .run(&mut reading)?
+    .ok_or("missing compatibility notification")?;
+  assert!(event.ends_with(b"workspacev2>>"));
+  drop(first);
+  upstream.write_all(&[1, 2])?;
+  assert_eq!(
+    Client::next_workspace(Some(until)).run(&mut second)?,
+    Workspace::Stale
+  );
+  let mut extra = [
+    WatchSource::from((&events, Conditions::READABLE)),
+    WatchSource::from((&requests, Conditions::READABLE)),
+  ];
+  assert_eq!(wait_sources(&mut extra, Some(&Duration::ZERO))?, 0);
   Ok(())
 }

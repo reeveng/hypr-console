@@ -1,0 +1,67 @@
+warning: decoded output has no independent ceiling
+  --> $DIR/main.rs:17:5
+   |
+LL |     expand(bytes, NO_CAP);
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: cap expanded bytes with a finite policy limit before decoding, and reject excess output before publishing it
+   = note: `#[warn(explicit119_no_unbounded_expansion)]` on by default
+
+warning: decoded output has no independent ceiling
+  --> $DIR/main.rs:18:5
+   |
+LL |     zlib::decode(bytes, declared);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: cap expanded bytes with a finite policy limit before decoding, and reject excess output before publishing it
+
+warning: decoded output has no independent ceiling
+  --> $DIR/main.rs:19:5
+   |
+LL |     gzip::decode_first(bytes, declared.min(u32::MAX));
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: cap expanded bytes with a finite policy limit before decoding, and reject excess output before publishing it
+
+warning: decoded output has no independent ceiling
+  --> $DIR/main.rs:23:23
+   |
+LL |     let mut options = Parameters { output_limit: None };
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: cap expanded bytes with a finite policy limit before decoding, and reject excess output before publishing it
+
+warning: decoded output has no independent ceiling
+  --> $DIR/main.rs:24:5
+   |
+LL |     options.output_limit = Some(u64::MAX);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: cap expanded bytes with a finite policy limit before decoding, and reject excess output before publishing it
+
+warning: decoded output has no independent ceiling
+  --> $DIR/main.rs:26:13
+   |
+LL |     let _ = Decoder.read_to_end(&mut Vec::new());
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: cap expanded bytes with a finite policy limit before decoding, and reject excess output before publishing it
+
+warning: decoded output has no independent ceiling
+  --> $DIR/main.rs:27:13
+   |
+LL |     let _ = io::copy(&mut Decoder, &mut Vec::new());
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: cap expanded bytes with a finite policy limit before decoding, and reject excess output before publishing it
+
+warning: decoded output has no independent ceiling
+  --> $DIR/main.rs:29:13
+   |
+LL |     let _ = Decoder.take(u64::MAX).read_to_end(&mut Vec::new());
+   |             ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: cap expanded bytes with a finite policy limit before decoding, and reject excess output before publishing it
+
+warning: 8 warnings emitted
+

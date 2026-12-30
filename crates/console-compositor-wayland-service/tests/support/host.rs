@@ -117,7 +117,12 @@ pub struct Host {
   commands: SyncSender<Event>,
   stop_request: SyncSender<()>,
   wake: File,
-  driver: Option<JoinHandle<std::result::Result<(), String>>>,
+  driver: Driver,
+}
+
+enum Driver {
+  Running(JoinHandle<std::result::Result<(), String>>),
+  Joined,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -383,7 +388,7 @@ impl Host {
       commands,
       stop_request: shutdown,
       wake: saying,
-      driver: Some(driver),
+      driver: Driver::Running(driver),
     })
   }
 
@@ -475,9 +480,9 @@ impl Host {
     )
   )]
   fn finish_driver(&mut self) -> Result<()> {
-    let driver = match self.driver.take() {
-      Some(driver) => driver,
-      None => return Ok(()),
+    let driver = match std::mem::replace(&mut self.driver, Driver::Joined) {
+      Driver::Running(driver) => driver,
+      Driver::Joined => return Ok(()),
     };
     let ended = driver
       .join()
@@ -512,12 +517,15 @@ fn wait_for_host(
 
 impl Drop for Host {
   fn drop(&mut self) {
-    match self.driver.as_ref().map(JoinHandle::is_finished) {
-      Some(false) => {
-        let _already_stopping = self.stop_request.try_send(());
-        let _notification = run_shared(latch::offer(), &self.wake);
-      }
-      Some(true) | None => {}
+    match &self.driver {
+      Driver::Running(driver) => match Equality::from(driver.is_finished()) {
+        Equality::Unequal => {
+          let _already_stopping = self.stop_request.try_send(());
+          let _notification = run_shared(latch::offer(), &self.wake);
+        }
+        Equality::Equal => {}
+      },
+      Driver::Joined => {}
     }
 
     let _ended = console_core_state_machine::portable::run_on_drop(
@@ -601,19 +609,16 @@ impl State {
     let outcome = match (&self.pixel_waiter, &self.pixels) {
       (Some(waiter), PixelSamples::Captured(pixels)) => {
         let Ok(at) = index(waiter.slot);
-
-        match Equality::from(pixels.get(at) == Some(&waiter.expected)) {
-          Equality::Equal => Ok(()),
-          Equality::Unequal => return Ok(()),
-        }
+        (pixels.get(at) == Some(&waiter.expected)).then_some(Ok(()))
       }
-      (Some(_), PixelSamples::Failed(message)) => Err(message.clone()),
-      (Some(_), PixelSamples::Waiting) | (None, _) => return Ok(()),
+      (Some(_), PixelSamples::Failed(message)) => Some(Err(message.clone())),
+      (Some(_), PixelSamples::Waiting) | (None, _) => None,
     };
 
-    match self.pixel_waiter.take() {
-      Some(waiter) => {
-        let _sent = waiter.reply.send(outcome);
+    match outcome {
+      Some(reply) => {
+        let waiter = self.pixel_waiter.take();
+        let _sent = waiter.map(|pending| pending.reply.send(reply));
       }
       None => {}
     }

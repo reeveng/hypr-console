@@ -1,0 +1,13 @@
+[package]
+name = "console-core-effect-configuration"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-effect-configuration-provider = { path = "../console-core-effect-configuration-provider" }
+
+[lints]
+workspace = true

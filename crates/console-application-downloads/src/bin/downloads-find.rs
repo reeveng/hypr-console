@@ -191,7 +191,7 @@ fn ran(search: Search<'_>) -> Result<Looked, Never> {
     kind,
     asked,
     arguments,
-    read,
+    ..
   } = search;
   let Ok(missing) = looking::missing_tool_message(kind);
   let asked_2 = asked.to_string();
@@ -225,33 +225,40 @@ fn ran(search: Search<'_>) -> Result<Looked, Never> {
     }
   };
 
-  Ok(match done.status.code() {
-    Some(0) => match std::str::from_utf8(&done.stdout) {
-      Ok(text) => {
-        let Ok(found) = read(text);
+  search.result(&done)
+}
+
+impl Search<'_> {
+  fn result(self, done: &std::process::Output) -> Result<Looked, Never> {
+    let asked_2 = self.asked.to_owned();
+    Ok(match done.status.code() {
+      Some(0) => match std::str::from_utf8(&done.stdout) {
+        Ok(text) => {
+          let Ok(found) = (self.read)(text);
+
+          Looked {
+            asked: asked_2,
+            fault: String::new(),
+            found,
+          }
+        }
+        Err(fault) => Looked {
+          asked: asked_2,
+          fault: format!("Search returned text that is not UTF-8: {fault}"),
+          found: Vec::new(),
+        },
+      },
+      Some(_) | None => {
+        let Ok(fault) = ran_fault(done);
 
         Looked {
           asked: asked_2,
-          fault: String::new(),
-          found,
+          fault,
+          found: Vec::new(),
         }
       }
-      Err(fault) => Looked {
-        asked: asked_2,
-        fault: format!("Search returned text that is not UTF-8: {fault}"),
-        found: Vec::new(),
-      },
-    },
-    Some(_) | None => {
-      let Ok(fault) = ran_fault(&done);
-
-      Looked {
-        asked: asked_2,
-        fault,
-        found: Vec::new(),
-      }
-    }
-  })
+    })
+  }
 }
 
 fn ran_fault(done: &std::process::Output) -> Result<String, Never> {
@@ -309,25 +316,46 @@ fn stage_covers(cache: &Path, scratch: &Path, found: &[Found]) -> Result<(), Nev
 fn picture(cache: &Path, scratch: &Path, found: &Found) -> Result<(), Never> {
   let at = match store::picture_of(cache, &found.id) {
     Ok(Some(at)) => at,
-    Ok(None) | Err(_) => return Ok(()),
+    Ok(None) => return Ok(()),
+    Err(_invalid_id) => return Ok(()),
   };
 
+  let Ok(fetch) = cover_request(&at, found);
+
+  match fetch {
+    Some(url) => load_picture(&at, scratch, found, url),
+    None => Ok(()),
+  }
+}
+
+fn cover_request<'a>(at: &Path, found: &'a Found) -> Result<Option<&'a str>, Never> {
   match found.picture.as_bytes() {
-    [] => return Ok(()),
+    [] => return Ok(None),
     [_, ..] => {}
   }
 
-  match LocalFiles::run(console_core_atomic_writes::read_prefix(&at, 1)) {
-    Ok(_prefix) => return Ok(()),
-    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-      core::cmp::Ordering::Equal => {}
-      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => eprintln!(
-        "downloads-find: reloading an unreadable cover {}: {fault}",
-        at.display()
-      ),
-    },
+  match LocalFiles::run(console_core_atomic_writes::read_prefix(at, 1)) {
+    Ok(_prefix) => Ok(None),
+    Err(fault) => {
+      let Ok(()) = unreadable_cover(at, fault);
+      Ok(Some(&found.picture))
+    }
+  }
+}
+
+fn unreadable_cover(at: &Path, fault: std::io::Error) -> Result<(), Never> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    core::cmp::Ordering::Equal => {}
+    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => eprintln!(
+      "downloads-find: reloading an unreadable cover {}: {fault}",
+      at.display()
+    ),
   }
 
+  Ok(())
+}
+
+fn load_picture(at: &Path, scratch: &Path, found: &Found, url: &str) -> Result<(), Never> {
   let part_name = format!("{}.part", found.id);
   let child = match RelativePath::new(Path::new(&part_name)) {
     Ok(child) => child,
@@ -338,12 +366,12 @@ fn picture(cache: &Path, scratch: &Path, found: &Found) -> Result<(), Never> {
     }
   };
   let part = scratch.join(child);
-  let Ok(fetched) = covers::LocalCovers::run(covers::fetched(&found.picture, &part));
+  let Ok(fetched) = covers::LocalCovers::run(covers::fetched(url, &part));
 
-  picture_with_fetched(&at, &part, fetched)
+  picture_with_fetched(at, &part, fetched)
 }
 
-fn picture_with_fetched(at: &PathBuf, part: &PathBuf, fetched: Fetched) -> Result<(), Never> {
+fn picture_with_fetched(at: &Path, part: &Path, fetched: Fetched) -> Result<(), Never> {
   match fetched {
     Fetched::Arrived => {
       let Ok(()) = drawn_out(part, at);

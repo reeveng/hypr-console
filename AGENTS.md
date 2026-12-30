@@ -29,3 +29,18 @@ before editing Rust. Check the owning type and affected callers before changing
 a signature. For lifecycle changes or work that finishes later, use the
 [state machine and effects guidance](tools/explicit-rust/README.md#state-machines-and-effects)
 when choosing the implementation.
+
+For [model translations and lookups](tools/explicit-rust/README.md#translating-between-models),
+give each kind one owner. Use `Words` and `console-core-schema` for checked
+representations and keyed selection. Keep the decision in a named operation.
+Use `Ordering` when all three outcomes have distinct meanings.
+
+## Kernel and operating system
+
+Apply the [kernel security laws](os_design.md#kernel-security-laws) and
+[service guarantees](os_contracts.md#guarantees-for-every-transition) to
+each transition. Identify the authority for each effect, the owner and
+charge of each resource, and the lifetime and cost bounds for each operation.
+Test that refusal, cancellation, failure, revocation and recovery preserve
+these guarantees. Keep content formats, codecs and protocol policy in
+applications or services. Explain any new privileged dependency.

@@ -1,10 +1,10 @@
+use console_waiting::clock::Instant;
 use std::fs::File;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::time::Instant;
 
 use console_battery::alert_settings::levels;
 use console_battery_alert_settings::LocalAlertSettings;
@@ -19,7 +19,7 @@ use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
 use console_core_time::MonotonicClock;
-use console_draw_painting::text::{FontCatalog, LocalFontEnvironment};
+use console_draw_painting::text::{FontCatalogue, LocalFontEnvironment};
 use console_draw_surface::{LocalSurfaces, SurfaceProvider};
 use console_events_client::ipc::{self, LocalEvents, Watch};
 use console_events_client::subscription::{CallbackService, LocalSubscriptions};
@@ -40,12 +40,12 @@ use console_program_lifetime::{Detached, LocalChildren, Still};
 use console_status_bar::applets::{self, Applet};
 use console_status_bar::clock::{ClockServices, LocalClock};
 use console_status_bar::dwindling::Watching;
-use console_status_bar::notifications::{Waiting, notifications};
+use console_status_bar::notifications::notifications;
 use console_status_bar::panels::Panel;
 use console_status_bar::preferences::{self, Preferences};
 use console_status_bar::reading::{Reading, StatusItem, battery_charge};
 use console_status_bar::showing::{Filling, Wearing};
-use console_status_bar::state::{self, Paused, Playing};
+
 use console_status_bar::watch;
 use console_waiting::clock::SystemMonotonicClock;
 
@@ -63,7 +63,7 @@ pub(super) trait WorkerServices {
 
   fn threads(&mut self) -> &mut Self::Threads;
 
-  fn fonts(&mut self) -> Result<FontCatalog, Never>;
+  fn fonts(&mut self) -> Result<FontCatalogue, Never>;
 }
 
 pub(super) trait Services: WorkerServices {
@@ -77,8 +77,6 @@ pub(super) trait Services: WorkerServices {
   type WallClock: ClockServices;
 
   fn places(&mut self) -> &mut Self::Places;
-
-  fn compositor(&mut self) -> &mut Self::Compositor;
 
   fn surfaces(&mut self) -> &mut Self::Surfaces;
 
@@ -141,7 +139,6 @@ pub(super) trait Services: WorkerServices {
 
 pub(super) struct LocalHost {
   places: LocalPlaces,
-  compositor: LocalCompositor,
   surfaces: LocalSurfaces,
   events: LocalSubscriptions,
   relay: LocalEvents,
@@ -155,7 +152,6 @@ impl Default for LocalHost {
   fn default() -> Self {
     Self {
       places: LocalPlaces,
-      compositor: LocalCompositor::default(),
       surfaces: LocalSurfaces,
       events: LocalSubscriptions,
       relay: LocalEvents::default(),
@@ -184,8 +180,8 @@ impl WorkerServices for LocalHost {
     &mut self.workers
   }
 
-  fn fonts(&mut self) -> Result<FontCatalog, Never> {
-    LocalFontEnvironment::run(FontCatalog::for_another_draw_thread())
+  fn fonts(&mut self) -> Result<FontCatalogue, Never> {
+    LocalFontEnvironment::run(FontCatalogue::for_another_draw_thread())
   }
 }
 
@@ -201,10 +197,6 @@ impl Services for LocalHost {
 
   fn places(&mut self) -> &mut Self::Places {
     &mut self.places
-  }
-
-  fn compositor(&mut self) -> &mut Self::Compositor {
-    &mut self.compositor
   }
 
   fn surfaces(&mut self) -> &mut Self::Surfaces {
@@ -246,14 +238,9 @@ impl Services for LocalHost {
     wake: File,
     clock: LiveClock,
   ) -> Result<Option<Watch>, ipc::Error> {
-    let Ok(native) = self.compositor.native_control();
-
-    match native {
-      Some(_control) => Ok(None),
-      None => Watch::session_with_clock(wake, ipc::Trace::Disabled, clock)
-        .run(&mut self.relay)
-        .map(Some),
-    }
+    Watch::session_with_clock(wake, ipc::Trace::Disabled, clock)
+      .run(&mut self.relay)
+      .map(Some)
   }
 
   fn directories(&mut self) -> std::io::Result<Directories> {
@@ -459,30 +446,22 @@ impl Readings for LocalReadings {
   }
 
   fn bell(&mut self) -> Result<Reading, Never> {
+    match console_notifications_client::requests::current_summary().run(&mut LocalBus) {
+      Ok(summary) => return notifications(summary),
+      Err(fault) => {
+        console_core_logging::debug!("recovering notification summary from disk: {fault}")
+      }
+    }
     let Ok(whole) = console_notifications_client::LocalNotifications::run(
       console_notifications_client::requests::load_inbox(),
     );
-    let Ok(quiet) = whole.effective_do_not_disturb();
-    let Ok(waiting) = Waiting::of(&whole.waiting, quiet);
+    let Ok(waiting) = whole.summary();
 
     notifications(waiting)
   }
 
   fn music(&mut self) -> Result<Reading, Never> {
     let Ok(requested) = player::LocalPlayer::run(player::playing());
-    let current = match requested {
-      Some(current) => current,
-      None => return state::music(Paused::No, Playing::None),
-    };
-    let playing = match current.sound {
-      Sound::Stopped => Playing::None,
-      Sound::Playing | Sound::Paused => Playing::Some,
-    };
-    let paused = match current.sound {
-      Sound::Paused => Paused::Yes,
-      Sound::Playing | Sound::Stopped => Paused::No,
-    };
-
-    state::music(paused, playing)
+    super::readings::music(requested.map_or(Sound::Stopped, |current| current.sound))
   }
 }

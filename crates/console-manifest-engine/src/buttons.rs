@@ -9,11 +9,10 @@
 //! and the table in someone's home.
 
 use console_core_atomic_writes::LocalFiles;
-use console_core_iteration::reject::*;
 use std::path::Path;
 
 use console_core_never::Never;
-use console_input_bindings::bound::{Binding, Input, Played};
+use console_input_bindings::bound::{Binding, Input, Played, Shortcut};
 use console_input_bindings::moved::{Tasks, path_in};
 use console_input_controller::actions::Table;
 use console_input_gamepad::devices::Has;
@@ -22,7 +21,6 @@ use console_input_gamepad::front::{
   profile_path_command,
 };
 use console_input_gamepad::router::{FILE, PROFILES, Router};
-use console_input_gamepad::vocabulary::button_name;
 
 use crate::machine;
 use crate::up_to_date::UpToDate;
@@ -31,15 +29,6 @@ use crate::up_to_date::UpToDate;
 pub enum CapabilitiesReport {
   Response,
   Unavailable,
-}
-
-impl From<bool> for CapabilitiesReport {
-  fn from(answered: bool) -> Self {
-    match answered {
-      true => Self::Response,
-      false => Self::Unavailable,
-    }
-  }
 }
 
 #[derive(Clone, Copy)]
@@ -115,46 +104,25 @@ fn check_front(home: &str, front: &Front) -> Result<Standing, Never> {
   let mut missing: Vec<String> = Vec::new();
 
   for (job, bound) in every {
-    let played: Vec<&Binding> = bound
-      .iter()
-      .reject(|one| one.on != Input::Pad)
-      .reject(|one| {
-        let Ok(played) = one.played();
+    let Ok(unavailable) = unavailable_on_pad(front, bound);
 
-        played != Played::ByAPress
-      })
-      .collect();
-
-    let anywhere = played.iter().any(|one| {
-      let Ok(here) = here(front, one);
-
-      here == Has::Yes
-    });
-
-    match (played.as_slice(), anywhere) {
-      ([], _) | (_, true) => continue,
-      ([_, ..], false) => {}
+    match unavailable {
+      Some(buttons) => {
+        let Ok(says) = job.action.says();
+        missing.push(format!("{says}, on {buttons}"));
+      }
+      None => {}
     }
-
-    let where_ = played
-      .iter()
-      .map(|one| {
-        let Ok(said_2) = describe(one);
-
-        said_2
-      })
-      .collect::<Vec<String>>()
-      .join(" or ");
-    let Ok(says) = job.action.says();
-
-    missing.push(format!("{says}, on {where_}"));
   }
 
   let Ok(moved) = console_core_number_conversion::fitted::<_, u32>(said.moved.len());
 
   Ok(Standing {
     missing,
-    capabilities: CapabilitiesReport::from(front.capabilities.is_some()),
+    capabilities: match &front.capabilities {
+      Some(_) => CapabilitiesReport::Response,
+      None => CapabilitiesReport::Unavailable,
+    },
     touchscreen: front.touchscreen,
     router,
     moved,
@@ -169,35 +137,32 @@ fn describe(binding: &Binding) -> Result<String, Never> {
   Ok(words.join(" + "))
 }
 
-fn here(front: &Front, binding: &Binding) -> Result<Has, Never> {
-  let mut wanted: Vec<&str> = binding.held.iter().map(String::as_str).collect();
+fn unavailable_on_pad(front: &Front, bound: &[Binding]) -> Result<Option<String>, Never> {
+  let Ok(pad) = Shortcut.for_input(bound, Input::Pad);
+  let mut missing = Vec::new();
 
-  wanted.push(&binding.pressed);
-
-  for button in wanted {
-    let Ok(trigger) = console_input_gamepad::vocabulary::is_trigger(button);
-
-    match trigger {
-      console_input_gamepad::vocabulary::Names::ATrigger => continue,
-      console_input_gamepad::vocabulary::Names::AButton => {}
+  for binding in pad {
+    match binding.played() {
+      Ok(Played::ByNothing) => continue,
+      Ok(Played::ByAPress) => {}
     }
 
-    let sends = match button_name(button) {
-      Ok(named) => {
-        let Ok(can) = front.can_send(named);
-
-        can == Has::Yes
-      }
-      Err(_not_a_button_name) => false,
-    };
-
-    match Has::from(sends) {
-      Has::Yes => {}
-      Has::No => return Ok(Has::No),
+    match Shortcut.available_on(binding, front) {
+      Ok(Has::Yes) => return Ok(None),
+      Ok(Has::No) => missing.push(binding),
     }
   }
 
-  Ok(Has::Yes)
+  match missing.as_slice() {
+    [] => Ok(None),
+    [_, ..] => {
+      let Ok(names) = missing
+        .into_iter()
+        .map(describe)
+        .collect::<Result<Vec<_>, Never>>();
+      Ok(Some(names.join(" or ")))
+    }
+  }
 }
 
 pub fn wrote_router() -> Result<Option<String>, Never> {
@@ -238,10 +203,32 @@ pub fn wrote_router() -> Result<Option<String>, Never> {
   }))
 }
 
-pub fn again(worn: Option<String>, still_here: impl Fn(&str) -> bool) -> Result<String, Never> {
-  Ok(match worn.reject(|path| !still_here(path)) {
-    Some(path) => path,
-    None => format!("{PROFILES}{FILE}"),
+fn again(
+  worn: Option<String>,
+  check: impl FnOnce(&Path) -> Result<RouterFile, Never>,
+) -> Result<String, Never> {
+  let fallback = || format!("{PROFILES}{FILE}");
+  Ok(match worn {
+    Some(path) => {
+      let Ok(profile) = check(Path::new(&path));
+
+      match profile {
+        RouterFile::Present => path,
+        RouterFile::Absent => fallback(),
+      }
+    }
+    None => fallback(),
+  })
+}
+
+fn profile_at(path: &Path) -> Result<RouterFile, Never> {
+  let metadata = LocalFiles::run(console_core_atomic_writes::filesystem::metadata(path));
+  Ok(match metadata {
+    Ok(entry) => match entry.is_file().then_some(entry) {
+      Some(_) => RouterFile::Present,
+      None => RouterFile::Absent,
+    },
+    Err(_unavailable) => RouterFile::Absent,
   })
 }
 
@@ -249,12 +236,7 @@ pub fn wear_again() -> Result<(), Never> {
   let Ok(wearing) = profile_path_command();
   let Ok(worn) = machine::LocalCommands::run(machine::run(&wearing));
   let Ok(one) = one_said(&worn.out);
-  let Ok(path) = again(one, |path| {
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::metadata(
-      path,
-    ))
-    .is_ok_and(|metadata| metadata.is_file())
-  });
+  let Ok(path) = again(one, profile_at);
   let Ok(asking) = load_profile_command(&path);
   let arguments: Vec<&str> = asking.iter().map(String::as_str).collect();
 
@@ -290,10 +272,32 @@ mod tests {
   use super::*;
 
   #[test]
-  fn the_pad_reads_the_profile_it_is_wearing_again() {
-    let worn = format!("{PROFILES}{FILE}");
+  fn only_jobs_without_a_playable_pad_binding_need_a_warning() {
+    let Ok(capability) = console_input_gamepad::vocabulary::capability_of("South");
+    let front = Front {
+      capabilities: Some([capability].into_iter().collect()),
+      touchscreen: None,
+    };
+    let Ok(missing) = Binding::pad("right-paddle-bottom");
+    let Ok(present) = Binding::chord(Input::Pad, &["l2"], "a");
+    let Ok(typed) = Binding::chord(Input::Keyboard, &["super"], "i");
+    let Ok(unbound) = Binding::unbound();
+    assert_eq!(unavailable_on_pad(&front, &[typed, unbound]), Ok(None));
+    assert_eq!(
+      unavailable_on_pad(&front, std::slice::from_ref(&missing)),
+      Ok(Some("right-paddle-bottom".to_owned()))
+    );
+    assert_eq!(unavailable_on_pad(&front, &[missing, present]), Ok(None));
+  }
 
-    assert_eq!(again(Some(worn.clone()), |_| true), Ok(worn));
+  #[test]
+  fn the_pad_reads_the_profile_it_is_wearing_again() {
+    let worn = format!("{PROFILES}custom.yaml");
+
+    assert_eq!(
+      again(Some(worn.clone()), |_| Ok(RouterFile::Present)),
+      Ok(worn)
+    );
   }
 
   #[test]
@@ -301,13 +305,16 @@ mod tests {
     let gone = format!("{PROFILES}desktop.yaml");
 
     assert_eq!(
-      again(Some(gone), |_| false),
+      again(Some(gone), |_| Ok(RouterFile::Absent)),
       Ok(format!("{PROFILES}{FILE}"))
     );
   }
 
   #[test]
   fn a_pad_that_says_nothing_is_given_the_router() {
-    assert_eq!(again(None, |_| true), Ok(format!("{PROFILES}{FILE}")));
+    assert_eq!(
+      again(None, |_| Ok(RouterFile::Present)),
+      Ok(format!("{PROFILES}{FILE}"))
+    );
   }
 }

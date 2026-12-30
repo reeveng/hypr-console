@@ -15,6 +15,7 @@ use console_core_time::DurationArithmetic;
 use std::process::ExitCode;
 
 use console_core_never::Never;
+use console_core_state_machine::Queued;
 use console_input_controller::finding::{self, DeviceInfo};
 use console_input_controller::reading::From;
 use console_input_controller::returning::{Return, ReturningEvent};
@@ -29,7 +30,7 @@ fn main() -> ExitCode {
   use console_operating_system::Effect;
 
   let Ok(code) =
-    console_operating_system::program_runtime::run::<Return, Pad>("controller-game", &())
+    console_operating_system::program_runtime::run::<Queued<Return>, Pad>("controller-game", &())
       .provide_default()
       .run(&mut ());
 

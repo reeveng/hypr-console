@@ -271,7 +271,7 @@ impl<'a> Colr<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Colr::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Colr::MIN_SIZE;
 
 impl Default for Colr<'_> {
     fn default() -> Self {
@@ -391,11 +391,11 @@ pub struct BaseGlyph {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<BaseGlyph>() == 6);
-  assert!(core::mem::align_of::<BaseGlyph>() == 1);
-  assert!(core::mem::offset_of!(BaseGlyph, glyph_id) == 0);
-  assert!(core::mem::offset_of!(BaseGlyph, first_layer_index) == 2);
-  assert!(core::mem::offset_of!(BaseGlyph, num_layers) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<BaseGlyph>()];
+  let _: [(); 1] = [(); core::mem::align_of::<BaseGlyph>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(BaseGlyph, glyph_id)];
+  let _: [(); 2] = [(); core::mem::offset_of!(BaseGlyph, first_layer_index)];
+  let _: [(); 4] = [(); core::mem::offset_of!(BaseGlyph, num_layers)];
 };
 
 impl BaseGlyph {
@@ -440,10 +440,10 @@ pub struct Layer {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<Layer>() == 4);
-  assert!(core::mem::align_of::<Layer>() == 1);
-  assert!(core::mem::offset_of!(Layer, glyph_id) == 0);
-  assert!(core::mem::offset_of!(Layer, palette_index) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<Layer>()];
+  let _: [(); 1] = [(); core::mem::align_of::<Layer>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(Layer, glyph_id)];
+  let _: [(); 2] = [(); core::mem::offset_of!(Layer, palette_index)];
 };
 
 impl Layer {
@@ -546,7 +546,7 @@ impl<'a> BaseGlyphList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(BaseGlyphList::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - BaseGlyphList::MIN_SIZE;
 
 impl Default for BaseGlyphList<'_> {
     fn default() -> Self {
@@ -596,10 +596,10 @@ pub struct BaseGlyphPaint {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<BaseGlyphPaint>() == 6);
-  assert!(core::mem::align_of::<BaseGlyphPaint>() == 1);
-  assert!(core::mem::offset_of!(BaseGlyphPaint, glyph_id) == 0);
-  assert!(core::mem::offset_of!(BaseGlyphPaint, paint_offset) == 2);
+  let _: [(); 6] = [(); core::mem::size_of::<BaseGlyphPaint>()];
+  let _: [(); 1] = [(); core::mem::align_of::<BaseGlyphPaint>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(BaseGlyphPaint, glyph_id)];
+  let _: [(); 2] = [(); core::mem::offset_of!(BaseGlyphPaint, paint_offset)];
 };
 
 impl BaseGlyphPaint {
@@ -713,7 +713,7 @@ impl<'a> LayerList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(LayerList::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - LayerList::MIN_SIZE;
 
 impl Default for LayerList<'_> {
     fn default() -> Self {
@@ -830,7 +830,7 @@ impl<'a> ClipList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(ClipList::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ClipList::MIN_SIZE;
 
 impl Default for ClipList<'_> {
     fn default() -> Self {
@@ -882,11 +882,11 @@ pub struct Clip {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<Clip>() == 7);
-  assert!(core::mem::align_of::<Clip>() == 1);
-  assert!(core::mem::offset_of!(Clip, start_glyph_id) == 0);
-  assert!(core::mem::offset_of!(Clip, end_glyph_id) == 2);
-  assert!(core::mem::offset_of!(Clip, clip_box_offset) == 4);
+  let _: [(); 7] = [(); core::mem::size_of::<Clip>()];
+  let _: [(); 1] = [(); core::mem::align_of::<Clip>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(Clip, start_glyph_id)];
+  let _: [(); 2] = [(); core::mem::offset_of!(Clip, end_glyph_id)];
+  let _: [(); 4] = [(); core::mem::offset_of!(Clip, clip_box_offset)];
 };
 
 impl Clip {
@@ -1168,7 +1168,7 @@ impl<'a> ClipBoxFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(ClipBoxFormat1::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ClipBoxFormat1::MIN_SIZE;
 
 impl Default for ClipBoxFormat1<'_> {
     fn default() -> Self {
@@ -1367,10 +1367,10 @@ pub struct ColorIndex {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<ColorIndex>() == 4);
-  assert!(core::mem::align_of::<ColorIndex>() == 1);
-  assert!(core::mem::offset_of!(ColorIndex, palette_index) == 0);
-  assert!(core::mem::offset_of!(ColorIndex, alpha) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<ColorIndex>()];
+  let _: [(); 1] = [(); core::mem::align_of::<ColorIndex>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(ColorIndex, palette_index)];
+  let _: [(); 2] = [(); core::mem::offset_of!(ColorIndex, alpha)];
 };
 
 impl ColorIndex {
@@ -1411,11 +1411,11 @@ pub struct VarColorIndex {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<VarColorIndex>() == 8);
-  assert!(core::mem::align_of::<VarColorIndex>() == 1);
-  assert!(core::mem::offset_of!(VarColorIndex, palette_index) == 0);
-  assert!(core::mem::offset_of!(VarColorIndex, alpha) == 2);
-  assert!(core::mem::offset_of!(VarColorIndex, var_index_base) == 4);
+  let _: [(); 8] = [(); core::mem::size_of::<VarColorIndex>()];
+  let _: [(); 1] = [(); core::mem::align_of::<VarColorIndex>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(VarColorIndex, palette_index)];
+  let _: [(); 2] = [(); core::mem::offset_of!(VarColorIndex, alpha)];
+  let _: [(); 4] = [(); core::mem::offset_of!(VarColorIndex, var_index_base)];
 };
 
 impl VarColorIndex {
@@ -1461,11 +1461,11 @@ pub struct ColorStop {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<ColorStop>() == 6);
-  assert!(core::mem::align_of::<ColorStop>() == 1);
-  assert!(core::mem::offset_of!(ColorStop, stop_offset) == 0);
-  assert!(core::mem::offset_of!(ColorStop, palette_index) == 2);
-  assert!(core::mem::offset_of!(ColorStop, alpha) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<ColorStop>()];
+  let _: [(); 1] = [(); core::mem::align_of::<ColorStop>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(ColorStop, stop_offset)];
+  let _: [(); 2] = [(); core::mem::offset_of!(ColorStop, palette_index)];
+  let _: [(); 4] = [(); core::mem::offset_of!(ColorStop, alpha)];
 };
 
 impl ColorStop {
@@ -1512,12 +1512,12 @@ pub struct VarColorStop {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<VarColorStop>() == 10);
-  assert!(core::mem::align_of::<VarColorStop>() == 1);
-  assert!(core::mem::offset_of!(VarColorStop, stop_offset) == 0);
-  assert!(core::mem::offset_of!(VarColorStop, palette_index) == 2);
-  assert!(core::mem::offset_of!(VarColorStop, alpha) == 4);
-  assert!(core::mem::offset_of!(VarColorStop, var_index_base) == 6);
+  let _: [(); 10] = [(); core::mem::size_of::<VarColorStop>()];
+  let _: [(); 1] = [(); core::mem::align_of::<VarColorStop>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(VarColorStop, stop_offset)];
+  let _: [(); 2] = [(); core::mem::offset_of!(VarColorStop, palette_index)];
+  let _: [(); 4] = [(); core::mem::offset_of!(VarColorStop, alpha)];
+  let _: [(); 6] = [(); core::mem::offset_of!(VarColorStop, var_index_base)];
 };
 
 impl VarColorStop {
@@ -1643,7 +1643,7 @@ impl<'a> ColorLine<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(ColorLine::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ColorLine::MIN_SIZE;
 
 impl Default for ColorLine<'_> {
     fn default() -> Self {
@@ -1770,7 +1770,7 @@ impl<'a> VarColorLine<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(VarColorLine::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - VarColorLine::MIN_SIZE;
 
 impl Default for VarColorLine<'_> {
     fn default() -> Self {
@@ -2386,9 +2386,7 @@ impl<'a> PaintColrLayers<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    PaintColrLayers::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - PaintColrLayers::MIN_SIZE;
 
 impl Default for PaintColrLayers<'_> {
     fn default() -> Self {
@@ -4359,7 +4357,7 @@ impl<'a> Affine2x3<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Affine2x3::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Affine2x3::MIN_SIZE;
 
 impl Default for Affine2x3<'_> {
     fn default() -> Self {
@@ -4535,7 +4533,7 @@ impl<'a> VarAffine2x3<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(VarAffine2x3::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - VarAffine2x3::MIN_SIZE;
 
 impl Default for VarAffine2x3<'_> {
     fn default() -> Self {

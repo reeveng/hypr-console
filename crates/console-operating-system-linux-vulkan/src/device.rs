@@ -259,13 +259,24 @@ fn select_memory(
   (0_u32..)
     .zip(properties.memory_types.iter().take(count))
     .reject(|(slot, memory)| {
-      (allowed & 1_u32.wrapping_shl(*slot)) == 0 || !memory.property_flags.contains(required)
+      !matches!(
+        (
+          allowed & 1_u32.wrapping_shl(*slot),
+          memory.property_flags.contains(required)
+        ),
+        (1.., true)
+      )
     })
     .min_by_key(|(_, memory)| {
-      usage.contains(vk::BufferUsageFlags::TRANSFER_DST)
-        && !memory
-          .property_flags
-          .contains(vk::MemoryPropertyFlags::HOST_CACHED)
+      matches!(
+        (
+          usage.contains(vk::BufferUsageFlags::TRANSFER_DST),
+          memory
+            .property_flags
+            .contains(vk::MemoryPropertyFlags::HOST_CACHED)
+        ),
+        (true, false)
+      )
     })
     .map(|(slot, _)| slot)
     .ok_or_else(|| io::Error::other("no matching Vulkan memory type"))
@@ -319,7 +330,13 @@ impl Physical {
         .get_physical_device_queue_family_properties(handle)
     };
     let queue_family = (0_u32..).zip(&families).find(|(_, family)| {
-      family.queue_count > 0 && family.queue_flags.contains(vk::QueueFlags::COMPUTE)
+      matches!(
+        (
+          family.queue_count,
+          family.queue_flags.contains(vk::QueueFlags::COMPUTE)
+        ),
+        (1.., true)
+      )
     });
     let family = match queue_family {
       Some((family, _)) => family,

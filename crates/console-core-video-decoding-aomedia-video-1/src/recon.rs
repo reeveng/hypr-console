@@ -279,8 +279,8 @@ fn get_skip_ctx(
     },
     ResidualPlane::Chroma(layout) => {
       let Ok(shifts) = layout.chroma_shifts();
-      let columns = u32::from(width).saturating_sub(shifts.x);
-      let rows = u32::from(height).saturating_sub(shifts.y);
+      let columns = u32::from(width).within_limits_subtract(shifts.x);
+      let rows = u32::from(height).within_limits_subtract(shifts.y);
       let more_than_one = !matches!(
         (columns <= u32::from(t_dim.lw), rows <= u32::from(t_dim.lh)),
         (true, true)

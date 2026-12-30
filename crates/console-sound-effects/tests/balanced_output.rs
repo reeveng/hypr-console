@@ -102,27 +102,20 @@ struct Session {
   children: Vec<Detached>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, console_core_words::Words)]
 enum Log {
+  #[words(filename = "pipewire.log")]
   Pipewire,
+  #[words(filename = "pulse.log")]
   Pulse,
+  #[words(filename = "wireplumber.log")]
   Wireplumber,
+  #[words(filename = "monitor.log")]
   Monitor,
+  #[words(filename = "player.log")]
   Player,
+  #[words(filename = "gain.log")]
   Gain,
-}
-
-impl Log {
-  fn filename(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Pipewire => "pipewire.log",
-      Self::Pulse => "pulse.log",
-      Self::Wireplumber => "wireplumber.log",
-      Self::Monitor => "monitor.log",
-      Self::Player => "player.log",
-      Self::Gain => "gain.log",
-    })
-  }
 }
 
 impl Session {

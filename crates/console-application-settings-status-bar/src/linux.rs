@@ -11,7 +11,7 @@ impl StatusBar for Linux {
     preferences::path()
   }
 
-  fn catalog() -> Result<Vec<applets::Applet>, Never> {
+  fn catalogue() -> Result<Vec<applets::Applet>, Never> {
     let Ok(folders) = applets::folders();
     let Ok(applications) = LocalPlaces::run(console_core_places::applications());
     applets::discover(&folders, &applications)

@@ -16,10 +16,10 @@ pub struct LongMetric {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<LongMetric>() == 4);
-  assert!(core::mem::align_of::<LongMetric>() == 1);
-  assert!(core::mem::offset_of!(LongMetric, advance) == 0);
-  assert!(core::mem::offset_of!(LongMetric, side_bearing) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<LongMetric>()];
+  let _: [(); 1] = [(); core::mem::align_of::<LongMetric>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(LongMetric, advance)];
+  let _: [(); 2] = [(); core::mem::offset_of!(LongMetric, side_bearing)];
 };
 
 impl LongMetric {
@@ -310,7 +310,7 @@ mod tests {
     let metrics = read_font(console_core_font_fixtures::CBDT)?;
     let Ok(bearings) = metrics.left_side_bearings();
 
-    assert!(!bearings.is_empty());
+    assert_ne!(bearings.len(), 0);
 
     for (position, bearing) in (0u32..).zip([100, 0, 100, 0]) {
       let Ok(glyph) = GlyphId::new(position);

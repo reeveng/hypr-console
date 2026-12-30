@@ -29,6 +29,7 @@ console-core-file-uniform-resource-locators.workspace = true
 console-awake.workspace = true
 console-core-iteration.workspace = true
 console-core-never.workspace = true
+console-core-finite-numbers.workspace = true
 console-core-number-conversion.workspace = true
 console-core-places.workspace = true
 console-core-randomness = { workspace = true, features = ["host"] }

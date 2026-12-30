@@ -105,7 +105,16 @@ impl<A: Copy + PartialEq> Components<A> {
         actions,
         feedback,
       } => {
-        let Ok(()) = self.text(heading, title, 26, Face::Medium, colors.text, Lines(1));
+        let Ok(()) = self.text(
+          heading,
+          title,
+          super::TextPaint {
+            height: 26,
+            face: Face::Medium,
+            ink: colors.text,
+          },
+          Lines(1),
+        );
         let version = Area {
           origin: Point {
             x,
@@ -113,7 +122,16 @@ impl<A: Copy + PartialEq> Components<A> {
           },
           size: Size { width, height: 22 },
         };
-        let Ok(()) = self.text(version, subtitle, 13, Face::Body, colors.soft, Lines(1));
+        let Ok(()) = self.text(
+          version,
+          subtitle,
+          super::TextPaint {
+            height: 13,
+            face: Face::Body,
+            ink: colors.soft,
+          },
+          Lines(1),
+        );
         let detail = Area {
           origin: Point {
             x,
@@ -121,7 +139,16 @@ impl<A: Copy + PartialEq> Components<A> {
           },
           size: Size { width, height: 74 },
         };
-        let Ok(()) = self.text(detail, description, 16, Face::Body, colors.text, Lines(3));
+        let Ok(()) = self.text(
+          detail,
+          description,
+          super::TextPaint {
+            height: 16,
+            face: Face::Body,
+            ink: colors.text,
+          },
+          Lines(3),
+        );
         let size = Area {
           origin: Point {
             x,
@@ -129,7 +156,16 @@ impl<A: Copy + PartialEq> Components<A> {
           },
           size: Size { width, height: 32 },
         };
-        let Ok(()) = self.text(size, footprint, 14, Face::Body, colors.soft, Lines(2));
+        let Ok(()) = self.text(
+          size,
+          footprint,
+          super::TextPaint {
+            height: 14,
+            face: Face::Body,
+            ink: colors.soft,
+          },
+          Lines(2),
+        );
         let buttons = Area {
           origin: Point {
             x,
@@ -150,7 +186,16 @@ impl<A: Copy + PartialEq> Components<A> {
         confirm,
         cancel,
       } => {
-        let Ok(()) = self.text(heading, title, 25, Face::Medium, colors.text, Lines(1));
+        let Ok(()) = self.text(
+          heading,
+          title,
+          super::TextPaint {
+            height: 25,
+            face: Face::Medium,
+            ink: colors.text,
+          },
+          Lines(1),
+        );
         let detail = Area {
           origin: Point {
             x,
@@ -158,7 +203,16 @@ impl<A: Copy + PartialEq> Components<A> {
           },
           size: Size { width, height: 52 },
         };
-        let Ok(()) = self.text(detail, description, 16, Face::Body, colors.soft, Lines(2));
+        let Ok(()) = self.text(
+          detail,
+          description,
+          super::TextPaint {
+            height: 16,
+            face: Face::Body,
+            ink: colors.soft,
+          },
+          Lines(2),
+        );
         let primary = Area {
           origin: Point { x, y: controls },
           size: Size {
@@ -181,7 +235,16 @@ impl<A: Copy + PartialEq> Components<A> {
       }
       DialogBody::Report { title, report } => {
         heading.size.height = 44;
-        let Ok(()) = self.text(heading, title, 19, Face::Medium, colors.text, Lines(2));
+        let Ok(()) = self.text(
+          heading,
+          title,
+          super::TextPaint {
+            height: 19,
+            face: Face::Medium,
+            ink: colors.text,
+          },
+          Lines(2),
+        );
         let surface = Area {
           origin: Point {
             x,
@@ -196,7 +259,16 @@ impl<A: Copy + PartialEq> Components<A> {
         let Ok(padding) = Insets::uniform(11);
         let Ok(room) = surface.inset(padding);
         let lines = i32::cast_unsigned(room.size.height.wrapping_div(17).max(1));
-        self.text(room, report, 12, Face::Body, colors.soft, Lines(lines))
+        self.text(
+          room,
+          report,
+          super::TextPaint {
+            height: 12,
+            face: Face::Body,
+            ink: colors.soft,
+          },
+          Lines(lines),
+        )
       }
     }
   }
@@ -215,9 +287,11 @@ impl<A: Copy + PartialEq> Components<A> {
     let Ok(()) = self.text(
       title,
       message.title,
-      15,
-      Face::Medium,
-      self.colors.text,
+      super::TextPaint {
+        height: 15,
+        face: Face::Medium,
+        ink: self.colors.text,
+      },
       Lines(1),
     );
 
@@ -233,7 +307,16 @@ impl<A: Copy + PartialEq> Components<A> {
             ..title.size
           },
         };
-        self.text(text, detail, 14, Face::Body, self.colors.soft, Lines(2))
+        self.text(
+          text,
+          detail,
+          super::TextPaint {
+            height: 14,
+            face: Face::Body,
+            ink: self.colors.soft,
+          },
+          Lines(2),
+        )
       }
       None => Ok(()),
     }
@@ -262,7 +345,16 @@ impl<A: Copy + PartialEq> Components<A> {
             height: 41,
           },
         };
-        self.text(detail, hint, 14, Face::Body, self.colors.soft, Lines(1))
+        self.text(
+          detail,
+          hint,
+          super::TextPaint {
+            height: 14,
+            face: Face::Body,
+            ink: self.colors.soft,
+          },
+          Lines(1),
+        )
       }
       DetailActions::PrimaryOrStatus {
         primary,
@@ -304,7 +396,16 @@ impl<A: Copy + PartialEq> Components<A> {
             height: 45,
           },
         };
-        self.text(room, message, 14, Face::Body, self.colors.soft, Lines(2))
+        self.text(
+          room,
+          message,
+          super::TextPaint {
+            height: 14,
+            face: Face::Body,
+            ink: self.colors.soft,
+          },
+          Lines(2),
+        )
       }
     }
   }
@@ -320,7 +421,16 @@ impl<A: Copy + PartialEq> Components<A> {
         let Ok(()) = self.button(button, *link, Button::Primary);
       }
       None => {
-        let Ok(()) = self.text(button, status, 15, Face::Medium, self.colors.pink, Lines(1));
+        let Ok(()) = self.text(
+          button,
+          status,
+          super::TextPaint {
+            height: 15,
+            face: Face::Medium,
+            ink: self.colors.pink,
+          },
+          Lines(1),
+        );
       }
     }
 

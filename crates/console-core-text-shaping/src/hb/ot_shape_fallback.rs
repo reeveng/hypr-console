@@ -209,16 +209,10 @@ fn position_mark(
   pos.x_offset = 0;
   pos.y_offset = 0;
 
-  match combining_class {
-    combining_class::DoubleBelow | combining_class::DoubleAbove
-      if matches!(
-        {
-          let Ok(explicit_value) = direction.is_horizontal();
-          explicit_value
-        },
-        Orientation::Horizontal
-      ) =>
-    {
+  let Ok(orientation) = direction.is_horizontal();
+
+  match (combining_class, orientation) {
+    (combining_class::DoubleBelow | combining_class::DoubleAbove, Orientation::Horizontal) => {
       pos.x_offset = pos
         .x_offset
         .within_limits_add(base_extents.x_bearing)
@@ -234,18 +228,24 @@ fn position_mark(
         .within_limits_subtract(mark_extents.x_bearing);
     }
 
-    combining_class::AttachedBelowLeft
-    | combining_class::BelowLeft
-    | combining_class::AboveLeft => {
+    (
+      combining_class::AttachedBelowLeft
+      | combining_class::BelowLeft
+      | combining_class::AboveLeft,
+      _,
+    ) => {
       pos.x_offset = pos
         .x_offset
         .within_limits_add(base_extents.x_bearing)
         .within_limits_subtract(mark_extents.x_bearing);
     }
 
-    combining_class::AttachedAboveRight
-    | combining_class::BelowRight
-    | combining_class::AboveRight => {
+    (
+      combining_class::AttachedAboveRight
+      | combining_class::BelowRight
+      | combining_class::AboveRight,
+      _,
+    ) => {
       pos.x_offset = pos
         .x_offset
         .within_limits_add(base_extents.x_bearing)

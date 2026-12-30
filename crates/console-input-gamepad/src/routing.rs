@@ -36,6 +36,9 @@
 //! be a button that opened the row menu wherever a panel was up.
 
 use console_core_never::Never;
+use console_core_schema::{
+  Effect, Equivalence, Identity, Schema, Selection, first_by_key, select_first,
+};
 use console_input_event_devices::{AbsoluteAxisCode, KeyCode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,48 +74,39 @@ pub const ROUTE: [(&str, Arrives); 23] = [
   ("North", Arrives::Keys(KeyCode::KEY_F22)),
 ];
 
+pub(crate) fn button_candidate(capability: &str) -> Result<Option<&str>, Never> {
+  let Ok(named) = crate::vocabulary::button_of(capability);
+  Ok(named.and_then(|button| {
+    match (
+      button.strip_suffix("Trigger"),
+      button.strip_suffix("StickTouch"),
+    ) {
+      (None, None) => Some(button),
+      (Some(_), _) | (_, Some(_)) => None,
+    }
+  }))
+}
+
 pub fn arrives(profile_name: &str) -> Result<Option<Arrives>, Never> {
-  Ok(
-    ROUTE
-      .iter()
-      .find(|(named, _)| *named == profile_name)
-      .map(|(_, how)| *how),
-  )
+  let Ok(row) = first_by_key(&ROUTE, profile_name, |entry| entry.0).run(&mut ());
+  Ok(row.map(|(_, how)| *how))
+}
+
+fn button_for(arrival: Arrives) -> Result<Option<&'static str>, Never> {
+  let Ok(row) = first_by_key(&ROUTE, &arrival, |entry| &entry.1).run(&mut ());
+  Ok(row.map(|(named, _)| *named))
 }
 
 pub fn button_of_key(code: u16) -> Result<Option<&'static str>, Never> {
-  Ok(
-    ROUTE
-      .iter()
-      .find(|(_, how)| matches!(how, Arrives::Keys(key) if key.0 == code))
-      .map(|(named, _)| *named),
-  )
+  button_for(Arrives::Keys(KeyCode(code)))
 }
 
 pub fn button_of_pad(code: u16) -> Result<Option<&'static str>, Never> {
-  Ok(
-    ROUTE
-      .iter()
-      .find(|(_, how)| matches!(how, Arrives::Pad(key) if key.0 == code))
-      .map(|(named, _)| *named),
-  )
+  button_for(Arrives::Pad(KeyCode(code)))
 }
 
 pub fn button_of_hat(code: u16, value: i32) -> Result<Option<&'static str>, Never> {
-  Ok(
-    ROUTE
-      .iter()
-      .find(|(_, how)| matches!(how, Arrives::Hat(axis, end) if axis.0 == code && *end == value))
-      .map(|(named, _)| *named),
-  )
-}
-
-pub fn is_hat(code: u16) -> Result<Hat, Never> {
-  let found = ROUTE
-    .iter()
-    .any(|(_, how)| matches!(how, Arrives::Hat(axis, _) if axis.0 == code));
-
-  Ok(Hat::from(found))
+  button_for(Arrives::Hat(AbsoluteAxisCode(code), value))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,35 +115,57 @@ pub enum Hat {
   NotAnAxis,
 }
 
-impl From<bool> for Hat {
-  fn from(is_axis: bool) -> Self {
-    match is_axis {
-      true => Self::Axis,
-      false => Self::NotAnAxis,
+impl Arrives {
+  #[must_use = "run the selection to check the hat axis"]
+  fn hat_on(self, axis: AbsoluteAxisCode) -> impl Effect<Selection<Hat>, Never, ()> {
+    move |_: &mut ()| match self {
+      Self::Keys(_) | Self::Pad(_) => Ok(Selection::Skip),
+      Self::Hat(candidate, _) => {
+        let Ok(relation) = Identity::SCHEMA.equivalent(&candidate, &axis);
+
+        Ok(match relation {
+          Equivalence::Equal => Selection::Take(Hat::Axis),
+          Equivalence::Different => Selection::Skip,
+        })
+      }
     }
   }
+}
+
+pub fn is_hat(code: u16) -> Result<Hat, Never> {
+  let axis = AbsoluteAxisCode(code);
+  let Ok(found) = select_first(&ROUTE, |(_, arrival)| arrival.hat_on(axis)).run(&mut ());
+
+  Ok(match found {
+    Some(hat) => hat,
+    None => Hat::NotAnAxis,
+  })
 }
 
 pub fn mapping_for(profile_name: &str) -> Result<Option<String>, Never> {
   let Ok(how) = arrives(profile_name);
 
-  let how_3 = match how {
-    Some(how_2) => how_2,
+  let arrival = match how {
+    Some(arrival) => arrival,
     None => return Ok(None),
   };
 
-  let (said, target) = match how_3 {
+  mapping(profile_name, arrival)
+}
+
+fn mapping(profile_name: &str, arrival: Arrives) -> Result<Option<String>, Never> {
+  let (said, target) = match arrival {
     Arrives::Keys(key) => {
       let Ok(named) = key_named(key);
 
-      let named_3 = match named {
-        Some(named_2) => named_2,
+      let key_name = match named {
+        Some(key_name) => key_name,
         None => return Ok(None),
       };
 
       (
-        format!("as {named}", named = named_3),
-        format!("      - keyboard: {named}\n", named = named_3),
+        format!("as {key_name}"),
+        format!("      - keyboard: {key_name}\n"),
       )
     }
     Arrives::Pad(_) => (
@@ -195,11 +211,13 @@ fn key_named(key: KeyCode) -> Result<Option<String>, Never> {
 mod tests {
   use super::*;
   use crate::GamepadError;
-  use crate::vocabulary::{BUTTONS, key_code};
+  use crate::vocabulary::{Button, key_code};
 
   #[test]
   fn every_button_this_desktop_names_arrives_somewhere() {
-    for (spoken, profile_name) in BUTTONS {
+    for button in Button::VARIANTS {
+      let Ok(spoken) = button.spoken();
+      let Ok(profile_name) = button.profile();
       let Ok(arrives) = arrives(profile_name);
 
       assert!(
@@ -207,6 +225,28 @@ mod tests {
         "{spoken} ({profile_name}) arrives nowhere"
       );
     }
+  }
+
+  #[test]
+  fn every_route_decodes_in_its_own_device_namespace() {
+    for (profile, arrival) in ROUTE {
+      assert_eq!(button_for(arrival), Ok(Some(profile)));
+
+      match arrival {
+        Arrives::Hat(axis, value) => {
+          assert_eq!(is_hat(axis.0), Ok(Hat::Axis));
+          assert_eq!(
+            crate::vocabulary::hat_code(profile),
+            Ok(Some((axis, value)))
+          );
+        }
+        Arrives::Pad(_) | Arrives::Keys(_) => {}
+      }
+    }
+
+    assert_eq!(button_of_pad(KeyCode::KEY_F22.0), Ok(None));
+    assert_eq!(button_of_key(KeyCode::BTN_SOUTH.0), Ok(None));
+    assert_eq!(is_hat(AbsoluteAxisCode::ABS_X.0), Ok(Hat::NotAnAxis));
   }
 
   #[test]

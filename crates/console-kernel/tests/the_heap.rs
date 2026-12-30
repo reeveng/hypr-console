@@ -1,6 +1,7 @@
 //! A heap pressed through the bytes its callers keep, rather than its links.
 
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_computer_concepts::Equality;
 use console_core_number_conversion::{checked_index, index};
 use std::alloc::Layout;
 use std::error::Error;
@@ -51,7 +52,11 @@ impl Live {
     };
 
     // SAFETY: this allocation is live and disjoint, and the write covers only the requested bytes.
-    unsafe { std::slice::from_raw_parts_mut(at.as_ptr(), layout.size()) }.fill(contents);
+    // SAFETY REVIEW: owner=new Live allocation | bounds=layout.size bytes of disjoint uninitialized storage | lifetime=filled before any reads | synchronization=single test owner
+    unsafe {
+      std::slice::from_raw_parts_mut(at.as_ptr().cast::<MaybeUninit<u8>>(), layout.size())
+    }
+    .fill(MaybeUninit::new(contents));
 
     Ok(Some(Self {
       at,
@@ -76,15 +81,19 @@ impl Live {
   )]
   fn check(&self) -> io::Result<()> {
     // SAFETY: every Live entry holds an allocation still owned by this test, and reads stop at its requested size.
+    // SAFETY REVIEW: owner=Live record | bounds=initialized bytes within the recorded layout | lifetime=shared read ends before deallocation | synchronization=test retains sole ownership
     let bytes = unsafe { std::slice::from_raw_parts(self.at.as_ptr(), self.layout.size()) };
 
-    match (
-      bytes.iter().all(|byte| *byte == self.contents),
-      self.at.as_ptr().addr().rem_euclid(self.layout.align()),
-    ) {
-      (true, 0) => Ok(()),
-      (false, _) => Err(io::Error::other("a live allocation was overwritten")),
-      (true, _) => Err(io::Error::other(
+    for byte in bytes {
+      match Equality::from(*byte == self.contents) {
+        Equality::Equal => {}
+        Equality::Unequal => return Err(io::Error::other("a live allocation was overwritten")),
+      }
+    }
+
+    match self.at.as_ptr().addr().rem_euclid(self.layout.align()) {
+      0 => Ok(()),
+      _ => Err(io::Error::other(
         "a live allocation lost its requested alignment",
       )),
     }
@@ -140,6 +149,7 @@ fn mixed_sizes_alignments_and_free_orders_preserve_every_live_byte() -> Result<(
         held.check()?;
 
         // SAFETY: the slot owned this live allocation, its original layout is retained, and check's borrowed slice has ended.
+        // SAFETY REVIEW: owner=removed slot | bounds=original allocation and layout | lifetime=last check finished before return | synchronization=exclusive heap borrow
         unsafe { heap.deallocate(held.at, held.layout) }?;
       }
       None => {
@@ -162,6 +172,7 @@ fn mixed_sizes_alignments_and_free_orders_preserve_every_live_byte() -> Result<(
     allocation.check()?;
 
     // SAFETY: this consumes each remaining live allocation once with its original layout and no outstanding references.
+    // SAFETY REVIEW: owner=remaining Live entry | bounds=original allocation and layout | lifetime=drain consumes entry once after check | synchronization=exclusive heap borrow
     unsafe { heap.deallocate(allocation.at, allocation.layout) }?;
   }
 
@@ -220,13 +231,15 @@ fn a_freed_allocation_is_available_again() -> Result<(), Box<dyn Error>> {
     let first = heap.allocate(layout)?;
     let second = heap.allocate(layout)?;
 
-    // SAFETY: both pointers name distinct live allocations of this layout; the slices are dropped before either allocation is freed.
+    // SAFETY: both pointers name distinct live allocations of this layout. Each write initializes only that allocation.
+    // SAFETY REVIEW: owner=two distinct test blocks | bounds=512 bytes per allocation | lifetime=initialized before checking reuse | synchronization=one test writer
     unsafe {
-      std::slice::from_raw_parts_mut(first.as_ptr(), layout.size()).fill(0x31);
-      std::slice::from_raw_parts_mut(second.as_ptr(), layout.size()).fill(0x72);
+      first.as_ptr().write_bytes(0x31, layout.size());
+      second.as_ptr().write_bytes(0x72, layout.size());
     }
 
     // SAFETY: first is live in this heap with the same layout and no outstanding references.
+    // SAFETY REVIEW: owner=first test allocation | bounds=original 512 byte layout | lifetime=write finished before reuse | synchronization=exclusive heap borrow
     unsafe { heap.deallocate(first, layout) }?;
 
     let reused = heap.allocate(layout)?;
@@ -234,8 +247,9 @@ fn a_freed_allocation_is_available_again() -> Result<(), Box<dyn Error>> {
     assert_eq!(reused, first);
 
     // SAFETY: second remains allocated and untouched, and the read stays inside its requested size.
+    // SAFETY REVIEW: owner=second test allocation | bounds=512 initialized bytes disjoint from reused block | lifetime=read before heap release | synchronization=one test reader
     let bytes = unsafe { std::slice::from_raw_parts(second.as_ptr(), layout.size()) };
-    assert!(bytes.iter().all(|byte| *byte == 0x72));
+    assert_eq!(bytes, &[0x72; 512]);
 
     Ok(())
   }
@@ -269,6 +283,7 @@ fn freeing_the_middle_joins_both_neighbors() -> Result<(), Box<dyn Error>> {
 
     for at in [first, last, middle] {
       // SAFETY: these are distinct live allocations from this heap with their original layout and no outstanding references.
+      // SAFETY REVIEW: owner=three-block fixture | bounds=original layout of each distinct block | lifetime=each pointer consumed once | synchronization=serialized heap updates
       unsafe { heap.deallocate(at, layout) }?;
     }
 
@@ -356,6 +371,7 @@ fn all_free_orders_restore_the_whole_region() -> Result<(), Box<dyn Error>> {
       let at = *pointer;
 
       // SAFETY: each permutation frees every allocation exactly once with its original layout.
+      // SAFETY REVIEW: owner=permutation fixture | bounds=one original layout per selected pointer | lifetime=permutation visits each block once | synchronization=exclusive heap borrow
       unsafe { heap.deallocate(at, layout) }?;
     }
 
@@ -398,6 +414,7 @@ fn fragmented_space_does_not_answer_a_contiguous_request() -> Result<(), Box<dyn
   ) -> Result<(), Box<dyn Error>> {
     for at in [first, last] {
       // SAFETY: both allocations are live and distinct, have their original layout, and have no outstanding references.
+      // SAFETY REVIEW: owner=outer block fixture | bounds=matching layout for first and last blocks | lifetime=each returned once with no outstanding borrows | synchronization=serialized heap updates
       unsafe { heap.deallocate(at, layout) }?;
     }
 
@@ -447,6 +464,7 @@ fn separately_lent_regions_keep_their_boundaries() -> Result<(), Box<dyn Error>>
   ) -> Result<(), Box<dyn Error>> {
     for at in [first, second] {
       // SAFETY: each pointer is a live allocation of its original layout, with no outstanding references.
+      // SAFETY REVIEW: owner=two-block fixture | bounds=each distinct block with original layout | lifetime=both live until respective returns | synchronization=exclusive heap borrow
       unsafe { heap.deallocate(at, layout) }?;
     }
 
@@ -560,7 +578,9 @@ fn an_unaligned_region_lends_only_its_aligned_interior() -> Result<(), Box<dyn E
     let at = lend_unaligned_region(memory)?;
 
     // SAFETY: the allocation is live and the write covers exactly its requested bytes.
-    unsafe { std::slice::from_raw_parts_mut(at.as_ptr(), 4048) }.fill(0x99);
+    // SAFETY REVIEW: owner=unaligned arena fixture | bounds=4048 bytes of aligned interior | lifetime=arena survives the write | synchronization=no overlapping slice access
+    unsafe { std::slice::from_raw_parts_mut(at.as_ptr().cast::<MaybeUninit<u8>>(), 4048) }
+      .fill(MaybeUninit::new(0x99));
   }
 
   let prefix = arena.0.get(..16).ok_or("no prefix")?;
@@ -568,6 +588,7 @@ fn an_unaligned_region_lends_only_its_aligned_interior() -> Result<(), Box<dyn E
 
   for byte in prefix.iter().chain(suffix) {
     // SAFETY: the entire buffer began initialized, and the allocator never owns the prefix or suffix being inspected.
+    // SAFETY REVIEW: owner=arena guard bytes | bounds=one byte outside the admitted interior | lifetime=initialized before loan and never overwritten | synchronization=read after heap use ends
     assert_eq!(unsafe { byte.assume_init() }, 0x5a);
   }
 

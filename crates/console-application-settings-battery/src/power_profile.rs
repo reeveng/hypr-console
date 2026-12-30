@@ -3,11 +3,13 @@
 use console_core_iteration::reject::*;
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
+use console_core_schema::{Codec, Unknown};
 use console_core_words::Words;
 
 use console_application_settings_controls::words::Word;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Words)]
+#[schema(written)]
 pub enum Profile {
   #[words(written = "power-saver")]
   Saving,
@@ -18,7 +20,12 @@ pub enum Profile {
 }
 
 impl Profile {
-  pub const ALL: [Self; 3] = [Self::Saving, Self::Balanced, Self::Fast];
+  pub(crate) fn known(name: &str) -> Result<Option<Self>, Never> {
+    Ok(match Self::SCHEMA.decode(name) {
+      Ok(mode) => Some(mode),
+      Err(Unknown::Encoding | Unknown::Value) => None,
+    })
+  }
 
   pub fn label(self) -> Result<String, Never> {
     LocalLocale::run(text(&match self {
@@ -29,7 +36,7 @@ impl Profile {
   }
 
   pub fn next(list: &str) -> Result<Option<Self>, Never> {
-    let mut available = Self::ALL.into_iter().reject(|profile| {
+    let mut available = Self::VARIANTS.iter().copied().reject(|profile| {
       let Ok(name) = profile.written();
 
       !list.lines().any(|line| {

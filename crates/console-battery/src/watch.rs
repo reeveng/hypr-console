@@ -45,6 +45,16 @@ impl EffectDependencies for Work {
   }
 }
 
+#[doc = "Owner = battery watcher"]
+#[doc = "Lifetime = 1 alert until completion"]
+#[doc = "Cost = 1 start or saved alert per turn"]
+#[doc = "Failure = Return to idle on a failed launch"]
+#[doc = "Recovery = Reevaluate on the next reading"]
+#[doc = "Late events = Only a starting alert accepts launch status"]
+#[doc = "Authorize Initialize by power service -> none"]
+#[doc = "Authorize Failed by action driver -> none"]
+#[doc = "Authorize Reading by charge monitor -> Start"]
+#[doc = "Authorize Started by action driver -> Remember"]
 impl SingleEffectMachine for Watch {
   type Input = ();
   type State = Self;

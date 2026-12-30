@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-program-contract = { path = "../console-program-contract", default-features = false }
+console-core-geometry.workspace = true
+console-core-never.workspace = true
 console-kernel = { path = "../console-kernel" }
 
 [lints]

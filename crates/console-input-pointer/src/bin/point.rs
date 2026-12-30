@@ -131,41 +131,9 @@ fn point(asked: Request, clock: &mut impl Clock) -> Result<(), Unpointed> {
   let at = to_screen_point(asked.at, &asked.measured)?;
 
   let pointer = Pointer::new(clock)?;
-  let room = pointer.room;
-  let Ok(standing) = on_the_screen(at, room);
-
-  match standing {
-    Where::OnTheScreen => {}
-    Where::OffIt => {
-      return Err(Unpointed::OffTheScreen(at, room));
-    }
-  }
-
-  let Ok(from) = approach(at, room);
-
-  pointer.to(from, clock)?;
-  let Ok(()) = clock.pause(STEP);
-  pointer.to(at, clock)?;
-
-  match asked.does {
-    PointerAction::None => {}
-    PointerAction::Click => pointer.click(clock)?,
-    PointerAction::Scroll(notches) => pointer.scroll(notches, clock)?,
-    PointerAction::Drag(through) => {
-      let mut places = Vec::new();
-
-      for place in through {
-        let screen_point = to_screen_point(place, &asked.measured)?;
-
-        places.push(screen_point);
-      }
-
-      pointer.drag(&places, clock)?;
-    }
-  }
-
+  pointer.position(at, clock)?;
+  pointer.perform(asked.does, &asked.measured, clock)?;
   let Ok(()) = clock.pause(HELD);
-
   Ok(())
 }
 
@@ -264,6 +232,40 @@ impl Pointer {
   fn now(&self, clock: &impl Clock) -> Result<u32, Never> {
     let Ok(elapsed) = clock.elapsed();
     fitted(elapsed.within_limits_subtract(self.since).as_millis())
+  }
+
+  fn position(&self, at: Point<u32>, clock: &mut impl Clock) -> Result<(), Unpointed> {
+    let Ok(standing) = on_the_screen(at, self.room);
+
+    match standing {
+      Where::OnTheScreen => {}
+      Where::OffIt => return Err(Unpointed::OffTheScreen(at, self.room)),
+    }
+
+    let Ok(from) = approach(at, self.room);
+    self.to(from, clock)?;
+    let Ok(()) = clock.pause(STEP);
+    self.to(at, clock)
+  }
+
+  fn perform(
+    &self,
+    action: PointerAction,
+    measured: &Measured,
+    clock: &mut impl Clock,
+  ) -> Result<(), Unpointed> {
+    match action {
+      PointerAction::None => Ok(()),
+      PointerAction::Click => self.click(clock),
+      PointerAction::Scroll(notches) => self.scroll(notches, clock),
+      PointerAction::Drag(through) => {
+        let places = through
+          .into_iter()
+          .map(|place| to_screen_point(place, measured))
+          .collect::<Result<Vec<_>, _>>()?;
+        self.drag(&places, clock)
+      }
+    }
   }
 
   fn to(&self, at: Point<u32>, clock: &impl Clock) -> Result<(), Unpointed> {

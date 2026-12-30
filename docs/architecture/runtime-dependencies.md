@@ -61,7 +61,7 @@ Before adding a package, look for the responsibility in
 
 1. Reuse an existing home when it already promises the outcome. Register new
    component prefixes in [`CRATE_FACADES`](../../crates/console-architecture/tests/dependencies/responsibilities.rs).
-2. For a distinct responsibility, add a `[package, intent]` entry to the catalog.
+2. For a distinct responsibility, add a `[package, intent]` entry to the catalogue.
    Describe what callers can rely on. Review whether an existing entry promises
    the same thing in different words.
 3. Run `cargo test -p console-architecture --no-default-features --test the_rules responsibilities`.

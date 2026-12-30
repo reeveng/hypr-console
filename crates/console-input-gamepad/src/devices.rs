@@ -8,9 +8,10 @@
 use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 use console_core_number_conversion::whole_i32;
+use console_core_schema::Equivalence;
 use std::collections::BTreeMap;
 
-use console_input_event_devices::EventType;
+use console_input_event_devices::{EventType, InputEvent};
 
 use crate::GamepadError;
 use crate::capture::{Axis, Descriptor};
@@ -21,11 +22,20 @@ pub enum Has {
   No,
 }
 
-impl From<bool> for Has {
-  fn from(present: bool) -> Self {
-    match present {
-      true => Self::Yes,
-      false => Self::No,
+impl<T> From<Option<T>> for Has {
+  fn from(found: Option<T>) -> Self {
+    match found {
+      Some(_) => Self::Yes,
+      None => Self::No,
+    }
+  }
+}
+
+impl From<Equivalence> for Has {
+  fn from(relation: Equivalence) -> Self {
+    match relation {
+      Equivalence::Equal => Self::Yes,
+      Equivalence::Different => Self::No,
     }
   }
 }
@@ -83,15 +93,8 @@ impl<S: Sink> Devices<S> {
     Ok(found)
   }
 
-  pub fn emit(
-    &mut self,
-    role: &str,
-    kind: EventType,
-    code: u16,
-    value: i32,
-    syn: Report,
-  ) -> Result<(), Never> {
-    self.sink.write(role, kind, code, value);
+  pub fn emit(&mut self, role: &str, event: InputEvent, syn: Report) -> Result<(), Never> {
+    self.sink.write(role, event.kind, event.code, event.value);
 
     match syn {
       Report::Now => self.sink.syn(role),

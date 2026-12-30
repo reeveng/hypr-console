@@ -23,6 +23,7 @@ use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_atomic_writes::{Effect, filesystem};
 use console_core_never::Never;
 
+pub mod distribution;
 pub mod sources;
 pub mod tracked;
 

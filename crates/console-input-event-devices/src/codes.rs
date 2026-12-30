@@ -45,19 +45,18 @@ pub fn name<C: Code>(code: C) -> Result<Option<&'static str>, Never> {
   Ok(
     C::NAMED
       .iter()
-      .find(|(_, named)| *named == code)
-      .map(|(name, _)| *name),
+      .find_map(|(name, named)| (*named == code).then_some(*name)),
   )
 }
 
 pub fn from_name<C: Code>(word: &str) -> Result<C, NoSuchName> {
-  match C::NAMED.iter().find(|(name, _)| *name == word) {
-    Some((_, code)) => Ok(*code),
-    None => Err(NoSuchName {
+  C::NAMED
+    .iter()
+    .find_map(|(name, code)| (*name == word).then_some(*code))
+    .ok_or_else(|| NoSuchName {
       kind: C::KIND,
       word: word.to_string(),
-    }),
-  }
+    })
 }
 
 pub fn format_code<C: Code>(code: C, to: &mut fmt::Formatter<'_>) -> fmt::Result {

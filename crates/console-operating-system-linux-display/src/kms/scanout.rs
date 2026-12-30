@@ -6,7 +6,7 @@ mod hdr;
 mod signal;
 pub use signal::{AdaptiveSync, DynamicRange, Signal};
 
-use super::presentation::{Presentations, Progress, Slot};
+use super::presentation::{Completion, Presentations, Progress, Slot};
 use super::routing;
 use super::session::{DeviceLease, Session};
 use super::shared_frame::{Displayed, Presentation, Producer, SharedFrame};
@@ -643,7 +643,7 @@ impl Scanout {
 
   #[doc = "Return completed connectors immediately, including while peers are in flight."]
   pub fn presented_outputs(&mut self) -> io::Result<Option<Presented>> {
-    self.collect_events(Presentations::take_completed)
+    self.collect_events(Presentations::drain_flips)
   }
 
   fn collect_events(
@@ -701,6 +701,13 @@ impl Scanout {
     &mut self,
     flip: &drm::control::PageFlipEvent,
   ) -> core::result::Result<(), Never> {
+    let Ok(completion) = self.flips.complete(flip.crtc, flip.duration, flip.frame);
+
+    match completion {
+      Completion::Ignored => return Ok(()),
+      Completion::Accepted => {}
+    }
+
     let head = match self.head_by_controller.get(&flip.crtc) {
       Some(offset) => {
         let Ok(position) = index(*offset);
@@ -718,7 +725,7 @@ impl Scanout {
       None => {}
     }
 
-    self.flips.complete(flip.crtc, flip.duration, flip.frame)
+    Ok(())
   }
 
   #[doc = "Wait for a submitted batch and return its timestamp to the presentation owner."]
@@ -778,20 +785,16 @@ impl Scanout {
           Readiness::Readable => {}
         }
 
-        self.finish_completed()
+        let completed = self.presented()?;
+
+        Ok(match completed {
+          Some(timestamp) => Step::Halt(Some(timestamp)),
+          None => Step::Again(()),
+        })
       }
       Wake::TimedOut => Err(io::Error::from(io::ErrorKind::TimedOut)),
       Wake::Interrupted => Ok(Step::Again(())),
     }
-  }
-
-  fn finish_completed(&mut self) -> io::Result<Step<(), Option<Presented>>> {
-    let completed = self.presented()?;
-
-    Ok(match completed {
-      Some(timestamp) => Step::Halt(Some(timestamp)),
-      None => Step::Again(()),
-    })
   }
 }
 
@@ -1110,13 +1113,10 @@ fn output_routes(
     for handle in connector.encoders() {
       let available = read_encoder(card, encoders, *handle)?;
 
-      for controller in resources.filter_crtcs(available.possible_crtcs()) {
-        let usable = !protected.contains(&controller) && seen.insert(controller);
+      let candidates = resources.filter_crtcs(available.possible_crtcs());
 
-        match usable.then_some(controller) {
-          Some(candidate) => controllers.push(candidate),
-          None => {}
-        }
+      for candidate in candidates.into_iter().reject(|id| protected.contains(id)) {
+        controllers.extend(seen.insert(candidate).then_some(candidate));
       }
     }
 
@@ -1189,8 +1189,13 @@ fn select_mode(
   output: &connector::Info,
   rank: &mut impl FnMut(&str, Size<u32>, u32) -> Option<u32>,
 ) -> Result<Option<control::Mode>, Never> {
-  let usable = output.state() == connector::State::Connected
-    && output.interface() != connector::Interface::Writeback;
+  let usable = matches!(
+    (
+      output.state(),
+      output.interface() != connector::Interface::Writeback
+    ),
+    (connector::State::Connected, true)
+  );
   let connected = match usable.then_some(output) {
     Some(connected_output) => connected_output,
     None => return Ok(None),

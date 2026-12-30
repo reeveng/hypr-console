@@ -1,4 +1,4 @@
-use console_core_state_machine::{EffectDependencies, Never, Service};
+use console_core_state_machine::{EffectCollector, EffectDependencies, Never, Service};
 
 enum Work {
   Save,
@@ -115,7 +115,7 @@ fn builders() {
 
 struct Decision;
 
-impl console_core_state_machine::Machine for Decision {
+impl console_core_state_machine::MultiEffectMachine for Decision {
   type Input = ();
   type State = ();
   type Request = ();
@@ -124,14 +124,14 @@ impl console_core_state_machine::Machine for Decision {
   fn initialize(
     _: &(),
     _: Option<()>,
-    _: &mut console_core_state_machine::Queue<Never>,
+    _: &mut impl EffectCollector<Never>,
   ) -> Result<(), Never> {
     save();
     Ok(())
   }
 
   #[doc = "Uses services `Clock`."]
-  fn handle(_: (), _: (), _: &mut console_core_state_machine::Queue<Never>) -> Result<(), Never> {
+  fn handle(_: (), _: (), _: &mut impl EffectCollector<Never>) -> Result<(), Never> {
     let _ = std::time::Instant::now();
     Ok(())
   }

@@ -5,7 +5,7 @@ use std::io;
 use std::num::NonZeroU32;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::TrySendError;
-use std::sync::{Mutex, TryLockError};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use console_concurrency::{HostWorkers, WorkQueue};
 use console_core_state_machine::portable::Effect;
@@ -101,6 +101,36 @@ impl BackgroundTasks {
   }
 
   fn enqueue(&self, work: Work, host: &mut Pool) -> io::Result<()> {
+    let mut queue = self.acquire(host)?;
+    let workers = match &mut *queue {
+      Some(workers) => workers,
+      empty @ None => {
+        let started = self.start(host)?;
+        empty.insert(started)
+      }
+    };
+
+    let sent = workers.try_submit(work);
+    Self::submitted(sent, queue, host)
+  }
+
+  fn submitted(
+    sent: Result<(), TrySendError<Work>>,
+    mut queue: MutexGuard<'_, Option<WorkQueue<Work>>>,
+    host: &mut Pool,
+  ) -> io::Result<()> {
+    match sent {
+      Ok(()) => Ok(()),
+      Err(TrySendError::Full(_)) => Err(io::Error::from(io::ErrorKind::WouldBlock)),
+      Err(TrySendError::Disconnected(_)) => {
+        let disconnected = queue.take();
+        drop(queue);
+        Self::drain(disconnected, host)
+      }
+    }
+  }
+
+  fn acquire(&self, host: &mut Pool) -> io::Result<MutexGuard<'_, Option<WorkQueue<Work>>>> {
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(2), Duration::from_millis(10));
     let Ok(acquired) = until_some(patience, || {
       Ok(match self.queue.try_lock() {
@@ -111,44 +141,32 @@ impl BackgroundTasks {
     })
     .run(&mut host.clock);
     let available = acquired.ok_or(io::ErrorKind::WouldBlock)?;
-    let mut queue = available?;
+    available.map_err(io::Error::from)
+  }
 
-    let workers = match &mut *queue {
-      Some(workers) => workers,
-      empty @ None => {
-        let name = self.name;
-        let Ok((width, capacity)) = Self::enqueue_width();
-        let started =
-          WorkQueue::start(name, width, capacity, move |job: Work| {
-            match catch_unwind(AssertUnwindSafe(job)) {
-              Ok(()) => {}
-              Err(panic) => {
-                console_core_logging::error!("{name}: background work {}", Defect::Panic(panic))
-              }
-            }
-          })
-          .run(&mut host.workers)?;
-        empty.insert(started)
-      }
-    };
-
-    match workers.try_submit(work) {
-      Ok(()) => Ok(()),
-      Err(TrySendError::Full(_)) => Err(io::Error::from(io::ErrorKind::WouldBlock)),
-      Err(TrySendError::Disconnected(_)) => {
-        let disconnected = queue.take();
-        drop(queue);
-
-        match disconnected {
-          Some(pool) => {
-            let _disconnected = pool.drain().run(&mut host.workers);
-          }
-          None => {}
+  fn start(&self, host: &mut Pool) -> io::Result<WorkQueue<Work>> {
+    let name = self.name;
+    let Ok((width, capacity)) = Self::enqueue_width();
+    WorkQueue::start(name, width, capacity, move |job: Work| {
+      match catch_unwind(AssertUnwindSafe(job)) {
+        Ok(()) => {}
+        Err(panic) => {
+          console_core_logging::error!("{name}: background work {}", Defect::Panic(panic))
         }
-
-        Err(io::Error::from(io::ErrorKind::BrokenPipe))
       }
+    })
+    .run(&mut host.workers)
+  }
+
+  fn drain(disconnected: Option<WorkQueue<Work>>, host: &mut Pool) -> io::Result<()> {
+    match disconnected {
+      Some(pool) => {
+        let _disconnected = pool.drain().run(&mut host.workers);
+      }
+      None => {}
     }
+
+    Err(io::Error::from(io::ErrorKind::BrokenPipe))
   }
 
   fn enqueue_width()

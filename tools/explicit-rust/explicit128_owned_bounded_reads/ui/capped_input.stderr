@@ -1,0 +1,27 @@
+warning: reading a capped stream to EOF can silently accept a truncated input
+  --> $DIR/capped_input.rs:4:5
+   |
+LL |     Read::read_to_end(&mut capped, &mut Vec::new())?;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_bounded_reads::bytes(limit)` on the original reader to report `ReadError::TooLong`. Keep `take` for intentional prefixes or framed data
+   = note: `#[warn(explicit128_owned_bounded_reads)]` on by default
+
+warning: reading a capped stream to EOF can silently accept a truncated input
+  --> $DIR/capped_input.rs:5:5
+   |
+LL |     source.by_ref().take(15).read_to_string(&mut String::new())?;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_bounded_reads::text(limit)` on the original reader to report `ReadError::TooLong`. Keep `take` for intentional prefixes or framed data
+
+warning: reading a capped stream to EOF can silently accept a truncated input
+  --> $DIR/capped_input.rs:6:13
+   |
+LL |     let _ = io::read_to_string(source.by_ref().take(5))?;
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_bounded_reads::text(limit)` on the original reader to report `ReadError::TooLong`. Keep `take` for intentional prefixes or framed data
+
+warning: 3 warnings emitted
+

@@ -2,10 +2,9 @@
 //!
 //! This means taking a set of glyphs and updating it to include any other glyphs
 //! reachable from those glyphs via substitution, recursively.
-use console_core_arithmetic::WithinLimitsAdd;
+use console_core_arithmetic::{OutsideRange, WithinLimitsAdd, checked_in};
 use console_core_font_types::GlyphId;
 use console_core_integer_sets::Overlap;
-use console_core_iteration::reject::*;
 
 use crate::{
   FontRead, ReadError, Tag,
@@ -349,9 +348,12 @@ fn apply_closure_stage(
     Ok(Membership::Exclusive) => {
       let Ok(count) = lookup_list.lookup_count();
 
-      for position in (0..count)
-        .reject(|&position| !matches!(lookups.contains(position), Ok(Presence::Present)))
-      {
+      for position in 0..count {
+        match lookups.contains(position) {
+          Ok(Presence::Present) => {}
+          Ok(Presence::Absent) => continue,
+        }
+
         let lookup = match offsets.get(u64::from(position)) {
           Ok(lookup) => lookup,
           Err(ReadError::NullOffset) => continue,
@@ -677,14 +679,16 @@ impl GlyphClosure for SingleSubstFormat1<'_> {
       max_before.wrapping_sub(min_before).wrapping_add(1),
     );
     let Ok(input_count) = intersection.len();
-    let bounds = min_before..=max_before;
-    let endpoint_covered = [min_after, max_after]
-      .iter()
-      .any(|endpoint| bounds.contains(endpoint));
+    let covered = checked_in(min_after, min_before..=max_before)
+      .or_else(|OutsideRange(_)| checked_in(max_after, min_before..=max_before));
 
-    match (input_count.cmp(&range_count), endpoint_covered) {
-      (core::cmp::Ordering::Equal, true) => return Ok(()),
-      _ => {}
+    match (input_count.cmp(&range_count), covered) {
+      (core::cmp::Ordering::Equal, Ok(_endpoint)) => return Ok(()),
+      (core::cmp::Ordering::Equal, Err(OutsideRange(_)))
+      | (
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater,
+        Ok(_) | Err(OutsideRange(_)),
+      ) => {}
     }
 
     let Ok(selected) = intersection.iter();
@@ -759,16 +763,15 @@ impl GlyphClosure for SingleSubstFormat2<'_> {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => coverage
         .iter()
         .zip(subs_glyphs)
-        .reject(|&(g, _)| {
-          let Ok(value_61) = glyph_set.contains(GlyphId::from(g));
-
-          value_61 != console_core_integer_sets::Presence::Present
-        })
-        .map(|(_, &new_g)| {
-          let Ok(value_80) = new_g.get();
-
-          GlyphId::from(value_80)
-        })
+        .flat_map(
+          |(glyph, replacement)| match glyph_set.contains(GlyphId::from(glyph)) {
+            Ok(crate::Presence::Present) => {
+              let Ok(value) = replacement.get();
+              Some(GlyphId::from(value))
+            }
+            Ok(crate::Presence::Absent) => None,
+          },
+        )
         .collect(),
     };
     let Ok(()) = ctx.add_glyphs(new_glyphs);
@@ -1019,15 +1022,15 @@ impl GlyphClosure for LigatureSubstFormat1<'_> {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => coverage
         .iter()
         .enumerate()
-        .reject(|&(_idx, g)| {
-          let Ok(value_62) = parent_glyphs.contains(GlyphId::from(g));
-
-          value_62 != console_core_integer_sets::Presence::Present
-        })
-        .map(|(idx, _)| {
-          let Ok(index) = console_core_number_conversion::fitted::<_, u64>(idx);
-          index
-        })
+        .flat_map(
+          |(idx, glyph)| match parent_glyphs.contains(GlyphId::from(glyph)) {
+            Ok(crate::Presence::Present) => {
+              let Ok(index) = console_core_number_conversion::fitted::<_, u64>(idx);
+              Some(index)
+            }
+            Ok(crate::Presence::Absent) => None,
+          },
+        )
         .collect(),
     };
 
@@ -1050,9 +1053,9 @@ impl GlyphClosure for LigatureSubstFormat1<'_> {
         };
 
         let Ok(glyphs) = ctx.glyphs();
-        let intersects = lig_3.intersects(glyphs)?;
+        let overlap = lig_3.intersects(glyphs).map(Overlap::from)?;
 
-        match Overlap::from(intersects) {
+        match overlap {
           Overlap::Intersecting => {
             let Ok(ligature_glyph) = lig_3.ligature_glyph();
             let Ok(()) = ctx.add(GlyphId::from(ligature_glyph));
@@ -1074,9 +1077,9 @@ impl GlyphClosure for ReverseChainSingleSubstFormat1<'_> {
     _lookup_index: u16,
   ) -> Result<(), ReadError> {
     let Ok(glyphs) = ctx.glyphs();
-    let intersects = self.intersects(glyphs)?;
+    let overlap = self.intersects(glyphs).map(Overlap::from)?;
 
-    match Overlap::from(intersects) {
+    match overlap {
       Overlap::Disjoint => {
         return Ok(());
       }
@@ -1109,15 +1112,15 @@ impl GlyphClosure for ReverseChainSingleSubstFormat1<'_> {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => coverage
         .iter()
         .enumerate()
-        .reject(|&(_idx, g)| {
-          let Ok(value_63) = glyph_set.contains(GlyphId::from(g));
-
-          value_63 != console_core_integer_sets::Presence::Present
-        })
-        .map(|(idx, _)| {
-          let Ok(index) = console_core_number_conversion::fitted::<_, u64>(idx);
-          index
-        })
+        .flat_map(
+          |(idx, glyph)| match glyph_set.contains(GlyphId::from(glyph)) {
+            Ok(crate::Presence::Present) => {
+              let Ok(index) = console_core_number_conversion::fitted::<_, u64>(idx);
+              Some(index)
+            }
+            Ok(crate::Presence::Absent) => None,
+          },
+        )
         .collect(),
     };
 
@@ -1206,16 +1209,14 @@ impl GlyphClosure for ContextFormat1<'_> {
     let Ok(lookups) = lookup_list.lookups();
     let Ok(rule_sets) = self.rule_sets();
 
-    for (gid, rule_set) in coverage.iter().zip(rule_sets).flat_map(|(glyph, rules)| {
-      let available = matches!(
-        active.contains(GlyphId::from(glyph)),
-        Ok(crate::Presence::Present)
-      );
-      rules
-        .transpose()
-        .reject(|_| !available)
-        .map(|set| (glyph, set))
-    }) {
+    for (gid, rule_set) in
+      coverage.iter().zip(rule_sets).flat_map(|(glyph, rules)| {
+        match active.contains(GlyphId::from(glyph)) {
+          Ok(crate::Presence::Present) => rules.transpose().map(|set| (glyph, set)),
+          Ok(crate::Presence::Absent) => None,
+        }
+      })
+    {
       match ctx.lookup_budget() {
         Ok(TraversalBudget::Exhausted) => return Ok(()),
         Ok(TraversalBudget::Available) => {}
@@ -1237,9 +1238,9 @@ impl GlyphClosure for ContextFormat1<'_> {
         };
 
         let Ok(glyphs) = ctx.glyphs();
-        let intersects = rule_3.intersects(glyphs)?;
+        let overlap = rule_3.intersects(glyphs).map(Overlap::from)?;
 
-        match Overlap::from(intersects) {
+        match overlap {
           Overlap::Disjoint => {
             continue 'over_rule_2;
           }
@@ -1521,9 +1522,9 @@ impl GlyphClosure for ContextFormat3<'_> {
     _lookup_index: u16,
   ) -> Result<(), ReadError> {
     let Ok(glyphs) = ctx.glyphs();
-    let intersects = self.intersects(glyphs)?;
+    let overlap = self.intersects(glyphs).map(Overlap::from)?;
 
-    match Overlap::from(intersects) {
+    match overlap {
       Overlap::Disjoint => {
         return Ok(());
       }
@@ -1649,9 +1650,9 @@ impl LookupClosure for SubstitutionLookup<'_> {
     }
 
     let Ok(glyphs) = c.glyphs();
-    let intersects = self.intersects(glyphs)?;
+    let overlap = self.intersects(glyphs).map(Overlap::from)?;
 
-    match Overlap::from(intersects) {
+    match overlap {
       Overlap::Disjoint => {
         let Ok(()) = c.set_lookup_inactive(lookup_index);
         return Ok(());
@@ -1872,9 +1873,9 @@ impl Intersect for LigatureSubstFormat1<'_> {
         }
       };
 
-      let intersects = lig_set_3.intersects(glyph_set)?;
+      let overlap = lig_set_3.intersects(glyph_set).map(Overlap::from)?;
 
-      match Overlap::from(intersects) {
+      match overlap {
         Overlap::Intersecting => {
           return Ok(true);
         }
@@ -1897,9 +1898,9 @@ impl Intersect for LigatureSet<'_> {
         Some(lig_3) => lig_3,
         None => continue,
       };
-      let intersects = lig_4.intersects(glyph_set)?;
+      let overlap = lig_4.intersects(glyph_set).map(Overlap::from)?;
 
-      match Overlap::from(intersects) {
+      match overlap {
         Overlap::Intersecting => return Ok(true),
         Overlap::Disjoint => {}
       }
@@ -1912,14 +1913,7 @@ impl Intersect for LigatureSet<'_> {
 impl Intersect for Ligature<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(component_glyph_ids) = self.component_glyph_ids();
-    let ret = component_glyph_ids.iter().all(|g| {
-      let Ok(value_108) = g.get();
-
-      let Ok(value_119) = glyph_set.contains(GlyphId::from(value_108));
-
-      value_119 == console_core_integer_sets::Presence::Present
-    });
-    Ok(ret)
+    component_glyph_ids.intersects(glyph_set)
   }
 }
 
@@ -1991,7 +1985,6 @@ impl Intersect for ReverseChainSingleSubstFormat1<'_> {
 #[cfg(test)]
 mod tests {
   use console_core_computer_concepts::Equality;
-  use console_core_iteration::reject::*;
   use std::collections::{HashMap, HashSet};
 
   use crate::{
@@ -2012,7 +2005,10 @@ mod tests {
       let names = raw_order
         .lines()
         .map(str::trim)
-        .reject(|line| matches!(line.as_bytes(), [] | [b'#', ..]));
+        .flat_map(|line| match line.as_bytes() {
+          [] | [b'#', ..] => None,
+          [_first, ..] => Some(line),
+        });
 
       for (index, name) in names.enumerate() {
         let id = u32::try_from(index)?;

@@ -44,6 +44,18 @@ impl EffectDependencies for Effect {
   }
 }
 
+#[doc = "Owner = browser context owner"]
+#[doc = "Lifetime = 1 context through disposal"]
+#[doc = "Cost = 1 DevTools command per turn"]
+#[doc = "Failure = Close an incompletely attached context"]
+#[doc = "Recovery = Create a fresh context after disposal"]
+#[doc = "Late events = Ignore events outside their phase"]
+#[doc = "Authorize Initialize by browser host -> none"]
+#[doc = "Authorize Attached by browser transport -> none"]
+#[doc = "Authorize Close by context owner -> Dispose"]
+#[doc = "Authorize Created by browser transport -> Attach"]
+#[doc = "Authorize Disposed by browser transport -> none"]
+#[doc = "Authorize Open by context owner -> Create"]
 impl SingleEffectMachine for Lifecycle {
   type Input = ();
   type State = State;

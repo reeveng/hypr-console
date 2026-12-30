@@ -1,7 +1,6 @@
 //! Check the stack and call boundaries in the linked x86-64 UEFI image.
 
 use console_core_computer_concepts::Equality;
-use console_core_iteration::reject::*;
 use std::io;
 
 use console_core_external_programs::{LocalPrograms, Program};
@@ -17,18 +16,20 @@ fn require(code: &[String], name: &str, expected: &[&str]) -> io::Result<()> {
     .enumerate()
     .flat_map(|(offset, _)| code.get(offset..))
     .flat_map(|tail| tail.get(..expected.len()))
-    .reject(|tail| {
+    .flat_map(|tail| {
       tail
         .iter()
         .zip(expected)
-        .any(|(instruction, pattern)| match pattern.split_once('*') {
+        .try_for_each(|(instruction, pattern)| match pattern.split_once('*') {
           Some((prefix, suffix)) => {
-            (
-              instruction.starts_with(prefix),
-              instruction.ends_with(suffix),
-            ) != (true, true)
+            instruction.strip_prefix(prefix)?;
+            instruction.strip_suffix(suffix)?;
+            Some(())
           }
-          None => instruction != pattern,
+          None => match Equality::from(instruction == pattern) {
+            Equality::Equal => Some(()),
+            Equality::Unequal => None,
+          },
         })
     });
   let Ok(matches) = fixed_index(matching.count());

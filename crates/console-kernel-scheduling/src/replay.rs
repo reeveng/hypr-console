@@ -1,19 +1,27 @@
+//! The replay driver orders wakes and asks the selected policy which tasks
+//! to run. Each task and the accounting window advance independently.
+
+mod execution;
+mod window;
+
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use console_core_iteration::reject::*;
+use console_core_state_machine::SingleEffectMachine;
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
-use core::cmp::Ordering;
-use core::mem;
+pub use execution::Phase;
+use execution::{Event, Execution, Usage};
+use window::Ledger;
 
 use console_core_never::Never;
 
 use crate::{
   Choice, Cores, Energy, EnergyMode, Instant, JobId, MILLICORES_PER_CORE, Power, Runnable,
-  Scheduler, SchedulingError, Spending, Statistics, TaskId, Throttle, Utilization,
+  Scheduler, SchedulingError, Statistics, TaskId, Throttle, Utilization,
 };
 
 const TICK: Duration = Duration::from_micros(100);
@@ -64,155 +72,152 @@ pub struct Outcome {
   pub over_budget: Energy,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct QueueEntry {
-  runnable: Runnable,
-  latency: Latency,
-  left: Duration,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct OnCore {
-  queued: QueueEntry,
-  slice: Duration,
-}
-
-struct Machine<'w> {
+#[doc = "An independent scheduler replay. Inspect a task between ticks with phase, or run the rest with finish."]
+pub struct Replay<'w> {
   workload: &'w Workload,
   tasks: BTreeMap<TaskId, &'w Task>,
+  arriving: Vec<Wake>,
+  remaining: u128,
   now: Instant,
-  queue: BTreeMap<TaskId, QueueEntry>,
-  cores: BTreeMap<TaskId, OnCore>,
+  active: BTreeMap<TaskId, Execution>,
   demand: Utilization,
-  spent: BTreeMap<JobId, Energy>,
-  window_started: Instant,
-  outcome: Outcome,
+  ledger: Ledger<'w>,
+  cores_awake: Duration,
+  critical_waiting: Duration,
 }
 
 pub fn replay(
   scheduler: &impl Scheduler,
   workload: &Workload,
 ) -> Result<Outcome, SchedulingError> {
-  let mut wakes = workload.wakes.clone();
-
-  wakes.sort_by_key(|wake| (wake.at, wake.task));
-
-  let mut arriving = wakes.as_slice();
-  let Ok(mut machine) = Machine::new(workload);
-  let ticks = workload
-    .until
-    .since_boot
-    .as_micros()
-    .within_limits_divide(TICK.as_micros());
-
-  for _ in 0..ticks {
-    machine.step(scheduler, &mut arriving)?;
-  }
-
-  let Ok(outcome) = machine.finish();
-
-  Ok(outcome)
+  let Ok(run) = Replay::new(workload);
+  run.finish(scheduler)
 }
 
 fn count<T>(of: &BTreeMap<TaskId, T>) -> Result<u32, Never> {
-  Ok(match u32::try_from(of.len()) {
-    Ok(count) => count,
-    Err(_too_large) => u32::MAX,
-  })
+  console_core_number_conversion::fitted(of.len())
 }
 
-impl<'w> Machine<'w> {
-  fn new(workload: &'w Workload) -> Result<Machine<'w>, Never> {
-    let start = Instant {
-      since_boot: Duration::ZERO,
-    };
-    let nothing = Energy { microjoules: 0 };
-
-    Ok(Machine {
+impl<'w> Replay<'w> {
+  pub fn new(workload: &'w Workload) -> Result<Self, Never> {
+    let mut wakes = workload.wakes.clone();
+    wakes.sort_by_key(|wake| (wake.at, wake.task));
+    wakes.reverse();
+    let remaining = workload
+      .until
+      .since_boot
+      .as_micros()
+      .within_limits_divide(TICK.as_micros());
+    let Ok(ledger) = Ledger::open(workload.budget_window, &workload.budgets);
+    Ok(Self {
       workload,
       tasks: workload.tasks.iter().map(|task| (task.id, task)).collect(),
-      now: start,
-      queue: BTreeMap::new(),
-      cores: BTreeMap::new(),
-      demand: Utilization { millicores: 0 },
-      spent: BTreeMap::new(),
-      window_started: start,
-      outcome: Outcome {
-        cores_awake: Duration::ZERO,
-        critical_waiting: Duration::ZERO,
-        over_budget: nothing,
+      arriving: wakes,
+      remaining,
+      now: Instant {
+        since_boot: Duration::ZERO,
       },
+      active: BTreeMap::new(),
+      demand: Utilization { millicores: 0 },
+      ledger,
+      cores_awake: Duration::ZERO,
+      critical_waiting: Duration::ZERO,
     })
   }
 
-  fn step(
-    &mut self,
-    scheduler: &impl Scheduler,
-    arriving: &mut &[Wake],
-  ) -> Result<(), SchedulingError> {
-    self.arrive(arriving)?;
+  pub fn phase(&self, task: TaskId) -> Result<Phase, SchedulingError> {
+    let _accounted = self.ledger.total()?;
 
-    let Ok(awake) = self.awake(scheduler);
-    let Ok(()) = self.preempt(awake);
-    let Ok(()) = self.fill(scheduler, awake);
-    let Ok(()) = self.account(awake);
-    let Ok(()) = self.run();
-    let Ok(()) = self.close_window();
-
-    Ok(())
+    match self.active.get(&task) {
+      Some(execution) => Ok(execution.phase),
+      None => self
+        .tasks
+        .get(&task)
+        .map(|_| Phase::Sleeping)
+        .ok_or(SchedulingError::UnknownTask(task)),
+    }
   }
 
-  fn arrive(&mut self, arriving: &mut &[Wake]) -> Result<(), SchedulingError> {
-    let now = self.now;
-    let (ready, later) =
-      match arriving.split_at_checked(arriving.partition_point(|wake| wake.at <= now)) {
-        Some(both) => both,
+  #[doc = "Advance one complete 100-microsecond tick. At the horizon no policy or task runs."]
+  #[doc = "An accounting overflow ends this replay. No partial phase or result can be observed afterwards."]
+  pub fn step(&mut self, scheduler: &impl Scheduler) -> Result<Option<Instant>, SchedulingError> {
+    let _accounted = self.ledger.total()?;
+
+    match self.remaining {
+      0 => return Ok(None),
+      1.. => {}
+    }
+
+    self.arrive()?;
+    let Ok(awake) = self.awake(scheduler);
+    let Ok(free) = self.preempt(awake);
+    let Ok(()) = self.fill(scheduler, free);
+    self.run(awake)?;
+    self.ledger.record(window::Event::Advance(self.now))?;
+    self.remaining = self.remaining.within_limits_subtract(1);
+    Ok(Some(self.now))
+  }
+
+  #[doc = "Run the remaining ticks and settle the final partial energy window once."]
+  pub fn finish(mut self, scheduler: &impl Scheduler) -> Result<Outcome, SchedulingError> {
+    for _ in 0..self.remaining {
+      let _advanced = self.step(scheduler)?;
+    }
+
+    self.ledger.record(window::Event::Finish(self.now))?;
+    let over_budget = self.ledger.total()?;
+    Ok(Outcome {
+      cores_awake: self.cores_awake,
+      critical_waiting: self.critical_waiting,
+      over_budget,
+    })
+  }
+
+  fn arrive(&mut self) -> Result<(), SchedulingError> {
+    let wakes = self.arriving.as_slice();
+    let (later, ready) =
+      match wakes.split_at_checked(wakes.partition_point(|wake| wake.at > self.now)) {
+        Some(batch) => batch,
         None => return Ok(()),
       };
 
-    for &wake in ready {
-      self.queued(wake)?;
+    self.validate_batch(ready)?;
+
+    for wake in ready.iter().rev() {
+      let task = self
+        .tasks
+        .get(&wake.task)
+        .ok_or(SchedulingError::UnknownTask(wake.task))?;
+      let execution = self.active.entry(wake.task).or_insert_with(|| {
+        let Ok(start) = Execution::initialize(task, None);
+        start.state
+      });
+      let Ok(_silent) = execution.observe(Event::Wake {
+        at: wake.at,
+        work: wake.work,
+      });
     }
 
-    *arriving = later;
-
+    self.arriving.truncate(later.len());
     Ok(())
   }
 
-  fn queued(&mut self, wake: Wake) -> Result<(), SchedulingError> {
-    let task = match self.tasks.get(&wake.task) {
-      Some(task) => *task,
-      None => return Err(SchedulingError::UnknownTask(wake.task)),
-    };
-
-    match self.cores.get_mut(&wake.task) {
-      Some(on) => on.queued.left = on.queued.left.within_limits_add(wake.work),
-      None => {
-        let runnable = Runnable {
-          task: task.id,
-          job: task.job,
-          statistics: task.statistics,
-          queued_at: wake.at,
-        };
-        let queued = self.queue.entry(wake.task).or_insert(QueueEntry {
-          runnable,
-          latency: task.latency,
-          left: Duration::ZERO,
-        });
-
-        queued.left = queued.left.within_limits_add(wake.work);
-      }
+  #[doc = "Reject the whole tick before waking any task so a retry cannot add work twice."]
+  fn validate_batch(&self, ready: &[Wake]) -> Result<(), SchedulingError> {
+    for wake in ready.iter().rev() {
+      let _declared = self
+        .tasks
+        .get(&wake.task)
+        .ok_or(SchedulingError::UnknownTask(wake.task))?;
     }
 
     Ok(())
   }
 
   fn awake(&mut self, scheduler: &impl Scheduler) -> Result<Cores, Never> {
-    let Ok(waiting) = count(&self.queue);
-    let Ok(running) = count(&self.cores);
+    let Ok(active) = count(&self.active);
     let present = self.workload.cores;
-    let wanted = waiting
-      .within_limits_add(running)
+    let wanted = active
       .min(present.count)
       .within_limits_multiply(MILLICORES_PER_CORE);
     let smoothed = self
@@ -229,66 +234,64 @@ impl<'w> Machine<'w> {
     scheduler.cores_awake(self.demand, self.workload.mode, present)
   }
 
-  fn preempt(&mut self, awake: Cores) -> Result<(), Never> {
-    let Ok(running) = count(&self.cores);
+  fn preempt(&mut self, awake: Cores) -> Result<u32, Never> {
+    let mut free = awake.count;
 
-    for _ in 0..running.within_limits_subtract(awake.count) {
-      match self.cores.pop_last() {
-        Some((task, on)) => {
-          let Ok(()) = self.requeue(task, on.queued, self.now);
+    for execution in self.active.values_mut() {
+      match (execution.phase, free) {
+        (Phase::Running { .. }, 0) => {
+          let Ok(_silent) = execution.observe(Event::Preempt(self.now));
         }
-        None => {}
+        (Phase::Running { .. }, 1..) => free = free.within_limits_subtract(1),
+        (Phase::Queued { .. } | Phase::Sleeping, _) => {}
       }
     }
 
-    Ok(())
+    Ok(free)
   }
 
-  fn fill(&mut self, scheduler: &impl Scheduler, awake: Cores) -> Result<(), Never> {
+  fn fill(&mut self, scheduler: &impl Scheduler, free: u32) -> Result<(), Never> {
     let Ok(held) = self.throttled_jobs(scheduler);
-    let Ok(running) = count(&self.cores);
 
-    for _ in running..awake.count {
+    for _ in 0..free {
       let eligible: Vec<Runnable> = self
-        .queue
+        .active
         .values()
-        .reject(|queued| held.contains(&queued.runnable.job))
-        .map(|queued| queued.runnable)
+        .flat_map(|execution| {
+          let Ok(runnable) = execution.runnable();
+          runnable
+        })
+        .reject(|runnable| held.contains(&runnable.job))
         .collect();
-
       let Ok(choice) = scheduler.pick_next(&eligible);
-
       let (task, slice) = match choice {
         Choice::Run { task, slice } => (task, slice),
         Choice::Idle => return Ok(()),
       };
-
-      match self.queue.remove(&task) {
-        Some(queued) => {
-          let _started = self.cores.insert(task, OnCore { queued, slice });
-        }
-        None => return Ok(()),
-      }
+      let execution = match self.active.get_mut(&task) {
+        Some(
+          queued @ Execution {
+            phase: Phase::Queued { .. },
+            ..
+          },
+        ) => queued,
+        Some(_) | None => return Ok(()),
+      };
+      let Ok(_silent) = execution.observe(Event::Dispatch(slice));
     }
 
     Ok(())
   }
 
   fn throttled_jobs(&self, scheduler: &impl Scheduler) -> Result<BTreeSet<JobId>, Never> {
-    let over = self
-      .now
-      .since_boot
-      .within_limits_subtract(self.window_started.since_boot);
-
     Ok(
       self
         .workload
         .budgets
         .iter()
         .reject(|budget| {
-          let Ok(energy) = self.spent_by(budget.job);
-          let Ok(verdict) = scheduler.throttle(Spending { energy, over }, budget.cap);
-
+          let Ok(spending) = self.ledger.spending(budget.job, self.now);
+          let Ok(verdict) = scheduler.throttle(spending, budget.cap);
           verdict != Throttle::Throttled
         })
         .map(|budget| budget.job)
@@ -296,115 +299,31 @@ impl<'w> Machine<'w> {
     )
   }
 
-  fn account(&mut self, awake: Cores) -> Result<(), Never> {
-    self.outcome.cores_awake = self
-      .outcome
+  fn run(&mut self, awake: Cores) -> Result<(), SchedulingError> {
+    self.cores_awake = self
       .cores_awake
       .within_limits_add(TICK.within_limits_multiply(awake.count));
-
-    for queued in self.queue.values() {
-      match queued.latency {
-        Latency::Critical => {
-          self.outcome.critical_waiting = self.outcome.critical_waiting.within_limits_add(TICK)
-        }
-        Latency::Tolerant => {}
-      }
-    }
-
-    Ok(())
-  }
-
-  fn run(&mut self) -> Result<(), Never> {
     let Ok(charge) = Energy::spent(self.workload.busy_core, TICK);
-    let Ok(next) = self.now.after(TICK);
-    let running = mem::take(&mut self.cores);
+    let Ok(end) = self.now.after(TICK);
 
-    for (task, mut on) in running {
-      let Ok(()) = self.charge(on.queued.runnable.job, charge);
+    for execution in self.active.values_mut() {
+      let Ok(effect) = execution.observe(Event::Tick { end });
 
-      on.queued.left = on.queued.left.within_limits_subtract(TICK);
-      on.slice = on.slice.within_limits_subtract(TICK);
-
-      match (on.queued.left, on.slice) {
-        (Duration::ZERO, _) => {}
-        (_, Duration::ZERO) => {
-          let Ok(()) = self.requeue(task, on.queued, next);
+      match effect {
+        Some(Usage::Charge(job)) => {
+          self.ledger.record(window::Event::Charge(job, charge))?;
         }
-        (_, _) => {
-          let _kept = self.cores.insert(task, on);
+        Some(Usage::CriticalWait) => {
+          self.critical_waiting = self.critical_waiting.within_limits_add(TICK);
         }
+        None => {}
       }
     }
 
-    self.now = next;
-
+    self
+      .active
+      .retain(|_, execution| execution.phase != Phase::Sleeping);
+    self.now = end;
     Ok(())
-  }
-
-  fn requeue(&mut self, task: TaskId, mut queued: QueueEntry, at: Instant) -> Result<(), Never> {
-    queued.runnable.queued_at = at;
-
-    let _requeued = self.queue.insert(task, queued);
-
-    Ok(())
-  }
-
-  fn charge(&mut self, job: JobId, energy: Energy) -> Result<(), Never> {
-    let Ok(before) = self.spent_by(job);
-    let after = Energy {
-      microjoules: before.microjoules.within_limits_add(energy.microjoules),
-    };
-    let _before = self.spent.insert(job, after);
-
-    Ok(())
-  }
-
-  fn spent_by(&self, job: JobId) -> Result<Energy, Never> {
-    Ok(match self.spent.get(&job) {
-      Some(energy) => *energy,
-      None => Energy { microjoules: 0 },
-    })
-  }
-
-  fn close_window(&mut self) -> Result<(), Never> {
-    let elapsed = self
-      .now
-      .since_boot
-      .within_limits_subtract(self.window_started.since_boot);
-
-    match elapsed.cmp(&self.workload.budget_window) {
-      Ordering::Equal | Ordering::Greater => self.settle(elapsed),
-      Ordering::Less => Ok(()),
-    }
-  }
-
-  fn settle(&mut self, elapsed: Duration) -> Result<(), Never> {
-    let workload = self.workload;
-
-    for budget in &workload.budgets {
-      let Ok(allowed) = Energy::spent(budget.cap, elapsed);
-      let Ok(spent) = self.spent_by(budget.job);
-      let over = spent
-        .microjoules
-        .within_limits_subtract(allowed.microjoules);
-      let total = self.outcome.over_budget.microjoules.within_limits_add(over);
-
-      self.outcome.over_budget = Energy { microjoules: total };
-    }
-
-    self.spent.clear();
-    self.window_started = self.now;
-
-    Ok(())
-  }
-
-  fn finish(mut self) -> Result<Outcome, Never> {
-    let elapsed = self
-      .now
-      .since_boot
-      .within_limits_subtract(self.window_started.since_boot);
-    let Ok(()) = self.settle(elapsed);
-
-    Ok(self.outcome)
   }
 }

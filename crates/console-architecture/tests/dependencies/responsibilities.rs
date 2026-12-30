@@ -50,6 +50,10 @@ const RUSTIX_ADAPTERS: &[&str] = &[
 
 const CRATE_FACADES: &[(&str, &str)] = &[
   (
+    "console-operating-system-hosted",
+    "console-operating-system",
+  ),
+  (
     "console-operating-system-macos-",
     "console-operating-system-macos",
   ),
@@ -79,6 +83,7 @@ const CRATE_FACADES: &[(&str, &str)] = &[
     "console-core-video-decoding-",
     "console-core-video-decoding",
   ),
+  ("console-input-configuration-", "console-input-configuration"),
   ("console-input-keymaps-", "console-input-keymaps"),
   ("console-kernel-", "console-kernel"),
   ("console-package-manager-", "console-package-manager"),
@@ -98,6 +103,7 @@ const CRATE_FACADES: &[(&str, &str)] = &[
     "console-core-computer-concepts-",
     "console-core-computer-concepts",
   ),
+  ("console-program-lifetime-", "console-program-lifetime"),
   ("console-core-effect-", "console-core-effect"),
   ("console-core-excalidraw-", "console-core-excalidraw"),
   (
@@ -300,9 +306,9 @@ impl Import<'_> {
       "console-operating-system-linux" => Ok(
         (!matches!(
           (consumer, linux),
-          ("console-operating-system", Target::Linux)
+          ("console-operating-system-hosted", Target::Linux)
         ))
-        .then_some("console-operating-system under cfg(target_os = \"linux\")"),
+        .then_some("console-operating-system-hosted under cfg(target_os = \"linux\")"),
       ),
       "console-wayland" => Ok(
         (consumer != "console-operating-system-linux")
@@ -375,7 +381,7 @@ impl Import<'_> {
 
     Ok(match (local, native) {
       (true, _) => match (consumer, linux) {
-        ("console-operating-system", _) | (_, Some(())) => None,
+        ("console-operating-system-hosted", _) | (_, Some(())) => None,
         (_, None) => Some("the operating-system facade or its platform provider"),
       },
       (false, true) => (consumer != "console-wayland").then_some("console-wayland"),
@@ -386,13 +392,13 @@ impl Import<'_> {
 
 const PLATFORM_IMPORTS: &[(&str, &str, Target, bool)] = &[
   (
-    "console-operating-system",
+    "console-operating-system-hosted",
     "console-operating-system-linux",
     Target::Linux,
     true,
   ),
   (
-    "console-operating-system",
+    "console-operating-system-hosted",
     "console-operating-system-linux",
     Target::Other,
     false,
@@ -440,7 +446,7 @@ const PLATFORM_IMPORTS: &[(&str, &str, Target, bool)] = &[
     false,
   ),
   (
-    "console-operating-system",
+    "console-operating-system-hosted",
     "console-operating-system-calendar-local",
     Target::Other,
     true,

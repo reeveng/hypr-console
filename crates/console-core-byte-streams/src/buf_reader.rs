@@ -50,9 +50,11 @@ impl<'a> BufReader<'a> {
       Ordering::Equal | Ordering::Greater => (pattern.len()
         ..=region.len().within_limits_add(step.max(1)))
         .step_by(step.max(1))
-        .find(|end| {
-          *end >= region.len()
-            || region.get(end.within_limits_subtract(pattern.len())..*end) == Some(pattern)
+        .find(|end| match end.cmp(&region.len()) {
+          Ordering::Less => {
+            region.get(end.within_limits_subtract(pattern.len())..*end) == Some(pattern)
+          }
+          Ordering::Equal | Ordering::Greater => true,
         })
         .and_then(|end| rest.split_at_checked(end.min(rest.len()))),
     };

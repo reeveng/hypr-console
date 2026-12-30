@@ -11,6 +11,26 @@ runner := "cargo run --locked --quiet --manifest-path tools/just-recipes/Cargo.t
 default:
     @just --list --unsorted
 
+# Check build inputs and target graphs for the requested operating systems.
+[positional-arguments]
+doctor +systems:
+    @cargo os doctor "$@"
+
+# Build operating systems, for example just build linux consoleos.
+[positional-arguments]
+build +systems:
+    @cargo os build "$@"
+
+# Build and audit the selected operating systems.
+[positional-arguments]
+verify +systems:
+    @cargo os verify "$@"
+
+# Build, verify and stage the selected downloads in target/console-release.
+[positional-arguments]
+package +systems:
+    @cargo os package "$@"
+
 # Check external dependencies on this machine.
 [positional-arguments]
 dependencies *arguments:
@@ -120,6 +140,23 @@ theme:
 sky:
     cargo run --quiet --release --bin wallpaper-render
 
+boot_renderer := if path_exists("/usr/local/bin/wallpaper-render") == "true" { "/usr/local/bin/wallpaper-render" } else { "cargo run --quiet --locked --bin wallpaper-render --" }
+boot_theme := "target/boot-screen/console-os"
+boot_colors := "target/boot-screen/palette.cube"
+
+# Prepare a Plymouth splash with the selected desktop colors. Leaves the boot image alone.
+[positional-arguments]
+boot-screen artwork="theme/boot/scenes/model-83.png":
+    mkdir -p {{boot_theme}}
+    {{boot_renderer}} --cube 0,1.35,0,1 {{boot_colors}}
+    ffmpeg -nostdin -loglevel error -y -i "$1" -vf lut3d={{boot_colors}} \
+        -frames:v 1 -pix_fmt rgb24 -update 1 -atomic_writing 1 {{boot_theme}}/background.png
+    for icon in entry lock bullet capslock keyboard keymap-render; do \
+        ffmpeg -nostdin -loglevel error -y -i "/usr/share/plymouth/themes/spinner/$icon.png" \
+            -vf lut3d={{boot_colors}} -frames:v 1 -pix_fmt rgba -update 1 -atomic_writing 1 "{{boot_theme}}/$icon.png"; \
+    done
+    install -m 644 theme/boot/console-os.plymouth {{boot_theme}}/
+
 # Run the default VM suites or select a suite.
 [positional-arguments]
 test suite="quick" *arguments:
@@ -168,7 +205,9 @@ ready:
 # lines one at a time, the code around each on screen and a key per option,
 # written back into the plan as each is answered. `check` fails while a
 # retired word is defined anywhere the plan did not keep it, except a word
-# under a `(walking)` heading, which it counts instead.
+# under a `(walking)` heading, which it counts instead. It also checks the
+# spelling of words inside Rust identifiers in crates and forks. Run
+# `just rename check --spelling` to see only those errors and suggested names.
 #
 # `at FILE:LINE OLD NEW` is the same rename for any one name, whatever it is
 # and whether or not the table knows the word: a function, a field, a local, a
@@ -545,7 +584,7 @@ consoleos-test *arguments:
 
 # Build a standalone x86-64 ConsoleOS disk. Keeps the user's session disk.
 consoleos-image:
-    @{{ consoleos }} image
+    @cargo os build consoleos
 
 # Run the persistent ConsoleOS disk in QEMU with a USB keyboard.
 consoleos-boot:
@@ -555,6 +594,11 @@ consoleos-boot:
 consoleos-check: consoleos-image
     @{{ consoleos }} check
 
+# Require every native app and panel to reach its complete VM frame in under 1 ms.
+[positional-arguments]
+consoleos-launch-check *arguments: consoleos-image
+    @{{ consoleos }} launch-check "$@"
+
 # Compare verified IPC round trips. Software emulation reports diagnostic times only.
 consoleos-benchmark:
     @{{ consoleos }} benchmark
@@ -562,6 +606,10 @@ consoleos-benchmark:
 # Atomically replace the offline QEMU system, retaining its draft and preferences.
 consoleos-update: consoleos-image
     @{{ consoleos }} update
+
+# Install or update the offline single-user VM from the latest immutable GitHub release.
+consoleos-update-release:
+    @{{ consoleos }} update-release
 
 # Return to the previous QEMU system with the current private sectors.
 consoleos-rollback:
@@ -613,6 +661,5 @@ consoleos-accounts-rollback:
     @{{ consoleos }} accounts-rollback
 
 # Audit the exact firmware executable and user entry instructions on the built disk.
-consoleos-verify: consoleos-image
-    @{{ consoleos }} verify
-    @cargo test --locked --quiet -p console-development-tasks --example kernel-usb --target-dir target/consoleos/host
+consoleos-verify:
+    @cargo os verify consoleos

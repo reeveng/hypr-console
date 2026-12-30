@@ -92,13 +92,17 @@ impl Endpoint {
     }
   }
 
+  fn missing(self, fault: io::Error) -> Result<(), Unserved> {
+    match fault.kind().cmp(&ErrorKind::NotFound) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => Err(Unserved::Cleanup(self.path, fault)),
+    }
+  }
+
   fn close(self, files: &mut impl FileSystem) -> Result<(), Unserved> {
     let metadata = match filesystem::link_metadata(&self.path).run(files) {
       Ok(metadata) => metadata,
-      Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
-        Ordering::Equal => return Ok(()),
-        Ordering::Less | Ordering::Greater => return Err(Unserved::Cleanup(self.path, fault)),
-      },
+      Err(fault) => return self.missing(fault),
     };
 
     match (metadata.dev(), metadata.ino()).cmp(&self.identity) {
@@ -118,6 +122,10 @@ fn bind(path: &Path, host: &mut impl Host) -> io::Result<UnixListener> {
       Ordering::Less | Ordering::Greater => return Err(fault),
     },
   };
+  reclaim(path, occupied, host)
+}
+
+fn reclaim(path: &Path, occupied: io::Error, host: &mut impl Host) -> io::Result<UnixListener> {
   let metadata = filesystem::link_metadata(path).run(host.files())?;
 
   use console_operating_system::sockets;
@@ -127,6 +135,14 @@ fn bind(path: &Path, host: &mut impl Host) -> io::Result<UnixListener> {
     sockets::Endpoint::Other => return Err(occupied),
   }
 
+  replace_stale(path, occupied, host)
+}
+
+fn replace_stale(
+  path: &Path,
+  occupied: io::Error,
+  host: &mut impl Host,
+) -> io::Result<UnixListener> {
   match unix_stream::connect(path).run(host.sockets()) {
     Ok(_listener) => Err(occupied),
     Err(fault) => match fault.kind().cmp(&ErrorKind::ConnectionRefused) {
@@ -185,6 +201,20 @@ mod tests {
     Ok(())
   }
 
+  fn replace_socket(socket: &Path, host: &mut impl Host) -> io::Result<UnixListener> {
+    filesystem::remove_file(socket).run(host.files())?;
+    unix_stream::bind(socket).run(host.sockets())
+  }
+
+  fn replace(socket: &Path, host: &mut impl Host) -> Exit<UnixListener, Unserved> {
+    let replacement = replace_socket(socket, host);
+
+    match replacement {
+      Ok(listener) => Exit::Success(listener),
+      Err(fault) => Exit::Failure(Cause::Fail(Unserved::Unbound(socket.to_path_buf(), fault))),
+    }
+  }
+
   #[test]
   fn closing_an_endpoint_preserves_a_replacement_socket() -> Result<(), Box<dyn std::error::Error>>
   {
@@ -193,17 +223,7 @@ mod tests {
     )?;
     let socket = directory.join("events.sock");
     let ended = Endpoint::provide(&socket, &mut LocalRelay::default(), |host, _listener| {
-      match filesystem::remove_file(&socket).run(host.files()) {
-        Ok(()) => {}
-        Err(fault) => {
-          return Exit::Failure(Cause::Fail(Unserved::Unbound(socket.clone(), fault)));
-        }
-      }
-
-      match unix_stream::bind(&socket).run(host.sockets()) {
-        Ok(listener) => Exit::Success(listener),
-        Err(fault) => Exit::Failure(Cause::Fail(Unserved::Unbound(socket.clone(), fault))),
-      }
+      replace(&socket, host)
     });
     let replacement = match ended {
       Exit::Success(listener) => listener,

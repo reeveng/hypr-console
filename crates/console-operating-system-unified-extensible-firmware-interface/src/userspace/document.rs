@@ -76,14 +76,14 @@ struct Renderer {
   pixels: HandleValue,
 }
 
-#[cfg(feature = "consoleos")]
+#[cfg(feature = "installed-generation")]
 pub(crate) enum Focus {
   Session,
   Browser,
 }
 
+#[cfg(feature = "installed-generation")]
 impl<'a> Preview<'a> {
-  #[cfg(feature = "consoleos")]
   pub(crate) fn idle(&self) -> Result<Option<()>, Never> {
     Ok(match (self.view, &self.runtime.session, &self.completion) {
       (View::Keyboard, None, None) => Some(()),
@@ -102,7 +102,6 @@ impl<'a> Preview<'a> {
     })
   }
 
-  #[cfg(feature = "consoleos")]
   pub(crate) fn repaint(&mut self) -> Result<(), Never> {
     match self.runtime.session.as_mut() {
       Some(session) => {
@@ -114,7 +113,6 @@ impl<'a> Preview<'a> {
     Ok(())
   }
 
-  #[cfg(feature = "consoleos")]
   pub(crate) fn sign_out(&mut self) -> Result<(), Error> {
     self.view = View::Keyboard;
     self.completion = None;
@@ -125,11 +123,6 @@ impl<'a> Preview<'a> {
     closed.map(|_| ())
   }
 
-  pub(crate) fn execution(&mut self) -> Result<(&mut Reserved, Address), Never> {
-    Ok((self.runtime.memory, self.runtime.stack))
-  }
-
-  #[cfg(feature = "consoleos")]
   pub(crate) fn focus(&self) -> Result<Focus, Never> {
     Ok(match (self.view, &self.runtime.session) {
       (View::Keyboard, None) => Focus::Session,
@@ -137,7 +130,13 @@ impl<'a> Preview<'a> {
     })
   }
 
-  #[cfg(feature = "consoleos")]
+  pub(crate) fn open_from_launcher(&mut self) -> Result<(), Never> {
+    if matches!(self.focus(), Ok(Focus::Session)) && self.completion.is_none() {
+      return self.view.request_open();
+    }
+    Ok(())
+  }
+
   pub(crate) fn route(&self, turn: &Turn) -> Result<Focus, Never> {
     match turn {
       Turn::Key {
@@ -147,6 +146,12 @@ impl<'a> Preview<'a> {
       } => Ok(Focus::Browser),
       Turn::Key { .. } | Turn::Idle | Turn::Tap(_) => self.focus(),
     }
+  }
+}
+
+impl<'a> Preview<'a> {
+  pub(crate) fn execution(&mut self) -> Result<(&mut Reserved, Address), Never> {
+    Ok((self.runtime.memory, self.runtime.stack))
   }
 
   pub(crate) fn new<Processor: UserExecution>(
@@ -263,8 +268,14 @@ impl Runtime<'_> {
       "console-kernel: Browser grants and charges released",
     ));
     let Ok(()) = display::FirmwareDisplay::run(display::reset());
-    #[cfg(not(feature = "consoleos"))]
-    let Ok(()) = input::line(format_args!("Native browser closed. F2 opens it again."));
+
+    match crate::generation::MODE {
+      console_application_native_launcher::output::Mode::Preview => {
+        let Ok(()) = input::line(format_args!("Native browser closed. F2 opens it again."));
+      }
+      console_application_native_launcher::output::Mode::Desktop => {}
+    }
+
     Ok(Performed::Finished)
   }
 

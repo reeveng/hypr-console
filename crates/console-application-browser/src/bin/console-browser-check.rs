@@ -4,24 +4,26 @@
 
 use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_atomic_writes::filesystem::TemporaryPath;
-use console_core_places::LocalPlaces;
+use console_core_places::{Base, Folder, LocalPlaces};
 use console_core_time::Duration;
+use console_waiting::clock::Instant;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
-use std::time::Instant;
 
 use console_applications::service::{self, Availability};
 use console_browser_downloads::Id;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+use console_core_schema::{Identity, Schema};
+use console_core_state_machine::portable::Effect;
 use console_core_time::MonotonicClock;
 use console_operating_system::gio::Gio;
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
-use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
+use console_operating_system_descriptors::{Conditions, Readiness, WatchSource, wait_sources};
 use console_repository::RelativePath;
 use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
 
@@ -160,20 +162,28 @@ impl PageRequest {
           cookie.check(&path)?;
           return Ok(Some(Self { path, language }));
         }
-        header => match header.split_once(':') {
-          Some((name, content)) => match name.to_ascii_lowercase().as_str() {
-            "accept-language" => language = content.trim().to_owned(),
-            "cookie" => {
-              let Ok(()) = cookie.observe(content);
-            }
-            _ => {}
-          },
-          None => {}
-        },
+        header => {
+          let Ok(()) = Self::header(header, &mut language, &mut cookie);
+        }
       }
     }
 
     Ok(None)
+  }
+
+  fn header(line: &str, language: &mut String, cookie: &mut Marker) -> Result<(), Never> {
+    let (name, content) = match line.split_once(':') {
+      Some(pair) => pair,
+      None => return Ok(()),
+    };
+
+    match name.to_ascii_lowercase().as_str() {
+      "accept-language" => *language = content.trim().to_owned(),
+      "cookie" => return cookie.observe(content),
+      _ => {}
+    }
+
+    Ok(())
   }
 
   fn reply(&self, connection: &mut TcpStream) -> io::Result<Option<Visit>> {
@@ -186,13 +196,12 @@ impl PageRequest {
   }
 
   fn page(&self, connection: &mut TcpStream) -> io::Result<Option<Visit>> {
-    let primary = self.language.split(',').next();
-    let () = primary
-      .is_some_and(|tag| tag.eq_ignore_ascii_case("en-US"))
-      .then_some(())
-      .ok_or_else(|| {
-        io::Error::other(format!("unexpected Accept-Language {:?}", self.language))
-      })?;
+    let primary = self.language.split(',').next().map(str::to_ascii_lowercase);
+    let Ok(expected) =
+      Identity::SCHEMA.when_equivalent(&primary.as_deref(), &Some("en-us"), || ());
+    let () = expected.ok_or_else(|| {
+      io::Error::other(format!("unexpected Accept-Language {:?}", self.language))
+    })?;
 
     match self.path.as_str() {
       "/page" => {
@@ -346,16 +355,22 @@ fn respond(connection: TcpStream, visits: &mut Vec<Visit>) -> io::Result<()> {
   match response(connection) {
     Ok(Some(visit)) => visits.push(visit),
     Ok(None) => {}
-    Err(fault) => match FixtureRead::from(matches!(
-      fault.kind(),
-      io::ErrorKind::WouldBlock
-        | io::ErrorKind::TimedOut
-        | io::ErrorKind::ConnectionReset
-        | io::ErrorKind::BrokenPipe
-    )) {
-      FixtureRead::PeerFinished => {}
-      FixtureRead::Failed => return Err(fault),
-    },
+    Err(fault) => {
+      let finished = [
+        io::ErrorKind::WouldBlock,
+        io::ErrorKind::TimedOut,
+        io::ErrorKind::ConnectionReset,
+        io::ErrorKind::BrokenPipe,
+      ];
+      let Ok(peer) = Identity::SCHEMA
+        .first_in(&finished, &fault.kind())
+        .run(&mut ());
+
+      match peer {
+        Some(_) => {}
+        None => return Err(fault),
+      }
+    }
   }
 
   Ok(())
@@ -399,6 +414,7 @@ fn check_in(
 struct Fixture {
   home: PathBuf,
   data: PathBuf,
+  downloads: PathBuf,
   listener: TcpListener,
   trash: TrashCheck,
 }
@@ -406,7 +422,8 @@ struct Fixture {
 impl Fixture {
   fn open(cache: &Path) -> io::Result<Self> {
     let home = cache.join("home");
-    let data = home.join(".local/share");
+    let Ok(data) = Base::Share.under(&home);
+    let Ok(downloads) = LocalPlaces::run(Folder::Downloads.under(&home));
     LocalFiles::run(filesystem::create_folders(&data))?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;
@@ -419,6 +436,7 @@ impl Fixture {
     Ok(Self {
       home,
       data,
+      downloads: downloads.join("Console Browser"),
       listener,
       trash,
     })
@@ -450,10 +468,7 @@ impl Fixture {
 
     match self.trash {
       TrashCheck::Move => {
-        command.env(
-          "CONSOLE_BROWSER_CHECK_TRASH_ROOT",
-          self.home.join("Downloads/Console Browser"),
-        );
+        command.env("CONSOLE_BROWSER_CHECK_TRASH_ROOT", &self.downloads);
       }
       TrashCheck::Retain => {}
     }
@@ -468,7 +483,7 @@ impl Fixture {
   }
 
   fn downloads(&self) -> io::Result<()> {
-    verify_downloads(&self.home, &self.data, self.trash)?;
+    verify_downloads(&self.downloads, &self.data, self.trash)?;
 
     match self.trash {
       TrashCheck::Move => println!(
@@ -508,24 +523,26 @@ impl BrowserRun {
 
   fn verify_visits(&self, expected: u32) -> io::Result<()> {
     let visits = &self.visits;
-    let reached = match visits.as_slice() {
-      [Visit::Start, pages @ ..] => {
-        let Ok(count) = fitted::<_, u32>(pages.len());
-
-        match count.cmp(&expected) {
-          std::cmp::Ordering::Equal => pages.iter().all(|visit| *visit == Visit::Page),
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => false,
-        }
-      }
-      _ => false,
-    };
-
-    (reached).then_some(()).ok_or_else(|| {
+    let unexpected = || {
       io::Error::other(format!(
-        "expected /start followed by {} /page visits, got {visits:?}",
-        expected
+        "expected /start followed by {expected} /page visits, got {visits:?}"
       ))
-    })
+    };
+    let pages = visits
+      .strip_prefix(&[Visit::Start])
+      .ok_or_else(unexpected)?;
+    let Ok(count) = fitted::<_, u32>(pages.len());
+    let Ok(complete) = Identity::SCHEMA.when_equivalent(&count, &expected, || ());
+    let () = complete.ok_or_else(unexpected)?;
+
+    for visit in pages {
+      match visit {
+        Visit::Page => {}
+        Visit::Start => return Err(unexpected()),
+      }
+    }
+
+    Ok(())
   }
 }
 
@@ -542,12 +559,11 @@ fn download_id(name: &std::ffi::OsStr) -> io::Result<Id> {
   Id::parse(text).map_err(io::Error::other)
 }
 
-fn verify_downloads(home: &Path, data: &Path, trash: TrashCheck) -> io::Result<()> {
-  let root = home.join("Downloads/Console Browser");
-  let mut contents = saved_reports(&root)?;
+fn verify_downloads(root: &Path, data: &Path, trash: TrashCheck) -> io::Result<()> {
+  let mut contents = saved_reports(root)?;
 
   match trash {
-    TrashCheck::Move => recover_report(&mut contents, data, &root)?,
+    TrashCheck::Move => recover_report(&mut contents, data, root)?,
     TrashCheck::Retain => {}
   }
 
@@ -652,8 +668,10 @@ fn verify_trash_location(trash: &Path, id: &Id, original: &Path) -> io::Result<(
 
   info
     .lines()
-    .any(|line| line == location)
-    .then_some(())
+    .find_map(|line| {
+      let Ok(found) = Identity::SCHEMA.when_equivalent(&line, &location.as_str(), || ());
+      found
+    })
     .ok_or_else(|| io::Error::other("Trash did not preserve the download restore location"))
 }
 
@@ -723,17 +741,12 @@ impl BrowserRun {
     process: Conditions,
     connection: Conditions,
   ) -> io::Result<()> {
-    match BrowserChild::from(
-      process & (Conditions::READABLE | Conditions::CLOSED | Conditions::FAILED)
-        != Conditions::EMPTY,
-    ) {
-      BrowserChild::Exited => Ok(()),
-      BrowserChild::Running => {
-        match FixtureListener::from(connection & Conditions::READABLE == Conditions::READABLE) {
-          FixtureListener::Ready => self.record(listener),
-          FixtureListener::Idle => Ok(()),
-        }
-      }
+    let exit = process & (Conditions::READABLE | Conditions::CLOSED | Conditions::FAILED);
+    let input = connection & Conditions::READABLE;
+
+    match (Readiness::from(exit), Readiness::from(input)) {
+      (Readiness::Ready(_), _) | (Readiness::Idle, Readiness::Idle) => Ok(()),
+      (Readiness::Idle, Readiness::Ready(_)) => self.record(listener),
     }
   }
 
@@ -759,16 +772,16 @@ fn guest_display() -> io::Result<PathBuf> {
   let name = display.ok_or_else(|| io::Error::other("WAYLAND_DISPLAY is required"))?;
   let socket = PathBuf::from(name);
 
-  match DisplayPath::from(socket.is_absolute()) {
-    DisplayPath::Absolute => return Ok(socket),
-    DisplayPath::Relative => {}
+  match socket.strip_prefix("/") {
+    Ok(_) => Ok(socket),
+    Err(_relative) => {
+      let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
+      let root = runtime.ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is required"))?;
+      let child = RelativePath::new(&socket).map_err(io::Error::other)?;
+
+      Ok(root.join(child))
+    }
   }
-
-  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
-  let root = runtime.ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is required"))?;
-  let child = RelativePath::new(&socket).map_err(io::Error::other)?;
-
-  Ok(root.join(child))
 }
 
 fn wait_for_display(
@@ -869,62 +882,6 @@ fn main() -> ExitCode {
     Err(error) => {
       eprintln!("console-browser-check: {error}");
       ExitCode::FAILURE
-    }
-  }
-}
-
-enum FixtureRead {
-  PeerFinished,
-  Failed,
-}
-
-impl From<bool> for FixtureRead {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::PeerFinished,
-      false => Self::Failed,
-    }
-  }
-}
-
-enum BrowserChild {
-  Exited,
-  Running,
-}
-
-impl From<bool> for BrowserChild {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Exited,
-      false => Self::Running,
-    }
-  }
-}
-
-enum FixtureListener {
-  Ready,
-  Idle,
-}
-
-impl From<bool> for FixtureListener {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Ready,
-      false => Self::Idle,
-    }
-  }
-}
-
-enum DisplayPath {
-  Absolute,
-  Relative,
-}
-
-impl From<bool> for DisplayPath {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Absolute,
-      false => Self::Relative,
     }
   }
 }

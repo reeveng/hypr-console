@@ -20,7 +20,7 @@
 //! ignored ones.
 
 use std::io::{self, BufReader};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{ExitCode, ExitStatus};
@@ -94,7 +94,12 @@ fn main() -> ExitCode {
 
   let ran = main_stands_in_and_is_stopped(&mut asked);
 
-  match ran {
+  let Ok(exit) = report(ran);
+  exit
+}
+
+fn report(ran: Result<Verdict, Unrun>) -> Result<ExitCode, Never> {
+  Ok(match ran {
     Ok(Verdict::Stopped) => {
       println!("test {NAME} ... ok");
 
@@ -113,7 +118,7 @@ fn main() -> ExitCode {
 
       ExitCode::FAILURE
     }
-  }
+  })
 }
 
 fn main_stands_in_and_is_stopped(
@@ -153,15 +158,7 @@ fn stands_in_and_is_stopped(at: &Path) -> Result<Verdict, Unrun> {
 
   let (reported, done) = std::sync::mpsc::sync_channel(1);
   let hanging_up = LocalThreads::run(spawn(Builder::new(), move || {
-    let report = match LocalSocket::run(unix_stream::accept(&listening)) {
-      Ok((asking, _from)) => {
-        let received = handoff_request(&asking);
-        drop(asking);
-
-        received.map_err(Unrun::Socket)
-      }
-      Err(fault) => Err(Unrun::Socket(fault)),
-    };
+    let report = hang_up(listening);
     let _child_may_have_already_reported_failure = reported.try_send(report);
   }))
   .map_err(Unrun::Socket)?;
@@ -182,6 +179,13 @@ fn stands_in_and_is_stopped(at: &Path) -> Result<Verdict, Unrun> {
   joined.map_err(|_panicked| Unrun::HungUp)?;
 
   finish_drawn(drawn)
+}
+
+fn hang_up(listening: UnixListener) -> Result<(), Unrun> {
+  let accepted = LocalSocket::run(unix_stream::accept(&listening));
+  let (asking, _from) = accepted.map_err(Unrun::Socket)?;
+
+  handoff_request(&asking).map_err(Unrun::Socket)
 }
 
 fn finish_drawn(drawn: Result<DrawnBy, Never>) -> Result<Verdict, Unrun> {

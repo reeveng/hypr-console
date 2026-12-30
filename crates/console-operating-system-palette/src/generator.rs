@@ -9,15 +9,11 @@ use std::process::ExitCode;
 
 use crate::measure::{Clears, Row, measure};
 use crate::report;
-use console_operating_system_palette::spend::{How, Written};
-use console_operating_system_palette::terminal::Terminal;
-use console_operating_system_palette::{configuration, palette, region, spend};
+use crate::spend::{How, Written};
+use crate::terminal::Terminal;
+use crate::{configuration, palette, region, spend};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Effect {
-  Write,
-  Check,
-}
+use crate::Generation;
 
 console_core_failures::failure! {
   #[derive(Debug)]
@@ -51,7 +47,7 @@ impl From<Short> for Unspent {
   }
 }
 
-pub(crate) fn run(doing: Effect) -> Result<ExitCode, Unspent> {
+pub(crate) fn run(doing: Generation) -> Result<ExitCode, Unspent> {
   let (root, changed) = prepared(doing)?;
 
   report_changes(doing, &root, &changed)
@@ -89,7 +85,7 @@ fn measured() -> Result<
   }
 }
 
-fn prepared(doing: Effect) -> Result<(PathBuf, Vec<PathBuf>), Unspent> {
+fn prepared(doing: Generation) -> Result<(PathBuf, Vec<PathBuf>), Unspent> {
   let (root, configuration, palette, rows) = measured()?;
   let asked = planned(&root, &configuration, &palette, &rows)?;
   let changed = changed_paths(asked, doing)?;
@@ -121,14 +117,17 @@ fn planned(
     .collect()
 }
 
-fn rewrite(doing: Effect, written: &Written, body: &str) -> Result<PathBuf, Unspent> {
+fn rewrite(doing: Generation, written: &Written, body: &str) -> Result<PathBuf, Unspent> {
   match doing {
-    Effect::Check => Ok(written.path.clone()),
-    Effect::Write => write_file(&written.path, body).map(|()| written.path.clone()),
+    Generation::Check => Ok(written.path.clone()),
+    Generation::Write => write_file(&written.path, body).map(|()| written.path.clone()),
   }
 }
 
-fn changed_paths(asked: Vec<(Written, String)>, doing: Effect) -> Result<Vec<PathBuf>, Unspent> {
+fn changed_paths(
+  asked: Vec<(Written, String)>,
+  doing: Generation,
+) -> Result<Vec<PathBuf>, Unspent> {
   asked
     .into_iter()
     .reject(
@@ -150,7 +149,11 @@ fn path_under(root: &Path, path: &Path) -> Result<String, Never> {
   })
 }
 
-fn report_changes(doing: Effect, root: &Path, changed: &[PathBuf]) -> Result<ExitCode, Unspent> {
+fn report_changes(
+  doing: Generation,
+  root: &Path,
+  changed: &[PathBuf],
+) -> Result<ExitCode, Unspent> {
   let named = |path: &Path| {
     let Ok(name) = path_under(root, path);
 
@@ -163,14 +166,14 @@ fn report_changes(doing: Effect, root: &Path, changed: &[PathBuf]) -> Result<Exi
 
       Ok(ExitCode::SUCCESS)
     }
-    (Effect::Check, paths) => {
+    (Generation::Check, paths) => {
       paths
         .iter()
         .for_each(|path| println!("  would rewrite {}", named(path)));
 
       Ok(ExitCode::FAILURE)
     }
-    (Effect::Write, paths) => {
+    (Generation::Write, paths) => {
       paths
         .iter()
         .for_each(|path| println!("  wrote {}", named(path)));

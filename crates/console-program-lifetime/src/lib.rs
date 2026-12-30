@@ -9,12 +9,12 @@
 
 #![cfg_attr(not(any(feature = "host", test)), no_std)]
 
-extern crate alloc;
+pub mod layer {
+  pub use console_program_lifetime_layer::*;
+}
 
-pub mod layer;
 #[cfg(feature = "host")]
 mod process;
-mod resource;
 pub mod supervision;
 #[cfg(feature = "host")]
 pub mod threads;
@@ -26,4 +26,8 @@ pub use console_core_processes::{capture_output, wait_for_exit};
 pub use console_core_state_machine::portable::Effect;
 #[cfg(feature = "host")]
 pub use process::*;
-pub use resource::{Cause, Defect, Exit, Resource, acquire_release};
+pub use console_program_lifetime_resource::{Cause, Defect, Exit, Resource, acquire_release};
+
+#[cfg(all(kani, not(feature = "host")))]
+#[path = "../proofs/resource.rs"]
+mod resource_proofs;

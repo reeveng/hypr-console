@@ -66,6 +66,5 @@ macro_rules! copy {
 
 copy!(u32);
 copy!(u64);
-copy!(bool);
 copy!(f64);
 copy!(i64);

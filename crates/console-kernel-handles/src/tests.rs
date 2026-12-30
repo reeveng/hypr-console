@@ -1,5 +1,4 @@
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_iteration::reject::*;
 extern crate std;
 
 use super::*;
@@ -38,11 +37,8 @@ fn direct_packets_respect_fifo_and_charge_nothing_after_delivery() -> Result<(),
     root_job,
     ..
   } = Kernel::boot(MACHINE)?;
-  let child_job = kernel.create_job(
-    root,
-    root_job,
-    ByteCount(HANDLE_COST.0.within_limits_multiply(2)),
-  )?;
+  let handles = total(&[HANDLE_COST, HANDLE_COST])?;
+  let child_job = kernel.create_job(root, root_job, ByteCount(handles))?;
   let child = kernel.create_process(root, child_job)?;
   let receive = bootstrap(&mut kernel, child.id)?;
   let parent = ChannelHandle {
@@ -64,6 +60,10 @@ fn direct_packets_respect_fifo_and_charge_nothing_after_delivery() -> Result<(),
   kernel.write(root, child.channel, &bytes, &[])?;
   let queued = kernel.admit_direct_packet(to_child())?;
   assert_eq!(queued, DirectPacket::QueueRequired);
+  assert_eq!(
+    kernel.admit_direct_packet_with_payload(to_child(), 1),
+    Ok(DirectPacket::QueueRequired)
+  );
   let received = kernel.read_packet(child.id, receive)?;
   assert_eq!(received, bytes);
   let admitted = kernel.admit_direct_packet(to_child())?;
@@ -87,6 +87,51 @@ fn direct_packets_respect_fifo_and_charge_nothing_after_delivery() -> Result<(),
   assert_eq!(parent_after, parent_budget);
   let child_after = kernel.budget(root, child_job)?;
   assert_eq!(child_after, child_budget);
+
+  Ok(())
+}
+
+#[test]
+fn direct_delivery_waits_for_every_promoted_head_and_the_queue_can_refill()
+-> Result<(), HandleError> {
+  let Boot {
+    mut kernel,
+    root,
+    root_job,
+    ..
+  } = Kernel::boot(MACHINE)?;
+  let (send, receive) = kernel.create_channel(root)?;
+  let route = || PacketRoute {
+    writer: ChannelHandle {
+      process: root,
+      handle: send,
+    },
+    reader: ChannelHandle {
+      process: root,
+      handle: receive,
+    },
+  };
+  let before = kernel.budget(root, root_job)?;
+
+  for batch in [[1, 2, 3], [4, 5, 6]] {
+    for value in batch {
+      kernel.write(root, send, &[value; 24], &[])?;
+    }
+
+    for value in batch {
+      assert_eq!(
+        kernel.admit_direct_packet(route()),
+        Ok(DirectPacket::QueueRequired)
+      );
+      assert_eq!(kernel.read_packet(root, receive), Ok([value; 24]));
+    }
+
+    assert_eq!(
+      kernel.admit_direct_packet(route()),
+      Ok(DirectPacket::Admitted)
+    );
+    assert_eq!(kernel.budget(root, root_job), Ok(before));
+  }
 
   Ok(())
 }
@@ -123,6 +168,10 @@ fn direct_packets_require_the_live_peer_and_both_rights() -> Result<(), HandleEr
 
   assert_eq!(
     kernel.admit_direct_packet(to_child(unrelated)),
+    Err(HandleError::BadHandle)
+  );
+  assert_eq!(
+    kernel.admit_direct_packet_with_payload(to_child(unrelated), 1),
     Err(HandleError::BadHandle)
   );
   assert_eq!(
@@ -195,10 +244,7 @@ fn a_fixed_packet_read_preserves_order_capabilities_and_charges() -> Result<(), 
     Err(HandleError::PeerClosed)
   );
   let sender_after_close = kernel.budget(root, root_job)?;
-  let returned_charge = HANDLE_COST
-    .0
-    .within_limits_multiply(2)
-    .within_limits_add(OBJECT_COST.0);
+  let returned_charge = total(&[HANDLE_COST, HANDLE_COST, OBJECT_COST])?;
   let expected_sender_charge = starting_sender_charge
     .charged
     .0
@@ -692,7 +738,10 @@ fn making_memory_executable_seals_local_and_in_flight_writable_aliases() -> Resu
     Err(HandleError::AccessDenied(Right::Write))
   );
   let received = kernel.read_memory(child.id, remote)?;
-  assert!(received.iter().all(|byte| *byte == 0x5a));
+
+  for byte in received {
+    assert_eq!(*byte, 0x5a);
+  }
 
   kernel.close(root, running)?;
 
@@ -760,6 +809,43 @@ fn when_the_last_holder_of_one_end_goes_the_other_end_is_told() -> Result<(), Ha
     Err(HandleError::PeerClosed)
   );
 
+  Ok(())
+}
+
+#[test]
+fn an_exited_senders_share_shrinks_with_each_unread_message() -> Result<(), HandleError> {
+  let Boot {
+    mut kernel,
+    root,
+    root_job,
+    ..
+  } = Kernel::boot(MACHINE)?;
+  let before = kernel.budget(root, root_job)?;
+  let objects = kernel.object_count()?;
+  let job = kernel.create_job(root, root_job, SHARE)?;
+  let child = kernel.create_process(root, job)?;
+  let channel = bootstrap(&mut kernel, child.id)?;
+
+  for byte in [1, 2] {
+    kernel.write(child.id, channel, &[byte; 24], &[])?;
+  }
+
+  kernel.kill(root, job)?;
+  kernel.close(root, child.process)?;
+  kernel.close(root, job)?;
+  let held = kernel.budget(root, root_job)?;
+  assert_eq!(kernel.read_packet(root, child.channel), Ok([1; 24]));
+  let one_left = kernel.budget(root, root_job)?;
+  let expected = total(&[one_left.charged, MESSAGE_COST, ByteCount(24)])?;
+  assert_eq!(held.charged, ByteCount(expected));
+  assert_eq!(kernel.read_packet(root, child.channel), Ok([2; 24]));
+  assert_eq!(
+    kernel.read_packet(root, child.channel),
+    Err(HandleError::PeerClosed)
+  );
+  kernel.close(root, child.channel)?;
+  assert_eq!(kernel.budget(root, root_job), Ok(before));
+  assert_eq!(kernel.object_count(), Ok(objects));
   Ok(())
 }
 
@@ -1571,36 +1657,37 @@ fn a_message_is_its_writers_until_it_is_read_and_then_nobodys() -> Result<(), Ha
   let waiting = kernel.budget(root, readers)?;
 
   kernel.write(writer.id, out, b"eight by", &[memory])?;
+  let queued = total(&[quiet.charged, ByteCount(8), MESSAGE_COST])?;
 
   assert_eq!(
     kernel.budget(root, writers),
     Ok(Budget {
       share: SHARE,
-      charged: ByteCount(
-        quiet
-          .charged
-          .0
-          .within_limits_add(8)
-          .within_limits_add(MESSAGE_COST.0)
-      )
+      charged: ByteCount(queued)
     })
   );
   assert_eq!(kernel.budget(root, readers), Ok(waiting));
 
   let _arrived = kernel.read(reader.id, into)?;
+  let released = quiet
+    .charged
+    .0
+    .checked_sub(HANDLE_COST.0)
+    .ok_or(HandleError::BadState)?;
+  let received_charge = total(&[waiting.charged, HANDLE_COST])?;
 
   assert_eq!(
     kernel.budget(root, writers),
     Ok(Budget {
       share: SHARE,
-      charged: ByteCount(quiet.charged.0.within_limits_subtract(HANDLE_COST.0))
+      charged: ByteCount(released)
     })
   );
   assert_eq!(
     kernel.budget(root, readers),
     Ok(Budget {
       share: SHARE,
-      charged: ByteCount(waiting.charged.0.within_limits_add(HANDLE_COST.0))
+      charged: ByteCount(received_charge)
     })
   );
 
@@ -1650,6 +1737,7 @@ fn a_reader_with_no_budget_for_what_a_message_carries_leaves_it_waiting_and_its_
   let before = check_memory(&mut kernel, root, root_job, reader)?;
 
   let reading = bootstrap(&mut kernel, reader.id)?;
+  let queued = total(&[before.charged, MESSAGE_COST])?;
 
   assert_eq!(
     kernel.read(reader.id, reading),
@@ -1659,7 +1747,7 @@ fn a_reader_with_no_budget_for_what_a_message_carries_leaves_it_waiting_and_its_
     kernel.budget(root, root_job),
     Ok(Budget {
       share: before.share,
-      charged: ByteCount(before.charged.0.within_limits_add(MESSAGE_COST.0))
+      charged: ByteCount(queued)
     })
   );
   assert_eq!(
@@ -1923,9 +2011,11 @@ fn taking_back_after_many_moves_leaves_no_copy_in_a_table_in_a_message_or_in_a_c
   let _steps = kernel.revoked(root, lent)?;
 
   let Ok(left) = everywhere(&kernel);
-  let survivors: Vec<&HandleId> = left.keys().reject(|id| !copies.contains(id)).collect();
 
-  assert!(survivors.is_empty());
+  for copy in &copies {
+    assert_eq!(left.get(copy), None);
+  }
+
   assert_eq!(made_from(&mut kernel, root, lent), Ok(BTreeSet::new()));
   kernel.handle_rights(root, lent)?;
   assert_eq!(
@@ -2042,5 +2132,69 @@ fn taking_back_costs_what_is_taken_back_and_nothing_else_however_much_the_kernel
     Ok(in_two_tables_and_one_message)
   );
 
+  Ok(())
+}
+
+#[test]
+fn exhausted_identifiers_never_publish_part_of_a_creation() -> Result<(), HandleError> {
+  let Boot {
+    mut kernel,
+    root,
+    root_job,
+    ..
+  } = Kernel::boot(MACHINE)?;
+  let child = kernel.create_job(root, root_job, SHARE)?;
+  let parent_budget = kernel.budget(root, root_job)?;
+  let child_budget = kernel.budget(root, child)?;
+  let before = kernel.handles(root)?;
+  let objects = kernel.object_count()?;
+  let processes = u64::try_from(kernel.processes.len()).map_err(|_| HandleError::NoResources)?;
+  let object = kernel.next_object;
+  let handle = kernel.next_handle;
+  let process = kernel.next_process;
+  let owner = kernel.process(root)?;
+  let local = owner.next_handle;
+  let last = u64::MAX.within_limits_subtract(1);
+  let two_left = last.within_limits_subtract(1);
+  kernel.next_object = u64::MAX;
+  assert_eq!(
+    kernel.create_job(root, child, PAGE),
+    Err(HandleError::NoResources)
+  );
+  kernel.next_object = last;
+  assert_eq!(kernel.create_channel(root), Err(HandleError::NoResources));
+  assert_eq!(kernel.next_object, last);
+
+  for (objects_from, handles_from, processes_from, locals_from) in [
+    (two_left, handle, process, local),
+    (object, two_left, process, local),
+    (object, handle, u64::MAX, local),
+    (object, handle, process, last),
+  ] {
+    kernel.next_object = objects_from;
+    kernel.next_handle = handles_from;
+    kernel.next_process = processes_from;
+    let creator = kernel.process(root)?;
+    creator.next_handle = locals_from;
+    assert_eq!(
+      kernel.create_process(root, child),
+      Err(HandleError::NoResources)
+    );
+    assert_eq!(kernel.next_object, objects_from);
+    assert_eq!(kernel.next_handle, handles_from);
+    assert_eq!(kernel.next_process, processes_from);
+    let unchanged = kernel.process(root)?;
+    assert_eq!(unchanged.next_handle, locals_from);
+    assert_eq!(kernel.budget(root, root_job), Ok(parent_budget));
+    assert_eq!(kernel.budget(root, child), Ok(child_budget));
+    assert_eq!(kernel.handles(root).as_ref(), Ok(&before));
+    assert_eq!(kernel.object_count(), Ok(objects));
+    assert_eq!(u64::try_from(kernel.processes.len()), Ok(processes));
+  }
+
+  let restored = kernel.process(root)?;
+  restored.next_handle = local;
+  let created = kernel.create_process(root, child)?;
+  assert_eq!(created.id, ProcessId(process));
   Ok(())
 }

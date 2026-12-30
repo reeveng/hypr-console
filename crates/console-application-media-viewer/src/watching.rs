@@ -34,8 +34,10 @@ use crate::units::Fraction;
 
 use console_content_types::MimeType;
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
-use console_program_contract::{Command, Effect, Event};
+use console_core_state_machine::{
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition,
+};
+use console_program_contract::Command;
 
 use crate::kinds::Kind;
 use crate::playing::{self, Along, Captions, Running};
@@ -78,60 +80,53 @@ impl Watching {
     self.reel.current()
   }
 
-  fn rewound(&self) -> Result<Self, Never> {
-    Ok(Watching {
-      along: Along::default(),
-      running: Running::default(),
-      sought: None,
-      captions: Captions::default(),
-      tracks: 0,
-      ..self.clone()
-    })
+  fn rewind(&mut self, at: Since) -> Result<(), Never> {
+    self.along = Along::default();
+    self.running = Running::default();
+    self.sought = None;
+    self.captions = Captions::default();
+    self.tracks = 0;
+    self.stirred = at;
+
+    Ok(())
   }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum ViewerEvent {
-  Stepped {
-    by: i32,
-    at: Since,
-  },
-  StoodOn {
-    name: String,
-    at: Since,
-  },
-  Listed {
-    listing: Vec<(String, MimeType)>,
-    at: Since,
-  },
-  Scrubbed {
-    by: i32,
-    at: Since,
-  },
-  SoughtTo {
-    fraction: Fraction,
-    at: Since,
-  },
-  Running(Since),
-  Speed {
-    which: u32,
-    at: Since,
-  },
-  Text {
-    which: u32,
-    at: Since,
-  },
-  Tracks(u32),
-  Where {
-    at: u64,
-    whole: u64,
-  },
-  WakeOutcome(Since),
-  Shown(PathBuf),
+impl Default for Watching {
+  fn default() -> Self {
+    let Ok(watching) = Self::of(Reel::default(), Since::ZERO);
+
+    watching
+  }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, PartialEq)]
+  pub enum ViewerEvent => enum Update {
+    Navigation {
+      Stepped { by: i32, at: Since },
+      StoodOn { name: String, at: Since },
+      Listed { listing: Vec<(String, MimeType)>, at: Since },
+      Shown(path: PathBuf),
+    },
+    Playback {
+      Scrubbed { by: i32, at: Since },
+      SoughtTo { fraction: Fraction, at: Since },
+      Running(at: Since),
+      Speed { which: u32, at: Since },
+      Text { which: u32, at: Since },
+    },
+    Report {
+      Tracks(count: u32),
+      Where { at: u64, whole: u64 },
+      WakeOutcome(at: Since),
+    },
+  }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewerEffect {
+  ShowInFiles(Command),
   Refresh,
   TurnToTheCard,
 }
@@ -139,6 +134,7 @@ pub enum ViewerEffect {
 impl EffectDependencies for ViewerEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
+      Self::ShowInFiles(_) => &[Service::Process],
       Self::Refresh | Self::TurnToTheCard => &[Service::Panels],
     })
   }
@@ -152,217 +148,173 @@ pub enum WakeOutcome {
 
 pub struct Watch;
 
-impl Machine for Watch {
+#[doc = "Owner = Media viewer"]
+#[doc = "Lifetime = 1 open viewer"]
+#[doc = "Cost = 1 effect per input"]
+#[doc = "Failure = Unrecognized selections leave the current media in place."]
+#[doc = "Recovery = The user can change the selection or refresh the listing."]
+#[doc = "Late events = Position reports update the current view without scheduling new work."]
+#[doc = "Authorize Initialize by viewer host -> none"]
+#[doc = "Authorize Stepped by viewer navigation -> Refresh"]
+#[doc = "Authorize StoodOn by media list -> TurnToTheCard"]
+#[doc = "Authorize Listed by directory reader -> none"]
+#[doc = "Authorize Shown by file menu -> ShowInFiles"]
+#[doc = "Authorize Scrubbed by playback bar -> none"]
+#[doc = "Authorize SoughtTo by playback controls -> Refresh"]
+#[doc = "Authorize Running by playback controls -> Refresh"]
+#[doc = "Authorize Speed by playback controls -> none"]
+#[doc = "Authorize Text by playback controls -> none"]
+#[doc = "Authorize Tracks by playback worker -> none"]
+#[doc = "Authorize Where by playback worker -> none"]
+#[doc = "Authorize WakeOutcome by viewer host -> none"]
+impl SingleEffectMachine for Watch {
   type Input = ();
   type State = Watching;
-  type Request = Event<ViewerEvent>;
-  type Effect = Effect<ViewerEffect>;
+  type Request = ViewerEvent;
+  type Effect = ViewerEffect;
 
   fn initialize(
-    _input: &(),
-    _previous: Option<Watching>,
-    effects: &mut Effects,
-  ) -> Result<Watching, Never> {
-    let Ok(opening) = initial();
-
-    opening.offered(effects)
+    _: &(),
+    _: Option<Watching>,
+  ) -> Result<SingleTransition<Watching, Self::Effect>, Never> {
+    Ok(SingleTransition {
+      state: Watching::default(),
+      effect: None,
+    })
   }
 
   fn handle(
-    state: Watching,
-    event: Event<ViewerEvent>,
-    effects: &mut Effects,
-  ) -> Result<Watching, Never> {
-    let Ok(decided) = decide(&state, &event);
+    mut state: Watching,
+    event: ViewerEvent,
+  ) -> Result<SingleTransition<Watching, Self::Effect>, Never> {
+    let Ok(effect) = state.update(Update::from(event));
 
-    decided.offered(effects)
+    Ok(SingleTransition { state, effect })
   }
 }
 
-type Effects = Queue<Effect<ViewerEffect>>;
+impl Watching {
+  fn update(&mut self, update: Update) -> Result<Option<ViewerEffect>, Never> {
+    match update {
+      Update::Navigation(event) => self.navigate(event),
+      Update::Playback(event) => self.playback(event),
+      Update::Report(report) => {
+        let Ok(()) = self.report(report);
 
-fn initial() -> Result<Transition<Watching, Effect<ViewerEffect>>, Never> {
-  let Ok(watching) = Watching::of(Reel::default(), Since::ZERO);
-  let Ok(opening) = Transition::without_effects(watching);
-
-  Ok(opening)
-}
-
-fn decide(
-  state: &Watching,
-  event: &Event<ViewerEvent>,
-) -> Result<Transition<Watching, Effect<ViewerEffect>>, Never> {
-  let heard = match event {
-    Event::Custom(heard) => heard,
-    Event::Opened
-    | Event::Modified(_)
-    | Event::Tick(_, _)
-    | Event::Replied(_)
-    | Event::Written(_)
-    | Event::Chosen(_)
-    | Event::Stopping => {
-      let Ok(nothing) = Transition::without_effects(state.clone());
-
-      return Ok(nothing);
-    }
-  };
-
-  let Ok(turn) = match heard {
-    ViewerEvent::Stepped { by, at } => {
-      let mut reel = state.reel.clone();
-
-      let Ok(()) = reel.step(*by);
-      let Ok(rewound) = state.rewound();
-
-      Transition::new(
-        Watching {
-          reel,
-          stirred: *at,
-          ..rewound
-        },
-        vec![Effect::Custom(ViewerEffect::Refresh)],
-      )
-    }
-
-    ViewerEvent::StoodOn { name, at } => {
-      let mut reel = state.reel.clone();
-
-      let Ok(_) = reel.stand_on(name);
-      let Ok(rewound) = state.rewound();
-
-      Transition::new(
-        Watching {
-          reel,
-          stirred: *at,
-          ..rewound
-        },
-        vec![Effect::Custom(ViewerEffect::TurnToTheCard)],
-      )
-    }
-
-    ViewerEvent::Listed { listing, at } => relisted(state, listing, *at),
-
-    ViewerEvent::Scrubbed { by, at } => {
-      let Ok(step) = console_core_number_conversion::fitted(playing::STEP);
-      let step_2 = i64::from(*by).within_limits_multiply(step);
-      let Ok(along) = state.along.moved(step_2);
-
-      Transition::without_effects(Watching {
-        along,
-        sought: Some(along.at),
-        stirred: *at,
-        ..state.clone()
-      })
-    }
-
-    ViewerEvent::SoughtTo { fraction, at } => {
-      let Ok(along) = state.along.sought(*fraction);
-
-      Transition::new(
-        Watching {
-          along,
-          sought: Some(along.at),
-          stirred: *at,
-          ..state.clone()
-        },
-        vec![Effect::Custom(ViewerEffect::Refresh)],
-      )
-    }
-
-    ViewerEvent::Running(at) => {
-      let Ok(other) = state.running.other();
-
-      Transition::new(
-        Watching {
-          running: other,
-          stirred: *at,
-          ..state.clone()
-        },
-        vec![Effect::Custom(ViewerEffect::Refresh)],
-      )
-    }
-
-    ViewerEvent::Speed { which, at } => Transition::without_effects(Watching {
-      speed: *which,
-      stirred: *at,
-      ..state.clone()
-    }),
-
-    ViewerEvent::Text { which, at } => {
-      let Ok(chosen) = Captions::from_track(*which);
-
-      Transition::without_effects(Watching {
-        captions: chosen,
-        stirred: *at,
-        ..state.clone()
-      })
-    }
-
-    ViewerEvent::Tracks(tracks) => Transition::without_effects(Watching {
-      tracks: *tracks,
-      ..state.clone()
-    }),
-
-    ViewerEvent::Where { at, whole } => {
-      let along = Along {
-        at: *at,
-        whole: *whole,
-      };
-
-      Transition::without_effects(Watching {
-        along,
-        ..state.clone()
-      })
-    }
-
-    ViewerEvent::WakeOutcome(at) => Transition::without_effects(Watching {
-      stirred: *at,
-      ..state.clone()
-    }),
-
-    ViewerEvent::Shown(at) => match at.to_str() {
-      Some(path) => {
-        let Ok(files) = Command::internal(FILES, &[path]);
-
-        Transition::new(state.clone(), vec![Effect::Spawn(files)])
+        Ok(None)
       }
-      None => Transition::without_effects(state.clone()),
-    },
-  };
+    }
+  }
 
-  Ok(turn)
+  fn navigate(&mut self, event: Navigation) -> Result<Option<ViewerEffect>, Never> {
+    match event {
+      Navigation::Stepped { by, at } => {
+        let Ok(()) = self.reel.step(by);
+        let Ok(()) = self.rewind(at);
+
+        Ok(Some(ViewerEffect::Refresh))
+      }
+      Navigation::StoodOn { name, at } => {
+        let Ok(_) = self.reel.stand_on(&name);
+        let Ok(()) = self.rewind(at);
+
+        Ok(Some(ViewerEffect::TurnToTheCard))
+      }
+      Navigation::Listed { listing, at } => {
+        let Ok(()) = self.relist(&listing, at);
+
+        Ok(None)
+      }
+      Navigation::Shown(path) => show_in_files(&path),
+    }
+  }
+
+  fn relist(&mut self, listing: &[(String, MimeType)], at: Since) -> Result<(), Never> {
+    let Ok(showing) = self.current();
+    let Ok(found) = Reel::of(listing, &showing.name);
+
+    let mut reel = match found {
+      Some(updated) => updated,
+      None => return Ok(()),
+    };
+
+    let Ok(stood) = reel.stand_on(&showing.name);
+    self.reel = reel;
+
+    match stood {
+      Stood::OnIt => Ok(()),
+      Stood::NotThere => self.rewind(at),
+    }
+  }
+
+  fn playback(&mut self, event: Playback) -> Result<Option<ViewerEffect>, Never> {
+    let effect = match event {
+      Playback::Scrubbed { by, at } => {
+        let Ok(step) = console_core_number_conversion::fitted(playing::STEP);
+        let distance = i64::from(by).within_limits_multiply(step);
+        let Ok(along) = self.along.moved(distance);
+        let Ok(()) = self.seek(along, at);
+
+        None
+      }
+      Playback::SoughtTo { fraction, at } => {
+        let Ok(along) = self.along.sought(fraction);
+        let Ok(()) = self.seek(along, at);
+
+        Some(ViewerEffect::Refresh)
+      }
+      Playback::Running(at) => {
+        let Ok(other) = self.running.other();
+        self.running = other;
+        self.stirred = at;
+
+        Some(ViewerEffect::Refresh)
+      }
+      Playback::Speed { which, at } => {
+        self.speed = which;
+        self.stirred = at;
+
+        None
+      }
+      Playback::Text { which, at } => {
+        let Ok(chosen) = Captions::from_track(which);
+        self.captions = chosen;
+        self.stirred = at;
+
+        None
+      }
+    };
+
+    Ok(effect)
+  }
+
+  fn seek(&mut self, along: Along, at: Since) -> Result<(), Never> {
+    self.along = along;
+    self.sought = Some(along.at);
+    self.stirred = at;
+
+    Ok(())
+  }
+
+  fn report(&mut self, report: Report) -> Result<(), Never> {
+    match report {
+      Report::Tracks(count) => self.tracks = count,
+      Report::Where { at, whole } => self.along = Along { at, whole },
+      Report::WakeOutcome(at) => self.stirred = at,
+    }
+
+    Ok(())
+  }
 }
 
-fn relisted(
-  state: &Watching,
-  listing: &[(String, MimeType)],
-  at: Since,
-) -> Result<Transition<Watching, Effect<ViewerEffect>>, Never> {
-  let Ok(showing) = state.current();
-  let name = showing.name.clone();
-  let Ok(found) = Reel::of(listing, &name);
+fn show_in_files(at: &std::path::Path) -> Result<Option<ViewerEffect>, Never> {
+  match at.to_str() {
+    Some(path) => {
+      let Ok(files) = Command::internal(FILES, &[path]);
 
-  let mut reel = match found {
-    Some(reel) => reel,
-    None => return Transition::without_effects(state.clone()),
-  };
-
-  let Ok(stood) = reel.stand_on(&name);
-
-  match stood {
-    Stood::OnIt => Transition::without_effects(Watching {
-      reel,
-      ..state.clone()
-    }),
-    Stood::NotThere => {
-      let Ok(rewound) = state.rewound();
-
-      Transition::without_effects(Watching {
-        reel,
-        stirred: at,
-        ..rewound
-      })
+      Ok(Some(ViewerEffect::ShowInFiles(files)))
     }
+    None => Ok(None),
   }
 }
 
@@ -403,7 +355,7 @@ pub fn plays(state: &Watching) -> Result<Kind, Never> {
 #[cfg(test)]
 mod tests {
   use console_core_iteration::reject::*;
-  use console_core_state_machine::{Trace, run_from};
+  use console_core_state_machine::{Queued, Trace, run_from};
   use console_core_time::DurationArithmetic;
 
   use super::*;
@@ -436,10 +388,8 @@ mod tests {
   fn run_events(
     from: &Watching,
     heard: &[ViewerEvent],
-  ) -> Result<Trace<Watching, Event<ViewerEvent>, Effect<ViewerEffect>>, Never> {
-    let events: Vec<Event<ViewerEvent>> = heard.iter().cloned().map(Event::Custom).collect();
-
-    run_from::<Watch>(from.clone(), &events)
+  ) -> Result<Trace<Watching, ViewerEvent, ViewerEffect>, Never> {
+    run_from::<Queued<Watch>>(from.clone(), heard)
   }
 
   fn a_film_part_way_through() -> Result<Watching, Failure> {
@@ -465,6 +415,31 @@ mod tests {
     );
 
     Ok(after.state)
+  }
+
+  #[test]
+  fn position_reports_are_silent_and_a_seek_refreshes_the_card() -> Result<(), Failure> {
+    let mut watching = sample_watching()?;
+    let position = ViewerEvent::Where {
+      at: 100,
+      whole: 600,
+    };
+    assert_eq!(Watch::apply_to(&mut watching, position), Ok(None));
+
+    let at = Since::from_secs(5);
+    let seek = ViewerEvent::SoughtTo {
+      fraction: Fraction(0.5),
+      at,
+    };
+    assert_eq!(
+      Watch::apply_to(&mut watching, seek),
+      Ok(Some(ViewerEffect::Refresh))
+    );
+    assert_eq!(watching.along.at, 300);
+    assert_eq!(watching.sought, Some(300));
+    assert_eq!(watching.stirred, at);
+
+    Ok(())
   }
 
   #[test]
@@ -525,10 +500,7 @@ mod tests {
     let Ok(name) = current_name(&after.state);
 
     assert_eq!(name, "beach.jpg");
-    assert_eq!(
-      after.effects(),
-      Ok(vec![Effect::Custom(ViewerEffect::TurnToTheCard)])
-    );
+    assert_eq!(after.effects(), Ok(vec![ViewerEffect::TurnToTheCard]));
 
     Ok(())
   }
@@ -606,7 +578,7 @@ mod tests {
     let Ok(files) = Command::internal(FILES, &[path]);
     let Ok(name) = current_name(&after.state);
 
-    assert_eq!(after.effects(), Ok(vec![Effect::Spawn(files)]));
+    assert_eq!(after.effects(), Ok(vec![ViewerEffect::ShowInFiles(files)]));
     assert_eq!(name, "holiday.mp4", "it stands where it stood");
 
     Ok(())

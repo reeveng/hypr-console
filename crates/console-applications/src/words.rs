@@ -24,42 +24,40 @@ struct Splitting {
 
 impl Splitting {
   fn with(mut self, letter: char) -> Result<Self, Never> {
-    self.place = match (self.place, letter) {
+    let Ok(next) = match self.place {
+      Place::Between | Place::Word => self.unquoted(letter),
+      Place::Quoted(quote) => self.quoted((quote, letter)),
+      Place::Escaped => self.append(letter, Place::Word),
+      Place::EscapedQuoted => self.append(letter, Place::Quoted('"')),
+    };
+    self.place = next;
+    Ok(self)
+  }
+
+  fn append(&mut self, letter: char, next: Place) -> Result<Place, Never> {
+    self.word.push(letter);
+    Ok(next)
+  }
+
+  fn unquoted(&mut self, letter: char) -> Result<Place, Never> {
+    Ok(match (self.place, letter) {
       (Place::Between, ' ' | '\t') => Place::Between,
       (Place::Word, ' ' | '\t') => {
         self.words.push(std::mem::take(&mut self.word));
-
         Place::Between
       }
-      (Place::Between | Place::Word, '\'' | '"') => Place::Quoted(letter),
-      (Place::Between | Place::Word, '\\') => Place::Escaped,
-      (Place::Quoted('"'), '\\') => Place::EscapedQuoted,
-      (Place::Quoted(quote), letter_2) => match (quote, letter_2) {
-        ('\'', '\'') | ('"', '"') => Place::Word,
-        (_, _) => {
-          self.word.push(letter_2);
+      (_, '\'' | '"') => Place::Quoted(letter),
+      (_, '\\') => Place::Escaped,
+      _ => return self.append(letter, Place::Word),
+    })
+  }
 
-          Place::Quoted(quote)
-        }
-      },
-      (Place::Escaped, letter_3) => {
-        self.word.push(letter_3);
-
-        Place::Word
-      }
-      (Place::EscapedQuoted, letter_4) => {
-        self.word.push(letter_4);
-
-        Place::Quoted('"')
-      }
-      (Place::Between | Place::Word, letter_5) => {
-        self.word.push(letter_5);
-
-        Place::Word
-      }
-    };
-
-    Ok(self)
+  fn quoted(&mut self, (quote, letter): (char, char)) -> Result<Place, Never> {
+    Ok(match (quote, letter) {
+      ('"', '\\') => Place::EscapedQuoted,
+      ('\'', '\'') | ('"', '"') => Place::Word,
+      _ => return self.append(letter, Place::Quoted(quote)),
+    })
   }
 }
 
@@ -132,9 +130,11 @@ fn quote(word: &str) -> Result<String, Never> {
 
   match Quoting::from(plain) {
     Quoting::Plain => return Ok(word.to_string()),
-    Quoting::Required => {}
+    Quoting::Required => escaped_word(word),
   }
+}
 
+fn escaped_word(word: &str) -> Result<String, Never> {
   let mut said = String::from("\"");
 
   for letter in word.chars() {

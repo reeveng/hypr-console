@@ -552,12 +552,12 @@ fn fixture_for(diagram_type: &str, family: &str) -> &'static str {
         "cynefin" => "cynefin/basic_domains_transitions.mmd",
         "usecase" => "usecase/basic.mmd",
         "agentflow" => "agentflow/basic.mmd",
-        family => panic!("add a legal projection sample for catalog family {family}"),
+        family => panic!("add a legal projection sample for catalogue family {family}"),
     }
 }
 
 #[test]
-fn every_catalog_family_and_alias_has_paired_lossless_projection_or_unavailable_identity() {
+fn every_catalogue_family_and_alias_has_paired_lossless_projection_or_unavailable_identity() {
     let engine = deterministic_engine();
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures");
     for fact in diagram_family_capabilities() {
@@ -601,7 +601,7 @@ fn every_catalog_family_and_alias_has_paired_lossless_projection_or_unavailable_
 }
 
 #[test]
-fn every_catalog_family_and_alias_admits_configuration_with_the_same_precedence() {
+fn every_catalogue_family_and_alias_admits_configuration_with_the_same_precedence() {
     use merman_core::presentation::SourcePresentationConfig;
     use serde_json::json;
     use {

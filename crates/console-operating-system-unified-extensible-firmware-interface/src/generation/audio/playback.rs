@@ -83,6 +83,19 @@ impl EffectDependencies for Command {
 type Turn = SingleTransition<Playback, Command>;
 
 #[doc = "Reject unknown services."]
+#[doc = "Authorize Initialize by session owner -> none"]
+#[doc = "Authorize Open by launcher -> Stop, Status"]
+#[doc = "Authorize Close by session owner -> Stop, Route"]
+#[doc = "Authorize Tick by idle dispatcher -> Extend"]
+#[doc = "Authorize Escape by focused input -> Route, Stop"]
+#[doc = "Authorize Press by focused input -> Play, Stop, Route, Status"]
+#[doc = "Authorize Other by input router -> Route"]
+#[doc = "Owner = The session owns one playback device and its fixed stereo buffers."]
+#[doc = "Lifetime = 1 input turn per command, repeated only on a fresh tick or key."]
+#[doc = "Cost = 1 synchronous command on the owned codec per turn."]
+#[doc = "Failure = A missing device prevents opening the calibration window."]
+#[doc = "Recovery = Stop resets the channel before changing the list or leaving playback."]
+#[doc = "Late events = Ticks after close or pause produce no DMA extension."]
 impl SingleEffectMachine for Playback {
   type Input = ();
   type State = Self;

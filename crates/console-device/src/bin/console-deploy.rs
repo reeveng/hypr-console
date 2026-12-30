@@ -352,7 +352,7 @@ mod tests {
     let locking_take = locking.take(package)?;
     assert_eq!(locking_take, DeployingEvent::Busy);
     assert!(
-      matches!(locking.take(&blocked), Err(LockError::Create(at, error)) if at == blocked && error.kind() == io::ErrorKind::NotADirectory)
+      matches!(locking.take(&blocked), Err(LockError::Create(at, error)) if (&at, error.kind()) == (&blocked, io::ErrorKind::NotADirectory))
     );
     assert!(locking.held.is_none());
 

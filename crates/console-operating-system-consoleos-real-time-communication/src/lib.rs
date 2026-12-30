@@ -14,8 +14,18 @@ pub enum Failure<E> {
   Network(E),
 }
 
+#[doc = "A bound sender exposes only the selected peer, size limit and deadline checks."]
+#[doc = r"
+```compile_fail,E0616
+use console_operating_system_consoleos_real_time_communication::Stream;
+use console_program_contract::services::links::Datagrams;
+
+fn redirect<P: Datagrams>(sender: &mut Stream<P>, peer: P::Endpoint) -> Result<(), P::Error> {
+    sender.device.send_to(peer, &[1])
+}
+```"]
 pub struct Stream<P: Datagrams> {
-  pub device: P,
+  device: P,
   peer: P::Endpoint,
   maximum: u16,
 }

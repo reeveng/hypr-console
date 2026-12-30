@@ -29,6 +29,7 @@ console-operating-system.workspace = true
 console-panel-user-interface-canvas = { path = "../console-panel-user-interface-canvas" }
 console-panel-user-interface-strip = { path = "../console-panel-user-interface-strip" }
 console-program-lifetime.workspace = true
+console-waiting.workspace = true
 
 [lints]
 workspace = true

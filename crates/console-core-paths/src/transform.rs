@@ -412,27 +412,21 @@ impl Transform {
 
   fn point_mapping(&self) -> Result<PointMapping, Never> {
     let Ok(identity) = self.is_identity();
+    let Ok((scale, skew, translation)) = self.components();
 
-    match identity {
-      crate::IsIdentityAnswer::Yes => {
-        return Ok(PointMapping::Unchanged);
+    Ok(match (identity, scale, skew, translation) {
+      (crate::IsIdentityAnswer::Yes, _, _, _) => PointMapping::Unchanged,
+      (
+        _,
+        crate::HasScaleAnswer::No,
+        crate::HasSkewAnswer::No,
+        crate::HasTranslateAnswer::Yes,
+      ) => PointMapping::Translation,
+      (_, crate::HasScaleAnswer::Yes, crate::HasSkewAnswer::No, _) => {
+        PointMapping::ScaleAndTranslation
       }
-      crate::IsIdentityAnswer::No => {}
-    }
-
-    let Ok(translation) = self.is_translate();
-
-    match translation {
-      crate::IsTranslateAnswer::Yes => {
-        return Ok(PointMapping::Translation);
-      }
-      crate::IsTranslateAnswer::No => {}
-    }
-
-    let Ok(scale_translation) = self.is_scale_translate();
-    Ok(match scale_translation {
-      crate::IsScaleTranslateAnswer::Yes => PointMapping::ScaleAndTranslation,
-      crate::IsScaleTranslateAnswer::No => PointMapping::Affine,
+      (_, _, crate::HasSkewAnswer::Yes, _)
+      | (_, crate::HasScaleAnswer::No, _, crate::HasTranslateAnswer::No) => PointMapping::Affine,
     })
   }
 

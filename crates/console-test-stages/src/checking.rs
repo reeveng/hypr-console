@@ -165,9 +165,12 @@ impl Check {
   }
 
   pub fn named_by(&self, words: &[String]) -> Result<Named, Never> {
-    let any = words
-      .iter()
-      .any(|word| self.name.contains(word.as_str()) || word == self.feature);
+    let any = words.iter().any(|word| {
+      !matches!(
+        (self.name.contains(word.as_str()), word == self.feature),
+        (false, false)
+      )
+    });
 
     Ok(Named::from(any))
   }

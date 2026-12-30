@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use console_core_atomic_writes::filesystem::TemporaryPath;
-use console_core_iteration::reject::*;
+use console_core_schema::{Equivalence, Identity, Schema};
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -22,15 +22,6 @@ use console_operating_system::{files::access, processes::sandbox::Isolation};
 pub(crate) enum PoolConnection {
   Open,
   Closed,
-}
-
-impl From<bool> for PoolConnection {
-  fn from(closed: bool) -> Self {
-    match closed {
-      true => Self::Closed,
-      false => Self::Open,
-    }
-  }
 }
 
 pub(crate) trait RendererProcesses: RendererChannel {
@@ -58,11 +49,14 @@ impl RendererProcesses for LocalRenderer {
     wait_sources(&mut watched, Some(&console_core_time::Duration::default()))?;
     let [ready] = watched;
 
-    let closed = ready.observed
-      & (Conditions::CLOSED | Conditions::INPUT_CLOSED | Conditions::FAILED)
-      != Conditions::EMPTY;
+    let closed =
+      ready.observed & (Conditions::CLOSED | Conditions::INPUT_CLOSED | Conditions::FAILED);
+    let Ok(relation) = Identity::SCHEMA.equivalent(&closed, &Conditions::EMPTY);
 
-    Ok(PoolConnection::from(closed))
+    Ok(match relation {
+      Equivalence::Equal => PoolConnection::Open,
+      Equivalence::Different => PoolConnection::Closed,
+    })
   }
 
   fn temporary_profile(&mut self) -> io::Result<PathBuf> {
@@ -73,32 +67,20 @@ impl RendererProcesses for LocalRenderer {
   }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, console_core_words::Words)]
+#[schema(label)]
 pub enum Renderer {
   #[default]
+  #[words(worker_name = "console-browser-renderer-webkit", label = "WebKit")]
   WebKit,
+  #[words(worker_name = "console-browser-renderer-chromium", label = "Chromium")]
   Chromium,
+  #[words(worker_name = "console-browser-renderer-servo", label = "Servo")]
   Servo,
 }
 
 impl Renderer {
   pub const ALL: [Self; 3] = [Self::Chromium, Self::WebKit, Self::Servo];
-
-  pub(crate) fn worker_name(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Chromium => "console-browser-renderer-chromium",
-      Self::WebKit => "console-browser-renderer-webkit",
-      Self::Servo => "console-browser-renderer-servo",
-    })
-  }
-
-  pub fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::WebKit => "WebKit",
-      Self::Chromium => "Chromium",
-      Self::Servo => "Servo",
-    })
-  }
 }
 
 impl std::fmt::Display for Renderer {
@@ -197,13 +179,7 @@ impl PrivateChromium {
     services: &mut impl RendererProcesses,
   ) -> io::Result<Worker> {
     match mode {
-      Browsing::Private => {
-        let id = self.ids.identifier()?;
-        let host = Pool::start(executable, id, services)?;
-        let mut tab = host.tab(mode, services)?;
-        tab.engine = Engine::Private { _host: host };
-        return Ok(tab);
-      }
+      Browsing::Private => return self.private_tab(executable, services),
       Browsing::Standard => {}
     }
 
@@ -213,6 +189,18 @@ impl PrivateChromium {
       Some(tab) => Ok(tab),
       None => self.new_pool(executable, mode, services),
     }
+  }
+
+  fn private_tab(
+    &mut self,
+    executable: &Path,
+    services: &mut impl RendererProcesses,
+  ) -> io::Result<Worker> {
+    let id = self.ids.identifier()?;
+    let host = Pool::start(executable, id, services)?;
+    let mut tab = host.tab(Browsing::Private, services)?;
+    tab.engine = Engine::Private { _host: host };
+    Ok(tab)
   }
 
   fn reuse_tab(
@@ -255,12 +243,13 @@ impl PrivateChromium {
     };
     let active = workers.find_map(|worker| {
       let Ok(shared) = worker.pool();
-      shared.reject(|used| *used != id)
+      let Ok(matched) = Identity::SCHEMA.when_equivalent(&shared, &Some(id), || ());
+      matched
     });
 
-    match LivePool::from(active.is_some()) {
-      LivePool::Open => {}
-      LivePool::Closed => self.pool = None,
+    match active {
+      Some(()) => {}
+      None => self.pool = None,
     }
 
     Ok(())
@@ -275,13 +264,20 @@ impl Pool {
   ) -> io::Result<Option<Worker>> {
     match self.tab(mode, services) {
       Ok(tab) => Ok(Some(tab)),
-      Err(fault) => match HostShutdown::from(matches!(
-        fault.kind(),
-        io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
-      )) {
-        HostShutdown::AlreadyStopped => Ok(None),
-        HostShutdown::Failed => Err(fault),
-      },
+      Err(fault) => {
+        let Ok(stopped) = Identity::<io::ErrorKind>::SCHEMA
+          .first_by_key(
+            &[io::ErrorKind::BrokenPipe, io::ErrorKind::ConnectionReset],
+            &fault.kind(),
+            |kind| kind,
+          )
+          .run(&mut ());
+
+        match stopped {
+          Some(_) => Ok(None),
+          None => Err(fault),
+        }
+      }
     }
   }
 }
@@ -305,7 +301,17 @@ impl<'a> SelectionName<'a> {
   fn from_path(path: &'a Path) -> io::Result<Self> {
     path
       .file_name()
-      .reject(|name| name.as_encoded_bytes().contains(&0))
+      .and_then(|name| {
+        let bytes = name.as_encoded_bytes();
+        let Ok(nul) = Identity::<u8>::SCHEMA
+          .first_by_key(bytes, &0, |byte| byte)
+          .run(&mut ());
+
+        match nul {
+          Some(_) => None,
+          None => Some(name),
+        }
+      })
       .map(Self)
       .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
   }
@@ -399,33 +405,5 @@ impl Worker {
       console_browser_renderer::RELEASED,
       None,
     )
-  }
-}
-
-enum HostShutdown {
-  AlreadyStopped,
-  Failed,
-}
-
-impl From<bool> for HostShutdown {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::AlreadyStopped,
-      false => Self::Failed,
-    }
-  }
-}
-
-enum LivePool {
-  Open,
-  Closed,
-}
-
-impl From<bool> for LivePool {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Open,
-      false => Self::Closed,
-    }
   }
 }

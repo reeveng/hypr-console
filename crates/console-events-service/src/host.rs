@@ -3,7 +3,7 @@
 use std::fs::{File, TryLockError};
 use std::io;
 use std::path::Path;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_core_atomic_writes::{LocalFiles, filesystem, filesystem::FileSystem};
 use console_core_effect::{Clock, LiveClock};

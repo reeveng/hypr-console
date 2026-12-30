@@ -31,6 +31,16 @@ impl EffectDependencies for Work {
 }
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = audio output owns the sleep inhibition decision"]
+#[doc = "Lifetime = 1 turn per output observation"]
+#[doc = "Cost = 1 sleep update per transition"]
+#[doc = "Failure = release inhibition on loss"]
+#[doc = "Recovery = reacquire when audio resumes"]
+#[doc = "Late events = ended output ignores further observations"]
+#[doc = "Authorize Initialize by player -> none"]
+#[doc = "Authorize Audio by audio driver -> UpdateSleep"]
+#[doc = "Authorize End by audio driver -> UpdateSleep"]
+#[doc = "Authorize Lost by audio driver -> UpdateSleep"]
 impl SingleEffectMachine for Output {
   type State = Self;
   type Input = ();

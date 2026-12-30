@@ -2,11 +2,11 @@
 //! replaces its contents. An abandoned blank drawing leaves no block behind.
 
 use super::{
-  Area, Canvas, Control, HEADER, KeyPress, Keysym, Never, OpenNote, PageMode, Point, Shape, Size,
-  TextArea, Typed, Update, Wearing, background, fitted, point_of, strip, toolbar_background,
+  Area, Canvas, Control, HEADER, Never, OpenNote, PageMode, Point, Shape, Size, TextArea, Typed,
+  Update, Wearing, background, fitted, point_of, strip, toolbar_background,
 };
 use console_core_arithmetic::{
-  SignedValue, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use console_core_color::{Oklch, to_oklch};
 use console_core_excalidraw::{Arrowhead, Editor, Effect, Request, Selection, Stroke, Tool};
@@ -14,6 +14,7 @@ use console_core_geometry::{AffineTransform, Bounds};
 use console_core_markdown::{CodeBlockKind, Event, Parser, Tag};
 use console_core_number_conversion::whole_i32;
 use console_input_text::{between, grapheme_count};
+use console_panel_user_interface::ui::drawing;
 use console_panel_user_interface::ui::shapes::{Clip, Line};
 use console_panel_user_interface::ui::surface::standing::PointerEvent;
 use std::collections::BTreeMap;
@@ -555,19 +556,19 @@ fn transform(matrix: AffineTransform, at: Point<i32>) -> Result<Point<i32>, Neve
 }
 
 impl Sketch {
-  pub(super) fn shortcut(&self, press: KeyPress) -> Result<Option<Request>, Never> {
+  pub(super) fn canvas(&self) -> Result<drawing::Canvas, Never> {
     let editor = match self {
       Self::Editing { editor, .. } => editor,
-      Self::Invalid(_) => return Ok(None),
+      Self::Invalid(_) => return Ok(drawing::Canvas::Ready),
     };
-    let shift = press.modifiers & SHIFT;
-    let step: i32 = match shift {
-      SHIFT => 10,
-      _ => 1,
-    };
+    let Ok(label) = editor.typing();
     let Ok(selected) = editor.selection();
 
-    command_for(press, shift, step, selected)
+    Ok(match (label, selected) {
+      (Some(_), _) => drawing::Canvas::Label,
+      (None, Some(_)) => drawing::Canvas::Selected,
+      (None, None) => drawing::Canvas::Ready,
+    })
   }
 
   pub(super) fn typing(&self) -> Result<Option<&str>, Never> {
@@ -673,83 +674,6 @@ fn aimed(
   let Ok(scene) = transform(viewport.scene, point);
 
   Ok(Some(send(scene)))
-}
-
-const SHIFT: u32 = 1;
-
-fn command_for(
-  press: KeyPress,
-  shift: u32,
-  step: i32,
-  selected: Option<[Point<i32>; 2]>,
-) -> Result<Option<Request>, Never> {
-  match (
-    press.key,
-    press.modifiers & KeyPress::CONTROL,
-    shift,
-    selected,
-  ) {
-    (Keysym::a | Keysym::A, KeyPress::CONTROL, _, _) => {
-      Ok(Some(Request::Selection(Selection::All)))
-    }
-    (Keysym::z | Keysym::Z, KeyPress::CONTROL, SHIFT, _) => Ok(Some(Request::Redo)),
-    (Keysym::d | Keysym::D, KeyPress::CONTROL, _, Some(_)) => {
-      Ok(Some(Request::Selection(Selection::Duplicate)))
-    }
-    (Keysym::g | Keysym::G, KeyPress::CONTROL, SHIFT, Some(_)) => {
-      Ok(Some(Request::Selection(Selection::Ungroup)))
-    }
-    _ => editing_keys(press, shift, step, selected),
-  }
-}
-
-fn editing_keys(
-  press: KeyPress,
-  shift: u32,
-  step: i32,
-  selected: Option<[Point<i32>; 2]>,
-) -> Result<Option<Request>, Never> {
-  match (
-    press.key,
-    press.modifiers & KeyPress::CONTROL,
-    shift,
-    selected,
-  ) {
-    (Keysym::g | Keysym::G, KeyPress::CONTROL, 0, Some(_)) => {
-      Ok(Some(Request::Selection(Selection::Group)))
-    }
-    (Keysym::Escape, _, _, Some(_)) => Ok(Some(Request::Selection(Selection::Clear))),
-    (Keysym::Delete | Keysym::BackSpace, _, _, Some(_)) => {
-      Ok(Some(Request::Selection(Selection::Delete)))
-    }
-    (Keysym::Left, _, _, Some(_)) => Ok(Some(Request::Selection(Selection::Nudge(Point {
-      x: step.within_limits_reverse_sign(),
-      y: 0,
-    })))),
-    _ => arrow_keys(press.key, step, selected),
-  }
-}
-
-fn arrow_keys(
-  key: Keysym,
-  step: i32,
-  selected: Option<[Point<i32>; 2]>,
-) -> Result<Option<Request>, Never> {
-  match (key, selected) {
-    (Keysym::Right, Some(_)) => Ok(Some(Request::Selection(Selection::Nudge(Point {
-      x: step,
-      y: 0,
-    })))),
-    (Keysym::Up, Some(_)) => Ok(Some(Request::Selection(Selection::Nudge(Point {
-      x: 0,
-      y: step.within_limits_reverse_sign(),
-    })))),
-    (Keysym::Down, Some(_)) => Ok(Some(Request::Selection(Selection::Nudge(Point {
-      x: 0,
-      y: step,
-    })))),
-    _ => Ok(None),
-  }
 }
 
 fn next_tip(current: Option<Arrowhead>) -> Result<Option<Arrowhead>, Never> {
@@ -1404,16 +1328,6 @@ fn paint_box(
 #[cfg(test)]
 mod tests {
   use super::*;
-
-  #[test]
-  fn redo_requires_control_and_shift() {
-    let Ok(plain) = KeyPress::unmodified(Keysym::z);
-    let Ok(ignored) = command_for(plain, 0, 1, None);
-    assert!(ignored.is_none());
-    let Ok(shifted) = KeyPress::with_modifiers(Keysym::Z, KeyPress::CONTROL | SHIFT);
-    let Ok(request) = command_for(shifted, SHIFT, 1, None);
-    assert!(matches!(request, Some(Request::Redo)));
-  }
 
   #[test]
   fn arrowheads_cycle_back_to_no_tip() {

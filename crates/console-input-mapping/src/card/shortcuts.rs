@@ -8,6 +8,7 @@ use console_compositor::{ActiveWindow, LocalCompositor, ask};
 use console_core_atomic_writes::{LocalFiles, read_bounded_text};
 use console_core_never::Never;
 use console_core_places::{LocalPlaces, application_runtime};
+use console_input_configuration::application::{self, MAX_BYTES, MAX_ROWS};
 
 pub(super) fn focused() -> Result<Option<Section>, Never> {
   let window = match LocalCompositor::run(ask(ActiveWindow)) {
@@ -25,12 +26,12 @@ pub(super) fn focused() -> Result<Option<Section>, Never> {
 
 struct Manifest<'a> {
   name: &'a str,
-  file: String,
+  file: application::ManifestName,
 }
 
 impl AsRef<Path> for Manifest<'_> {
   fn as_ref(&self) -> &Path {
-    Path::new(&self.file)
+    self.file.as_ref()
   }
 }
 
@@ -43,7 +44,7 @@ impl Manifest<'_> {
     };
     let at = directory.join("shortcuts").join(self);
 
-    match LocalFiles::run(read_bounded_text(&at, 8192)) {
+    match LocalFiles::run(read_bounded_text(&at, MAX_BYTES)) {
       Ok(text) => self.section(&text),
       Err(_unavailable) => Ok(None),
     }
@@ -52,7 +53,9 @@ impl Manifest<'_> {
   fn section(&self, text: &str) -> Result<Option<Section>, Never> {
     let mut lines = Vec::new();
 
-    for row in text.lines().take(64) {
+    let Ok(limit) = console_core_number_conversion::index(MAX_ROWS);
+
+    for row in text.lines().take(limit) {
       let Ok(parsed) = shortcut(row);
 
       match parsed {
@@ -69,37 +72,49 @@ impl Manifest<'_> {
 }
 
 fn shortcut(row: &str) -> Result<Option<Line>, Never> {
-  let (button, does) = match row.split_once('\t') {
-    Some(pair) => pair,
-    None => return Ok(None),
-  };
-  let controls = button.contains(char::is_control) || does.contains(char::is_control);
-
-  Ok(match (button.len(), does.len(), controls) {
-    (1..=48, 1..=128, false) => Some(Line {
-      button: button.to_string(),
-      does: does.to_string(),
-    }),
-    _invalid => None,
-  })
+  let Ok(parsed) = application::row(row);
+  Ok(parsed.map(|(button, does)| Line {
+    button: button.to_string(),
+    does: does.to_string(),
+  }))
 }
 
 fn manifest(name: &str) -> Result<Option<Manifest<'_>>, Never> {
-  let safe = (1..=128).contains(&name.len())
-    && !name.starts_with('.')
-    && name
-      .bytes()
-      .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_'));
-
-  Ok(safe.then(|| Manifest {
-    name,
-    file: format!("{name}.tsv"),
-  }))
+  let Ok(selected) = application::file_name(name);
+  Ok(selected.map(|file| Manifest { name, file }))
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_focused_guide_receives_the_effective_application_shortcut() -> Result<(), &'static str> {
+    use console_core_atomic_writes::Effect;
+    use console_input_configuration::bindings::{Input, Job, Tasks};
+    let tasks = Tasks::read("[jobs]\n\"app.reader.find\" = \"keyboard: ctrl + k\"")
+      .map_err(|_| "invalid settings")?;
+    let Ok(mut app) = application::Registry::new("reader", tasks);
+    let find = Job {
+      slug: "find",
+      defaults: &[(Input::Keyboard, &["ctrl"], "f")],
+    };
+    let Ok(_) = application::register([(find, "Find text", ())]).run(&mut app);
+    let Ok(text) = app.manifest();
+    let Ok(selected) = manifest("reader");
+    let file = selected.ok_or("missing manifest")?;
+    let Ok(section) = file.section(&text);
+    let guide = section.ok_or("missing shortcuts")?;
+    assert_eq!(guide.title, "Shortcuts for reader");
+    assert_eq!(
+      guide.lines,
+      [Line {
+        button: "ctrl + k".to_owned(),
+        does: "Find text".to_owned()
+      }]
+    );
+    Ok(())
+  }
 
   #[test]
   fn a_malformed_row_invalidates_the_entire_section() -> Result<(), &'static str> {

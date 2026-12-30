@@ -54,6 +54,17 @@ impl<Id: Copy + Eq> State<Id> {
 
 type Turn<Id, Work, Reply> = SingleTransition<State<Id>, Effect<Id, Work, Reply>>;
 
+#[doc = "Owner = The worker controller keeps one active identity and no waiting payload."]
+#[doc = "Lifetime = 1 attempt until rejection, completion or stop"]
+#[doc = "Cost = 1 start or result notification per request"]
+#[doc = "Failure = Submission rejection clears only the matching active slot."]
+#[doc = "Recovery = Begin idle and allocate fresh IDs across restarts."]
+#[doc = "Late events = A reply for any other identity or a stopped session is ignored."]
+#[doc = "Authorize Initialize by worker controller -> none"]
+#[doc = "Authorize Submit by producer -> Start"]
+#[doc = "Authorize Completed by active worker -> Ready"]
+#[doc = "Authorize Rejected by submission queue -> none"]
+#[doc = "Authorize Stop by worker controller -> none"]
 impl<Id: Copy + Eq, Work: EffectDependencies, Reply> SingleEffectMachine
   for SingleFlight<Id, Work, Reply>
 {

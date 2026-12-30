@@ -163,7 +163,7 @@ impl<'a> Vvar<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Vvar::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Vvar::MIN_SIZE;
 
 impl Default for Vvar<'_> {
     fn default() -> Self {

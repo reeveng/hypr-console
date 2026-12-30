@@ -30,6 +30,7 @@ use console_core_atomic_writes::Stored;
 use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Installed, installed};
 use console_core_never::Never;
+use console_core_schema::Codec;
 use console_default_applications::engines::{self, Engine};
 use console_default_applications::policies::{CHROMIUM, FIREFOX, LIBREWOLF, Where};
 
@@ -43,19 +44,20 @@ const COMMAND: Command = Command {
 fn told(words: &[String]) -> Result<&'static Engine, ValidationError> {
   let line = console_core_arguments::read(&COMMAND, words)?;
   let Ok(named) = line.operands();
-  let Ok(chosen) = engines::LocalDefaults::run(engines::current());
   let key = match named.first() {
-    Some(key) => key.clone(),
-    None => chosen,
-  };
-  let Ok(known) = engines::one(&key);
-
-  match known {
-    Some(engine) => Ok(engine),
+    Some(key) => key,
     None => {
+      let Ok(chosen) = engines::LocalDefaults::run(engines::SEARCH.current());
+      return Ok(chosen);
+    }
+  };
+
+  match engines::SEARCH.schema.decode(key) {
+    Ok(engine) => Ok(engine),
+    Err(_unknown) => {
       let Ok(refusal) = line.refusal(Reason::InvalidValue {
         of: "ENGINE",
-        value: key,
+        value: key.clone(),
       });
 
       Err(refusal)
@@ -122,4 +124,21 @@ fn read_shipped(place: &Where) -> Result<String, Never> {
       }
     }
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn explicit_engine_keys_must_be_registered() -> Result<(), ValidationError> {
+    let selected = told(&["wikipedia".to_owned()])?;
+    assert_eq!(selected.key, "wikipedia");
+    assert!(matches!(
+      told(&["unregistered".to_owned()]),
+      Err(ValidationError { reason: Reason::InvalidValue { of: "ENGINE", value }, .. })
+        if value == "unregistered"
+    ));
+    Ok(())
+  }
 }

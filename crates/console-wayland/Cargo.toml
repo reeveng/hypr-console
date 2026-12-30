@@ -29,7 +29,7 @@ console-core-time.workspace = true
 console-input-key-symbols = { workspace = true, optional = true }
 console-input-keymaps = { workspace = true, optional = true }
 console-response-times = { workspace = true, optional = true }
-console-waiting = { workspace = true, optional = true }
+console-waiting.workspace = true
 console-operating-system-descriptors.workspace = true
 wayland-scanner = { version = "0.31", optional = true }
 wayland-client = "0.31"
@@ -50,7 +50,6 @@ surface = [
     "dep:console-input-key-symbols",
     "dep:console-input-keymaps",
     "dep:console-response-times",
-    "dep:console-waiting",
 ]
 virtual-keyboard = ["dep:wayland-protocols-misc"]
 

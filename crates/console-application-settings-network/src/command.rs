@@ -8,7 +8,6 @@ use std::io;
 use std::process::Output;
 
 use console_core_arguments::{Operands, Reason, Subcommand, ValidationError};
-use console_core_computer_concepts::Equality;
 use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
 use console_core_state_machine::{
@@ -152,26 +151,29 @@ fn password_argument() -> Result<Reason, Never> {
 }
 
 fn joined(operands: &[String]) -> Result<Request, Reason> {
-  let (name, password) = match operands {
-    [] => return Err(Reason::MissingOperands(vec!["NAME"])),
-    [name] => (name, PasswordSource::None),
-    [name, source] => match source.as_str() {
-      "-" => (name, PasswordSource::Pipe),
-      _ => {
-        let Ok(reason) = password_argument();
-        return Err(reason);
-      }
-    },
-    [_, _, _, ..] => {
-      let Ok(reason) = password_argument();
-      return Err(reason);
-    }
-  };
+  let (name, source) = operands
+    .split_first()
+    .ok_or_else(|| Reason::MissingOperands(vec!["NAME"]))?;
+  let password = password_source(source)?;
 
   Ok(Request::Join {
     name: name.clone(),
     password,
   })
+}
+
+fn password_source(source: &[String]) -> Result<PasswordSource, Reason> {
+  match source {
+    [] => return Ok(PasswordSource::None),
+    [argument] => match argument.as_str() {
+      "-" => return Ok(PasswordSource::Pipe),
+      _ => {}
+    },
+    [_, _, ..] => {}
+  }
+
+  let Ok(reason) = password_argument();
+  Err(reason)
 }
 
 pub fn carry(request: &Request) -> io::Result<Vec<String>> {
@@ -369,6 +371,15 @@ impl EffectDependencies for JoinWork {
 
 struct Joining;
 
+#[doc = "Owner = Network join command"]
+#[doc = "Lifetime = 1 connection attempt"]
+#[doc = "Cost = 1 connect operation"]
+#[doc = "Failure = The connection result includes the provider error."]
+#[doc = "Recovery = Invoke join again to start a new attempt."]
+#[doc = "Late events = A finished request keeps its original outcome."]
+#[doc = "Authorize Initialize by network command -> Connect"]
+#[doc = "Authorize Ok by connection provider -> none"]
+#[doc = "Authorize Err by connection provider -> none"]
 impl SingleEffectMachine for Joining {
   type Input = Join;
   type State = JoinState;
@@ -411,32 +422,31 @@ fn carry_join(programs: &mut LocalPrograms, work: JoinWork) -> Result<io::Result
 fn connect(programs: &mut LocalPrograms, join: &Join) -> io::Result<()> {
   let connections = nmcli(&wifi::KNOWN)?;
   let Ok(saved) = wifi::saved(&connections);
-  let known = match Equality::from(saved.iter().any(|name| name == &join.name)) {
-    Equality::Equal => Known::Yes,
-    Equality::Unequal => Known::No,
-  };
+  let known = Known::from(saved.iter().any(|name| name == &join.name));
   let Ok(mut command) = Program::Nmcli.command();
   command.env("LC_ALL", "C");
 
   match (known, join.password) {
-    (Known::No, PasswordSource::Pipe) => {
-      let line = console_core_external_programs::PrivateLine::from_pipe()?;
-      let Ok(connection) = wifi::joining_with_password(&join.name);
-      let status = line.run(command.args(&connection.arguments))?;
-
-      match status.code() {
-        Some(0) => Ok(()),
-        Some(_) | None => Err(io::Error::other(format!(
-          "Wi-Fi connection failed ({status})"
-        ))),
-      }
-    }
+    (Known::No, PasswordSource::Pipe) => connect_with_password(command, &join.name),
     (Known::Yes, _) | (Known::No, PasswordSource::None) => {
       let Ok(connection) = wifi::joining(&join.name, known);
       let output = programs.capture(command.args(&connection.arguments))?;
       let _said = spoken(Program::Nmcli, output)?;
       Ok(())
     }
+  }
+}
+
+fn connect_with_password(mut command: std::process::Command, name: &str) -> io::Result<()> {
+  let line = console_core_external_programs::PrivateLine::from_pipe()?;
+  let Ok(connection) = wifi::joining_with_password(name);
+  let status = line.run(command.args(&connection.arguments))?;
+
+  match status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => Err(io::Error::other(format!(
+      "Wi-Fi connection failed ({status})"
+    ))),
   }
 }
 

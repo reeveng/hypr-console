@@ -10,10 +10,32 @@
 //! The capture is the device's own answer -- `just capture` writes it off the
 //! machine -- so asking it here is the last moment that drift is cheap.
 
-use console_core_iteration::reject::*;
+use console_core_never::Never;
+use console_core_schema::Schema;
 use console_input_gamepad::GamepadError;
+use console_input_gamepad::capture::Descriptor;
 use console_input_gamepad::capture::load_capture;
-use console_input_gamepad::targets::ASKED;
+use console_input_gamepad::targets::{ASKED, Identity};
+
+fn names_of<'a>(
+  devices: impl Iterator<Item = &'a Descriptor>,
+  expected: Identity,
+) -> Result<Vec<&'a str>, Never> {
+  Ok(
+    devices
+      .flat_map(|device| {
+        let actual = Identity {
+          vendor: device.vendor,
+          product: device.product,
+        };
+        let Ok(selected) =
+          console_core_schema::Identity::SCHEMA
+            .when_equivalent(&actual, &expected, || device.name.as_str());
+        selected
+      })
+      .collect(),
+  )
+}
 
 #[test]
 fn every_target_this_desktop_asks_for_is_on_the_device_wearing_what_it_says()
@@ -24,12 +46,10 @@ fn every_target_this_desktop_asks_for_is_on_the_device_wearing_what_it_says()
     let Ok(identity) = target.identity();
     let Ok(asked) = target.as_str();
 
-    let found = every
-      .values()
-      .find(|told| (&told.vendor, &told.product) == (&identity.vendor, &identity.product));
+    let Ok(found) = names_of(every.values(), identity);
 
     assert!(
-      found.is_some(),
+      !found.is_empty(),
       "the profile asks InputPlumber for {asked} and this desktop finds it by \
              {:#06x}:{:#06x}, which nothing in the capture is wearing. Either InputPlumber \
              names it differently now or it makes it differently, and the daemon will open \
@@ -50,11 +70,7 @@ fn nothing_else_on_the_device_is_wearing_a_targets_numbers() -> Result<(), Gamep
     let Ok(identity) = target.identity();
     let Ok(asked) = target.as_str();
 
-    let wearing: Vec<&str> = every
-      .values()
-      .reject(|told| (&told.vendor, &told.product) != (&identity.vendor, &identity.product))
-      .map(|told| told.name.as_str())
-      .collect();
+    let Ok(wearing) = names_of(every.values(), identity);
 
     assert_eq!(
       wearing.len(),

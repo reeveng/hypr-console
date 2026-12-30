@@ -51,6 +51,9 @@
 //! points it somewhere else; the device is never told, and the default is the
 //! one place the panel and the bell look.
 
+mod countdown;
+pub mod delivery;
+
 use console_bus::connection::{BUS, BUS_PATH};
 use console_bus::messages::{Kind, Message, Signal, Truth, ValidationError, Value};
 use console_core_arithmetic::WithinLimitsAdd;
@@ -64,13 +67,15 @@ use console_operating_system::notification::History;
 use std::collections::BTreeSet;
 
 use crate::activation::{DesktopId, Origin};
-use console_notifications_client::reading::{DoNotDisturb, Inbox, Notification, Urgency};
+use console_notifications_client::reading::{
+  DoNotDisturb, Inbox, Notification, Urgency, Waiting,
+};
 use console_notifications_client::saying::{Effect, Expiry};
 
 pub use console_notifications_client::requests::NOTIFICATIONS;
 use console_notifications_client::requests::{
-  APPLICATION, AT, CLEAR_ALL, CLOSE_NOTIFICATION, HOLD_QUIET, OPEN_NOTIFICATION, QUIET_OFF,
-  QUIET_ON, QUIETEN, inbox_path,
+  APPLICATION, AT, CLEAR_ALL, CLOSE_NOTIFICATION, GET_SUMMARY, HOLD_QUIET, INBOX_CHANGED,
+  INBOX_VERSION, OPEN_NOTIFICATION, QUIET_OFF, QUIET_ON, QUIETEN, inbox_path,
 };
 
 const PEER: &str = "org.freedesktop.DBus.Peer";
@@ -156,6 +161,7 @@ pub struct Action {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActiveNotification {
+  countdown: countdown::Countdown,
   pub notification: Notification,
   pub expiry: Expiry,
   pub history: History,
@@ -247,7 +253,9 @@ impl Holding {
 
     self.raises = raises;
 
+    let Ok(countdown) = countdown::Countdown::for_expiry(asked.expiry);
     let held = ActiveNotification {
+      countdown,
       notification: Notification {
         id,
         raised: None,
@@ -485,6 +493,22 @@ impl Holding {
     Ok(shown.iter().rev())
   }
 
+  fn retained(&self) -> Result<impl Iterator<Item = &ActiveNotification>, Never> {
+    Ok(
+      self
+        .waiting
+        .iter()
+        .reject(|held| held.history != History::Retain),
+    )
+  }
+
+  fn summary(&self) -> Result<Waiting, Never> {
+    let Ok(notices) = self.retained();
+    let Ok(held) = self.held_quiet();
+    let Ok(quiet) = self.do_not_disturb.with_hold(held);
+    Waiting::of(notices.map(|notice| &notice.notification), quiet)
+  }
+
   fn held_quiet(&self) -> Result<DoNotDisturb, Never> {
     Ok(DoNotDisturb::from(!self.quiet_holders.is_empty()))
   }
@@ -559,6 +583,15 @@ fn application_method(
   member: &str,
 ) -> Result<Turn, Never> {
   match member {
+    GET_SUMMARY => {
+      let Ok(summary) = holding.summary();
+      let Ok(answer) = message.answering();
+      let Ok(reply) = with_summary(answer, summary);
+      Ok(Turn {
+        say: Some(reply),
+        ..Turn::default()
+      })
+    }
     HOLD_QUIET => hold_for_caller(holding, message),
     OPEN_NOTIFICATION => opening(holding, message),
     other => notification_method(holding, message, other),
@@ -1101,6 +1134,18 @@ fn looked_at() -> Result<String, Never> {
     </signal>
   </interface>
   <interface name=\"{APPLICATION}\">
+    <method name=\"{GET_SUMMARY}\">
+      <arg type=\"u\" name=\"version\" direction=\"out\"/>
+      <arg type=\"u\" name=\"waiting\" direction=\"out\"/>
+      <arg type=\"b\" name=\"critical\" direction=\"out\"/>
+      <arg type=\"b\" name=\"quiet\" direction=\"out\"/>
+    </method>
+    <signal name=\"{INBOX_CHANGED}\">
+      <arg type=\"u\" name=\"version\"/>
+      <arg type=\"u\" name=\"waiting\"/>
+      <arg type=\"b\" name=\"critical\"/>
+      <arg type=\"b\" name=\"quiet\"/>
+    </signal>
     <method name=\"ClearAll\"/>
     <method name=\"{OPEN_NOTIFICATION}\">
       <arg type=\"u\" name=\"id\" direction=\"in\"/>
@@ -1122,14 +1167,46 @@ fn looked_at() -> Result<String, Never> {
   ))
 }
 
+/// Only the bell summary is broadcast. Titles, bodies and activation targets
+/// stay in the service and the private snapshot.
+pub fn inbox_changed(inbox: &Inbox) -> Result<Message, Never> {
+  let Ok(signal) = Message::signal(&Signal {
+    at: AT,
+    on: APPLICATION,
+    name: INBOX_CHANGED,
+  });
+  let Ok(summary) = inbox.summary();
+  with_summary(signal, summary)
+}
+
+fn with_summary(message: Message, summary: Waiting) -> Result<Message, Never> {
+  use console_notifications_client::reading::Error;
+  let critical = match summary.wrong {
+    Error::Yes => Truth::Yes,
+    Error::No => Truth::No,
+  };
+  let quiet = match summary.do_not_disturb {
+    DoNotDisturb::On => Truth::Yes,
+    DoNotDisturb::Off => Truth::No,
+  };
+  message.carrying(
+    "uubb",
+    vec![
+      Value::Unsigned32(INBOX_VERSION),
+      Value::Unsigned32(summary.many),
+      Value::Truth(critical),
+      Value::Truth(quiet),
+    ],
+  )
+}
+
 #[must_use = "this effect does nothing until it is run"]
 pub fn save_inbox<Places: Locations, Files: FileSystem + Writer>(
-  holding: &Holding,
+  inbox: &Inbox,
 ) -> impl Effect<(), Unwritten, (Places, Files)> {
   move |(places, files): &mut (Places, Files)| {
     let Ok(at) = inbox_path().run(places);
-    let Ok(inbox) = to_inbox(holding);
-    let Ok(said) = console_notifications_client::reading::serialize(&inbox);
+    let Ok(said) = console_notifications_client::reading::serialize(inbox);
     let parent = match at.parent() {
       Some(parent) => parent,
       None => return Ok(()),
@@ -1144,10 +1221,8 @@ pub fn save_inbox<Places: Locations, Files: FileSystem + Writer>(
 }
 
 pub fn to_inbox(holding: &Holding) -> Result<Inbox, Never> {
-  let waiting: Vec<Notification> = holding
-    .waiting
-    .iter()
-    .reject(|held| held.history != History::Retain)
+  let Ok(retained) = holding.retained();
+  let waiting: Vec<Notification> = retained
     .map(|held| {
       let Ok(entry) = held.inbox_entry();
 
@@ -1187,7 +1262,7 @@ mod tests {
     Closed,
   }
 
-  fn calling(member: &str) -> Result<Message, Never> {
+  pub(super) fn calling(member: &str) -> Result<Message, Never> {
     Message::call(&Whom {
       to: NOTIFICATIONS,
       at: AT,
@@ -1335,7 +1410,7 @@ mod tests {
     Ok(())
   }
 
-  fn notify(
+  pub(super) fn notify(
     summary: &str,
     replacing: u32,
     hints: Vec<Value>,
@@ -1369,6 +1444,42 @@ mod tests {
   }
 
   #[test]
+  fn the_initial_summary_and_update_are_identical_and_exclude_bodies() -> Result<(), NotFound> {
+    let mut holding = Holding::default();
+    let Ok(high) = hint(("urgency", "y"), Value::Byte(2));
+    let Ok(message) = notify("Private", 0, vec![high], 0);
+    let Ok(_turn) = handle_message(&mut holding, &message);
+    let Ok(_) = holding.set_do_not_disturb(DoNotDisturb::On);
+    let Ok(inbox) = to_inbox(&holding);
+    let Ok(signal) = inbox_changed(&inbox);
+    let Ok(request) = Message::call(&Whom {
+      to: NOTIFICATIONS,
+      at: AT,
+      on: APPLICATION,
+      calling: GET_SUMMARY,
+    });
+    let Ok(turn) = handle_message(&mut holding, &request);
+    assert_eq!(turn.changed, Modified::No);
+    let reply = turn.say.ok_or(NotFound::Answer)?;
+    assert_eq!(reply.values, signal.values);
+    assert_eq!(signal.member.as_deref(), Some(INBOX_CHANGED));
+    assert_eq!(
+      signal.values,
+      [
+        Value::Unsigned32(INBOX_VERSION),
+        Value::Unsigned32(1),
+        Value::Truth(Truth::Yes),
+        Value::Truth(Truth::Yes),
+      ]
+    );
+    let Ok(summary) =
+      console_notifications_client::requests::InboxSummary::from_values(&signal.values);
+    let Ok(expected) = inbox.summary();
+    assert_eq!(summary.map(Into::into), Some(expected));
+    Ok(())
+  }
+
+  #[test]
   fn a_transient_notice_is_visible_without_entering_the_inbox() {
     let Ok(transient) = hint(("transient", "i"), Value::Signed32(1));
     let Ok(message) = notify("Pairing instruction", 0, vec![transient], 1000);
@@ -1379,6 +1490,7 @@ mod tests {
 
     assert_eq!(visible.len(), 1);
     assert!(inbox.waiting.is_empty());
+    assert_eq!(holding.summary(), inbox.summary());
     let id = visible.first().map(|notice| notice.notification.id);
 
     match id {
@@ -1419,7 +1531,8 @@ mod tests {
     use console_core_atomic_writes::read;
 
     let (at, mut services, mut holding, armed_id) = raised_inbox()?;
-    let save = save_inbox(&holding);
+    let Ok(inbox) = to_inbox(&holding);
+    let save = save_inbox(&inbox);
     let Ok(before) = read(&at).run(&mut services.1);
 
     assert!(matches!(before, Stored::Absent));
@@ -1476,7 +1589,8 @@ mod tests {
   ) -> Result<(), Box<dyn std::error::Error>> {
     use console_core_atomic_writes::read_text;
 
-    save_inbox(holding).run(services)?;
+    let Ok(inbox) = to_inbox(holding);
+    save_inbox(&inbox).run(services)?;
     let archived_snapshot = read_text(at).run(&mut services.1)?;
     let Ok(archived_inbox) = console_notifications_client::reading::whole(&archived_snapshot);
 

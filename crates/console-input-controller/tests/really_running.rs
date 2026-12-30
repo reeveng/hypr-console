@@ -4,7 +4,6 @@
 //! the daemon cannot find the emulated devices or publish its virtual pointer.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_iteration::reject::*;
 mod live;
 mod workspace;
 
@@ -65,23 +64,24 @@ fn a_finger_on_the_pad_really_moves_a_pointer() -> Result<(), Failure> {
     DragSeconds(0.12),
   );
   let events = running.events(Duration::from_millis(400))?;
-  let moved: Vec<(u16, i32)> = events
-    .iter()
-    .reject(|event| event.kind != EventType::RELATIVE)
-    .map(|event| (event.code, event.value))
-    .collect();
-  let across = moved
-    .iter()
-    .reject(|(code, _)| *code != RelativeAxisCode::REL_X.0)
-    .fold(0_i32, |sum, (_, value)| sum.within_limits_add(*value));
+  let mut across = 0_i32;
+
+  for event in events {
+    match event.kind {
+      EventType::RELATIVE => match RelativeAxisCode(event.code) {
+        RelativeAxisCode::REL_X => across = across.within_limits_add(event.value),
+        RelativeAxisCode::REL_Y => {}
+        axis => {
+          return Err(Failure::from(format!(
+            "a drag unexpectedly changed {axis:?}"
+          )));
+        }
+      },
+      EventType(_) => {}
+    }
+  }
 
   assert!(across > 0, "the pointer did not move");
-  assert!(
-    moved.iter().all(
-      |(code, _)| [&RelativeAxisCode::REL_X.0, &RelativeAxisCode::REL_Y.0].contains(&&(*code))
-    ),
-    "a finger turned something that is not the pointer"
-  );
 
   Ok(())
 }
@@ -95,8 +95,10 @@ fn a_tap_is_really_a_click() -> Result<(), Failure> {
   let events = running.events(Duration::from_millis(400))?;
   let clicked: Vec<(u16, i32)> = events
     .iter()
-    .reject(|event| event.kind != EventType::KEY)
-    .map(|event| (event.code, event.value))
+    .flat_map(|event| match event.kind {
+      EventType::KEY => Some((event.code, event.value)),
+      EventType(_) => None,
+    })
     .collect();
 
   assert_eq!(
@@ -145,12 +147,18 @@ fn the_emulator_publishes_what_the_capture_says() -> Result<(), Failure> {
   let Ok(every) = LocalInput::run(Device::every());
   let pad = every
     .into_iter()
-    .find(|device| device.name.as_deref() == Some("Microsoft X-Box One Elite 2 pad"))
+    .find_map(|device| match device.name.as_deref() {
+      Some("Microsoft X-Box One Elite 2 pad") => Some(device),
+      Some(_) | None => None,
+    })
     .ok_or("a pad")?;
   let axes = run_shared(Device::absolute(), &pad)?;
-  let (_, stick) = axes
+  let stick = axes
     .into_iter()
-    .find(|(code, _)| *code == AbsoluteAxisCode::ABS_RX)
+    .find_map(|(code, axis)| match code {
+      AbsoluteAxisCode::ABS_RX => Some(axis),
+      AbsoluteAxisCode(_) => None,
+    })
     .ok_or("a right stick")?;
 
   assert_eq!((stick.minimum, stick.maximum), (-32768, 32767));

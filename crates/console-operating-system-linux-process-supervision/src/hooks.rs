@@ -123,10 +123,10 @@ mod tests {
     let descriptor = format!("/proc/self/fd/{number}");
     let Ok(mut unrelated) = console_core_external_programs::command_for("test");
 
-    for (command, expected) in [(&mut selected, true), (&mut unrelated, false)] {
+    for (command, expected_code) in [(&mut selected, 0), (&mut unrelated, 1)] {
       command.args([descriptor.as_str(), "-ef", "/dev/zero"]);
       let output = crate::Effect::run(capture_command(FIXTURE_CAPTURE), command)?;
-      assert_eq!(output.status.code(), Some(i32::from(!expected)));
+      assert_eq!(output.status.code(), Some(expected_code));
     }
 
     Ok(())

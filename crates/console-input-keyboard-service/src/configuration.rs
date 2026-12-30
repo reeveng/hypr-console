@@ -23,7 +23,14 @@ use console_core_arithmetic::WithinLimits;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_places::Locations;
+use console_core_schema::{Codec, Schema, Unknown};
 use console_core_state_machine::portable::Effect;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpeningVisibility {
+  Hidden,
+  Visible,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Configuration {
@@ -32,7 +39,7 @@ pub struct Configuration {
   pub landscape_height: u32,
   pub rounding: u32,
   pub font: String,
-  pub hidden: bool,
+  pub opening: OpeningVisibility,
   pub layers: Vec<String>,
   pub landscape_layers: Vec<String>,
 }
@@ -102,7 +109,7 @@ impl Default for Configuration {
       landscape_height: 260,
       rounding: 5,
       font: "Noto Sans 16".to_string(),
-      hidden: false,
+      opening: OpeningVisibility::Visible,
       layers: Vec::new(),
       landscape_layers: Vec::new(),
     }
@@ -274,7 +281,7 @@ fn parse_flag<'a>(
     "-v" | "--version" => Err(Error::MissingValue(String::from("--version"))),
     "-h" | "--help" => Err(Error::MissingValue(String::from("--help"))),
     "-hidden" | "--hidden" => {
-      configuration.hidden = true;
+      configuration.opening = OpeningVisibility::Hidden;
 
       Ok(())
     }
@@ -439,17 +446,55 @@ impl Scheme {
   }
 }
 
+struct OpaqueColor;
+
+impl Schema for OpaqueColor {
+  type Value = Color;
+  type Encoded = str;
+  type Description = ();
+  type Requirements = ();
+  type Error = Unknown;
+
+  fn describe(&self) -> Result<(), Never> {
+    Ok(())
+  }
+
+  fn check(&self, value: &Color) -> Result<(), Unknown> {
+    match value.0 {
+      [_, _, _, 255] => Ok(()),
+      _ => Err(Unknown::Value),
+    }
+  }
+
+  fn read(&self, text: &str, _: &mut ()) -> Result<Color, Unknown> {
+    let digits = text.as_bytes().as_array::<6>().ok_or(Unknown::Encoding)?;
+    digits
+      .iter()
+      .all(u8::is_ascii_hexdigit)
+      .then_some(())
+      .ok_or(Unknown::Encoding)?;
+    let Ok(value) = Color::from_hex(text);
+    Ok(value)
+  }
+
+  fn write(&self, value: &Color, _: &mut ()) -> Result<String, Unknown> {
+    use console_core_bytes::hex::{Case, encode_byte};
+    let [blue, green, red, _] = value.0;
+    let mut text = String::with_capacity(6);
+
+    for channel in [red, green, blue] {
+      let Ok(pair) = encode_byte(channel, Case::Lower);
+      text.extend(pair.map(char::from));
+    }
+
+    Ok(text)
+  }
+}
+
 fn parse_color(value: &str) -> Result<Color, Error> {
-  (!!value
-    .as_bytes()
-    .as_array::<6>()
-    .is_some_and(|sequence| sequence.iter().all(u8::is_ascii_hexdigit)))
-  .then_some(())
-  .ok_or_else(|| Error::Unknown(value.to_string()))?;
-
-  let Ok(color) = Color::from_hex(value);
-
-  Ok(color)
+  OpaqueColor
+    .decode(value)
+    .map_err(|_invalid| Error::Unknown(value.to_string()))
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -612,6 +657,25 @@ mod tests {
       given(&["console-keyboard", "--nonsense"]),
       Err(Error::MissingValue(String::from("--nonsense")))
     );
+  }
+
+  #[test]
+  fn opening_visibility_is_independent_of_the_color_arguments() -> Result<(), Error> {
+    let normal = given(&["console-keyboard"])?;
+    let hidden = given(&["console-keyboard", "--hidden", "--bg", "FFA020"])?;
+    assert_eq!(normal.opening, OpeningVisibility::Visible);
+    assert_eq!(hidden.opening, OpeningVisibility::Hidden);
+    Ok(())
+  }
+
+  #[test]
+  fn opaque_colors_round_trip_in_rgb_order_and_reject_alpha() {
+    let color = Color([0x20, 0xa0, 0xff, 0xff]);
+    assert_eq!(OpaqueColor.decode("FFA020"), Ok(color));
+    assert_eq!(OpaqueColor.encode(&color).as_deref(), Ok("ffa020"));
+    assert_eq!(OpaqueColor.decode("ffa02000"), Err(Unknown::Encoding));
+    assert_eq!(OpaqueColor.decode("ffa02g"), Err(Unknown::Encoding));
+    assert_eq!(OpaqueColor.encode(&Color([0; 4])), Err(Unknown::Value));
   }
 
   #[test]

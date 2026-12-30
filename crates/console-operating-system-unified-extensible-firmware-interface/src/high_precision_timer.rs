@@ -53,6 +53,7 @@ impl Counter {
     let pointer = core::ptr::with_exposed_provenance::<u64>(location);
 
     // SAFETY: the checked ACPI table locates this identity-mapped HPET page.
+    // SAFETY REVIEW: owner=HPET driver | bounds=one aligned word in the ACPI register window | lifetime=during timer observation | synchronization=volatile read on boot processor
     Ok(unsafe { pointer.read_volatile() })
   }
 
@@ -71,6 +72,7 @@ impl Counter {
 
     // SAFETY: the clock owner holds the bootstrap processor and restores this
     // HPET configuration on exit. The address names the aligned register.
+    // SAFETY REVIEW: owner=HPET driver | bounds=one aligned configuration word | lifetime=saved configuration restored on exit | synchronization=single boot CPU writer
     unsafe { pointer.write_volatile(configuration) };
 
     Ok(())

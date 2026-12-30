@@ -48,7 +48,7 @@ Both require fresh IDs for as long as old replies can arrive.
 
 | Caller | Shared state or transition | Parent behavior |
 | --- | --- | --- |
-| [Wallpaper weather](../console-wallpaper/src/keeping.rs) · `ask_weather`, `replied` | Reserve the whole `Task` before building the command. Only a matching completion triggers parsing. Stopping revokes the slot. | Count only accepted attempts. Ignore untagged answers. Keep weather backoff, last good weather and driver cleanup in the keeper. |
+| [Wallpaper weather](../console-wallpaper/src/keeping/forecast.rs) · `Forecast::fetch`, `Forecast::replied` | Reserve the whole `Task` before building the command. Only a matching completion triggers parsing. Stopping revokes the slot. | `Forecast` counts accepted attempts and owns retry timing. The [controller](../console-wallpaper/src/keeping.rs) retains the last good weather and drops the session on shutdown. |
 | [Music management](../console-application-music/src/management.rs) · `Management::update`, `Status::finished` | Project each pending UI status into a running slot. Scan, cover and save run independently. Selection and song confirmation share the save slot. | Keep the finished status for the UI, the first-open rule and redraws. Searches are keyed by file and can run independently. |
 
 The [worker tests](tests/the_single_flight.rs) cover failure, restart,

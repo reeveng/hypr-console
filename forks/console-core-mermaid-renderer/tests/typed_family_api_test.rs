@@ -1,6 +1,6 @@
 #[allow(dead_code)]
 #[path = "../../console-core-mermaid-syntax/src/tests/registry_cases.rs"]
-mod catalog_cases;
+mod catalogue_cases;
 
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_model::presentation::PresentationDiagram;
@@ -261,21 +261,21 @@ fn finalized_svg_receipt_rejects_other_renders_and_mutated_output() {
 }
 
 #[test]
-fn every_catalog_variant_prepares_its_declared_family_or_exact_missing_capability() {
+fn every_catalogue_variant_prepares_its_declared_family_or_exact_missing_capability() {
     use merman_model::family::{
         DiagramFamilyId, diagram_type_family_id, model_family_capabilities,
     };
     use merman_render::{Error, RenderCapability};
     use std::collections::BTreeSet;
 
-    let catalog = model_family_capabilities();
-    let cases = catalog_cases::FAMILY_CHARACTERIZATION_MATRIX;
+    let catalogue = model_family_capabilities();
+    let cases = catalogue_cases::FAMILY_CHARACTERIZATION_MATRIX;
     assert_eq!(
         cases
             .iter()
             .map(|case| case.variant_id)
             .collect::<BTreeSet<_>>(),
-        catalog
+        catalogue
             .iter()
             .map(|fact| fact.diagram_type)
             .collect::<BTreeSet<_>>()

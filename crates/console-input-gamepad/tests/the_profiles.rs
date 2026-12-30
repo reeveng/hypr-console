@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 
+use console_core_schema::{Effect, Identity, Schema};
 use console_input_gamepad::profile::{Kind, Profile, Source};
 use console_input_gamepad::router::every_profile;
 
@@ -56,14 +57,17 @@ fn the_left_stick_moves_the_pointer_and_reaches_the_pad_as_well() -> Result<(), 
   let router = profiles
     .get(console_input_gamepad::router::NAME)
     .ok_or("there is no router profile")?;
-  let stick = router
-    .mappings
-    .iter()
-    .find(|mapping| match &mapping.source {
-      Source::Axis { name, .. } => name == "LeftStick",
-      Source::Button(_) | Source::Trigger { .. } => false,
-    })
-    .ok_or("the router says nothing about the left stick")?;
+  let Ok(mapping) = Identity::<Option<&str>>::SCHEMA
+    .first_by_key(
+      &router.mappings,
+      &Some("LeftStick"),
+      |mapping| match &mapping.source {
+        Source::Axis { name, .. } => Some(name.as_str()),
+        Source::Button(_) | Source::Trigger { .. } => None,
+      },
+    )
+    .run(&mut ());
+  let stick = mapping.ok_or("the router says nothing about the left stick")?;
   let goes: Vec<Kind> = stick.targets.iter().map(|target| target.kind).collect();
 
   assert!(

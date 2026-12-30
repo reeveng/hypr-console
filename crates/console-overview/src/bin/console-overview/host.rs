@@ -1,8 +1,10 @@
 use console_compositor::{LocalCompositor, socket::Connection};
-use console_core_atomic_writes::{LocalFiles, filesystem::FileSystem};
+use console_core_atomic_writes::{Effect, LocalFiles, filesystem::FileSystem};
+use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
 use console_draw_surface::{LocalSurfaces, SurfaceProvider};
-use console_events_client::ipc::{ConnectionService, LocalEvents};
+use console_events_client::ipc::{LocalEvents, SubscriptionService};
+use console_input_configuration::{application::Registry, panel};
 use console_operating_system::unix_datagram::{Datagrams, LocalDatagrams};
 use console_operating_system_palette::LocalPalette;
 use console_overview::{CachedMetrics, Measure};
@@ -16,9 +18,11 @@ pub(super) trait Services {
   type Palette: Sources;
   type Surfaces: SurfaceProvider;
   type Compositor: Connection;
-  type Relay: ConnectionService;
+  type Relay: SubscriptionService;
   type Timing: TimingSources + Journal;
   type Text: Measure;
+
+  fn shortcuts(&mut self, application: &str) -> Result<panel::Keys, Never>;
 
   fn places(&mut self) -> &mut Self::Places;
 
@@ -40,8 +44,7 @@ pub(super) trait Services {
 }
 
 pub(super) struct LocalHost {
-  places: LocalPlaces,
-  files: LocalFiles,
+  preferences: (LocalPlaces, LocalFiles),
   sockets: LocalDatagrams,
   palette: LocalPalette,
   surfaces: LocalSurfaces,
@@ -54,8 +57,7 @@ pub(super) struct LocalHost {
 impl Default for LocalHost {
   fn default() -> Self {
     Self {
-      places: LocalPlaces,
-      files: LocalFiles,
+      preferences: (LocalPlaces, LocalFiles),
       sockets: LocalDatagrams,
       palette: LocalPalette,
       surfaces: LocalSurfaces,
@@ -78,12 +80,20 @@ impl Services for LocalHost {
   type Timing = LocalTiming;
   type Text = CachedMetrics;
 
+  fn shortcuts(&mut self, application: &str) -> Result<panel::Keys, Never> {
+    let Ok(mut registry) = Registry::open(application).run(&mut self.preferences);
+    let Ok(keys) = panel::configured().run(&mut registry);
+    let Ok(()) = registry.publish().run(&mut self.preferences);
+
+    Ok(keys)
+  }
+
   fn places(&mut self) -> &mut Self::Places {
-    &mut self.places
+    &mut self.preferences.0
   }
 
   fn files(&mut self) -> &mut Self::Files {
-    &mut self.files
+    &mut self.preferences.1
   }
 
   fn sockets(&mut self) -> &mut Self::Sockets {

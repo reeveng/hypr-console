@@ -1,7 +1,7 @@
 //! Theme typography accepts font names and rejects embedded font resources.
 
 use merman_render::diagram_theme::{
-    DiagramThemeCompiler, DiagramThemeSpec, FontAssetSpec, FontCatalogError, FontCatalogSpec,
+    DiagramThemeCompiler, DiagramThemeSpec, FontAssetSpec, FontCatalogueError, FontCatalogueSpec,
     FontStack, ThemeAssets, ThemeCompileError, ThemeTextStyle, TypographySpec,
     theme_preset_descriptors,
 };
@@ -15,15 +15,15 @@ fn embedded_font_bytes_are_rejected() {
     );
     assert!(matches!(
         result,
-        Err(ThemeCompileError::FontCatalog(
-            FontCatalogError::EmbeddedFontsUnavailable
+        Err(ThemeCompileError::FontCatalogue(
+            FontCatalogueError::EmbeddedFontsUnavailable
         ))
     ));
 }
 
 fn embedded_theme() -> DiagramThemeSpec {
-    DiagramThemeSpec::new().with_assets(ThemeAssets::default().with_font_catalog(
-        FontCatalogSpec::new([FontAssetSpec::new(
+    DiagramThemeSpec::new().with_assets(ThemeAssets::default().with_font_catalogue(
+        FontCatalogueSpec::new([FontAssetSpec::new(
             "excalifont",
             include_bytes!("../../fixtures/themes/assets/fonts/Excalifont-Regular-Latin.woff2"),
         )]),

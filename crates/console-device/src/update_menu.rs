@@ -109,18 +109,28 @@ pub fn open<Dependency: UpdateMenuServices>() -> impl Effect<(), UpdateError, De
 
     match drawn {
       DrawnBy::ByTheHost => Ok(()),
-      DrawnBy::Here => {
-        let Ok((build, work, selected)) = prepare();
-        let Ok(()) = services.show(build);
-        let Ok(()) = work.close();
-
-        match selected.try_recv() {
-          Ok(choice) => chosen(choice, services),
-          Err(TryRecvError::Empty | TryRecvError::Disconnected) => Ok(()),
-        }
-      }
+      DrawnBy::Here => show_locally(services),
     }
   }
+}
+
+fn show_locally(services: &mut impl UpdateMenuServices) -> Result<(), UpdateError> {
+  let Ok((build, work, selected)) = prepare();
+  let Ok(()) = services.show(build);
+  let Ok(selection) = finish_selection(work, selected);
+
+  match selection {
+    Some(choice) => chosen(choice, services),
+    None => Ok(()),
+  }
+}
+
+fn finish_selection(work: Work, selected: Receiver<Choice>) -> Result<Option<Choice>, Never> {
+  let Ok(()) = work.close();
+  Ok(match selected.try_recv() {
+    Ok(choice) => Some(choice),
+    Err(TryRecvError::Empty | TryRecvError::Disconnected) => None,
+  })
 }
 
 pub fn card(_asked: &[String]) -> Result<Card, Never> {
@@ -128,34 +138,33 @@ pub fn card(_asked: &[String]) -> Result<Card, Never> {
   let Ok(card) = Card::new(build);
 
   card.shutting(Box::new(move || {
-    let Ok(()) = work.close();
-    let choice = match selected.try_recv() {
-      Ok(choice) => choice,
-      Err(TryRecvError::Empty | TryRecvError::Disconnected) => return Ok(()),
-    };
-
-    let started = HostWorkers::run(move |workers: &mut HostWorkers| {
-      workers.start("console-update-approval".to_owned(), move || {
-        match chosen(choice, &mut LocalUpdates) {
-          Ok(()) => {}
-          Err(fault) => console_core_logging::warn!("Console Updates: {fault}"),
-        }
-      })
-    });
-
-    match started {
-      Ok(worker) => {
-        drop(worker);
-        Ok(())
-      }
-      Err(fault) => {
-        console_core_logging::warn!(
-          "Console Updates: could not start the approval prompt: {fault}"
-        );
-        Ok(())
-      }
-    }
+    let Ok(selection) = finish_selection(work, selected);
+    selection.map_or(Ok(()), prompt)
   }))
+}
+
+fn prompt(choice: Choice) -> Result<(), Never> {
+  let started = HostWorkers::run(move |workers: &mut HostWorkers| {
+    workers.start("console-update-approval".to_owned(), move || {
+      match chosen(choice, &mut LocalUpdates) {
+        Ok(()) => {}
+        Err(fault) => console_core_logging::warn!("Console Updates: {fault}"),
+      }
+    })
+  });
+
+  match started {
+    Ok(worker) => {
+      drop(worker);
+      Ok(())
+    }
+    Err(fault) => {
+      console_core_logging::warn!(
+        "Console Updates: could not start the approval prompt: {fault}"
+      );
+      Ok(())
+    }
+  }
 }
 
 fn prepare() -> Result<(Build, Work, Receiver<Choice>), Never> {
@@ -186,24 +195,31 @@ fn prepare() -> Result<(Build, Work, Receiver<Choice>), Never> {
 fn chosen(choice: Choice, processes: &mut impl UpdateProcesses) -> Result<(), UpdateError> {
   match choice {
     Choice::Install(tag) => install_prompt(&tag, processes),
-    Choice::Undo(previous) => match undo(&previous, processes) {
-      Ok(()) => Ok(()),
-      Err(fault) => {
-        let Ok(mut notice) =
-          Options::default().command("Could not undo Console update", Some(&fault.to_string()));
+    Choice::Undo(previous) => undo_with_notice(&previous, processes),
+  }
+}
 
-        match checked(&mut notice).run(processes) {
-          Ok(()) => {}
-          Err(posting) => {
-            console_core_logging::warn!(
-              "Console Updates: could not show the rollback failure: {posting}"
-            )
-          }
+fn undo_with_notice(
+  previous: &PreviousRelease,
+  processes: &mut impl UpdateProcesses,
+) -> Result<(), UpdateError> {
+  match undo(previous, processes) {
+    Ok(()) => Ok(()),
+    Err(fault) => {
+      let Ok(mut notice) =
+        Options::default().command("Could not undo Console update", Some(&fault.to_string()));
+
+      match checked(&mut notice).run(processes) {
+        Ok(()) => {}
+        Err(posting) => {
+          console_core_logging::warn!(
+            "Console Updates: could not show the rollback failure: {posting}"
+          )
         }
-
-        Err(fault)
       }
-    },
+
+      Err(fault)
+    }
   }
 }
 

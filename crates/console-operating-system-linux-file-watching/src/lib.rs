@@ -270,10 +270,15 @@ impl WatchScope<'_> {
   ) -> Result<(), Never> {
     for directory in directories.into_iter().flatten() {
       let Ok(changed) = changed_path(directory, name);
-      let relevant = self.ancestors.contains(changed.as_path())
-        || changed
-          .parent()
-          .is_some_and(|parent| self.requested.contains(parent));
+      let relevant = !matches!(
+        (
+          self.ancestors.contains(changed.as_path()),
+          changed
+            .parent()
+            .is_some_and(|parent| self.requested.contains(parent))
+        ),
+        (false, false)
+      );
 
       match relevant.then_some(changed) {
         Some(at) => {

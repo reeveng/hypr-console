@@ -13,18 +13,12 @@ const SETTINGS: &str = "org.freedesktop.portal.Settings";
 const APPEARANCE: &str = "org.freedesktop.appearance";
 const READ_BUDGET: Duration = Duration::from_secs(1);
 
+#[derive(console_core_words::Words)]
 enum Setting {
+  #[words(key = "color-scheme")]
   Scheme,
+  #[words(key = "accent-color")]
   Accent,
-}
-
-impl Setting {
-  fn key(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Scheme => "color-scheme",
-      Self::Accent => "accent-color",
-    })
-  }
 }
 
 #[must_use = "this effect does nothing until it is run"]

@@ -8,7 +8,7 @@ use std::sync::mpsc::sync_channel;
 
 use console_compositor::workspace_snapshot::Snapshot;
 use console_core_effect::async_effect::TestClock;
-use console_core_reconnect::{FIRST, LONGEST};
+use console_core_effect::reconnect::{FIRST, LONGEST};
 use console_operating_system::latch;
 use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 
@@ -45,32 +45,79 @@ fn sockets(
     reason = "the test observes the same readiness registration as its scoped socket worker"
   )
 )]
-fn start(
-  wake: File,
-  clock: &TestClock,
-  readiness: &Arc<Readiness>,
-  open: impl Fn() -> Result<UnixStream, Error> + Send + Sync + 'static,
-) -> Result<Watch, Error> {
-  Watch::start(
-    Runtime::with_test_clock(clock.clone()),
-    wake,
-    Trace::Disabled,
-    Arc::clone(readiness),
-    open,
-  )
+struct Subscription {
+  watch: Watch,
+  waiting: OwnedFd,
+  clock: TestClock,
+  readiness: Arc<Readiness>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the test observes the same readiness registration as its scoped socket worker"
-  )
-)]
-fn shared_readiness() -> io::Result<Arc<Readiness>> {
-  let driver = Readiness::new()?;
+impl Subscription {
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "the test must wait for the worker's own readiness registration before writing a partial reply"
+    )
+  )]
+  fn start(
+    clock: TestClock,
+    open: impl Fn() -> Result<UnixStream, Error> + Send + Sync + 'static,
+  ) -> Result<Self, Error> {
+    let wake = latch::LocalWakeups::run(latch::pipe())?;
+    let driver = Readiness::new()?;
+    let readiness = Arc::new(driver);
+    let watch = Watch::start(
+      Runtime::from(clock.clone()),
+      wake.saying,
+      Trace::Disabled,
+      Arc::clone(&readiness),
+      open,
+    )?;
 
-  Ok(Arc::new(driver))
+    Ok(Self {
+      watch,
+      waiting: wake.waiting,
+      clock,
+      readiness,
+    })
+  }
+
+  fn partial_handshake(&self, peer: &mut File) -> io::Result<()> {
+    next_request(peer)?;
+    let awaiting = self.readiness.wait_until_reading(None, LIMIT)?;
+    half_reply(peer, &self.readiness, awaiting)
+  }
+
+  fn expire_handshake(&self, peer: &mut File) -> io::Result<()> {
+    next_request(peer)?;
+    let awaiting = self.readiness.wait_until_reading(None, LIMIT)?;
+    let half = HANDSHAKE_TIME / 2;
+    let Ok(()) = self.clock.adjust(half);
+    half_reply(peer, &self.readiness, awaiting)?;
+    let Ok(()) = self
+      .clock
+      .adjust(HANDSHAKE_TIME.within_limits_subtract(half));
+    self.expect_stale()?;
+    self.clock.wait_for_sleepers(1, LIMIT)
+  }
+
+  fn expect_stale(&self) -> io::Result<()> {
+    require_flags(&self.waiting, LIMIT, Conditions::READABLE)?;
+    assert!(matches!(self.watch.take(), Ok(Some(Workspace::Stale))));
+    let Ok(()) = latch::LocalWakeups::run(latch::drain(&self.waiting));
+    Ok(())
+  }
+
+  fn expect_fresh(&self, peer: &mut File, serial: u64, answer: Workspace) -> Result<(), Failure> {
+    let line = Reply::Workspace(answer.clone()).line(serial)?;
+    let Ok(()) = latch::LocalWakeups::run(latch::drain(&self.waiting));
+    peer.write_all(line.as_bytes())?;
+    require_flags(&self.waiting, LIMIT, Conditions::READABLE)?;
+    let Ok(published) = self.watch.take();
+    assert_eq!(published, Some(answer));
+    Ok(())
+  }
 }
 
 #[cfg_attr(
@@ -115,6 +162,8 @@ fn fresh(generation: u64) -> Result<Workspace, Never> {
     generation,
     revision: 1,
     snapshot: Snapshot {
+      focused: None,
+      layers: Vec::new(),
       front: None,
       workspaces: Vec::new(),
       clients: Vec::new(),
@@ -127,19 +176,14 @@ fn fresh(generation: u64) -> Result<Workspace, Never> {
 fn dropping_the_watch_joins_an_in_flight_handshake_and_closes_the_socket() -> Result<(), Failure>
 {
   let (socket, mut peer) = pair()?;
-  let wake = latch::LocalWakeups::run(latch::pipe())?;
-  let clock = TestClock::default();
-  let readiness = shared_readiness()?;
-  let watch = start(wake.saying, &clock, &readiness, sockets([socket]))?;
-  next_request(&mut peer)?;
-  let awaiting = readiness.wait_until_reading(None, LIMIT)?;
-  half_reply(&mut peer, &readiness, awaiting)?;
-  assert!(matches!(watch.take(), Ok(None)));
+  let subscription = Subscription::start(TestClock::default(), sockets([socket]))?;
+  subscription.partial_handshake(&mut peer)?;
+  assert!(matches!(subscription.watch.take(), Ok(None)));
 
-  drop(watch);
+  drop(subscription.watch);
 
   require_flags(&peer, Duration::ZERO, Conditions::CLOSED)?;
-  require_flags(&wake.waiting, Duration::ZERO, Conditions::CLOSED)?;
+  require_flags(&subscription.waiting, Duration::ZERO, Conditions::CLOSED)?;
   let late = peer.write_all(b"\"stale\"\n");
   assert!(matches!(late, Err(fault) if fault.kind() == io::ErrorKind::BrokenPipe));
   Ok(())
@@ -150,30 +194,34 @@ fn a_timed_out_request_closes_before_reconnect_and_its_late_reply_is_discarded()
 -> Result<(), Failure> {
   let (original, mut old_peer) = pair()?;
   let (replacement, mut new_peer) = pair()?;
-  let wake = latch::LocalWakeups::run(latch::pipe())?;
-  let clock = TestClock::default();
-  let readiness = shared_readiness()?;
-  let watch = start(
-    wake.saying,
-    &clock,
-    &readiness,
-    sockets([original, replacement]),
-  )?;
-
-  next_request(&mut old_peer)?;
-  let awaiting = readiness.wait_until_reading(None, LIMIT)?;
-  let half = HANDSHAKE_TIME / 2;
-  clock.adjust(half);
-  half_reply(&mut old_peer, &readiness, awaiting)?;
-  clock.adjust(HANDSHAKE_TIME.within_limits_subtract(half));
-  require_flags(&wake.waiting, LIMIT, Conditions::READABLE)?;
-  assert!(matches!(watch.take(), Ok(Some(Workspace::Stale))));
-  let Ok(()) = latch::LocalWakeups::run(latch::drain(&wake.waiting));
-  clock.wait_for_sleepers(1, LIMIT)?;
+  let subscription = Subscription::start(TestClock::default(), sockets([original, replacement]))?;
+  subscription.expire_handshake(&mut old_peer)?;
   require_flags(&old_peer, Duration::ZERO, Conditions::CLOSED)?;
 
-  clock.adjust(FIRST);
-  next_request(&mut new_peer)?;
+  let Ok(()) = subscription.clock.adjust(FIRST);
+  verify_reconnect(subscription, old_peer, &mut new_peer)
+}
+
+fn verify_reconnect(
+  subscription: Subscription,
+  mut old_peer: File,
+  new_peer: &mut File,
+) -> Result<(), Failure> {
+  next_request(new_peer)?;
+  reject_late_reply(&mut old_peer)?;
+  let Ok(initial) = fresh(8);
+  let Ok(update) = fresh(9);
+  subscription.expect_fresh(new_peer, 1, initial)?;
+  subscription.expect_fresh(new_peer, 0, update)?;
+  assert!(matches!(
+    subscription.watch.close(),
+    Exit::Failure(Cause::Interrupt)
+  ));
+  require_flags(new_peer, Duration::ZERO, Conditions::CLOSED)?;
+  Ok(())
+}
+
+fn reject_late_reply(old_peer: &mut File) -> Result<(), Failure> {
   let Ok(stale) = fresh(7);
   let old_reply = Reply::Workspace(stale).line(1)?;
   let tail = old_reply
@@ -182,42 +230,44 @@ fn a_timed_out_request_closes_before_reconnect_and_its_late_reply_is_discarded()
   let late = old_peer.write_all(tail.as_bytes());
   assert!(matches!(late, Err(fault) if fault.kind() == io::ErrorKind::BrokenPipe));
 
-  let Ok(answer) = fresh(8);
-  let new_reply = Reply::Workspace(answer.clone()).line(1)?;
-  new_peer.write_all(new_reply.as_bytes())?;
-  require_flags(&wake.waiting, LIMIT, Conditions::READABLE)?;
-  let Ok(latest) = watch.take();
-  assert_eq!(latest, Some(answer));
+  Ok(())
+}
 
-  let Ok(update) = fresh(9);
-  let line = Reply::Workspace(update.clone()).line(0)?;
-  let Ok(()) = latch::LocalWakeups::run(latch::drain(&wake.waiting));
-  new_peer.write_all(line.as_bytes())?;
-  require_flags(&wake.waiting, LIMIT, Conditions::READABLE)?;
-  let Ok(published) = watch.take();
-  assert_eq!(published, Some(update));
-  assert!(matches!(watch.close(), Exit::Failure(Cause::Interrupt)));
-  require_flags(&new_peer, Duration::ZERO, Conditions::CLOSED)?;
+#[test]
+fn a_repeated_handshake_invalidates_the_snapshot_and_retires_the_connection()
+-> Result<(), Failure> {
+  let (socket, mut peer) = pair()?;
+  let subscription = Subscription::start(TestClock::default(), sockets([socket]))?;
+  next_request(&mut peer)?;
+  let Ok(first) = fresh(1);
+  subscription.expect_fresh(&mut peer, SERIAL, first)?;
+  repeat_handshake(subscription, &mut peer)
+}
+
+fn repeat_handshake(subscription: Subscription, peer: &mut File) -> Result<(), Failure> {
+  let Ok(()) = latch::LocalWakeups::run(latch::drain(&subscription.waiting));
+
+  let Ok(late) = fresh(2);
+  let duplicate = Reply::Workspace(late).line(SERIAL)?;
+  peer.write_all(duplicate.as_bytes())?;
+  subscription.expect_stale()?;
+  require_flags(&subscription.waiting, LIMIT, Conditions::CLOSED)?;
+  assert!(matches!(
+    subscription.watch.close(),
+    Exit::Failure(Cause::Fail(Error::InvalidReply))
+  ));
   Ok(())
 }
 
 #[test]
 fn a_fatal_workspace_failure_publishes_stale_and_exits_without_retrying() -> Result<(), Failure> {
   let (socket, mut peer) = pair()?;
-  let wake = latch::LocalWakeups::run(latch::pipe())?;
-  let clock = TestClock::default();
-  let readiness = shared_readiness()?;
-  let watch = start(wake.saying, &clock, &readiness, sockets([socket]))?;
-  next_request(&mut peer)?;
-  let reply = Reply::Failure(super::super::ProtocolError::UnsupportedVersion).line(1)?;
-  peer.write_all(reply.as_bytes())?;
-  require_flags(&wake.waiting, LIMIT, Conditions::READABLE)?;
-  assert!(matches!(watch.take(), Ok(Some(Workspace::Stale))));
-  let Ok(()) = latch::LocalWakeups::run(latch::drain(&wake.waiting));
-
-  require_flags(&wake.waiting, LIMIT, Conditions::CLOSED)?;
+  let subscription = Subscription::start(TestClock::default(), sockets([socket]))?;
+  reject_version(&mut peer)?;
+  subscription.expect_stale()?;
+  require_flags(&subscription.waiting, LIMIT, Conditions::CLOSED)?;
   assert!(matches!(
-    watch.close(),
+    subscription.watch.close(),
     Exit::Failure(Cause::Fail(Error::Remote(
       super::super::ProtocolError::UnsupportedVersion
     )))
@@ -225,27 +275,43 @@ fn a_fatal_workspace_failure_publishes_stale_and_exits_without_retrying() -> Res
   Ok(())
 }
 
+fn reject_version(peer: &mut File) -> Result<(), Failure> {
+  next_request(peer)?;
+  let reply = Reply::Failure(super::super::ProtocolError::UnsupportedVersion).line(1)?;
+  peer.write_all(reply.as_bytes())?;
+  Ok(())
+}
+
+fn expect_attempt(
+  clock: &TestClock,
+  attempts: &std::sync::mpsc::Receiver<Duration>,
+  expected: Duration,
+) -> Result<(), Failure> {
+  clock.wait_for_sleepers(1, LIMIT)?;
+  let at = attempts.recv_timeout(LIMIT)?;
+  assert_eq!(at, expected);
+  Ok(())
+}
+
 #[test]
 fn interruption_during_backoff_prevents_another_workspace_connection() -> Result<(), Failure> {
-  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let clock = TestClock::default();
   let time = clock.clone();
   let (attempt, attempts) = sync_channel(4);
-  let readiness = shared_readiness()?;
-  let watch = start(wake.saying, &clock, &readiness, move || {
-    let _observed = attempt.try_send(time.elapsed());
+  let subscription = Subscription::start(clock, move || {
+    let Ok(elapsed) = time.elapsed();
+    let _observed = attempt.try_send(elapsed);
     Err(Error::Closed)
   })?;
-  clock.wait_for_sleepers(1, LIMIT)?;
-  let first = attempts.recv_timeout(LIMIT)?;
-  assert_eq!(first, Duration::ZERO);
-  clock.adjust(FIRST);
-  clock.wait_for_sleepers(1, LIMIT)?;
-  let second = attempts.recv_timeout(LIMIT)?;
-  assert_eq!(second, FIRST);
+  expect_attempt(&subscription.clock, &attempts, Duration::ZERO)?;
+  let Ok(()) = subscription.clock.adjust(FIRST);
+  expect_attempt(&subscription.clock, &attempts, FIRST)?;
 
-  assert!(matches!(watch.close(), Exit::Failure(Cause::Interrupt)));
-  clock.adjust(LONGEST);
+  assert!(matches!(
+    subscription.watch.close(),
+    Exit::Failure(Cause::Interrupt)
+  ));
+  let Ok(()) = subscription.clock.adjust(LONGEST);
   assert!(matches!(
     attempts.try_recv(),
     Err(std::sync::mpsc::TryRecvError::Disconnected)
@@ -262,38 +328,61 @@ fn interruption_during_backoff_prevents_another_workspace_connection() -> Result
   )
 )]
 fn interruption_during_acquisition_releases_the_late_socket() -> Result<(), Failure> {
-  let wake = latch::LocalWakeups::run(latch::pipe())?;
   let (socket, mut peer) = pair()?;
+  let waiting = interrupt_open(socket)?;
+  let mut byte = [0];
+  let eof = peer.read(&mut byte).map(|count| count == 0)?;
+  assert!(eof);
+  let wake_flags = events(&waiting, Duration::ZERO)?;
+  assert!(wake_flags & Conditions::CLOSED == Conditions::CLOSED);
+  assert!(wake_flags & Conditions::READABLE != Conditions::READABLE);
+  Ok(())
+}
+
+fn interrupt_open(socket: UnixStream) -> Result<OwnedFd, Failure> {
   let (report, entering) = sync_channel(1);
   let (release, released) = sync_channel(1);
   let gate = Mutex::new(released);
   let open = sockets([socket]);
-  let clock = TestClock::default();
-  let readiness = shared_readiness()?;
-  let mut watch = start(wake.saying, &clock, &readiness, move || {
+  let mut subscription = Subscription::start(TestClock::default(), move || {
     report.try_send(()).map_err(io::Error::other)?;
     gate.lock().recv_timeout(LIMIT).map_err(io::Error::other)?;
     open()
   })?;
 
   entering.recv_timeout(LIMIT)?;
-  let Ok(()) = watch.scope.request_interrupt();
+  let Ok(()) = subscription.watch.scope.request_interrupt();
   release.try_send(())?;
-  assert!(matches!(watch.close(), Exit::Failure(Cause::Interrupt)));
-  let mut byte = [0];
-  let eof = peer.read(&mut byte).map(|count| count == 0)?;
-  assert!(eof);
-  let wake_flags = events(&wake.waiting, Duration::ZERO)?;
-  assert!(wake_flags & Conditions::CLOSED == Conditions::CLOSED);
-  assert!(wake_flags & Conditions::READABLE != Conditions::READABLE);
-  Ok(())
+  assert!(matches!(
+    subscription.watch.close(),
+    Exit::Failure(Cause::Interrupt)
+  ));
+  Ok(subscription.waiting)
 }
 
 #[test]
 fn the_handshake_deadline_also_covers_a_blocked_write() -> Result<(), Failure> {
   let (socket, peer) = pair()?;
+  let Ok(()) = fill_socket(&socket);
+  let subscription = Subscription::start(TestClock::default(), sockets([socket]))?;
+  subscription.clock.wait_for_sleepers(1, LIMIT)?;
+  let Ok(()) = subscription.clock.adjust(HANDSHAKE_TIME);
+  require_flags(&subscription.waiting, LIMIT, Conditions::READABLE)?;
+  assert!(matches!(
+    subscription.watch.take(),
+    Ok(Some(Workspace::Stale))
+  ));
+  require_flags(&peer, Duration::ZERO, Conditions::CLOSED)?;
+  assert!(matches!(
+    subscription.watch.close(),
+    Exit::Failure(Cause::Interrupt)
+  ));
+  Ok(())
+}
+
+fn fill_socket(socket: &UnixStream) -> Result<(), Never> {
   let filled = (0_u32..1024).find_map(|_| {
-    match console_operating_system_descriptors::write_available(&socket, &[0; 4096]) {
+    match console_operating_system_descriptors::write_available(socket, &[0; 4096]) {
       Ok(_) => None,
       Err(fault) => Some(fault),
     }
@@ -303,15 +392,5 @@ fn the_handshake_deadline_also_covers_a_blocked_write() -> Result<(), Failure> {
     Some(io::ErrorKind::WouldBlock)
   );
 
-  let wake = latch::LocalWakeups::run(latch::pipe())?;
-  let clock = TestClock::default();
-  let readiness = shared_readiness()?;
-  let watch = start(wake.saying, &clock, &readiness, sockets([socket]))?;
-  clock.wait_for_sleepers(1, LIMIT)?;
-  clock.adjust(HANDSHAKE_TIME);
-  require_flags(&wake.waiting, LIMIT, Conditions::READABLE)?;
-  assert!(matches!(watch.take(), Ok(Some(Workspace::Stale))));
-  require_flags(&peer, Duration::ZERO, Conditions::CLOSED)?;
-  assert!(matches!(watch.close(), Exit::Failure(Cause::Interrupt)));
   Ok(())
 }

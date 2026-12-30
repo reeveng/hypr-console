@@ -61,18 +61,21 @@ pub fn answering(asked: Address, introducing: Address) -> Result<Answer, Never> 
 }
 
 pub fn reason(error: &Error) -> Result<Reason, Never> {
-  let kind = match error {
-    Error::Bluez { kind, .. } => kind,
-    Error::Bus { .. } => return Ok(Reason::Message(error.to_string())),
-  };
+  match error {
+    Error::Bus { .. } => Ok(Reason::Message(error.to_string())),
+    Error::Bluez { kind, .. } => bluez_reason(*kind, error),
+  }
+}
 
+fn bluez_reason(kind: ErrorKind, error: &Error) -> Result<Reason, Never> {
   Ok(match kind {
     ErrorKind::NotAvailable
     | ErrorKind::DoesNotExist
     | ErrorKind::ConnectionAttemptFailed
     | ErrorKind::NotConnected => Reason::OutOfRange,
-    ErrorKind::AuthenticationTimeout => Reason::TimedOut,
     ErrorKind::NotReady => Reason::RadioOff,
+    ErrorKind::InProgress => Reason::InProgress,
+    ErrorKind::AuthenticationTimeout => Reason::TimedOut,
     ErrorKind::AuthenticationFailed => Reason::NotAccepted,
     ErrorKind::AuthenticationRejected
     | ErrorKind::AuthenticationCanceled
@@ -80,7 +83,6 @@ pub fn reason(error: &Error) -> Result<Reason, Never> {
     | ErrorKind::NotPermitted
     | ErrorKind::Rejected
     | ErrorKind::Canceled => Reason::Declined,
-    ErrorKind::InProgress => Reason::InProgress,
     ErrorKind::AlreadyConnected
     | ErrorKind::AlreadyExists
     | ErrorKind::Failed

@@ -136,13 +136,20 @@ pub fn sky(at: &Coordinates, unix: impl Into<UnixSeconds>) -> Result<Sky, Never>
   }
 
   let Ok(before) = height(at, UnixSeconds(when.0 - 900.0));
-  let rising = now > before;
+  twilight(now.partial_cmp(&before), now.partial_cmp(&0.0))
+}
 
-  Ok(match (rising, now >= 0.0) {
-    (true, false) => Sky::Dawn,
-    (true, true) => Sky::Sunrise,
-    (false, true) => Sky::Sunset,
-    (false, false) => Sky::Dusk,
+fn twilight(
+  trend: Option<std::cmp::Ordering>,
+  altitude: Option<std::cmp::Ordering>,
+) -> Result<Sky, Never> {
+  use std::cmp::Ordering::{Equal, Greater, Less};
+
+  Ok(match (trend, altitude) {
+    (Some(Greater), Some(Equal | Greater)) => Sky::Sunrise,
+    (Some(Greater), Some(Less) | None) => Sky::Dawn,
+    (Some(Less | Equal) | None, Some(Equal | Greater)) => Sky::Sunset,
+    (Some(Less | Equal) | None, Some(Less) | None) => Sky::Dusk,
   })
 }
 
@@ -324,7 +331,10 @@ mod tests {
     let apart = (later - now).abs();
 
     assert!(
-      !apart.is_nan() && !(1.0..=359.0).contains(&apart),
+      matches!(
+        (apart.is_nan(), (1.0..=359.0).contains(&apart)),
+        (false, false)
+      ),
       "a year later it was {apart} degrees away"
     );
   }

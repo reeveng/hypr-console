@@ -9,6 +9,7 @@ use console_core_state_machine::{
 
 pub use console_concurrency::pair::Slot;
 
+pub mod recovery;
 pub mod split_queue;
 
 #[derive(Clone, Copy)]
@@ -48,6 +49,16 @@ impl EffectDependencies for Read {
   }
 }
 
+#[doc = "Owner = The block driver reserves both read slots for the batch."]
+#[doc = "Lifetime = 1 batch through the second distinct completion or driver failure"]
+#[doc = "Cost = 2 sectors in one read effect"]
+#[doc = "Failure = A submission, device or timeout fault ends the batch without resubmission."]
+#[doc = "Recovery = Retire both transport slots before starting another batch."]
+#[doc = "Late events = Duplicate replies cannot count twice and terminal batches ignore later reports."]
+#[doc = "Authorize Initialize by driver admitting both sectors -> Read"]
+#[doc = "Authorize Submitted by transport -> none"]
+#[doc = "Authorize Received by transport owning the batch slot -> none"]
+#[doc = "Authorize Failed by transport or driver deadline -> none"]
 impl SingleEffectMachine for Batch {
   type Input = Sectors;
   type State = State;
@@ -72,7 +83,12 @@ impl SingleEffectMachine for Batch {
         selected_record
       }
       (State::Submitting | State::Reading(_), Request::Failed(fault)) => State::Failed(fault),
-      (unchanged, Request::Submitted | Request::Received(_) | Request::Failed(_)) => unchanged,
+      (State::Submitting, Request::Received(_)) => State::Submitting,
+      (State::Reading(completed), Request::Submitted) => State::Reading(completed),
+      (
+        terminal @ (State::Complete | State::Failed(_)),
+        Request::Submitted | Request::Received(_) | Request::Failed(_),
+      ) => terminal,
     };
 
     Ok(SingleTransition {
@@ -107,17 +123,14 @@ mod tests {
       second: 1,
     };
 
-    for pair in [[Slot::First, Slot::Second], [Slot::Second, Slot::First]] {
+    for order in [[Slot::First, Slot::Second], [Slot::Second, Slot::First]] {
       let Ok(start) = Batch::initialize(&input, None);
-      assert!(matches!(
-        start.effect,
-        Some(Read(Sectors {
-          first: 0,
-          second: 1
-        }))
-      ));
+      assert_eq!(
+        start.effect.map(|Read(pair)| (pair.first, pair.second)),
+        Some((0, 1))
+      );
       let Ok(submitted) = Batch::handle(start.state, Request::Submitted);
-      let [earlier, later] = pair;
+      let [earlier, later] = order;
       let expected = match earlier {
         Slot::First => State::Reading(Completions::First),
         Slot::Second => State::Reading(Completions::Second),
@@ -127,7 +140,10 @@ mod tests {
       assert_eq!(duplicate.state, expected);
       let Ok(complete) = Batch::handle(duplicate.state, Request::Received(later));
       assert_eq!(complete.state, State::Complete);
-      assert!(complete.effect.is_none());
+      assert_eq!(
+        complete.effect.map(|Read(pair)| (pair.first, pair.second)),
+        None
+      );
     }
   }
 }

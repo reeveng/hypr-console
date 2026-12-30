@@ -3,7 +3,7 @@
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::Path;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_central_processing_unit_boost::{BoostServices, LocalBoost};
 use console_compositor::{LocalCompositor, socket::Connection};

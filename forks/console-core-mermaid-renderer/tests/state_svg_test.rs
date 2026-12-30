@@ -65,7 +65,6 @@ fn state_theme_spec() -> DiagramThemeSpec {
 }
 
 fn state_edge_data_points(svg: &str, edge_id: &str) -> Vec<merman_render::model::LayoutPoint> {
-    use base64::Engine as _;
 
     let document = roxmltree::Document::parse(svg).expect("valid State SVG XML");
     let encoded = document
@@ -73,8 +72,7 @@ fn state_edge_data_points(svg: &str, edge_id: &str) -> Vec<merman_render::model:
         .find(|node| node.has_tag_name("path") && node.attribute("data-id") == Some(edge_id))
         .and_then(|node| node.attribute("data-points"))
         .unwrap_or_else(|| panic!("missing data-points for State edge {edge_id}"));
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
+    let decoded = console_core_bytes::base64::decode_canonical(encoded.as_bytes())
         .expect("base64 State edge points");
     serde_json::from_slice(&decoded).expect("JSON State edge points")
 }

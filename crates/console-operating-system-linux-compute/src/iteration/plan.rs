@@ -5,9 +5,7 @@ use std::os::fd::OwnedFd;
 use console_core_number_conversion::index;
 
 use super::{InvalidSize, Map, MapProgram, Partition, Program, Reduction, Target, count, length};
-use crate::{
-  Batch, MAX_PASSES, MAX_SHADERS, Pass, Vulkan, dispatch_partitioned,
-};
+use crate::{Batch, MAX_PASSES, MAX_SHADERS, Pass, Vulkan, dispatch_partitioned};
 
 #[derive(Default)]
 pub(super) struct Plan<'a> {
@@ -47,7 +45,10 @@ impl<'a> Plan<'a> {
       .zip(&self.programs)
       .find_map(|(shader, registered)| {
         bool::then_some(
-          std::ptr::eq(registered.kernel, program.kernel) && registered.spirv == program.spirv,
+          (
+            std::ptr::eq(registered.kernel, program.kernel),
+            &registered.spirv,
+          ) == (true, &program.spirv),
           shader,
         )
       });

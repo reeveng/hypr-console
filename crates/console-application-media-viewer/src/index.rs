@@ -109,22 +109,32 @@ pub fn under<Source>(
     };
     let Ok(entries) = read(&at, source);
 
-    for thing in entries
-      .into_iter()
-      .reject(|thing| thing.name.starts_with('.'))
-    {
-      match thing.entry {
-        Entry::Directory => waiting.push_back(thing.path),
-        Entry::Media(media) => found.push(Found {
-          name: thing.name,
-          path: thing.path,
-          media,
-        }),
-      }
-    }
+    let Ok(()) = collect_entries(entries, &mut waiting, &mut found);
   }
 
   sorted(found)
+}
+
+fn collect_entries(
+  entries: Vec<Read>,
+  waiting: &mut VecDeque<PathBuf>,
+  found: &mut Vec<Found>,
+) -> Result<(), Never> {
+  for thing in entries
+    .into_iter()
+    .reject(|thing| thing.name.starts_with('.'))
+  {
+    match thing.entry {
+      Entry::Directory => waiting.push_back(thing.path),
+      Entry::Media(media) => found.push(Found {
+        name: thing.name,
+        path: thing.path,
+        media,
+      }),
+    }
+  }
+
+  Ok(())
 }
 
 pub fn sorted(mut found: Vec<Found>) -> Result<Vec<Found>, Never> {

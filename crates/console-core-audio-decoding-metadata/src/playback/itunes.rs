@@ -11,7 +11,7 @@ const KEYS: &[(&str, StandardTagKey)] = &[
   ("com.apple.iTunes:BARCODE", StandardTagKey::IdentBarcode),
   (
     "com.apple.iTunes:CATALOGNUMBER",
-    StandardTagKey::IdentCatalogNumber,
+    StandardTagKey::IdentCatalogueNumber,
   ),
   ("com.apple.iTunes:CONDUCTOR", StandardTagKey::Conductor),
   (

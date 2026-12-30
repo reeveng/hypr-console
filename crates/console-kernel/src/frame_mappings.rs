@@ -140,6 +140,7 @@ impl FrameGrant {
 
     // SAFETY: the references lend distinct aligned u64 slots for both writes.
     // The page-table walker reads these slots outside Rust, so both stores are volatile.
+    // SAFETY REVIEW: owner=page table manager | bounds=two distinct aligned u64 entries | lifetime=live mutable array borrow | synchronization=exclusive software writer issues volatile stores
     unsafe {
       core::ptr::from_mut(first).write_volatile(self.0);
       core::ptr::from_mut(second).write_volatile(self.0);

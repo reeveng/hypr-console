@@ -41,7 +41,7 @@
 )]
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_iteration::reject::*;
+use console_core_atomic_writes::{LocalFiles, Stored, filesystem};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -50,20 +50,6 @@ use console_core_never::Never;
 pub use console_manifest_engine::manifest::Section;
 use console_manifest_engine::manifest::{BuildName, LiveFile};
 use console_repository::sources::{LocalSources, Spelled, Word, spells, under};
-
-enum Finding {
-  Excused,
-  Unexcused,
-}
-
-impl From<bool> for Finding {
-  fn from(excused: bool) -> Self {
-    match excused {
-      true => Self::Excused,
-      false => Self::Unexcused,
-    }
-  }
-}
 
 pub type Failure = Box<dyn std::error::Error>;
 
@@ -99,20 +85,116 @@ pub fn read(at: &str) -> Result<String, Failure> {
 pub fn missing(excused: &[&'static str]) -> Result<Vec<&'static str>, Never> {
   let Ok(root) = root();
   let crates = root.join("crates");
+  let mut missing = Vec::new();
 
-  Ok(
-    excused
-      .iter()
-      .reject(|named| !match BuildName::parse(named) {
-        Ok(name) => !console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::metadata(crates.join(name)),
-        )
-        .is_ok_and(|metadata| metadata.is_dir()),
-        Err(_invalid_name) => true,
-      })
-      .copied()
-      .collect(),
-  )
+  for &named in excused {
+    let name = match BuildName::parse(named) {
+      Ok(name) => name,
+      Err(_invalid_name) => {
+        missing.push(named);
+        continue;
+      }
+    };
+
+    match LocalFiles::run(filesystem::metadata(crates.join(name))) {
+      Ok(metadata) => missing.extend((!metadata.is_dir()).then_some(named)),
+      Err(_missing_directory) => missing.push(named),
+    }
+  }
+
+  Ok(missing)
+}
+
+pub fn crate_paths() -> Result<Vec<PathBuf>, Failure> {
+  let Ok(root) = root();
+  let entries = LocalFiles::run(filesystem::read_directory(root.join("crates")))?;
+  let mut paths = Vec::new();
+
+  for entry in entries {
+    let item = entry?;
+    let path = item.path();
+    let metadata = LocalFiles::run(filesystem::metadata(&path))?;
+    paths.extend(metadata.is_dir().then_some(path));
+  }
+
+  paths.sort();
+  Ok(paths)
+}
+
+pub struct Cargo {
+  pub package: Option<String>,
+  pub bin: Option<Vec<Binary>>,
+}
+
+pub struct Binary {
+  pub name: String,
+  pub source: Option<PathBuf>,
+}
+
+impl Cargo {
+  pub fn read(at: &Path, text: &str) -> Result<Self, Failure> {
+    let table = text.parse::<toml::Table>()?;
+    let package = table.get("package").map(Self::name).transpose()?;
+
+    let bin = match table.get("bin") {
+      None => None,
+      Some(value) => {
+        let targets = value
+          .as_array()
+          .ok_or("expected an array of binary targets")?;
+        let mut binaries = Vec::new();
+
+        for target in targets {
+          let name = Self::name(target)?;
+          let source = match target.get("path") {
+            None => None,
+            Some(path) => {
+              let relative = path.as_str().ok_or("expected a binary source path")?;
+              let source = beneath(at, relative)?;
+              Some(source)
+            }
+          };
+
+          binaries.push(Binary { name, source });
+        }
+
+        Some(binaries)
+      }
+    };
+
+    Ok(Self { package, bin })
+  }
+
+  fn name(target: &toml::Value) -> Result<String, Failure> {
+    let name = target
+      .get("name")
+      .and_then(toml::Value::as_str)
+      .ok_or("expected a Cargo target name")?;
+    let parsed = BuildName::parse(name)?;
+    let Ok(valid) = parsed.as_str();
+    Ok(valid.to_owned())
+  }
+}
+
+pub fn cargo_manifests() -> Result<Vec<(PathBuf, Cargo)>, Failure> {
+  let mut manifests = Vec::new();
+  let paths = crate_paths()?;
+
+  for at in paths {
+    let path = at.join("Cargo.toml");
+
+    match LocalFiles::run(console_core_atomic_writes::read(&path)) {
+      Ok(Stored::Text(held)) => {
+        let cargo =
+          Cargo::read(&at, &held).map_err(|fault| format!("{}: {fault}", path.display()))?;
+        manifests.push((at, cargo));
+      }
+      Ok(Stored::Absent) => {}
+      Ok(Stored::Failed(why)) => return Err(Failure::from(why)),
+    }
+  }
+
+  Ok(manifests)
 }
 
 pub fn section(held: &str, section: Section) -> Result<Vec<String>, Failure> {
@@ -126,99 +208,88 @@ pub fn section(held: &str, section: Section) -> Result<Vec<String>, Failure> {
 
 pub const TREE: &str = "files/home/@user@";
 
-pub fn files_containing(said: &str, excused: &[&str]) -> Result<Vec<String>, Failure> {
-  let sources = sources(excused)?;
-
-  Ok(
-    sources
-      .into_iter()
-      .reject(|(_, held)| {
-        let Ok(kept) = without_tests(held);
-        let Ok(kept_2) = without_comments(&kept);
-        let Ok(kept_3) = without_the_tree(&kept_2);
-
-        !kept_3.contains(said)
-      })
-      .map(|(at, _)| at.display().to_string())
-      .collect(),
-  )
+pub fn names(held: &str, kind: Section) -> Result<BTreeSet<String>, Failure> {
+  let entries = section(held, kind)?;
+  Ok(entries.into_iter().collect())
 }
 
-fn without_the_tree(said: &str) -> Result<String, Never> {
-  Ok(
-    said
-      .lines()
-      .reject(|line| line.contains(TREE))
-      .collect::<Vec<&str>>()
-      .join("\n"),
-  )
+pub fn files_containing(said: &str, excused: &[&str]) -> Result<Vec<String>, Failure> {
+  Query::Path(said).files(excused)
 }
 
 pub fn naming(word: &str, excused: &[&str]) -> Result<Vec<String>, Failure> {
-  let sources = sources(excused)?;
-
-  Ok(
-    sources
-      .into_iter()
-      .reject(|(_, said)| {
-        let Ok(kept) = without_tests(said);
-        let Ok(kept_2) = without_comments(&kept);
-
-        spells(&kept_2, Word(word)) != Ok(Spelled::Yes)
-      })
-      .map(|(at, _)| at.display().to_string())
-      .collect(),
-  )
+  Query::Word(word).files(excused)
 }
 
-fn sources(excused: &[&str]) -> Result<Vec<(PathBuf, String)>, Failure> {
-  let Ok(root) = root();
-  let excused_2: BTreeSet<&str> = excused.iter().copied().collect();
-  let mut found = Vec::new();
+enum Query<'a> {
+  Path(&'a str),
+  Word(&'a str),
+}
 
-  let entries = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(root.join("crates")),
-  )?;
+impl Query<'_> {
+  fn files(&self, excused: &[&str]) -> Result<Vec<String>, Failure> {
+    let paths = sources(excused)?;
+    let mut found = Vec::new();
 
-  let mut read = sources_entries(&excused_2, &mut found, entries)?;
+    for at in paths {
+      let text = LocalFiles::run(filesystem::read_text(&at))?;
+      let Ok(code) = without_tests(&text);
+      let Ok(kept) = without_comments(&code);
+      let Ok(matched) = self.in_source(&kept);
 
-  for at in found {
-    let said = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&at),
-    )?;
+      match matched {
+        Spelled::Yes => found.push(at.display().to_string()),
+        Spelled::No => {}
+      }
+    }
 
-    read.push((at, said));
+    Ok(found)
   }
 
-  Ok(read)
+  fn in_source(&self, text: &str) -> Result<Spelled, Never> {
+    match self {
+      Self::Word(word) => spells(text, Word(word)),
+      Self::Path(path) => {
+        let lines: Vec<&str> = text
+          .lines()
+          .flat_map(|line| match line.find(TREE) {
+            Some(_) => None,
+            None => Some(line),
+          })
+          .collect();
+
+        Ok(match lines.join("\n").find(*path) {
+          Some(_) => Spelled::Yes,
+          None => Spelled::No,
+        })
+      }
+    }
+  }
 }
 
-fn sources_entries(
-  excused_2: &BTreeSet<&str>,
-  found: &mut Vec<PathBuf>,
-  entries: console_core_atomic_writes::filesystem::ReadDir,
-) -> Result<Vec<(PathBuf, String)>, Failure> {
-  for entry in entries {
-    let entry_2 = entry?;
-    let crate_ = entry_2.path();
-    let named = crate_
+fn sources(excused: &[&str]) -> Result<Vec<PathBuf>, Failure> {
+  let exclusions: BTreeSet<&str> = excused.iter().copied().collect();
+  let mut found = Vec::new();
+  let paths = crate_paths()?;
+
+  for at in paths {
+    let named = at
       .file_name()
       .and_then(|name| name.to_str())
       .ok_or("a crate named in UTF-8")?;
 
-    match Finding::from(excused_2.contains(named)) {
-      Finding::Excused => continue,
-      Finding::Unexcused => {}
+    match exclusions.get(named) {
+      Some(_) => continue,
+      None => {}
     }
 
-    let Ok(inside) = LocalSources::run(under(&crate_.join("src")));
+    let Ok(inside) = LocalSources::run(under(&at.join("src")));
 
     found.extend(inside);
   }
 
   found.sort();
-
-  Ok(Vec::new())
+  Ok(found)
 }
 
 const FIXTURES: &str = "#[cfg(test)]\nmod tests {";

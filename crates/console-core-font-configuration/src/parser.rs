@@ -496,8 +496,13 @@ fn parse_one_expr_for_node(node: Node) -> Result<Expression> {
 }
 
 fn parse_one_expr_for_content(node: Node) -> Result<Expression> {
+  use console_core_finite_numbers::ParseError;
+
   let content = required_text(node)?;
-  let value = content.parse()?;
+  let value = console_core_finite_numbers::parse_f64(content).map_err(|fault| match fault {
+    ParseError::NotANumber(syntax) => Error::ParseFloatError(syntax),
+    ParseError::NotFinite => Error::InvalidFormat(String::from("Expected a finite double")),
+  })?;
   Ok(Expression::from(Value::Double(value)))
 }
 
@@ -664,6 +669,10 @@ mod tests {
   );
 
   make_parse_failed_test!(test_parse_invalid_int, parse_expr, "<int>123f</int>",);
+
+  make_parse_failed_test!(reject_nan, parse_expr, "<double>NaN</double>",);
+  make_parse_failed_test!(reject_infinity, parse_expr, "<double>-inf</double>",);
+  make_parse_failed_test!(reject_overflow, parse_expr, "<double>1e400</double>",);
 
   make_parse_test!(
     test_parse_range,

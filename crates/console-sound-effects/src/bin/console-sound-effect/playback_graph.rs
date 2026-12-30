@@ -70,38 +70,32 @@ struct Link {
   input: String,
 }
 
+#[derive(console_core_words::Words)]
 enum Plugin {
+  #[words(label = "abs")]
   Abs,
+  #[words(label = "clamp")]
   Clamp,
+  #[words(label = "bq_highshelf")]
   HighShelf,
+  #[words(label = "linear")]
   Linear,
+  #[words(label = "bq_lowpass")]
   LowPass,
+  #[words(label = "bq_lowshelf")]
   LowShelf,
+  #[words(label = "max")]
   Maximum,
+  #[words(label = "mixer")]
   Mixer,
+  #[words(label = "mult")]
   Multiply,
+  #[words(label = "bq_peaking")]
   Peaking,
+  #[words(label = "recip")]
   Reciprocal,
+  #[words(label = "sqrt")]
   SquareRoot,
-}
-
-impl Plugin {
-  fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Abs => "abs",
-      Self::Clamp => "clamp",
-      Self::HighShelf => "bq_highshelf",
-      Self::Linear => "linear",
-      Self::LowPass => "bq_lowpass",
-      Self::LowShelf => "bq_lowshelf",
-      Self::Maximum => "max",
-      Self::Mixer => "mixer",
-      Self::Multiply => "mult",
-      Self::Peaking => "bq_peaking",
-      Self::Reciprocal => "recip",
-      Self::SquareRoot => "sqrt",
-    })
-  }
 }
 
 impl Graph {

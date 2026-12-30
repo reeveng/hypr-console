@@ -24,7 +24,7 @@
 //! there without them is a red test rather than a keyboard someone finds out
 //! about while writing in it.
 
-use super::{Key, Kind, Layout, key, modifiers};
+use super::{Key, Kind, Layout, LayoutRole, key, modifiers};
 use crate::keymap::Layer;
 use console_core_never::Never;
 
@@ -12373,335 +12373,335 @@ static FULL_LAYOUT: Layout = Layout {
   keys: FULL,
   alphabet: Layer::Latin,
   name: "full",
-  primary: true,
+  role: LayoutRole::Alphabet,
 };
 static FULL_WIDE_LAYOUT: Layout = Layout {
   keys: FULL_WIDE,
   alphabet: Layer::Latin,
   name: "fullwide",
-  primary: true,
+  role: LayoutRole::Alphabet,
 };
 static SPECIAL_LAYOUT: Layout = Layout {
   keys: SPECIAL,
   alphabet: Layer::Latin,
   name: "special",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static SPECIAL_PAD_LAYOUT: Layout = Layout {
   keys: SPECIALPAD,
   alphabet: Layer::Latin,
   name: "specialpad",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static SIMPLE_LAYOUT: Layout = Layout {
   keys: SIMPLE,
   alphabet: Layer::Latin,
   name: "simple",
-  primary: true,
+  role: LayoutRole::Alphabet,
 };
 static DIALER_LAYOUT: Layout = Layout {
   keys: DIALER,
   alphabet: Layer::Latin,
   name: "dialer",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static CYRILLIC_LAYOUT: Layout = Layout {
   keys: CYRILLIC,
   alphabet: Layer::Russian,
   name: "cyrillic",
-  primary: true,
+  role: LayoutRole::Alphabet,
 };
 static ARABIC_LAYOUT: Layout = Layout {
   keys: ARABIC,
   alphabet: Layer::Arabic,
   name: "arabic",
-  primary: true,
+  role: LayoutRole::Alphabet,
 };
 static PERSIAN_LAYOUT: Layout = Layout {
   keys: PERSIAN,
   alphabet: Layer::Persian,
   name: "persian",
-  primary: true,
+  role: LayoutRole::Alphabet,
 };
 static GREEK_LAYOUT: Layout = Layout {
   keys: GREEK,
   alphabet: Layer::Greek,
   name: "greek",
-  primary: true,
+  role: LayoutRole::Alphabet,
 };
 static GEORGIAN_LAYOUT: Layout = Layout {
   keys: GEORGIAN,
   alphabet: Layer::Georgian,
   name: "georgian",
-  primary: true,
+  role: LayoutRole::Alphabet,
 };
 static HEBREW_LAYOUT: Layout = Layout {
   keys: HEBREW,
   alphabet: Layer::Hebrew,
   name: "hebrew",
-  primary: true,
+  role: LayoutRole::Alphabet,
 };
 static THAI_LAYOUT: Layout = Layout {
   keys: THAI,
   alphabet: Layer::Thai,
   name: "thai",
-  primary: true,
+  role: LayoutRole::Alphabet,
 };
 static EMOJI_LAYOUT: Layout = Layout {
   keys: EMOJI,
   alphabet: Layer::Latin,
   name: "emoji",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static NAVIGATION_LAYOUT: Layout = Layout {
   keys: NAVIGATION,
   alphabet: Layer::Latin,
   name: "nav",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static LANDSCAPE_LAYOUT: Layout = Layout {
   keys: LANDSCAPE,
   alphabet: Layer::Latin,
   name: "landscape",
-  primary: true,
+  role: LayoutRole::Alphabet,
 };
 static LANDSCAPE_SPECIAL_LAYOUT: Layout = Layout {
   keys: LANDSCAPE_SPECIAL,
   alphabet: Layer::Latin,
   name: "landscapespecial",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_A_LAYOUT: Layout = Layout {
   keys: COMPOSE_A,
   alphabet: Layer::Latin,
   name: "composea",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_E_LAYOUT: Layout = Layout {
   keys: COMPOSE_E,
   alphabet: Layer::Latin,
   name: "composee",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_Y_LAYOUT: Layout = Layout {
   keys: COMPOSE_Y,
   alphabet: Layer::Latin,
   name: "composey",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_U_LAYOUT: Layout = Layout {
   keys: COMPOSE_U,
   alphabet: Layer::Latin,
   name: "composeu",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_I_LAYOUT: Layout = Layout {
   keys: COMPOSE_I,
   alphabet: Layer::Latin,
   name: "composei",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_O_LAYOUT: Layout = Layout {
   keys: COMPOSE_O,
   alphabet: Layer::Latin,
   name: "composeo",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_W_LAYOUT: Layout = Layout {
   keys: COMPOSE_W,
   alphabet: Layer::Latin,
   name: "composew",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_R_LAYOUT: Layout = Layout {
   keys: COMPOSE_R,
   alphabet: Layer::Latin,
   name: "composer",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_T_LAYOUT: Layout = Layout {
   keys: COMPOSE_T,
   alphabet: Layer::Latin,
   name: "composet",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_P_LAYOUT: Layout = Layout {
   keys: COMPOSE_P,
   alphabet: Layer::Latin,
   name: "composep",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_S_LAYOUT: Layout = Layout {
   keys: COMPOSE_S,
   alphabet: Layer::Latin,
   name: "composes",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_D_LAYOUT: Layout = Layout {
   keys: COMPOSE_D,
   alphabet: Layer::Latin,
   name: "composed",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_F_LAYOUT: Layout = Layout {
   keys: COMPOSE_F,
   alphabet: Layer::Latin,
   name: "composef",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_G_LAYOUT: Layout = Layout {
   keys: COMPOSE_G,
   alphabet: Layer::Latin,
   name: "composeg",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_H_LAYOUT: Layout = Layout {
   keys: COMPOSE_H,
   alphabet: Layer::Latin,
   name: "composeh",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_J_LAYOUT: Layout = Layout {
   keys: COMPOSE_J,
   alphabet: Layer::Latin,
   name: "composej",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_K_LAYOUT: Layout = Layout {
   keys: COMPOSE_K,
   alphabet: Layer::Latin,
   name: "composek",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_L_LAYOUT: Layout = Layout {
   keys: COMPOSE_L,
   alphabet: Layer::Latin,
   name: "composel",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_Z_LAYOUT: Layout = Layout {
   keys: COMPOSE_Z,
   alphabet: Layer::Latin,
   name: "composez",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_X_LAYOUT: Layout = Layout {
   keys: COMPOSE_X,
   alphabet: Layer::Latin,
   name: "composex",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_C_LAYOUT: Layout = Layout {
   keys: COMPOSE_C,
   alphabet: Layer::Latin,
   name: "composec",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_V_LAYOUT: Layout = Layout {
   keys: COMPOSE_V,
   alphabet: Layer::Latin,
   name: "composev",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_B_LAYOUT: Layout = Layout {
   keys: COMPOSE_B,
   alphabet: Layer::Latin,
   name: "composeb",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_N_LAYOUT: Layout = Layout {
   keys: COMPOSE_N,
   alphabet: Layer::Latin,
   name: "composen",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_M_LAYOUT: Layout = Layout {
   keys: COMPOSE_M,
   alphabet: Layer::Latin,
   name: "composem",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_MATH_LAYOUT: Layout = Layout {
   keys: COMPOSE_MATH,
   alphabet: Layer::Latin,
   name: "composemath",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_PUNCTUATION_LAYOUT: Layout = Layout {
   keys: COMPOSE_PUNCTUATION,
   alphabet: Layer::Latin,
   name: "composepunctuation",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_BRACKET_LAYOUT: Layout = Layout {
   keys: COMPOSE_BRACKET,
   alphabet: Layer::Latin,
   name: "composebracket",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_CYRILLIC_I_LAYOUT: Layout = Layout {
   keys: COMPOSE_CYRILLIC_I,
   alphabet: Layer::Russian,
   name: "composecyri",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_CYRILLIC_J_LAYOUT: Layout = Layout {
   keys: COMPOSE_CYRILLIC_J,
   alphabet: Layer::Russian,
   name: "composecyrj",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_CYRILLIC_E_LAYOUT: Layout = Layout {
   keys: COMPOSE_CYRILLIC_E,
   alphabet: Layer::Russian,
   name: "composecyre",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_CYRILLIC_L_LAYOUT: Layout = Layout {
   keys: COMPOSE_CYRILLIC_L,
   alphabet: Layer::Russian,
   name: "composecyrl",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_CYRILLIC_U_LAYOUT: Layout = Layout {
   keys: COMPOSE_CYRILLIC_U,
   alphabet: Layer::Russian,
   name: "composecyru",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_CYRILLIC_N_LAYOUT: Layout = Layout {
   keys: COMPOSE_CYRILLIC_N,
   alphabet: Layer::Russian,
   name: "composecyrn",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_CYRILLIC_TSE_LAYOUT: Layout = Layout {
   keys: COMPOSE_CYRILLIC_TSE,
   alphabet: Layer::Russian,
   name: "composecyrtse",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_CYRILLIC_CHE_LAYOUT: Layout = Layout {
   keys: COMPOSE_CYRILLIC_CHE,
   alphabet: Layer::Russian,
   name: "composecyrche",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_CYRILLIC_G_LAYOUT: Layout = Layout {
   keys: COMPOSE_CYRILLIC_G,
   alphabet: Layer::Russian,
   name: "composecyrg",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static COMPOSE_CYRILLIC_K_LAYOUT: Layout = Layout {
   keys: COMPOSE_CYRILLIC_K,
   alphabet: Layer::Russian,
   name: "composecyrk",
-  primary: false,
+  role: LayoutRole::Overlay,
 };
 static INDEX_LAYOUT: Layout = Layout {
   keys: INDEX,
   alphabet: Layer::Latin,
   name: "index",
-  primary: false,
+  role: LayoutRole::Overlay,
 };

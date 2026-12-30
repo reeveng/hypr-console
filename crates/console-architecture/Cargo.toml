@@ -18,6 +18,7 @@ required-features = ["map"]
 
 [features]
 default = ["map"]
+security = ["dep:console-core-state-machine", "dep:console-kernel"]
 map = ["dep:console-core-initialization-files", "dep:console-core-state-machine", "dep:console-kernel", "dep:console-manifest-engine"]
 
 [dependencies]

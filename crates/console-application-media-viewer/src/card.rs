@@ -29,7 +29,7 @@
 //! which one is next, what the row under the picture says, and what a press
 //! forgets about the last thing -- is `console_application_media_viewer`, where it is
 //! tested without either. `watching` is the composition of the rest of it and
-//! is a `console_core_state_machine::Machine`.
+//! is a `console_core_state_machine::SingleEffectMachine`.
 //!
 //! Two pages: the thing on the screen, and everything on the device it could
 //! be. The second is called Media rather than Folder because what a page is
@@ -72,12 +72,12 @@ use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsDivide};
 use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
+use console_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::mpsc::{Receiver, RecvError, SyncSender, TrySendError, sync_channel};
-use std::time::Instant;
 
 use crate::editing::{self, Edit, EditError, LocalEdits, Planned};
 use crate::film::{self, Facts, Film, LocalVideoPlayback, PlaybackRequest};
@@ -101,21 +101,22 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::{Float, toward_zero_u64};
 use console_core_places::Folder;
-use console_core_places::session::LocalSessions;
+use console_core_places::session::{LocalSessions, Sessions};
 use console_core_places::{LocalPlaces, Locations};
-use console_core_state_machine::checkpoint::{Checkpoint, Coverage, Record};
-use console_core_state_machine::{Machine, Service, Transition};
+use console_core_state_machine::checkpoint::{Coverage, Record};
+use console_core_state_machine::{Service, SingleEffectMachine};
 use console_core_subtitle_files::Seconds;
 use console_core_time::MonotonicClock;
 use console_film_decoding::LocalFilmFiles;
 use console_music_playback::sounding::{LocalPlayback, PlaybackApp, Progress, Sounding};
+use console_operating_system::recovery::{Listener, Outcome, Prepare};
 use console_panel_user_interface::card::Card;
 use console_panel_user_interface::icons::Icon;
 use console_panel_user_interface::page::{
   ActionOutcome, Active, Aside, Bar, ButtonPress, Ends, Handler, Page, Picture, Row, Rows,
   Subject, WakeOutcome,
 };
-use console_program_contract::{Effect, Event};
+use console_panel_user_interface::window::session::{Launch, Schema};
 use console_waiting::clock::SystemMonotonicClock;
 
 fn kinds(files: &mut impl Reader) -> Result<Table, Never> {
@@ -158,15 +159,8 @@ fn list_with(
       Ok(Status::File | Status::Other | Status::Unavailable) => {}
     }
 
-    let name = match entry.file_name().into_string() {
-      Ok(name) => name,
-      Err(native_name) => {
-        console_core_logging::warn!("{native_name:?}: this name is not text");
-        continue;
-      }
-    };
-
-    let visible = match (!name.starts_with('.')).then_some(name) {
+    let Ok(name) = visible_name(entry.file_name());
+    let visible = match name {
       Some(visible) => visible,
       None => continue,
     };
@@ -180,6 +174,16 @@ fn list_with(
   Ok(found)
 }
 
+fn visible_name(native: std::ffi::OsString) -> Result<Option<String>, Never> {
+  match native.into_string() {
+    Ok(name) => Ok((!name.starts_with('.')).then_some(name)),
+    Err(native_name) => {
+      console_core_logging::warn!("{native_name:?}: this name is not text");
+      Ok(None)
+    }
+  }
+}
+
 struct Looking {
   cores: console_concurrency::Cores,
   folder: PathBuf,
@@ -189,7 +193,7 @@ struct Looking {
   facts: Option<(PathBuf, Option<Facts>)>,
   sound: Option<Sounding>,
   measured: Option<(PathBuf, (u32, u32))>,
-  reported: Checkpoint<PlaybackBookmark>,
+  reported: Launch<PlaybackBookmark>,
 }
 
 struct PlaybackBookmark {
@@ -198,6 +202,20 @@ struct PlaybackBookmark {
   second: u64,
   speed: u32,
   captions: u32,
+}
+
+impl Schema for PlaybackBookmark {
+  fn arguments(&self) -> std::io::Result<Vec<String>> {
+    Ok(vec![
+      self.file.clone(),
+      RESUME_AT.spelling.to_owned(),
+      self.second.to_string(),
+      RESUME_SPEED.spelling.to_owned(),
+      self.speed.to_string(),
+      RESUME_CAPTIONS.spelling.to_owned(),
+      self.captions.to_string(),
+    ])
+  }
 }
 
 impl Record for PlaybackBookmark {
@@ -288,7 +306,7 @@ impl Looking {
     let Ok(watching) = Watching::of(reel, Since::ZERO);
 
     let Ok(began) = services.now();
-    let Ok(reported) = Checkpoint::empty();
+    let Ok(reported) = Launch::new(COMMAND.name);
     Ok(Some(Looking {
       cores,
       folder,
@@ -468,10 +486,35 @@ impl Looking {
     let Ok(whole) = self.in_step_whole();
 
     let playing = self.film.as_ref().map(|film| film.asked.clone());
+    let Ok(wanted) = self.playback_request(kind, &at, facts.as_ref());
+    let Ok(next) = film::next(playing.as_ref(), wanted.as_ref());
+    let Ok(heard_at) = self.in_step_heard_at();
+
+    match (next, wanted, facts) {
+      (film::Next::None, _, _) => self.record_position(whole, heard_at),
+      (film::Next::Stop, _, _) => {
+        let Ok(()) = self.stop();
+
+        self.record_position(whole, heard_at)
+      }
+      (film::Next::Start, Some(request), Some(details)) => {
+        let Ok(from) = self.start_position(playing.as_ref(), &request, heard_at);
+        self.start_playback(request, &details, from)
+      }
+      (film::Next::Start, None, _) | (film::Next::Start, Some(_), None) => Ok(()),
+    }
+  }
+
+  fn playback_request(
+    &self,
+    kind: Kind,
+    at: &Path,
+    facts: Option<&Facts>,
+  ) -> Result<Option<PlaybackRequest>, Never> {
     let watching = &self.watching;
-    let wanted = match (kind, watching.running, &facts) {
+    Ok(match (kind, watching.running, facts) {
       (Kind::Film, Running::Yes, Some(_)) => Some(PlaybackRequest {
-        film: at.clone(),
+        film: at.to_path_buf(),
         from: Seconds(0.0),
         speed: watching.speed,
         captions: watching.captions,
@@ -480,62 +523,49 @@ impl Looking {
       (Kind::Film, Running::Yes, None)
       | (Kind::Film, Running::Paused, _)
       | (Kind::Picture, _, _) => None,
-    };
+    })
+  }
 
-    let Ok(next) = film::next(playing.as_ref(), wanted.as_ref());
-    let Ok(heard_at) = self.in_step_heard_at();
+  fn start_position(
+    &self,
+    playing: Option<&PlaybackRequest>,
+    wanted: &PlaybackRequest,
+    heard_at: Option<Seconds>,
+  ) -> Result<Seconds, Never> {
+    let same_film = playing.is_some_and(|playing_2| playing_2.film == wanted.film);
+    let moved = playing.is_some_and(|playing_3| playing_3.sought != wanted.sought);
+    let along = self.watching.along;
+    let Ok(finished) = along.ended_now();
 
-    match (next, wanted, facts) {
-      (film::Next::None, _, _) => match heard_at {
-        Some(heard_at_2) => {
-          let Ok(at_3) = toward_zero_u64(heard_at_2.0);
-          let ::core::result::Result::Ok(_) =
-            self.handle_event(ViewerEvent::Where { at: at_3, whole });
-        }
-        None => {}
-      },
-      (film::Next::Stop, _, _) => {
-        let Ok(()) = self.in_step_for_stop(whole, heard_at);
+    Ok(match (same_film, moved, heard_at, finished) {
+      (true, false, Some(heard_at_4), _) => heard_at_4,
+      (_, _, _, playing::Ended::Yes) => Seconds(0.0),
+      (true, true, _, playing::Ended::No)
+      | (true, false, None, playing::Ended::No)
+      | (false, _, _, playing::Ended::No) => {
+        let Ok(from) = along.at.float();
+
+        Seconds(from)
       }
-      (film::Next::Start, Some(wanted_2), Some(facts_2)) => {
-        let same_film = playing
-          .as_ref()
-          .is_some_and(|playing_2| playing_2.film == wanted_2.film);
-        let moved = playing
-          .as_ref()
-          .is_some_and(|playing_3| playing_3.sought != wanted_2.sought);
-        let along = self.watching.along;
-        let Ok(finished) = along.ended_now();
+    })
+  }
 
-        let from = match (same_film, moved, heard_at, finished) {
-          (true, false, Some(heard_at_4), _) => heard_at_4,
-          (_, _, _, playing::Ended::Yes) => Seconds(0.0),
-          (true, true, _, playing::Ended::No)
-          | (true, false, None, playing::Ended::No)
-          | (false, _, _, playing::Ended::No) => {
-            let Ok(from) = along.at.float();
+  fn start_playback(
+    &mut self,
+    wanted: PlaybackRequest,
+    facts: &Facts,
+    from: Seconds,
+  ) -> Result<(), Never> {
+    let Ok(()) = self.stop();
 
-            Seconds(from)
-          }
-        };
+    let Ok(sound) = self.sound();
+    let Ok(room) = Self::in_step_for_facts(&wanted.film);
+    let Ok(started) = LocalVideoPlayback::run(
+      self.cores,
+      Film::start(PlaybackRequest { from, ..wanted }, facts, room, sound),
+    );
 
-        let Ok(()) = self.stop();
-
-        let Ok(sound) = self.sound();
-        let Ok(room) = Self::in_step_for_facts(&at);
-        let Ok(started) = LocalVideoPlayback::run(Film::start(
-          PlaybackRequest { from, ..wanted_2 },
-          &facts_2,
-          room,
-          sound,
-          self.cores,
-        ));
-
-        self.film = Some(started);
-      }
-      (film::Next::Start, None, _) | (film::Next::Start, Some(_), None) => {}
-    }
-
+    self.film = Some(started);
     Ok(())
   }
 
@@ -546,7 +576,10 @@ impl Looking {
 
         facts
       }
-      Kind::Picture => None,
+      Kind::Picture => {
+        self.facts = None;
+        None
+      }
     })
   }
 
@@ -587,9 +620,7 @@ impl Looking {
     })
   }
 
-  fn in_step_for_stop(&mut self, whole: u64, heard_at: Option<Seconds>) -> Result<(), Never> {
-    let Ok(()) = self.stop();
-
+  fn record_position(&mut self, whole: u64, heard_at: Option<Seconds>) -> Result<(), Never> {
     match heard_at {
       Some(heard_at_3) => {
         let Ok(at_4) = toward_zero_u64(heard_at_3.0);
@@ -613,45 +644,59 @@ impl Looking {
   }
 
   fn answer(&mut self, request: Request) -> Result<Reply, Never> {
-    Ok(match request {
-      Request::Event(heard) => {
-        let Ok(effects) = self.handle_event(heard);
-        Reply::Effects(effects)
-      }
-      Request::View => {
+    match Operation::from(request) {
+      Operation::Inspect(query) => self.inspect(query),
+      Operation::Interact(input) => self.interact(input),
+    }
+  }
+
+  fn inspect(&mut self, query: Inspect) -> Result<Reply, Never> {
+    Ok(match query {
+      Inspect::View => {
         let Ok(view) = self.view();
         Reply::View(Box::new(view))
       }
-      Request::Location => {
+      Inspect::Location => {
         let Ok(at) = self.at();
         Reply::Location {
           folder: self.folder.clone(),
           at,
         }
       }
-      Request::Time => {
+      Inspect::Time => {
         let Ok(time) = SystemMonotonicClock::run(self.now());
         Reply::Time(time)
       }
-      Request::Edit(edit, framed) => {
+    })
+  }
+
+  fn interact(&mut self, input: Interact) -> Result<Reply, Never> {
+    Ok(match input {
+      Interact::Event(heard) => {
+        let Ok(effects) = self.handle_event(heard);
+        Reply::Effects(effects)
+      }
+      Interact::Edit(edit, framed) => {
         let Ok(outcome) = self.edit(edit, framed);
         Reply::Edited(outcome)
       }
-      Request::Open(at) => {
+      Interact::Open(at) => {
         let Ok(effects) = self.looked_at(&at);
         Reply::Effects(effects)
       }
-      Request::Wake => {
-        let Ok(at) = SystemMonotonicClock::run(self.now());
-        let Ok(was) = stirred(&self.watching, at);
-        let Ok(_effects) = self.handle_event(ViewerEvent::WakeOutcome(at));
-
-        Reply::WakeResult(match was {
-          crate::watching::WakeOutcome::AlreadyAwake => WakeOutcome::AlreadyAwake,
-          crate::watching::WakeOutcome::Woke => WakeOutcome::Woke,
-        })
-      }
+      Interact::Wake => return self.wake(),
     })
+  }
+
+  fn wake(&mut self) -> Result<Reply, Never> {
+    let Ok(at) = SystemMonotonicClock::run(self.now());
+    let Ok(was) = stirred(&self.watching, at);
+    let Ok(_effects) = self.handle_event(ViewerEvent::WakeOutcome(at));
+
+    Ok(Reply::WakeResult(match was {
+      crate::watching::WakeOutcome::AlreadyAwake => WakeOutcome::AlreadyAwake,
+      crate::watching::WakeOutcome::Woke => WakeOutcome::Woke,
+    }))
   }
 
   fn view(&mut self) -> Result<View, Never> {
@@ -718,54 +763,80 @@ impl Looking {
     )
   }
 
-  fn remember(&mut self) -> Result<(), Never> {
+  fn bookmark(&self) -> Result<Option<PlaybackBookmark>, Never> {
     let Ok(at) = self.at();
     let path = match std::path::absolute(at) {
       Ok(path) => path,
-      Err(_absolute_path_unavailable) => return Ok(()),
+      Err(_absolute_path_unavailable) => return Ok(None),
     };
 
     let file = match path.into_os_string().into_string() {
       Ok(location) => location,
-      Err(_not_text) => return Ok(()),
+      Err(_not_text) => return Ok(None),
     };
     let Ok(track) = self.watching.captions.track();
-    let bookmark = PlaybackBookmark {
+    Ok(Some(PlaybackBookmark {
       file,
       interval: self.film.as_ref().map_or(1, |_| 5),
       second: self.watching.along.at,
       speed: self.watching.speed,
       captions: track.map_or(0, |index| index.within_limits_add(1)),
-    };
-    self.remember_with_bookmark(bookmark)
+    }))
   }
 
-  fn remember_with_bookmark(&mut self, bookmark: PlaybackBookmark) -> Result<(), Never> {
-    let write = self.reported.record(bookmark, |value, sessions| {
-      let arguments = [
-        value.file.as_str(),
-        RESUME_AT.spelling,
-        &value.second.to_string(),
-        RESUME_SPEED.spelling,
-        &value.speed.to_string(),
-        RESUME_CAPTIONS.spelling,
-        &value.captions.to_string(),
-      ];
-      console_core_atomic_writes::Effect::run(
-        console_core_places::session::publish(COMMAND.name, &arguments),
-        sessions,
-      )
-    });
+  fn remember(&mut self) -> Result<(), Never> {
+    let Ok(candidate) = self.bookmark();
 
-    match LocalSessions::run(write) {
-      Ok(()) => {}
-      Err(fault) => console_core_logging::warn!("viewer: saving playback position: {fault}"),
+    match candidate {
+      Some(bookmark) => {
+        let Ok(_outcome) = report(
+          &mut self.reported,
+          bookmark,
+          Capture::Playing,
+          &mut LocalSessions,
+        );
+      }
+      None => {}
     }
 
     Ok(())
   }
 
-  fn looked_at(&mut self, at: &Path) -> Result<Vec<Effect<ViewerEffect>>, Never> {
+  #[doc = "Sample a matching playhead without starting playback, reopening a file or undoing a seek."]
+  fn prepare(&mut self, request: Prepare) -> Result<(), Never> {
+    let Ok(now) = SystemMonotonicClock::observe();
+    let Ok(candidate) = self.bookmark();
+    let mut bookmark = match (candidate, now.cmp(&request.deadline)) {
+      (Some(bookmark), Ordering::Less) => bookmark,
+      (None, _) | (_, Ordering::Equal | Ordering::Greater) => {
+        return reply(request, Outcome::AtRisk);
+      }
+    };
+    let Ok(at) = self.at();
+    let current = self
+      .film
+      .as_ref()
+      .reject(|film| (&film.asked.film, film.asked.sought) != (&at, self.watching.sought));
+
+    match current {
+      Some(film) => {
+        let Ok(Seconds(position)) = SystemMonotonicClock::run(film.at());
+        let Ok(second) = toward_zero_u64(position);
+        bookmark.second = second;
+      }
+      None => {}
+    }
+
+    let Ok(outcome) = report(
+      &mut self.reported,
+      bookmark,
+      Capture::Prepare,
+      &mut LocalSessions,
+    );
+    reply(request, outcome)
+  }
+
+  fn looked_at(&mut self, at: &Path) -> Result<Changes, Never> {
     let nearby = (at.parent() == Some(self.folder.as_path())).then_some(());
 
     match (nearby, at.file_name().and_then(|name| name.to_str())) {
@@ -779,6 +850,10 @@ impl Looking {
       (Some(()), None) | (None, _) => {}
     }
 
+    self.open_folder(at)
+  }
+
+  fn open_folder(&mut self, at: &Path) -> Result<Changes, Never> {
     let Ok(found) = LocalViewer::run(Looking::of(at, self.cores));
 
     match found {
@@ -786,21 +861,18 @@ impl Looking {
         self.folder = looking.folder;
         self.watching = looking.watching;
 
-        Ok(vec![
-          Effect::Custom(ViewerEffect::TurnToTheCard),
-          Effect::Custom(ViewerEffect::Refresh),
-        ])
+        Ok(Changes::OpenedFolder)
       }
-      None => Ok(Vec::new()),
+      None => Ok(Changes::Playback(None)),
     }
   }
 
-  fn edit(
+  fn plan_edit(
     &mut self,
     edit: Edit,
+    at: &Path,
     framed: Option<console_panel_user_interface::zoom::Framed>,
-  ) -> Result<EditReply, Never> {
-    let Ok(at) = self.at();
+  ) -> Result<Planned, Never> {
     let Ok((wide, tall)) = self.shape();
 
     let current_frame = framed.reject(|frame| frame.of != at);
@@ -819,7 +891,16 @@ impl Looking {
       (Edit::Crop, None) | (Edit::RotateLeft | Edit::RotateRight | Edit::Flip, _) => None,
     };
 
-    let Ok(planned) = editing::planned(edit, region);
+    editing::planned(edit, region)
+  }
+
+  fn edit(
+    &mut self,
+    edit: Edit,
+    framed: Option<console_panel_user_interface::zoom::Framed>,
+  ) -> Result<EditReply, Never> {
+    let Ok(at) = self.at();
+    let Ok(planned) = self.plan_edit(edit, &at, framed);
 
     let change = match planned {
       Planned::Change(change) => change,
@@ -839,49 +920,108 @@ impl Looking {
       }
     };
 
-    let Ok(found) = LocalViewer::run(Looking::of(&into, self.cores));
-
-    match found {
-      Some(found_2) => {
-        self.folder = found_2.folder;
-        self.watching = found_2.watching;
-      }
-      None => {}
-    }
+    let Ok(_opened) = self.open_folder(&into);
 
     Ok(EditReply::Saved)
   }
 
-  fn handle_event(
-    &mut self,
-    heard: crate::watching::ViewerEvent,
-  ) -> Result<Vec<Effect<ViewerEffect>>, Never> {
-    let Ok(Transition { state, effects }) =
-      Watch::transition(self.watching.clone(), Event::Custom(heard));
+  fn handle_event(&mut self, heard: ViewerEvent) -> Result<Changes, Never> {
+    let Ok(effect) = Watch::apply_to(&mut self.watching, heard);
 
-    self.watching = state;
-
-    Ok(effects)
+    Ok(Changes::Playback(effect))
   }
 }
 
 type Shared = SyncSender<Mail>;
 use crate::watching::ViewerEvent;
 
+enum Capture {
+  Playing,
+  Prepare,
+}
+
+fn report(
+  reported: &mut Launch<PlaybackBookmark>,
+  mut bookmark: PlaybackBookmark,
+  capture: Capture,
+  sessions: &mut impl Sessions,
+) -> Result<Outcome, Never> {
+  use console_core_atomic_writes::Effect;
+  let result = match capture {
+    Capture::Playing => reported.save(bookmark).run(sessions),
+    Capture::Prepare => {
+      bookmark.interval = 1;
+      reported.prepare(bookmark).run(sessions)
+    }
+  };
+  Ok(match result {
+    Ok(()) => Outcome::Current,
+    Err(fault) => {
+      console_core_logging::warn!("viewer: saving playback position: {fault}");
+      Outcome::AtRisk
+    }
+  })
+}
+
+fn reply(request: Prepare, outcome: Outcome) -> Result<(), Never> {
+  match request.reply(outcome) {
+    Ok(()) => {}
+    Err(fault) => console_core_logging::warn!("viewer: replying to checkpoint request: {fault}"),
+  }
+
+  Ok(())
+}
+
+fn listen(address: Shared) -> Result<Option<Listener>, Never> {
+  let started = Listener::start(
+    move |request| match address.try_send(Mail::Prepare(request)) {
+      Ok(()) => {}
+      Err(
+        TrySendError::Full(Mail::Prepare(rejected))
+        | TrySendError::Disconnected(Mail::Prepare(rejected)),
+      ) => {
+        let Ok(()) = reply(rejected, Outcome::AtRisk);
+      }
+      Err(
+        TrySendError::Full(Mail::Request(..) | Mail::Close)
+        | TrySendError::Disconnected(Mail::Request(..) | Mail::Close),
+      ) => {
+        console_core_logging::warn!(
+          "viewer: unexpected message while returning a checkpoint request"
+        );
+      }
+    },
+  );
+  Ok(match started {
+    Ok(listener) => Some(listener),
+    Err(fault) => {
+      console_core_logging::warn!("viewer: registering for checkpoints: {fault}");
+      None
+    }
+  })
+}
+
 const HERE: &str = ".";
 
-enum Request {
-  Event(ViewerEvent),
-  View,
-  Location,
-  Time,
-  Edit(Edit, Option<console_panel_user_interface::zoom::Framed>),
-  Open(PathBuf),
-  Wake,
+console_core_state_machine::message_groups! {
+  enum Request => enum Operation {
+    Inspect { View, Location, Time },
+    Interact {
+      Event(heard: ViewerEvent),
+      Edit(edit: Edit, framed: Option<console_panel_user_interface::zoom::Framed>),
+      Open(at: PathBuf),
+      Wake,
+    },
+  }
+}
+
+enum Changes {
+  Playback(Option<ViewerEffect>),
+  OpenedFolder,
 }
 
 enum Reply {
-  Effects(Vec<Effect<ViewerEffect>>),
+  Effects(Changes),
   View(Box<View>),
   Location { folder: PathBuf, at: PathBuf },
   Time(Since),
@@ -909,12 +1049,20 @@ struct View {
 
 enum Mail {
   Request(Request, SyncSender<Reply>),
+  Prepare(Prepare),
   Close,
 }
 
 struct Owner {
   address: Shared,
-  worker: Option<Worker>,
+  worker: ViewerWorker,
+}
+
+#[derive(Default)]
+enum ViewerWorker {
+  Running(Worker),
+  #[default]
+  Closed,
 }
 
 impl Owner {
@@ -930,7 +1078,7 @@ impl Owner {
 
       Ok(Owner {
         address,
-        worker: Some(worker),
+        worker: ViewerWorker::Running(worker),
       })
     }
   }
@@ -943,9 +1091,9 @@ impl Owner {
   }
 
   fn close_with(&mut self, workers: &impl Workers) -> Result<(), Never> {
-    let worker = match self.worker.take() {
-      Some(worker) => worker,
-      None => return Ok(()),
+    let worker = match std::mem::take(&mut self.worker) {
+      ViewerWorker::Running(worker) => worker,
+      ViewerWorker::Closed => return Ok(()),
     };
     let _already_closed = self.address.send(Mail::Close);
 
@@ -982,6 +1130,10 @@ fn requested(looking: Looking, received: Receiver<Mail>) -> Result<(), Never> {
         let Ok(answer) = viewer.answer(request);
         let _requester_closed = answering.try_send(answer);
 
+        Step::Again((viewer, inbox))
+      }
+      Ok(Mail::Prepare(request)) => {
+        let Ok(()) = viewer.prepare(request);
         Step::Again((viewer, inbox))
       }
       Ok(Mail::Close) | Err(RecvError) => {
@@ -1047,40 +1199,45 @@ fn press(
   perform(effects, showing)
 }
 
-fn changed(held: &Shared, request: Request) -> Result<Vec<Effect<ViewerEffect>>, Never> {
+fn changed(held: &Shared, request: Request) -> Result<Changes, Never> {
   let Ok(reply) = ask(held, request);
 
   Ok(match reply {
     Some(Reply::Effects(effects)) => effects,
-    Some(_) | None => Vec::new(),
+    Some(_) | None => Changes::Playback(None),
   })
 }
 
 fn perform(
-  effects: Vec<Effect<ViewerEffect>>,
+  effects: Changes,
   showing: &dyn console_panel_user_interface::page::Showing,
 ) -> Result<(), Never> {
-  for effect in effects {
-    match effect {
-      Effect::Custom(ViewerEffect::Refresh) => showing.refresh(),
-      Effect::Custom(ViewerEffect::TurnToTheCard) => showing.turn_to(CARD),
-      Effect::Spawn(runs) => {
-        let Ok(whole) = whole(&runs);
-        let Ok(()) = console_panel_user_interface::running::pressed(
-          console_panel_user_interface::running::left_running(&whole),
-        );
-      }
-      Effect::Run(_)
-      | Effect::Stream(_)
-      | Effect::Fork(_)
-      | Effect::Interrupt(_)
-      | Effect::Prompt(_)
-      | Effect::Subscribe(_)
-      | Effect::Unsubscribe(_)
-      | Effect::Write(_)
-      | Effect::Notify(_)
-      | Effect::Print(_)
-      | Effect::Stop(_) => {}
+  let effect = match effects {
+    Changes::OpenedFolder => {
+      showing.turn_to(CARD);
+      showing.refresh();
+
+      return Ok(());
+    }
+    Changes::Playback(Some(work)) => work,
+    Changes::Playback(None) => return Ok(()),
+  };
+
+  perform_playback(effect, showing)
+}
+
+fn perform_playback(
+  effect: ViewerEffect,
+  showing: &dyn console_panel_user_interface::page::Showing,
+) -> Result<(), Never> {
+  match effect {
+    ViewerEffect::Refresh => showing.refresh(),
+    ViewerEffect::TurnToTheCard => showing.turn_to(CARD),
+    ViewerEffect::ShowInFiles(runs) => {
+      let Ok(whole) = whole(&runs);
+      let Ok(()) = console_panel_user_interface::running::pressed(
+        console_panel_user_interface::running::left_running(&whole),
+      );
     }
   }
 
@@ -1125,19 +1282,11 @@ fn rows(held: &Shared) -> Result<Vec<Row>, Never> {
     Some(Reply::View(view)) => view,
     Some(_) | None => return Ok(Vec::new()),
   };
-  let stepping = held.clone();
-  let Ok(card) = match view.shot.kind {
-    Kind::Picture => Row::picture(Picture::Showing(view.path.clone())),
-    Kind::Film => Row::picture(Picture::Playing(view.path.clone())),
-  };
-  let Ok(opens) = Handler::and_stay(|showing| showing.open_out());
-  let Ok(chooses) = card.choosing(opens);
-  let Ok(adjusted) = chooses.adjusting(move |by| {
-    let Ok(by_2) = fitted(by);
-    let Ok(()) = walk(&stepping, by_2);
-  });
-  let Ok(ended) = adjusted.ended(Ends { less: "", more: "" });
-  let Ok(chief) = ended.chief();
+  viewer_rows(held, &view)
+}
+
+fn viewer_rows(held: &Shared, view: &View) -> Result<Vec<Row>, Never> {
+  let Ok(chief) = chief_row(held, view);
   let mut every = vec![chief];
 
   match view.awake {
@@ -1159,10 +1308,26 @@ fn rows(held: &Shared) -> Result<Vec<Row>, Never> {
 
   let Ok(mut with_options) =
     what_is_this(every, held, view.shot.kind, &view.details, view.tracks);
-  let Ok(transport) = transport(held, &view);
+  let Ok(transport) = transport(held, view);
   with_options.push(transport);
 
   Ok(with_options)
+}
+
+fn chief_row(held: &Shared, view: &View) -> Result<Row, Never> {
+  let stepping = held.clone();
+  let Ok(card) = match view.shot.kind {
+    Kind::Picture => Row::picture(Picture::Showing(view.path.clone())),
+    Kind::Film => Row::picture(Picture::Playing(view.path.clone())),
+  };
+  let Ok(opens) = Handler::and_stay(|showing| showing.open_out());
+  let Ok(chooses) = card.choosing(opens);
+  let Ok(adjusted) = chooses.adjusting(move |by| {
+    let Ok(by_2) = fitted(by);
+    let Ok(()) = walk(&stepping, by_2);
+  });
+  let Ok(ended) = adjusted.ended(Ends { less: "", more: "" });
+  ended.chief()
 }
 
 fn where_in(watching: &Watching) -> Result<String, Never> {
@@ -1220,55 +1385,70 @@ fn what_else(
   facts: &str,
   tracks: u32,
 ) -> Result<(), Never> {
+  match kind {
+    Kind::Picture => picture_options(held, showing, facts),
+    Kind::Film => film_options(held, showing, facts, tracks),
+  }
+}
+
+fn picture_options(
+  held: &Shared,
+  showing: &dyn console_panel_user_interface::page::Showing,
+  facts: &str,
+) -> Result<(), Never> {
+  let editing = held.clone();
+  let mut does: Vec<&str> = editing::EDITS
+    .iter()
+    .map(|edit| {
+      let Ok(says) = edit.says();
+
+      says
+    })
+    .collect();
+
+  does.push(FULL_SCREEN);
+
+  showing.sure(
+    "About This Picture",
+    Subject(facts),
+    &does,
+    Box::new(move |showing_2, which| {
+      let Ok(which_2) = console_core_number_conversion::index(which);
+
+      match editing::EDITS.get(which_2) {
+        Some(edit) => {
+          let Ok(()) = edited(&editing, showing_2, *edit);
+        }
+        None => showing_2.open_out(),
+      }
+    }),
+  );
+  Ok(())
+}
+
+fn film_options(
+  held: &Shared,
+  showing: &dyn console_panel_user_interface::page::Showing,
+  facts: &str,
+  tracks: u32,
+) -> Result<(), Never> {
   let speeding = held.clone();
   let wording = held.clone();
   let about = facts.to_string();
-
-  match kind {
-    Kind::Picture => {
-      let editing = held.clone();
-      let mut does: Vec<&str> = editing::EDITS
-        .iter()
-        .map(|edit| {
-          let Ok(says) = edit.says();
-
-          says
-        })
-        .collect();
-
-      does.push(FULL_SCREEN);
-
-      showing.sure(
-        "About This Picture",
-        Subject(facts),
-        &does,
-        Box::new(move |showing_2, which| {
-          let Ok(which_2) = console_core_number_conversion::index(which);
-
-          match editing::EDITS.get(which_2) {
-            Some(edit) => {
-              let Ok(()) = edited(&editing, showing_2, *edit);
-            }
-            None => showing_2.open_out(),
-          }
-        }),
-      )
-    }
-    Kind::Film => showing.sure(
-      "About This Video",
-      Subject(facts),
-      &["Speed", "Subtitles", FULL_SCREEN],
-      Box::new(move |showing_3, which| match which {
-        0 => {
-          let Ok(()) = how_fast(&speeding, showing_3, &about);
-        }
-        1 => {
-          let Ok(()) = which_words(&wording, showing_3, &about, tracks);
-        }
-        _ => showing_3.open_out(),
-      }),
-    ),
-  }
+  showing.sure(
+    "About This Video",
+    Subject(facts),
+    &["Speed", "Subtitles", FULL_SCREEN],
+    Box::new(move |showing_3, which| match which {
+      0 => {
+        let Ok(()) = how_fast(&speeding, showing_3, &about);
+      }
+      1 => {
+        let Ok(()) = which_words(&wording, showing_3, &about, tracks);
+      }
+      _ => showing_3.open_out(),
+    }),
+  );
 
   Ok(())
 }
@@ -1282,24 +1462,24 @@ const NOT_SAVED: &str = "The edited picture couldn't be saved.";
 const NOT_EDITABLE: &str = "Editing this kind of picture isn't supported yet.";
 
 fn unsaved(why: &EditError) -> Result<String, Never> {
-  Ok(match why {
-    EditError::Unsupported(at) => match at.extension().and_then(OsStr::to_str) {
-      Some(ending) => format!(
-        "Editing {} pictures isn't supported yet.",
-        ending.to_uppercase()
-      ),
-      None => NOT_EDITABLE.to_string(),
-    },
-    EditError::Rejected(_, format) => {
+  use editing::{DecodeError, EditProblem};
+
+  Ok(match EditProblem::from(why) {
+    EditProblem::DecodeError(DecodeError::Unsupported(at)) => {
+      match at.extension().and_then(OsStr::to_str) {
+        Some(ending) => format!(
+          "Editing {} pictures isn't supported yet.",
+          ending.to_uppercase()
+        ),
+        None => NOT_EDITABLE.to_string(),
+      }
+    }
+    EditProblem::DecodeError(DecodeError::Rejected(_, format)) => {
       let Ok(says) = format.says();
 
       format!("Editing this kind of {says} isn't supported yet.")
     }
-    EditError::Unnamed(_)
-    | EditError::CheckingName(..)
-    | EditError::Jpeg(..)
-    | EditError::Png(..)
-    | EditError::Unwritten(_) => NOT_SAVED.to_string(),
+    EditProblem::SaveError(_) => NOT_SAVED.to_string(),
   })
 }
 
@@ -1612,26 +1792,26 @@ fn read_for_the_index(
     };
     let path = entry.path();
     let Ok(status) = console_core_atomic_writes::Effect::run(paths::status(&path), files);
-    let kind = match status {
-      Status::Directory => index::Entry::Directory,
-      Status::File | Status::Other | Status::Unavailable => {
-        let Ok(detected) = kinds.mime(&name);
-        let Ok(classified) = read_flatten(detected);
-
-        match classified {
-          Some(media) => index::Entry::Media(media),
-          None => continue,
-        }
-      }
-    };
-    found.push(index::Read {
+    let Ok(classified) = index_entry(kinds, &name, status);
+    found.extend(classified.map(|item| index::Read {
       name,
       path,
-      entry: kind,
-    });
+      entry: item,
+    }));
   }
 
   Ok(found)
+}
+
+fn index_entry(kinds: &Table, name: &str, status: Status) -> Result<Option<index::Entry>, Never> {
+  match status {
+    Status::Directory => Ok(Some(index::Entry::Directory)),
+    Status::File | Status::Other | Status::Unavailable => {
+      let Ok(detected) = kinds.mime(name);
+      let Ok(classified) = read_flatten(detected);
+      Ok(classified.map(index::Entry::Media))
+    }
+  }
 }
 
 fn read_flatten(detected: Option<&MimeType>) -> Result<Option<MediaType>, Never> {
@@ -1653,42 +1833,50 @@ fn media_rows(held: &Shared) -> Result<Vec<Row>, Never> {
   let mut rows: Vec<Row> = Vec::new();
 
   for thing in found {
-    let going = held.clone();
-    let at = thing.path.clone();
-    let Ok(kind) = thing.media.kind();
-    let picture = match kind {
-      Kind::Picture => Picture::At(thing.path.clone()),
-      Kind::Film => Picture::Named(Icon::Film),
-    };
-
-    let Ok(mime) = thing.media.mime();
-    let aside = match (thing.path == standing).then_some(console_panel_user_interface::page::NOW)
-    {
-      Some(label) => format!("{mime} ({label})"),
-      None => mime.to_string(),
-    };
-
-    let Ok(stands) = Handler::and_stay(move |showing| {
-      let Ok(()) = looked_at(&going, &at, showing);
-    });
-    let Ok(row) = Row::new(&thing.name, Aside(&aside), stands);
-    let Ok(row_2) = row.picturing(picture);
-
-    match thing.path.to_str() {
-      Some(path) => {
-        let Ok(selectable) = row_2.selectable(path);
-        let Ok(shows) = shown_in_the_files(held, &thing.path);
-        let Ok(offering) =
-          console_panel_user_interface::page::shown_or_selected(&thing.name, &thing.path, shows);
-        let Ok(row_3) = selectable.offering(offering);
-
-        rows.push(row_3);
-      }
-      None => rows.push(row_2),
-    }
+    let Ok(row) = media_row(held, &standing, thing);
+    rows.push(row);
   }
 
   console_panel_user_interface::page::lettered(rows)
+}
+
+fn media_row(held: &Shared, standing: &Path, thing: index::Found) -> Result<Row, Never> {
+  let going = held.clone();
+  let at = thing.path.clone();
+  let Ok(kind) = thing.media.kind();
+  let picture = match kind {
+    Kind::Picture => Picture::At(thing.path.clone()),
+    Kind::Film => Picture::Named(Icon::Film),
+  };
+
+  let Ok(mime) = thing.media.mime();
+  let aside = match (thing.path == standing).then_some(console_panel_user_interface::page::NOW) {
+    Some(label) => format!("{mime} ({label})"),
+    None => mime.to_string(),
+  };
+
+  let Ok(stands) = Handler::and_stay(move |showing| {
+    let Ok(()) = looked_at(&going, &at, showing);
+  });
+  let Ok(row) = Row::new(&thing.name, Aside(&aside), stands);
+  let Ok(row_2) = row.picturing(picture);
+
+  media_actions(held, &thing, row_2)
+}
+
+fn media_actions(held: &Shared, thing: &index::Found, row_2: Row) -> Result<Row, Never> {
+  match thing.path.to_str() {
+    Some(path) => {
+      let Ok(selectable) = row_2.selectable(path);
+      let Ok(shows) = shown_in_the_files(held, &thing.path);
+      let Ok(offering) =
+        console_panel_user_interface::page::shown_or_selected(&thing.name, &thing.path, shows);
+      let Ok(row_3) = selectable.offering(offering);
+
+      Ok(row_3)
+    }
+    None => Ok(row_2),
+  }
 }
 
 fn looked_at(
@@ -1976,13 +2164,17 @@ fn card_with_asked(
     }
   };
   let address = worker.address.clone();
+  let Ok(listener) = listen(address.clone());
   let Ok(card) = Card::new(move || {
     let Ok(pages) = pages(&address);
 
     pages
   });
 
-  card.shutting(Box::new(move || HostWorkers::run(worker.close())))
+  card.shutting(Box::new(move || {
+    drop(listener);
+    HostWorkers::run(worker.close())
+  }))
 }
 
 #[cfg(test)]
@@ -1990,6 +2182,72 @@ mod tests {
   use std::error::Error;
 
   use super::*;
+
+  #[derive(Default)]
+  struct Bookmarks {
+    written: Vec<Vec<String>>,
+    current: Option<Vec<String>>,
+  }
+
+  impl Sessions for Bookmarks {
+    fn publish(
+      &mut self,
+      application: &str,
+      arguments: &[&str],
+    ) -> Result<(), console_core_atomic_writes::Unwritten> {
+      assert_eq!(application, "console-application-media-viewer");
+      let saved: Vec<_> = arguments.iter().map(|word| (*word).to_owned()).collect();
+      self.current = Some(saved.clone());
+      self.written.push(saved);
+      Ok(())
+    }
+
+    fn arguments(&mut self, pid: u32, application: &str) -> Result<Option<Vec<String>>, Never> {
+      assert_eq!(pid, std::process::id());
+      assert_eq!(application, "viewer");
+      Ok(self.current.clone())
+    }
+
+    fn forget(&mut self) -> Result<(), Never> {
+      self.current = None;
+      Ok(())
+    }
+  }
+
+  #[test]
+  fn prepare_captures_the_exact_second_and_checks_existing_receipts() -> std::io::Result<()> {
+    let mut store = Bookmarks::default();
+    let Ok(mut reported) = Launch::new(COMMAND.name);
+    let at = |second| PlaybackBookmark {
+      file: "film".to_owned(),
+      interval: 5,
+      second,
+      speed: 125,
+      captions: 2,
+    };
+
+    for second in [10, 14] {
+      let Ok(_outcome) = report(&mut reported, at(second), Capture::Playing, &mut store);
+    }
+
+    assert_eq!(store.written.len(), 1);
+
+    for _ in 0..2 {
+      let Ok(confirmed) = report(&mut reported, at(14), Capture::Prepare, &mut store);
+      assert_eq!(confirmed, Outcome::Current);
+    }
+
+    assert_eq!(store.written.len(), 2);
+    let words = at(14).arguments()?;
+    assert_eq!(store.current.as_deref(), Some(words.as_slice()));
+    let Ok(()) = store.forget();
+    let Ok(missing) = report(&mut reported, at(14), Capture::Prepare, &mut store);
+    assert_eq!(missing, Outcome::AtRisk);
+    let Ok(retried) = report(&mut reported, at(14), Capture::Prepare, &mut store);
+    assert_eq!(retried, Outcome::Current);
+    assert_eq!(store.written.len(), 3);
+    Ok(())
+  }
 
   #[test]
   fn only_position_changes_within_the_current_interval_are_coalesced() {

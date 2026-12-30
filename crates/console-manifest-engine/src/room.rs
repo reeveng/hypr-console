@@ -44,7 +44,6 @@
 //! nothing, because an hourly walk on a machine that is merely getting full is
 //! a cost paid for a sentence no one has to act on yet.
 
-use console_core_iteration::reject::*;
 use console_core_never::Never;
 use std::collections::BTreeSet;
 
@@ -89,7 +88,13 @@ pub fn words(bytes: u64) -> Result<String, Never> {
 }
 
 fn where_it_went(went: &[Place]) -> Result<String, Never> {
-  let mut biggest: Vec<&Place> = went.iter().reject(|place| place.bytes < GIGABYTE).collect();
+  let mut biggest: Vec<&Place> = went
+    .iter()
+    .flat_map(|place| match place.bytes {
+      GIGABYTE.. => Some(place),
+      _ => None,
+    })
+    .collect();
   biggest.sort_by_key(|place| std::cmp::Reverse(place.bytes));
 
   let Ok(most) = console_core_number_conversion::index(NAMED);
@@ -113,7 +118,7 @@ fn where_it_went(went: &[Place]) -> Result<String, Never> {
 }
 
 pub fn free_in(said: &str) -> Result<Left, Never> {
-  let last = said.lines().map(str::trim).rfind(|line| !line.is_empty());
+  let last = said.trim_end().lines().next_back().map(str::trim);
 
   let bytes = match last {
     Some(bytes) => bytes,
@@ -137,21 +142,28 @@ pub fn places_in(said: &str, roots: &[String]) -> Result<Vec<Place>, Never> {
     said
       .lines()
       .flat_map(|line| line.split_once('\t'))
-      .reject(|(_, at)| root_paths.contains(at.trim()))
       .flat_map(|(size, at)| {
+        let path = at.trim();
+
+        match root_paths.get(path) {
+          Some(_) => return None,
+          None => {}
+        }
+
         let bytes = match size.trim().parse::<u64>() {
           Ok(bytes) => bytes,
           Err(_not_a_number) => return None,
         };
 
-        let name = at.trim().rsplit('/').next()?;
+        let name = path.rsplit('/').next()?;
 
-        Some((bytes, name))
-      })
-      .reject(|(_, name)| name.starts_with('.'))
-      .map(|(bytes, name)| Place {
-        name: name.to_string(),
-        bytes,
+        match name.strip_prefix('.') {
+          Some(_) => None,
+          None => Some(Place {
+            name: name.to_owned(),
+            bytes,
+          }),
+        }
       })
       .collect(),
   )

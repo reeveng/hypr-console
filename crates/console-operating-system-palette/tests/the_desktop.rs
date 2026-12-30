@@ -28,10 +28,13 @@ fn root() -> Result<PathBuf, std::io::Error> {
   repository.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
 }
 
-const IS_WORD: fn(char) -> bool = |character| character.is_alphanumeric() || character == '_';
+const IS_WORD: fn(char) -> bool = |character| match character {
+  '_' => true,
+  _ => character.is_alphanumeric(),
+};
 
 const IS_NAME: fn(char) -> bool =
-  |character| character.is_ascii_alphanumeric() || character == '_' || character == '-';
+  |character| matches!(character, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-');
 
 fn run_of(said: &str, taken: impl Fn(char) -> bool) -> Result<(&str, &str), Never> {
   let prefix = said

@@ -1,27 +1,26 @@
 //! One compositor subscription and one capture in flight for workspace clients.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use console_operating_system::unix_stream::LocalSocket;
 use console_operating_system_descriptors::{IoCondition, classify_io};
+use console_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::ops::ControlFlow;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::time::Instant;
 
 use console_compositor::socket::{self, Socket};
-use console_compositor::workspace_snapshot::{self, QueryPlan, Snapshot};
+use console_compositor::workspace_snapshot::{self, Provider, Snapshot};
 use console_concurrency::{LatestValue, WorkerStopped};
-use console_core_effect::{Cause, Clock, Exit, LiveClock, acquire_release};
+use console_core_effect::reconnect::{Round, Wait, reconnect};
+use console_core_effect::{Cause, Clock, Defect, Exit, LiveClock, acquire_release};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
-use console_core_number_conversion::fixed_index;
-use console_core_reconnect::{Round, Wait, retry_with};
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Queue, Service,
+};
 use console_core_time::monotonic_time;
 use console_operating_system::latch;
 use console_operating_system_descriptors::{Conditions, Readiness, WatchSource, wait_sources};
@@ -29,7 +28,7 @@ use console_waiting::clock::SystemMonotonicClock;
 
 use crate::ipc::Workspace;
 
-const INPUT_BYTES: u64 = 16 << 10;
+use console_compositor::native::{Shell, WorkspaceUpdate};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Ticket {
@@ -41,6 +40,7 @@ struct Ticket {
 enum Phase {
   #[default]
   Offline,
+  Exhausted,
   Opening,
   Waiting,
   Fetching {
@@ -92,8 +92,11 @@ impl EffectDependencies for Effect {
 struct Source;
 
 impl State {
-  fn fetch(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {
-    self.operation = self.operation.within_limits_add(1);
+  fn fetch(&mut self, effects: &mut impl EffectCollector<Effect>) -> Result<(), Never> {
+    self.operation = match self.operation.checked_add(1) {
+      Some(operation) => operation,
+      None => return self.exhausted(effects),
+    };
     let ticket = Ticket {
       generation: self.generation,
       operation: self.operation,
@@ -107,73 +110,133 @@ impl State {
   }
 }
 
-impl Machine for Source {
+#[doc = "Owner = workspace source and its single pending capture"]
+#[doc = "Lifetime = 1 capture ticket through reply or disconnection"]
+#[doc = "Cost = 2 effects per request"]
+#[doc = "Failure = Publish stale on loss and retire the source on counter exhaustion"]
+#[doc = "Recovery = Reconnect with a new generation after capture failure"]
+#[doc = "Late events = Match both generation and operation before publishing"]
+#[doc = "Authorize Initialize by events host -> none"]
+#[doc = "Authorize CaptureFailed by capture worker -> Publish, Reconnect"]
+#[doc = "Authorize Captured by capture worker -> Publish, Capture"]
+#[doc = "Authorize Lost by transport -> Publish"]
+#[doc = "Authorize Modified by workspace feed -> Capture, Publish"]
+#[doc = "Authorize Retry by reconnect driver -> Connect"]
+#[doc = "Authorize Subscribed by compositor connection -> Capture, Publish"]
+impl MultiEffectMachine for Source {
   type Input = ();
   type State = State;
   type Request = Request;
   type Effect = Effect;
 
-  fn initialize(_: &(), _: Option<State>, _: &mut Queue<Effect>) -> Result<State, Never> {
+  fn initialize(
+    _: &(),
+    _: Option<State>,
+    _: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<State, Never> {
     Ok(State::default())
   }
 
-  fn handle(state: State, request: Request, effects: &mut Queue<Effect>) -> Result<State, Never> {
+  fn handle(
+    state: State,
+    request: Request,
+    effects: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<State, Never> {
     state.advance(request, effects)
   }
 }
 
 impl State {
-  fn advance(mut self, request: Request, effects: &mut Queue<Effect>) -> Result<Self, Never> {
-    match (&mut self.phase, request) {
+  fn advance(
+    mut self,
+    request: Request,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<Self, Never> {
+    let Ok(()) = match (&self.phase, request) {
       (Phase::Offline, Request::Retry) => {
         self.phase = Phase::Opening;
-        let Ok(()) = effects.offer(Effect::Connect);
+        effects.offer(Effect::Connect)
       }
-      (Phase::Opening, Request::Subscribed) => {
-        self.generation = self.generation.within_limits_add(1);
-        self.revision = 0;
-        let Ok(()) = self.fetch(effects);
+      (Phase::Opening, Request::Subscribed) => self.begin_capture(effects),
+      (Phase::Opening | Phase::Waiting | Phase::Fetching { .. }, Request::Lost) => {
+        self.lost(effects)
       }
-      (Phase::Waiting, Request::Modified) => {
-        let Ok(()) = self.fetch(effects);
-      }
-      (Phase::Fetching { changed, .. }, Request::Modified) => *changed = Modification::Yes,
-      (Phase::Fetching { ticket, changed }, Request::Captured(receipt, snapshot)) => {
-        let current = (*ticket == receipt).then_some(*changed);
+      (Phase::Waiting | Phase::Fetching { .. }, event) => self.connected(event, effects),
+      (Phase::Exhausted | Phase::Offline | Phase::Opening, _) => Ok(()),
+    };
+    Ok(self)
+  }
 
-        match current {
-          Some(changed_2) => {
-            let Ok(()) = self.captured(snapshot, changed_2, effects);
-          }
-          None => {}
-        }
+  fn begin_capture(&mut self, effects: &mut impl EffectCollector<Effect>) -> Result<(), Never> {
+    self.generation = match self.generation.checked_add(1) {
+      Some(generation) => generation,
+      None => return self.exhausted(effects),
+    };
+    self.revision = 0;
+    self.fetch(effects)
+  }
+
+  fn connected(
+    &mut self,
+    request: Request,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<(), Never> {
+    match (&mut self.phase, request) {
+      (Phase::Waiting, Request::Modified) => self.fetch(effects),
+      (Phase::Fetching { changed, .. }, Request::Modified) => {
+        *changed = Modification::Yes;
+        Ok(())
+      }
+      (Phase::Fetching { ticket, changed }, Request::Captured(receipt, snapshot)) => {
+        let pending = (*ticket, *changed);
+        self.complete(receipt, pending, snapshot, effects)
       }
       (Phase::Fetching { ticket, .. }, Request::CaptureFailed(receipt)) => {
-        match (*ticket).cmp(&receipt) {
-          Ordering::Equal => {
-            let Ok(()) = self.lost(effects);
-            let Ok(()) = effects.offer(Effect::Reconnect);
-          }
-          Ordering::Less | Ordering::Greater => {}
-        }
+        let order = (*ticket).cmp(&receipt);
+        self.failed(order, effects)
       }
-      (Phase::Opening | Phase::Waiting | Phase::Fetching { .. }, Request::Lost) => {
-        let Ok(()) = self.lost(effects);
-      }
-      (_, _) => {}
+      (_, _) => Ok(()),
     }
+  }
 
-    Ok(self)
+  fn complete(
+    &mut self,
+    ticket: Ticket,
+    (expected, changed): (Ticket, Modification),
+    snapshot: Snapshot,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<(), Never> {
+    match ticket.cmp(&expected) {
+      Ordering::Equal => self.captured(snapshot, changed, effects),
+      Ordering::Less | Ordering::Greater => Ok(()),
+    }
+  }
+
+  fn failed(
+    &mut self,
+    order: Ordering,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<(), Never> {
+    match order {
+      Ordering::Equal => {
+        let Ok(()) = self.lost(effects);
+        effects.offer(Effect::Reconnect)
+      }
+      Ordering::Less | Ordering::Greater => Ok(()),
+    }
   }
 
   fn captured(
     &mut self,
     snapshot: Snapshot,
     changed: Modification,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Effect>,
   ) -> Result<(), Never> {
     self.phase = Phase::Waiting;
-    self.revision = self.revision.within_limits_add(1);
+    self.revision = match self.revision.checked_add(1) {
+      Some(revision) => revision,
+      None => return self.exhausted(effects),
+    };
     let Ok(()) = effects.offer(Effect::Publish(Workspace::Fresh {
       generation: self.generation,
       revision: self.revision,
@@ -186,7 +249,12 @@ impl State {
     }
   }
 
-  fn lost(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn exhausted(&mut self, effects: &mut impl EffectCollector<Effect>) -> Result<(), Never> {
+    self.phase = Phase::Exhausted;
+    effects.offer(Effect::Publish(Workspace::Stale))
+  }
+
+  fn lost(&mut self, effects: &mut impl EffectCollector<Effect>) -> Result<(), Never> {
     self.phase = Phase::Offline;
 
     effects.offer(Effect::Publish(Workspace::Stale))
@@ -194,13 +262,25 @@ impl State {
 }
 
 struct Capture {
-  at: PathBuf,
+  at: Provider,
   ticket: Ticket,
 }
 
 struct Captured {
   ticket: Ticket,
-  result: Result<Snapshot, workspace_snapshot::Error>,
+  result: Result<(Snapshot, Option<Shell>), workspace_snapshot::Error>,
+}
+
+impl Captured {
+  fn request(self) -> Result<(Request, Option<Shell>), Never> {
+    Ok(match self.result {
+      Ok((snapshot, shell)) => (Request::Captured(self.ticket, snapshot), shell),
+      Err(fault) => {
+        console_core_logging::debug!("capturing workspace snapshot: {fault}");
+        (Request::CaptureFailed(self.ticket), None)
+      }
+    })
+  }
 }
 
 pub(crate) struct Subscription {
@@ -208,6 +288,7 @@ pub(crate) struct Subscription {
 }
 
 pub(crate) struct Published {
+  pub(crate) shell: Option<Shell>,
   pub(crate) payload: String,
   pub(crate) fresh_at: Option<Instant>,
 }
@@ -289,11 +370,7 @@ impl Work {
     let worker = console_concurrency::HostWorkers::run(LatestValue::start(
       "workspace snapshot capture".to_owned(),
       move |task: Capture| {
-        let result = console_compositor::LocalCompositor::run(workspace_snapshot::capture_at(
-          &task.at,
-          QueryPlan::Batch,
-        ))
-        .map(|(snapshot, _timing)| snapshot);
+        let result = console_compositor::LocalCompositor::run(task.at.capture());
 
         match tell.send(Captured {
           ticket: task.ticket,
@@ -316,11 +393,11 @@ impl Work {
     })
   }
 
-  fn request(&mut self, at: &Path, ticket: Ticket) -> io::Result<()> {
+  fn request(&mut self, at: &Provider, ticket: Ticket) -> io::Result<()> {
     self
       .worker
       .submit(Capture {
-        at: at.to_path_buf(),
+        at: at.clone(),
         ticket,
       })
       .map_err(|WorkerStopped| io::Error::from(io::ErrorKind::BrokenPipe))
@@ -338,24 +415,33 @@ enum Turn {
 impl Driver {
   #[must_use]
   fn run(&mut self, clock: &impl Clock) -> Exit<(), crate::ipc::Error> {
-    let Ok(ended) = retry_with(
-      self,
-      |worker| match worker.round() {
+    let subscription = reconnect(
+      |worker: &mut Self| match worker.round() {
         Ok(Round::Another) => ControlFlow::Continue(()),
-        Ok(Round::Finished) => ControlFlow::Break(Ok(())),
+        Ok(Round::Finished) => ControlFlow::Break(Exit::Success(())),
       },
       || clock.elapsed(),
-      |worker, gap| match crate::ipc::wait_for_stop(&worker.stopping, gap) {
-        Ok(Wait::Elapsed) => ControlFlow::Continue(()),
-        Ok(Wait::Interrupted) => ControlFlow::Break(Err(Cause::Interrupt)),
-        Err(fault) => ControlFlow::Break(Err(Cause::Fail(fault))),
+      |worker, gap| {
+        let Ok(next) = worker.retry_after(gap);
+        next
       },
     );
 
-    match ended {
-      Some(Err(cause)) => Exit::Failure(cause),
-      Some(Ok(())) | None => Exit::Success(()),
+    match console_core_effect::portable::Effect::run(subscription, self) {
+      Ok(exit) => exit,
+      Err(error) => Exit::Failure(Cause::Die(Defect::Iteration(error))),
     }
+  }
+
+  fn retry_after(
+    &self,
+    gap: console_core_time::Duration,
+  ) -> Result<ControlFlow<Exit<(), crate::ipc::Error>>, Never> {
+    Ok(match crate::ipc::wait_for_stop(&self.stopping, gap) {
+      Ok(Wait::Elapsed) => ControlFlow::Continue(()),
+      Ok(Wait::Interrupted) => ControlFlow::Break(Exit::Failure(Cause::Interrupt)),
+      Err(fault) => ControlFlow::Break(Exit::Failure(Cause::Fail(fault))),
+    })
   }
 
   fn round(&mut self) -> Result<Round, Never> {
@@ -393,18 +479,18 @@ impl Driver {
 
   fn listen_continued(&mut self, opened: Option<UnixStream>) -> Result<Round, Failure> {
     let stream = opened.ok_or("missing connection")?;
-    let Ok(native) =
-      socket::Connection::native_control(&mut console_compositor::LocalCompositor::default());
-    let at = match native {
-      Some(endpoint) => endpoint,
-      None => console_compositor::LocalCompositor::run(socket::socket(Socket::Requests))?,
-    };
-    let _no_new_connection = self.run_effects(Request::Subscribed, Some(&at))?;
+    let at = console_compositor::LocalCompositor::run(Provider::session())?;
+    match at.initial() {
+      Ok(WorkspaceUpdate::Modified) => {
+        let _connected = self.run_effects(Request::Subscribed, Some(&at))?;
+      }
+      Ok(WorkspaceUpdate::Pending | WorkspaceUpdate::Disconnected) => {}
+    }
 
     self.subscribed(stream, &at)
   }
 
-  fn subscribed(&mut self, stream: UnixStream, at: &Path) -> Result<Round, Failure> {
+  fn subscribed(&mut self, stream: UnixStream, at: &Provider) -> Result<Round, Failure> {
     let listened = iterate(
       (self, stream, Vec::new()),
       |(driver, mut stream_2, mut frame)| {
@@ -424,7 +510,7 @@ impl Driver {
     &mut self,
     stream: &mut UnixStream,
     frame: &mut Vec<u8>,
-    at: &Path,
+    at: &Provider,
   ) -> Result<Turn, Failure> {
     let mut sockets = [
       WatchSource::from((&self.stopping, Conditions::READABLE)),
@@ -432,7 +518,14 @@ impl Driver {
       WatchSource::from((&self.work.ready, Conditions::READABLE)),
     ];
 
-    match classify_io(wait_sources(&mut sockets, None)) {
+    let admission = console_core_time::Duration::from_secs(2);
+    let timeout = match self.state.phase {
+      Phase::Opening => Some(&admission),
+      Phase::Waiting | Phase::Fetching { .. } => None,
+      Phase::Offline | Phase::Exhausted => return Ok(Turn::Stop),
+    };
+    match classify_io(wait_sources(&mut sockets, timeout)) {
+      Ok(0) => return Ok(Turn::Retry),
       Ok(_ready) => {}
       Err((IoCondition::Interrupted, _interrupted)) => return Ok(Turn::Continue),
       Err((_condition, error)) => return Err(Failure::from(error)),
@@ -440,6 +533,16 @@ impl Driver {
 
     let [stop, events, ready] = sockets.map(|fd| fd.observed);
 
+    self.on_ready(stream, frame, at, [stop, events, ready])
+  }
+
+  fn on_ready(
+    &mut self,
+    stream: &mut UnixStream,
+    frame: &mut Vec<u8>,
+    at: &Provider,
+    [stop, events, ready]: [Conditions; 3],
+  ) -> Result<Turn, Failure> {
     match Readiness::from(stop) {
       Readiness::Idle => {}
       Readiness::Ready(_) => return Ok(Turn::Stop),
@@ -452,23 +555,28 @@ impl Driver {
       Readiness::Ready(_) => return Ok(Turn::Retry),
     }
 
-    match Readiness::from(events & Conditions::READABLE) {
-      Readiness::Idle => {}
-      Readiness::Ready(_) => {
-        let changed = self.read_changes(stream, frame, at)?;
-
-        match changed {
-          Turn::Continue => {}
-          Turn::Retry => return Ok(Turn::Retry),
-          Turn::Stop => return Ok(Turn::Stop),
-        }
-      }
-    }
-
-    self.turn_continue(at, ready)
+    self.process_stream(stream, frame, at, (events, ready))
   }
 
-  fn turn_continue(&mut self, at: &Path, ready: Conditions) -> Result<Turn, Failure> {
+  fn process_stream(
+    &mut self,
+    stream: &mut UnixStream,
+    frame: &mut Vec<u8>,
+    at: &Provider,
+    (events, ready): (Conditions, Conditions),
+  ) -> Result<Turn, Failure> {
+    let next = match Readiness::from(events & Conditions::READABLE) {
+      Readiness::Idle => Turn::Continue,
+      Readiness::Ready(_) => self.read_changes(stream, frame, at)?,
+    };
+
+    match next {
+      Turn::Continue => self.turn_continue(at, ready),
+      Turn::Stop | Turn::Retry => Ok(next),
+    }
+  }
+
+  fn turn_continue(&mut self, at: &Provider, ready: Conditions) -> Result<Turn, Failure> {
     match Readiness::from(ready) {
       Readiness::Idle => {}
       Readiness::Ready(_) => self.finish_captures(at)?,
@@ -477,61 +585,26 @@ impl Driver {
     Ok(Turn::Continue)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the driver switched this stream to nonblocking before registering it"
-    )
-  )]
   fn read_changes(
     &mut self,
-    stream: &mut UnixStream,
+    stream: &UnixStream,
     frame: &mut Vec<u8>,
-    at: &Path,
+    at: &Provider,
   ) -> Result<Turn, Failure> {
-    let mut buffer = [0_u8; 8192];
-    let observed = match stream.read(&mut buffer) {
-      Ok(0) => return Ok(Turn::Retry),
-      Ok(bytes) => buffer.get(..bytes).ok_or("read beyond buffer")?,
-      Err(fault) => {
-        let kind = fault.kind();
-
-        let retry = matches!(kind, io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock);
-
-        return retry
-          .then_some(Turn::Continue)
-          .ok_or_else(|| Failure::from(fault));
-      }
+    let request = match at.update(stream, frame)? {
+      WorkspaceUpdate::Disconnected => return Ok(Turn::Retry),
+      WorkspaceUpdate::Pending => return Ok(Turn::Continue),
+      WorkspaceUpdate::Modified => match self.state.phase {
+        Phase::Opening => Request::Subscribed,
+        Phase::Waiting | Phase::Fetching { .. } => Request::Modified,
+        Phase::Exhausted | Phase::Offline => return Ok(Turn::Stop),
+      },
     };
-    let update = Self::read_changes_for_update(frame, at, observed)?;
-
-    self.read_update(at, update)
-  }
-
-  fn read_changes_for_update(
-    frame: &mut Vec<u8>,
-    at: &Path,
-    observed: &[u8],
-  ) -> Result<Modification, Failure> {
-    Ok(match at.extension().and_then(std::ffi::OsStr::to_str) {
-      Some("control") => Modification::Yes,
-      Some(_) | None => changed(frame, observed)?,
-    })
-  }
-
-  fn read_update(&mut self, at: &Path, update: Modification) -> Result<Turn, Failure> {
-    match update {
-      Modification::Yes => {
-        let _no_new_connection = self.run_effects(Request::Modified, Some(at))?;
-      }
-      Modification::No => {}
-    }
-
+    let _connected = self.run_effects(request, Some(at))?;
     Ok(Turn::Continue)
   }
 
-  fn finish_captures(&mut self, at: &Path) -> Result<(), Failure> {
+  fn finish_captures(&mut self, at: &Provider) -> Result<(), Failure> {
     let Ok(()) = latch::LocalWakeups::run(latch::drain(&self.work.ready));
 
     for _result in 0..2 {
@@ -542,15 +615,8 @@ impl Driver {
           return Err(Failure::from(fault));
         }
       };
-      let request = match completed.result {
-        Ok(snapshot) => Request::Captured(completed.ticket, snapshot),
-        Err(fault) => {
-          console_core_logging::debug!("capturing workspace snapshot: {fault}");
-
-          Request::CaptureFailed(completed.ticket)
-        }
-      };
-      let _no_new_connection = self.run_effects(request, Some(at))?;
+      let Ok((request, shell)) = completed.request();
+      let _no_new_connection = self.apply(request, Some(at), shell)?;
     }
 
     Ok(())
@@ -559,31 +625,37 @@ impl Driver {
   fn run_effects(
     &mut self,
     request: Request,
-    at: Option<&Path>,
+    at: Option<&Provider>,
   ) -> Result<Option<UnixStream>, Box<dyn std::error::Error>> {
+    self.apply(request, at, None)
+  }
+
+  fn apply(
+    &mut self,
+    request: Request,
+    at: Option<&Provider>,
+    shell: Option<Shell>,
+  ) -> Result<Option<UnixStream>, Failure> {
     let Ok(state) = Source::handle(std::mem::take(&mut self.state), request, &mut self.effects);
     self.state = state;
     let Ok(effects) = self.effects.drain();
     let mut connected = None;
+    let mut output = Output {
+      shell,
+      work: &mut self.work,
+      at,
+      updates: &self.updates,
+      wake: &mut self.wake,
+    };
 
     for effect in effects {
-      match effect {
-        Effect::Connect => {
-          let stream = Self::run_connect()?;
-          connected = Some(stream);
-        }
-        Effect::Capture(ticket) => {
-          let at_2 = at.ok_or("missing compositor request socket")?;
-          self.work.request(at_2, ticket)?;
-        }
-        Effect::Publish(workspace) => {
-          publish(&self.updates, &mut self.wake, workspace)?;
-        }
-        Effect::Reconnect => return Err(Failure::from("a workspace capture failed")),
-      }
+      output.perform(effect, &mut connected)?;
     }
 
-    Ok(connected)
+    match self.state.phase {
+      Phase::Exhausted => Err(Failure::from("workspace identity exhausted")),
+      Phase::Offline | Phase::Opening | Phase::Waiting | Phase::Fetching { .. } => Ok(connected),
+    }
   }
 
   fn run_connect() -> Result<UnixStream, Box<dyn std::error::Error>> {
@@ -597,10 +669,45 @@ impl Driver {
   }
 }
 
+struct Output<'a> {
+  shell: Option<Shell>,
+  work: &'a mut Work,
+  at: Option<&'a Provider>,
+  updates: &'a SyncSender<Published>,
+  wake: &'a mut File,
+}
+
+impl Output<'_> {
+  fn perform(
+    &mut self,
+    effect: Effect,
+    connected: &mut Option<UnixStream>,
+  ) -> Result<(), Failure> {
+    match effect {
+      Effect::Connect => {
+        let stream = Driver::run_connect()?;
+        *connected = Some(stream);
+        Ok(())
+      }
+      Effect::Capture(ticket) => self.capture(ticket),
+      Effect::Publish(workspace) => {
+        publish(self.updates, self.wake, workspace, self.shell.take())
+      }
+      Effect::Reconnect => Err(Failure::from("a workspace capture failed")),
+    }
+  }
+
+  fn capture(&mut self, ticket: Ticket) -> Result<(), Failure> {
+    let at = self.at.ok_or("missing compositor request socket")?;
+    self.work.request(at, ticket).map_err(Failure::from)
+  }
+}
+
 fn publish(
   updates: &SyncSender<Published>,
   wake: &mut File,
   workspace: Workspace,
+  shell: Option<Shell>,
 ) -> Result<(), Failure> {
   let fresh_at = match workspace {
     Workspace::Stale => None,
@@ -610,17 +717,11 @@ fn publish(
     }
   };
   let payload = serde_json::to_string(&workspace)?;
-  updates.send(Published { payload, fresh_at })?;
-
-  publish_continued(updates, wake, workspace)
-}
-
-fn publish_continued(
-  updates: &SyncSender<Published>,
-  wake: &mut File,
-  workspace: Workspace,
-) -> Result<(), Failure> {
-  let _ = (&updates, &workspace);
+  updates.send(Published {
+    payload,
+    fresh_at,
+    shell: fresh_at.and(shell),
+  })?;
 
   match wake.write(&[1]) {
     Ok(_notified) => Ok(()),
@@ -631,73 +732,6 @@ fn publish_continued(
   }
 }
 
-fn changed(frame: &mut Vec<u8>, bytes: &[u8]) -> io::Result<Modification> {
-  let mut update = Modification::No;
-
-  for part in bytes.split_inclusive(|byte| *byte == b'\n') {
-    let Ok(total) = fixed_index(frame.len().within_limits_add(part.len()));
-
-    match total.cmp(&INPUT_BYTES) {
-      Ordering::Greater => {
-        return Err(io::Error::new(
-          io::ErrorKind::InvalidData,
-          "compositor event too large",
-        ));
-      }
-      Ordering::Less | Ordering::Equal => frame.extend_from_slice(part),
-    }
-
-    match part.last() {
-      Some(b'\n') => {
-        let Ok(()) = changed_for_part(frame, &mut update);
-      }
-      Some(_) | None => {}
-    }
-  }
-
-  Ok(update)
-}
-
-fn changed_for_part(
-  frame: &mut Vec<u8>,
-  update: &mut Modification,
-) -> core::result::Result<(), Never> {
-  let Ok(observed) = event_changed(frame);
-  *update = match (*update, observed) {
-    (Modification::Yes, _) | (_, Modification::Yes) => Modification::Yes,
-    (Modification::No, Modification::No) => Modification::No,
-  };
-  frame.clear();
-  Ok(())
-}
-
-fn event_changed(frame: &[u8]) -> Result<Modification, Never> {
-  let word = frame.split(|byte| *byte == b'>').next();
-
-  Ok(match word {
-    Some(
-      b"workspacev2"
-      | b"focusedmon"
-      | b"createworkspacev2"
-      | b"destroyworkspacev2"
-      | b"moveworkspacev2"
-      | b"renameworkspace"
-      | b"activespecial"
-      | b"openwindow"
-      | b"closewindow"
-      | b"movewindowv2"
-      | b"windowtitlev2"
-      | b"pin"
-      | b"changefloatingmode"
-      | b"fullscreen"
-      | b"monitoraddedv2"
-      | b"monitorremovedv2"
-      | b"configreloaded",
-    ) => Modification::Yes,
-    Some(_) | None => Modification::No,
-  })
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -705,11 +739,59 @@ mod tests {
   #[must_use]
   fn sample() -> Result<Snapshot, Never> {
     Ok(Snapshot {
+      focused: None,
+      layers: Vec::new(),
       front: None,
       workspaces: Vec::new(),
       clients: Vec::new(),
       monitors: Vec::new(),
     })
+  }
+
+  #[test]
+  fn exhausted_counters_retire_the_source_without_reusing_an_identity() {
+    let ticket = Ticket {
+      generation: 1,
+      operation: 1,
+    };
+    let Ok(snapshot) = sample();
+    let fetching = Phase::Fetching {
+      ticket,
+      changed: Modification::No,
+    };
+
+    for (state, request) in [
+      (
+        State {
+          phase: Phase::Opening,
+          generation: u64::MAX,
+          ..State::default()
+        },
+        Request::Subscribed,
+      ),
+      (
+        State {
+          phase: Phase::Waiting,
+          operation: u64::MAX,
+          ..State::default()
+        },
+        Request::Modified,
+      ),
+      (
+        State {
+          phase: fetching,
+          revision: u64::MAX,
+          ..State::default()
+        },
+        Request::Captured(ticket, snapshot),
+      ),
+    ] {
+      let Ok(retired) = Source::transition(state, request);
+      assert_eq!(retired.effects, [Effect::Publish(Workspace::Stale)]);
+      assert_eq!(retired.state.phase, Phase::Exhausted);
+      let Ok(late) = Source::transition(retired.state, Request::Retry);
+      assert!(late.effects.is_empty());
+    }
   }
 
   #[test]
@@ -755,6 +837,27 @@ mod tests {
   }
 
   #[test]
+  fn an_active_capture_failure_marks_the_snapshot_stale_before_reconnecting() {
+    let Ok(initial) = Source::initial_transition(&(), None);
+    let Ok(opening) = Source::transition(initial.state, Request::Retry);
+    let Ok(active) = Source::transition(opening.state, Request::Subscribed);
+    let ticket = Ticket {
+      generation: 1,
+      operation: 1,
+    };
+    assert_eq!(active.effects, [Effect::Capture(ticket)]);
+    let Ok(failed) = Source::transition(active.state, Request::CaptureFailed(ticket));
+    assert_eq!(failed.state.phase, Phase::Offline);
+    assert_eq!(
+      failed.effects,
+      [Effect::Publish(Workspace::Stale), Effect::Reconnect]
+    );
+    let Ok(retry) = Source::transition(failed.state, Request::Retry);
+    assert_eq!(retry.state.phase, Phase::Opening);
+    assert_eq!(retry.effects, [Effect::Connect]);
+  }
+
+  #[test]
   fn changes_during_capture_request_one_more_capture() {
     let Ok(snapshot) = sample();
     let Ok(initial) = Source::initial_transition(&(), None);
@@ -788,17 +891,5 @@ mod tests {
         })
       ]
     );
-  }
-
-  #[test]
-  fn a_split_compositor_event_is_consumed_once() -> io::Result<()> {
-    let mut partial = Vec::new();
-    let first = changed(&mut partial, b"work")?;
-    assert_eq!(first, Modification::No);
-    let second = changed(&mut partial, b"spacev2>>2,terminal\nopenlayer>>bar\n")?;
-    assert_eq!(second, Modification::Yes);
-    assert!(partial.is_empty());
-
-    Ok(())
   }
 }

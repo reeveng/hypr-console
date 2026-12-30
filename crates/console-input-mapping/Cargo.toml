@@ -17,6 +17,8 @@ name = "console-input-binding-prompt"
 path = "src/bin/console-input-binding-prompt.rs"
 
 [dependencies]
+console-core-schema.workspace = true
+console-events-client.workspace = true
 console-core-arithmetic.workspace = true
 console-core-failures.workspace = true
 console-core-time.workspace = true
@@ -36,6 +38,7 @@ console-operating-system-unix = { path = "../console-operating-system-unix" }
 console-input-controller.workspace = true
 console-core-external-programs.workspace = true
 console-input-bindings.workspace = true
+console-input-configuration = { workspace = true, features = ["bindings"] }
 console-input-gamepad.workspace = true
 console-input-focus.workspace = true
 console-panel-user-interface.workspace = true

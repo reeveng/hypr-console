@@ -72,15 +72,6 @@ pub enum Where {
   OffIt,
 }
 
-impl From<bool> for Where {
-  fn from(on_screen: bool) -> Self {
-    match on_screen {
-      true => Self::OnTheScreen,
-      false => Self::OffIt,
-    }
-  }
-}
-
 pub const IN: Flag = Flag {
   spelling: "--in",
   takes: Takes::Value("NAMESPACE"),
@@ -220,8 +211,7 @@ fn action(
     (Some(DRAG), _no_notches, [_, ..]) => Ok(PointerAction::Drag(rest)),
     (Some(DRAG), _no_notches, []) => Err(Reason::MissingOperands(PLACE.to_vec())),
     (None, _no_notches, []) => Ok(PointerAction::None),
-    (Some(_click_or_scroll), Some(notches_2), []) => Ok(PointerAction::Scroll(notches_2)),
-    (Some(_click), None, []) => Ok(PointerAction::Click),
+    (Some(_), amount, []) => Ok(amount.map_or(PointerAction::Click, PointerAction::Scroll)),
     (Some(_) | None, _notches, [_, ..]) => Err(Reason::ExtraArgument(extra)),
   })
 }
@@ -255,11 +245,10 @@ pub fn from_the_corner(at: Point<u32>, corner: Point<i64>) -> Result<Point<u32>,
 }
 
 pub fn on_the_screen(at: Point<u32>, room: Size<u32>) -> Result<Where, Never> {
-  Ok(Where::from(
-    [(at.x, room.width), (at.y, room.height)]
-      .into_iter()
-      .all(|(lower, upper)| lower <= upper),
-  ))
+  Ok(match console_screen::logical_position(at, room) {
+    Ok(_) => Where::OnTheScreen,
+    Err(console_screen::OffScreen { .. }) => Where::OffIt,
+  })
 }
 
 pub fn approach(at: Point<u32>, room: Size<u32>) -> Result<Point<u32>, Never> {

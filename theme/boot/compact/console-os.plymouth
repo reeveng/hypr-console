@@ -1,0 +1,30 @@
+[Plymouth Theme]
+Name=Console OS
+Description=Static Console OS logo with the standard Plymouth unlock prompt
+ModuleName=two-step
+
+[two-step]
+ImageDir=/usr/share/plymouth/themes/console-os-compact
+BackgroundStartColor=0x110b12
+BackgroundEndColor=0x110b12
+WatermarkHorizontalAlignment=.5
+WatermarkVerticalAlignment=.45
+DialogHorizontalAlignment=.5
+DialogVerticalAlignment=.76
+TitleHorizontalAlignment=.5
+TitleVerticalAlignment=.76
+HorizontalAlignment=.5
+VerticalAlignment=.85
+Transition=none
+
+[boot-up]
+UseAnimation=false
+UseEndAnimation=false
+
+[shutdown]
+UseAnimation=false
+UseEndAnimation=false
+
+[reboot]
+UseAnimation=false
+UseEndAnimation=false

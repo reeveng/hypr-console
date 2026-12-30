@@ -55,8 +55,15 @@ pub fn open_read_write(at: &Path) -> io::Result<File> {
   Ok(File::from(descriptor))
 }
 
+const NONBLOCKING_READ: OFlags = OFlags::RDONLY.union(OFlags::NONBLOCK);
+
+pub fn open_nonblocking_read(at: &Path) -> io::Result<File> {
+  let descriptor = rustix::fs::open(at, NONBLOCKING_READ | OFlags::CLOEXEC, Mode::empty())?;
+  Ok(File::from(descriptor))
+}
+
 pub fn open_nonblocking_read_at(parent: impl AsFd, at: &Path) -> io::Result<File> {
-  let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+  let flags = NONBLOCKING_READ | OFlags::NOFOLLOW | OFlags::CLOEXEC;
   let descriptor = rustix::fs::openat(parent, at, flags, Mode::empty())?;
   Ok(File::from(descriptor))
 }
@@ -84,10 +91,6 @@ pub fn symbolic_link(from: &Path, to: &Path) -> std::io::Result<()> {
 pub struct Ownership {
   pub user: u32,
   pub group: u32,
-}
-
-pub fn set_owner(at: &Path, owner: Ownership) -> std::io::Result<()> {
-  std::os::unix::fs::chown(at, Some(owner.user), Some(owner.group))
 }
 
 pub fn open_append(
@@ -208,6 +211,14 @@ pub mod portable {
 
   pub fn copy_range(
     _range: std::ops::Range<u64>,
+    _files: (std::os::fd::BorrowedFd<'_>, std::os::fd::BorrowedFd<'_>),
+  ) -> std::io::Result<u64> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+  }
+
+  pub fn copy_range_at(
+    _range: std::ops::Range<u64>,
+    _target: u64,
     _files: (std::os::fd::BorrowedFd<'_>, std::os::fd::BorrowedFd<'_>),
   ) -> std::io::Result<u64> {
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))

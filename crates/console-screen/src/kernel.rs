@@ -30,7 +30,7 @@ use console_core_atomic_writes::{Effect, filesystem};
 use console_core_geometry::Size;
 use console_core_never::Never;
 
-use crate::{Canvas, INTERNAL, Mounted};
+use crate::{Canvas, Mounted};
 
 pub const DRM: &str = "/sys/class/drm";
 
@@ -246,8 +246,8 @@ pub fn panel<Dependency: FileSystem>(
 ) -> impl Effect<Option<Panel>, Never, Dependency> {
   move |files: &mut Dependency| {
     let Ok(every) = find_panels(under).run(files);
-    let built_in = every.iter().find(|panel| panel.named.starts_with(INTERNAL));
-    Ok(built_in.or_else(|| every.first()).cloned())
+    let Ok(chosen) = crate::preferred(&every, |panel| &panel.named);
+    Ok(chosen.cloned())
   }
 }
 

@@ -18,8 +18,7 @@
 //! only offers it, so `console_default_applications::clock` is where it lives
 //! and both of them read the one answer.
 
-use console_core_iteration::reject::*;
-use std::cmp::Ordering;
+use console_core_schema::{Identity, Schema};
 use std::collections::BTreeSet;
 
 use console_core_never::Never;
@@ -34,9 +33,10 @@ pub fn zones(said: &str) -> Result<Vec<String>, Never> {
   Ok(
     said
       .lines()
-      .map(str::trim)
-      .reject(|line| line.is_empty())
-      .map(str::to_string)
+      .flat_map(|line| {
+        let Ok(zone) = parse_zone(line);
+        zone
+      })
       .collect(),
   )
 }
@@ -80,17 +80,14 @@ pub fn places(zones: &[String], region: &str) -> Result<Vec<Place>, Never> {
   for zone in zones {
     let Ok(part) = part_of(zone);
 
-    match part.as_str().cmp(region) {
-      Ordering::Equal => {
-        let Ok(says) = says(zone);
-
-        kept.push(Place {
-          zone: zone.clone(),
-          says,
-        });
+    let Ok(place) = Identity::<&str>::SCHEMA.when_equivalent(&part.as_str(), &region, || {
+      let Ok(says) = says(zone);
+      Place {
+        zone: zone.clone(),
+        says,
       }
-      Ordering::Less | Ordering::Greater => {}
-    }
+    });
+    kept.extend(place);
   }
 
   kept.sort_by_key(|place| place.says.to_lowercase());

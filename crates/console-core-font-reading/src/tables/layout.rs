@@ -1,7 +1,6 @@
 //! OpenType Layout common table formats
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_iteration::reject::*;
 #[cfg(feature = "std")]
 mod closure;
 
@@ -13,7 +12,7 @@ use console_core_computer_concepts::Equality;
 use core::cmp::Ordering;
 
 pub use lookup_flag::LookupFlag;
-pub use script::{ScriptTags, SelectedScript, UNICODE_TO_NEW_OPENTYPE_SCRIPT_TAGS};
+pub use script::{ScriptSource, ScriptTags, SelectedScript, UNICODE_TO_NEW_OPENTYPE_SCRIPT_TAGS};
 
 use super::variations::DeltaSetIndex;
 
@@ -386,6 +385,24 @@ impl<'a> CoverageTable<'a> {
   }
 }
 
+#[cfg(feature = "std")]
+fn common_glyph(glyphs: &IntSet<GlyphId>, glyph: GlyphId) -> Result<Option<GlyphId>, Never> {
+  let Ok(presence) = glyphs.contains(glyph);
+
+  Ok(match presence {
+    crate::Presence::Present => Some(glyph),
+    crate::Presence::Absent => None,
+  })
+}
+
+#[cfg(feature = "std")]
+fn coverage_overlap(found: Option<GlyphId>) -> Result<crate::Overlap, Never> {
+  Ok(match found {
+    Some(_) => crate::Overlap::Intersecting,
+    None => crate::Overlap::Disjoint,
+  })
+}
+
 impl CoverageFormat1<'_> {
   #[inline]
   #[must_use]
@@ -431,7 +448,7 @@ impl CoverageFormat1<'_> {
     };
     let Ok(value_43) = glyphs.len();
 
-    let intersects = match ::core::cmp::PartialOrd::partial_cmp(
+    match ::core::cmp::PartialOrd::partial_cmp(
       &(glyph_count),
       &(::core::primitive::u32::wrapping_mul(
         {
@@ -442,23 +459,18 @@ impl CoverageFormat1<'_> {
       )),
     ) {
       Some(::core::cmp::Ordering::Greater) => {
-        let Ok(mut value_66) = glyphs.iter();
-
-        value_66.any(|g| self.get(g).is_some())
+        let Ok(mut candidates) = glyphs.iter();
+        coverage_overlap(candidates.find_map(|glyph| self.get(glyph).map(|_| glyph)))
       }
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
         let Ok(glyph_array) = self.glyph_array();
-
-        glyph_array.iter().any(|g| {
-          let Ok(value_44) = g.get();
-
-          let Ok(value_78) = glyphs.contains(GlyphId::from(value_44));
-
-          value_78 == console_core_integer_sets::Presence::Present
-        })
+        coverage_overlap(glyph_array.iter().find_map(|encoded| {
+          let Ok(id) = encoded.get();
+          let Ok(shared) = common_glyph(glyphs, GlyphId::from(id));
+          shared
+        }))
       }
-    };
-    Ok(crate::Overlap::from(intersects))
+    }
   }
 
   #[cfg(feature = "std")]
@@ -495,17 +507,10 @@ impl CoverageFormat1<'_> {
 
           glyph_array
             .iter()
-            .reject(|g| {
-              let Ok(value_49) = g.get();
-
-              let Ok(value_79) = glyphs.contains(GlyphId::from(value_49));
-
-              value_79 != console_core_integer_sets::Presence::Present
-            })
-            .map(|g| {
-              let Ok(value_72) = g.get();
-
-              GlyphId::from(value_72)
+            .flat_map(|encoded| {
+              let Ok(id) = encoded.get();
+              let Ok(shared) = common_glyph(glyphs, GlyphId::from(id));
+              shared
             })
             .collect()
         }
@@ -608,7 +613,7 @@ impl CoverageFormat2<'_> {
     };
     let Ok(value_81) = glyphs.len();
 
-    let intersects = match ::core::cmp::PartialOrd::partial_cmp(
+    match ::core::cmp::PartialOrd::partial_cmp(
       &(range_count),
       &(::core::primitive::u32::wrapping_mul(
         {
@@ -619,17 +624,24 @@ impl CoverageFormat2<'_> {
       )),
     ) {
       Some(::core::cmp::Ordering::Greater) => {
-        let Ok(mut value_82) = glyphs.iter();
-
-        value_82.any(|g| self.get(g).is_some())
+        let Ok(mut candidates) = glyphs.iter();
+        coverage_overlap(candidates.find_map(|glyph| self.get(glyph).map(|_| glyph)))
       }
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
-        let Ok(range_records) = self.range_records();
+        let Ok(records) = self.range_records();
 
-        range_records.iter().any(|record| record.intersects(glyphs))
+        for record in records {
+          let Ok(overlap) = record.overlap(glyphs);
+
+          match overlap {
+            crate::Overlap::Intersecting => return Ok(overlap),
+            crate::Overlap::Disjoint => {}
+          }
+        }
+
+        Ok(crate::Overlap::Disjoint)
       }
-    };
-    Ok(crate::Overlap::from(intersects))
+    }
   }
 
   #[cfg(feature = "std")]
@@ -773,15 +785,14 @@ impl RangeRecord {
     )
   )]
   pub fn intersects(&self, glyphs: &IntSet<GlyphId>) -> bool {
-    let Ok(start_glyph_id) = self.start_glyph_id();
-    let Ok(value_12) = glyphs.intersects_range(
-      GlyphId::from(start_glyph_id)..=GlyphId::from({
-        let Ok(explicit_value) = self.end_glyph_id();
-        explicit_value
-      }),
-    );
+    matches!(self.overlap(glyphs), Ok(crate::Overlap::Intersecting))
+  }
 
-    value_12 == console_core_integer_sets::Overlap::Intersecting
+  #[cfg(feature = "std")]
+  fn overlap(&self, glyphs: &IntSet<GlyphId>) -> Result<crate::Overlap, Never> {
+    let Ok(start) = self.start_glyph_id();
+    let Ok(end) = self.end_glyph_id();
+    glyphs.intersects_range(GlyphId::from(start)..=GlyphId::from(end))
   }
 
   #[must_use]

@@ -85,9 +85,8 @@ workspace = true
 [dev-dependencies.console-core-font-fixtures]
 path = "../console-core-font-fixtures"
 
-[dev-dependencies.console-core-curve-geometry]
+[dev-dependencies.kurbo]
 workspace = true
-features = ["std"]
 
 [dev-dependencies.console-core-font-reading]
 path = "../console-core-font-reading"

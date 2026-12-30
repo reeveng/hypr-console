@@ -3,10 +3,10 @@
 #![forbid(unsafe_code)]
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_iteration::reject::*;
 use console_core_places::session::LocalSessions;
 use console_core_places::{LocalPlaces, Locations};
 use console_core_time::Duration;
+use console_waiting::clock::Instant;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs::File;
@@ -14,7 +14,6 @@ use std::io;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Instant;
 
 use console_browser_renderer::privacy::{self, Browsing, Retention};
 use console_browser_renderer::{
@@ -27,8 +26,11 @@ use console_core_external_programs::{LocalPrograms, Programs};
 use console_core_geometry::{Containment, Point, Rectangle, Size};
 use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
+use console_core_operation_slots::{InsertError, OperationSlot, SlotEntry};
+use console_core_schema::{Equivalence, Identity, Schema};
 use console_core_state_machine::portable::run_shared;
-use console_core_state_machine::{Machine, refresh};
+use console_core_state_machine::{MultiEffectMachine, refresh};
+use console_core_text_boundaries::{ClusterKind, UnicodeSegmentation};
 use console_core_time::MonotonicClock;
 use console_core_web_engine::{
   DownloadState, Event, FindDirection, FrameLayout, LoadEvent, PageCommand, PageInput,
@@ -36,6 +38,7 @@ use console_core_web_engine::{
 };
 use console_default_applications::engines;
 use console_input_key_symbols::Keysym;
+use console_operating_system::recovery::{Outcome, Participant};
 use console_panel_user_interface::field::menu;
 use console_panel_user_interface::ui::painting::{self, Frame};
 use console_panel_user_interface::ui::shapes::{Picture, Pixels};
@@ -44,10 +47,12 @@ use console_panel_user_interface::ui::surface::{
   Closed, KeyPress, KeyboardFocus, LayerSupport, Part, PhysicalKeyPress, PointerEvent, Surface,
   Visible, Window,
 };
+use console_panel_user_interface::ui::tabs::Direction;
+use console_panel_user_interface::ui::{browsing, tabs};
 use console_waiting::clock::SystemMonotonicClock;
 
 use crate::clipboard::LocalClipboard;
-use crate::download_catalog::{self, FileAction, LocalCatalogWorkers, Scanner, WatchChange};
+use crate::download_catalogue::{self, FileAction, LocalCatalogueWorkers, Scanner, WatchChange};
 use crate::download_refresh::{self, DownloadRefresh};
 use crate::download_view::{self, FileProgress};
 use crate::downloads::{self, LocalDownloadActions, open_in_desktop};
@@ -58,8 +63,8 @@ use crate::reader::{Article, Mode, Reader, ReaderText, TextSize};
 use crate::renderer::{PrivateChromium, Renderer, RendererProcesses, Worker};
 use crate::settings;
 use crate::toolbar::{
-  self, Action, ButtonAvailability, Direction, DownloadsPanel, Edit, EntryMode, MAX_TABS,
-  Navigation, NewTab, PageLoad, PageTool, Status, TabLabel, TextPrompt, Toolbar, ToolbarChange,
+  self, Action, ButtonAvailability, DownloadsPanel, Edit, EntryMode, MAX_TABS, Navigation,
+  NewTab, PageLoad, PageTool, Status, TAB_ID, TabLabel, TextPrompt, Toolbar, ToolbarChange,
   WindowCommand,
 };
 use console_panel_user_interface::scrolling::LogicalPixels;
@@ -150,6 +155,7 @@ const COMMAND: Command = Command {
 struct Browser {
   surface: Surface,
   toolbar: Toolbar,
+  shortcuts: browsing::Controls,
   programs: RendererPrograms,
   default_engine: Renderer,
   active: Tab,
@@ -198,29 +204,10 @@ fn interrupt_download(notice: &mut Option<DownloadNotice>, tab: u32) -> Result<(
   }
 }
 
-#[derive(Default)]
-enum ClipboardSelection {
-  #[default]
-  Idle,
-  Waiting(u64),
-  Ready(String),
-}
-
-impl ClipboardSelection {
-  fn accept(&mut self, id: u64, text: String) -> Result<(), Never> {
-    let expected = match self {
-      Self::Waiting(pending) => *pending,
-      Self::Idle | Self::Ready(_) => return Ok(()),
-    };
-
-    match (expected.cmp(&id), text.as_str()) {
-      (std::cmp::Ordering::Equal, "") => *self = Self::Idle,
-      (std::cmp::Ordering::Equal, _) => *self = Self::Ready(text),
-      (std::cmp::Ordering::Less | std::cmp::Ordering::Greater, _) => {}
-    }
-
-    Ok(())
-  }
+#[derive(Clone, Copy)]
+enum TextTool {
+  Selection,
+  Article(Mode),
 }
 
 enum FindStatus {
@@ -229,32 +216,9 @@ enum FindStatus {
   NoMatches,
 }
 
-impl From<bool> for FindStatus {
-  fn from(found: bool) -> Self {
-    match found {
-      true => Self::Found,
-      false => Self::NoMatches,
-    }
-  }
-}
-
 enum TabUpdate {
   Unchanged,
   Modified,
-}
-
-impl From<bool> for TabUpdate {
-  fn from(changed: bool) -> Self {
-    match changed {
-      true => Self::Modified,
-      false => Self::Unchanged,
-    }
-  }
-}
-
-enum Shortcut {
-  Handled,
-  Unclaimed,
 }
 
 enum PreviousTab {
@@ -269,16 +233,16 @@ struct Tab {
   opener: Option<String>,
   upload: Option<u64>,
   local_selection: Option<PathBuf>,
-  selection: ClipboardSelection,
+  #[doc = "An accepted selection waits here for clipboard delivery after the renderer batch."]
+  selection: OperationSlot<(), Option<String>>,
   find: String,
   find_status: FindStatus,
   zoom: u16,
-  worker: Option<Worker>,
+  connection: RendererConnection,
   address: String,
   title: String,
   page: PageFrame,
   loading: PageLoad,
-  tool_id: u64,
   reader_text_size: u32,
 }
 
@@ -328,9 +292,9 @@ impl RendererPrograms {
     Ok(
       Renderer::ALL
         .into_iter()
-        .reject(|renderer| {
-          let Ok(path) = self.path(*renderer);
-          path.is_none()
+        .flat_map(|renderer| {
+          let Ok(path) = self.path(renderer);
+          path.map(|_| renderer)
         })
         .collect(),
     )
@@ -364,7 +328,8 @@ struct PageFrame {
   picture: Option<Pixels>,
   receiving: Vec<u8>,
   redraw: Redraw,
-  reader: Reader,
+  #[doc = "An outstanding article owns the desired mode. Between requests the slot holds the view."]
+  reader: OperationSlot<Mode, Reader>,
 }
 
 struct ToolbarFrame {
@@ -399,7 +364,7 @@ fn launch_arguments(mut args: Vec<OsString>) -> Result<Vec<String>, OsString> {
 fn launch_path(argument: &mut OsString) -> Result<(), Never> {
   let path = Path::new(&*argument);
 
-  match LocalAddress::from(path.is_absolute()) {
+  match LocalAddress::from(path) {
     LocalAddress::Absolute => {
       let Ok(url) = console_core_file_uniform_resource_locators::url(path);
       *argument = OsString::from(url);
@@ -413,7 +378,7 @@ fn launch_path(argument: &mut OsString) -> Result<(), Never> {
 fn resolve(typed: &str) -> Result<Option<String>, Never> {
   let path = Path::new(typed);
 
-  match LocalAddress::from(path.is_absolute()) {
+  match LocalAddress::from(path) {
     LocalAddress::Absolute => {
       return console_core_file_uniform_resource_locators::url(path).map(Some);
     }
@@ -429,12 +394,10 @@ fn resolve(typed: &str) -> Result<Option<String>, Never> {
 }
 
 fn resolve_external(address: &str) -> Result<Option<String>, Never> {
-  let file = address
-    .split_once(':')
-    .reject(|(scheme, _)| !scheme.eq_ignore_ascii_case("file"));
+  let Ok(file) = engines::Scheme::File.suffix(address);
 
   match file {
-    Some((_, rest)) => {
+    Some(rest) => {
       let Ok(local) = crate::session::local_file(rest);
       return Ok(local.map(|_| address.to_owned()));
     }
@@ -453,12 +416,11 @@ fn resolve_web(address: &str) -> Result<Option<String>, Never> {
   };
   let Ok(destination) = engines::address(address, selected);
 
-  let web = destination.reject(|url| {
-    !url.split_once("://").is_some_and(|(scheme, _)| {
-      ["http", "https"]
-        .iter()
-        .any(|name| scheme.eq_ignore_ascii_case(name))
-    })
+  let web = destination.and_then(|url| {
+    let Ok(suffix) = engines::Scheme::Web.suffix(&url);
+    let rest = suffix?;
+    rest.strip_prefix("//")?;
+    Some(url)
   });
   web.map(privacy::clean_web_address).transpose()
 }
@@ -506,6 +468,7 @@ impl Tab {
     renderer: Renderer,
     address: String,
   ) -> core::result::Result<Self, console_core_never::Never> {
+    let Ok(reader) = OperationSlot::vacant(Reader::Hidden, 0);
     Ok(Self {
       id,
       mode,
@@ -513,21 +476,20 @@ impl Tab {
       opener: None,
       upload: None,
       local_selection: None,
-      selection: ClipboardSelection::Idle,
+      selection: OperationSlot::EMPTY,
       find: String::new(),
       find_status: FindStatus::Unreported,
       zoom: 100,
-      worker: None,
+      connection: RendererConnection::Disconnected,
       address,
       title: TITLE.to_owned(),
       page: PageFrame {
         picture: None,
         receiving: Vec::new(),
         redraw: Redraw::Requested,
-        reader: Reader::Hidden,
+        reader,
       },
       loading: PageLoad::Ready,
-      tool_id: 0,
       reader_text_size: crate::reader::DEFAULT_TEXT_SIZE,
     })
   }
@@ -552,15 +514,14 @@ impl Tab {
     let address = self.open_in_worker(&worker, viewport, services)?;
 
     self.local_selection = None;
-    self.worker = Some(worker);
+    self.connection = RendererConnection::Connected(worker);
     self.address = address;
     self.renderer = renderer;
     self.page.picture = None;
     self.opener = None;
     self.upload = None;
-    self.selection = ClipboardSelection::Idle;
     self.find_status = FindStatus::Unreported;
-    let Ok(()) = self.hide_reader();
+    let Ok(()) = self.leave_page();
     self.loading = PageLoad::Loading;
     self.title = TITLE.to_owned();
     Ok(())
@@ -605,9 +566,9 @@ impl Tab {
     &self,
     request: Request,
   ) -> impl Effect<(), io::Error, Channel> {
-    move |channel: &mut Channel| match &self.worker {
-      Some(worker) => worker.request(&request).run(channel),
-      None => Ok(()),
+    move |channel: &mut Channel| match &self.connection {
+      RendererConnection::Connected(worker) => worker.request(&request).run(channel),
+      RendererConnection::Disconnected => Ok(()),
     }
   }
 
@@ -632,7 +593,8 @@ impl Tab {
       ("" | TITLE, address) => address,
       (named, _) => named,
     };
-    let title: String = text.chars().take(160).collect();
+    let Ok(characters) = text.graphemes(ClusterKind::Extended);
+    let title: String = characters.take(160).collect();
 
     Ok(match self.find_status {
       FindStatus::NoMatches => format!("No matches — {title}"),
@@ -653,59 +615,95 @@ impl Tab {
     }
   }
 
-  fn hide_reader(&mut self) -> core::result::Result<(), console_core_never::Never> {
-    {
-      self.page.reader = Reader::Hidden;
-      self.page.redraw = Redraw::Requested;
-    };
-
-    Ok(())
+  fn leave_page(&mut self) -> Result<(), Never> {
+    let Ok(()) = self.selection.clear(None);
+    self.hide_reader()
   }
 
-  fn next_tool(&mut self) -> io::Result<u64> {
-    let next = self
-      .tool_id
-      .checked_add(1)
-      .ok_or_else(|| io::Error::other("page request numbers exhausted"))?;
-    self.tool_id = next;
-
-    Ok(next)
-  }
-
-  fn read(&mut self, mode: Mode) -> io::Result<()> {
-    let Ok(own_mode) = self.page.reader.mode();
-
-    match ReaderMode::from(own_mode == Some(mode)) {
-      ReaderMode::Unchanged => {
-        let Ok(()) = self.hide_reader();
-        return Ok(());
-      }
-      ReaderMode::Modified => {}
-    }
-
-    match &mut self.page.reader {
-      Reader::Open { mode: current, .. } | Reader::Pending { mode: current, .. } => {
-        *current = mode;
-      }
-      Reader::Hidden => self.request_article(mode)?,
-    }
-
+  fn hide_reader(&mut self) -> Result<(), Never> {
+    let Ok(()) = self.page.reader.clear(Reader::Hidden);
     self.page.redraw = Redraw::Requested;
     Ok(())
   }
 
-  fn request_article(&mut self, mode: Mode) -> io::Result<()> {
-    match WorkerAvailability::from(self.worker.is_some()) {
-      WorkerAvailability::Ready => {
-        let id = self.next_tool()?;
-        LocalRenderer::run(self.request(Request::from(TextRequest::Article(id))))?;
-        self.page.reader = Reader::Pending { id, mode };
+  fn begin_text(&mut self, tool: TextTool) -> io::Result<TextRequest> {
+    let request = match tool {
+      TextTool::Selection => self
+        .selection
+        .replace_with(None, |_| ())
+        .map(TextRequest::Selection),
+      TextTool::Article(mode) => self
+        .page
+        .reader
+        .replace_with(Reader::Hidden, |_| mode)
+        .map(TextRequest::Article),
+    };
+
+    request.map_err(|fault| match fault {
+      InsertError::Exhausted => io::Error::other("page request numbers exhausted"),
+      InsertError::Occupied => io::Error::other("page request is already in progress"),
+    })
+  }
+
+  fn request_text(&mut self, tool: TextTool) -> io::Result<()> {
+    match (&self.connection, tool) {
+      (RendererConnection::Disconnected, TextTool::Selection) => {
+        let Ok(()) = self.selection.clear(None);
+        return Ok(());
       }
-      WorkerAvailability::Absent => {
+      (RendererConnection::Disconnected, TextTool::Article(mode)) => {
         let Ok(()) = self.show_article(mode, String::new());
+        return Ok(());
+      }
+      (RendererConnection::Connected(_), _) => {}
+    }
+
+    let request = self.begin_text(tool)?;
+    let sent = LocalRenderer::run(self.request(Request::from(request)));
+    self.text_submitted(request, sent)
+  }
+
+  fn text_submitted(&mut self, request: TextRequest, sent: io::Result<()>) -> io::Result<()> {
+    let error = match sent {
+      Ok(()) => return Ok(()),
+      Err(fault) => fault,
+    };
+
+    match request {
+      TextRequest::Selection(id) => {
+        let Ok(_revoked) = self.selection.remove(id, None);
+      }
+      TextRequest::Article(id) => {
+        let Ok(_revoked) = self.page.reader.remove(id, Reader::Hidden);
       }
     }
 
+    Err(error)
+  }
+
+  fn read(&mut self, mode: Mode) -> io::Result<()> {
+    let Ok(own_mode) = self.page.reader_mode();
+
+    let Ok(selection) = Mode::SELECTION.equivalent(&own_mode, &Some(mode));
+
+    match selection {
+      Equivalence::Equal => {
+        let Ok(()) = self.hide_reader();
+        return Ok(());
+      }
+      Equivalence::Different => {}
+    }
+
+    let Ok(reader) = self.page.reader.entry_mut();
+
+    match reader {
+      SlotEntry::Occupied(current) | SlotEntry::Vacant(Reader::Open { mode: current, .. }) => {
+        *current = mode;
+      }
+      SlotEntry::Vacant(Reader::Hidden) => self.request_text(TextTool::Article(mode))?,
+    }
+
+    self.page.redraw = Redraw::Requested;
     Ok(())
   }
 
@@ -723,7 +721,7 @@ impl Tab {
         title: self.title.clone(),
         body: text_2,
       });
-      self.page.reader = Reader::Open { mode, article };
+      let Ok(()) = self.page.reader.clear(Reader::Open { mode, article });
       self.page.redraw = Redraw::Requested;
     };
 
@@ -733,17 +731,16 @@ impl Tab {
   fn stopped(&mut self, fault: io::Error) -> core::result::Result<(), console_core_never::Never> {
     {
       console_core_logging::debug!("{} tab {} stopped: {fault}", self.renderer, self.id);
-      self.worker = None;
-      self.selection = ClipboardSelection::Idle;
+      self.connection = RendererConnection::Disconnected;
+      let Ok(()) = self.selection.clear(None);
       self.loading = PageLoad::Ready;
+      let Ok(reader) = self.page.reader.entry();
 
-      match self.page.reader {
-        Reader::Pending { mode, .. } => {
-          let Ok(show_article) = self.show_article(mode, String::new());
-
-          show_article
+      match reader {
+        SlotEntry::Occupied(mode) => {
+          let Ok(()) = self.show_article(*mode, String::new());
         }
-        Reader::Hidden | Reader::Open { .. } => {}
+        SlotEntry::Vacant(_) => {}
       }
 
       self.title = format!("{} stopped. Reload to reopen the page.", self.renderer);
@@ -771,9 +768,8 @@ impl Tab {
   }
 
   fn next_packet(&self) -> io::Result<Option<Packet>> {
-    let next = self
-      .worker
-      .as_ref()
+    let Ok(connection) = self.connection.worker();
+    let next = connection
       .map(|worker| LocalRenderer::run(worker.receive()))
       .transpose();
 
@@ -815,10 +811,8 @@ impl Tab {
       _ => self.page.receive(size, descriptor)?,
     }
 
-    let worker = self
-      .worker
-      .as_ref()
-      .ok_or_else(|| invalid("renderer frame without worker"))?;
+    let Ok(connection) = self.connection.worker();
+    let worker = connection.ok_or_else(|| invalid("renderer frame without worker"))?;
     LocalRenderer::run(worker.release_frame())
   }
 
@@ -849,8 +843,7 @@ impl Tab {
   fn observe_address(&mut self, address: String) -> Result<(), Never> {
     match address.cmp(&self.address) {
       std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-        self.selection = ClipboardSelection::Idle;
-        let Ok(()) = self.cancel_pending_reader();
+        let Ok(()) = self.cancel_pending_text();
       }
       std::cmp::Ordering::Equal => {}
     }
@@ -864,9 +857,8 @@ impl Tab {
     self.loading = match event {
       LoadEvent::Started => {
         self.upload = None;
-        self.selection = ClipboardSelection::Idle;
         self.find_status = FindStatus::Unreported;
-        let Ok(()) = self.cancel_pending_reader();
+        let Ok(()) = self.cancel_pending_text();
         PageLoad::Loading
       }
       LoadEvent::Finished => PageLoad::Ready,
@@ -889,10 +881,14 @@ impl Tab {
         });
       }
       PageUpdate::FileChooser(chooser) => self.upload = Some(chooser),
-      PageUpdate::Popup(open) => {
-        let Ok(()) = self.popup(PopupGroup::from(open));
+      PageUpdate::Popup(true) => {
+        let Ok(()) = self.popup(PopupGroup::Open);
       }
-      PageUpdate::FindResult(found) => self.find_status = FindStatus::from(found),
+      PageUpdate::Popup(false) => {
+        let Ok(()) = self.popup(PopupGroup::Closed);
+      }
+      PageUpdate::FindResult(true) => self.find_status = FindStatus::Found,
+      PageUpdate::FindResult(false) => self.find_status = FindStatus::NoMatches,
       PageUpdate::Text(request, text) => return self.text_reply(request, text, changed),
     }
 
@@ -907,7 +903,7 @@ impl Tab {
       PopupGroup::Closed => self.opener = None,
     }
 
-    let Ok(()) = self.hide_reader();
+    let Ok(()) = self.leave_page();
     self.page.picture = None;
     Ok(())
   }
@@ -920,7 +916,11 @@ impl Tab {
   ) -> Result<TabUpdate, Never> {
     match request {
       TextRequest::Selection(id) => {
-        let Ok(()) = self.selection.accept(id, text);
+        let selected = match text.as_str() {
+          "" => None,
+          _ => Some(text),
+        };
+        let Ok(_completed) = self.selection.remove(id, selected);
 
         Ok(changed)
       }
@@ -934,29 +934,25 @@ impl Tab {
     text: String,
     changed: TabUpdate,
   ) -> Result<TabUpdate, Never> {
-    match self.page.reader {
-      Reader::Pending { id: pending, mode } => match pending.cmp(&id) {
-        std::cmp::Ordering::Equal => {
-          let Ok(()) = self.show_article(mode, text);
-          Ok(TabUpdate::Modified)
-        }
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ok(changed),
-      },
-      Reader::Hidden | Reader::Open { .. } => Ok(changed),
+    let Ok(completed) = self.page.reader.remove(id, Reader::Hidden);
+
+    match completed {
+      Some(mode) => {
+        let Ok(()) = self.show_article(mode, text);
+        Ok(TabUpdate::Modified)
+      }
+      None => Ok(changed),
     }
   }
 
-  fn cancel_pending_reader(&mut self) -> core::result::Result<(), console_core_never::Never> {
-    match self.page.reader {
-      Reader::Pending { .. } => {
-        let Ok(hide_reader) = self.hide_reader();
+  fn cancel_pending_text(&mut self) -> Result<(), Never> {
+    let Ok(()) = self.selection.clear(None);
+    let Ok(reader) = self.page.reader.entry();
 
-        hide_reader
-      }
-      Reader::Hidden | Reader::Open { .. } => {}
-    };
-
-    Ok(())
+    match reader {
+      SlotEntry::Occupied(_) => self.hide_reader(),
+      SlotEntry::Vacant(_) => Ok(()),
+    }
   }
 
   fn clear_blank_page(
@@ -975,14 +971,12 @@ impl Tab {
   }
 
   fn selected_text(&mut self) -> Result<Option<String>, Never> {
-    match &mut self.selection {
-      ClipboardSelection::Ready(text) => {
-        let selected = std::mem::take(text);
-        self.selection = ClipboardSelection::Idle;
-        Ok(Some(selected))
-      }
-      ClipboardSelection::Waiting(_) | ClipboardSelection::Idle => Ok(None),
-    }
+    let Ok(selection) = self.selection.entry_mut();
+
+    Ok(match selection {
+      SlotEntry::Vacant(ready) => ready.take(),
+      SlotEntry::Occupied(()) => None,
+    })
   }
 
   fn update(&mut self, notice: &mut Option<DownloadNotice>) -> Result<TabUpdate, Never> {
@@ -1006,15 +1000,15 @@ impl Browser {
   fn controls(&mut self) -> Result<(), Never> {
     let workers = std::iter::once(&self.active)
       .chain(&self.background)
-      .flat_map(|tab| tab.worker.as_ref());
-    let Ok(()) = self.programs.private.retain(workers);
-    let navigation = self
-      .active
-      .worker
-      .as_ref()
-      .map_or(ButtonAvailability::Disabled, |_| {
-        ButtonAvailability::Enabled
+      .flat_map(|tab| {
+        let Ok(worker) = tab.connection.worker();
+        worker
       });
+    let Ok(()) = self.programs.private.retain(workers);
+    let navigation = match &self.active.connection {
+      RendererConnection::Disconnected => ButtonAvailability::Disabled,
+      RendererConnection::Connected(_) => ButtonAvailability::Enabled,
+    };
     let Ok(status) = self.toolbar.status(Status {
       loading: self.active.loading,
       back: navigation,
@@ -1022,7 +1016,7 @@ impl Browser {
       renderer: self.active.renderer,
       progress: 0,
       reader: ({
-        let Ok(explicit_value) = self.active.page.reader.mode();
+        let Ok(explicit_value) = self.active.page.reader_mode();
         explicit_value
       }),
     });
@@ -1044,7 +1038,10 @@ impl Browser {
       .collect();
     let Ok(label) = self.active.label();
     labels.push(label);
-    labels.sort_unstable_by_key(|tab| tab.id);
+    labels.sort_unstable_by(|left, right| {
+      let Ok(order) = TAB_ID.compare(&left.id, &right.id);
+      order
+    });
     let Ok(tabs) = self.toolbar.tabs(labels, self.active.id);
 
     match (status, address, tabs, downloads) {
@@ -1085,20 +1082,28 @@ impl Browser {
   }
 
   fn handle_worker_result(&mut self, result: io::Result<()>) -> io::Result<()> {
-    match result {
-      Ok(()) => Ok(()),
-      Err(fault) => match RendererFailure::from(matches!(
-        fault.kind(),
-        io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset | io::ErrorKind::UnexpectedEof
-      )) {
-        RendererFailure::Disconnected => {
-          let Ok(()) = self.active.stopped(fault);
-          let Ok(()) = interrupt_download(&mut self.download_notice, self.active.id);
-          let Ok(()) = self.controls();
-          Ok(())
-        }
-        RendererFailure::Other => Err(fault),
-      },
+    const DISCONNECTS: &[io::ErrorKind] = &[
+      io::ErrorKind::BrokenPipe,
+      io::ErrorKind::ConnectionReset,
+      io::ErrorKind::UnexpectedEof,
+    ];
+
+    let fault = match result {
+      Ok(()) => return Ok(()),
+      Err(fault) => fault,
+    };
+    let Ok(disconnected) = Identity::<io::ErrorKind>::SCHEMA
+      .first_by_key(DISCONNECTS, &fault.kind(), |kind| kind)
+      .run(&mut ());
+
+    match disconnected {
+      Some(_) => {
+        let Ok(()) = self.active.stopped(fault);
+        let Ok(()) = interrupt_download(&mut self.download_notice, self.active.id);
+        let Ok(()) = self.controls();
+        Ok(())
+      }
+      None => Err(fault),
     }
   }
 
@@ -1208,7 +1213,7 @@ impl Browser {
     mut tab: Tab,
   ) -> core::result::Result<(), console_core_never::Never> {
     {
-      tab.selection = ClipboardSelection::Idle;
+      let Ok(()) = tab.selection.clear(None);
 
       match LocalRenderer::run(tab.request(Request::from(TabCommand::Visible(false)))) {
         Err(fault) => {
@@ -1244,31 +1249,34 @@ impl Browser {
   }
 
   fn take_tab(&mut self, id: u32) -> Result<Option<Tab>, Never> {
+    let Ok(found) = TAB_ID
+      .position_by_key(&self.background, &id, |tab| tab.id)
+      .run(&mut ());
+    let position = match found {
+      Some(position) => position,
+      None => return Ok(None),
+    };
+    let Ok(index) = console_core_number_conversion::index(position);
     let last = match self.background.pop() {
       Some(tab) => tab,
       None => return Ok(None),
     };
-    let target = self.background.iter_mut().find(|tab| tab.id == id);
 
-    Ok(match (last.id == id, target) {
-      (true, _) => Some(last),
-      (false, Some(slot)) => Some(std::mem::replace(slot, last)),
-      (false, None) => {
-        self.background.push(last);
-        None
-      }
-    })
+    Ok(Some(match self.background.get_mut(index) {
+      Some(slot) => std::mem::replace(slot, last),
+      None => last,
+    }))
   }
 
   fn reveal_tab(&mut self, tab: &mut Tab) -> Result<(), Never> {
-    let ready = match WorkerAvailability::from(tab.worker.is_some()) {
-      WorkerAvailability::Ready => {
+    let ready = match &tab.connection {
+      RendererConnection::Connected(_) => {
         let Ok(content) = content_viewport(self.viewport);
         LocalRenderer::run(tab.request(Request::Resize(content))).and_then(|()| {
           LocalRenderer::run(tab.request(Request::from(TabCommand::Visible(true))))
         })
       }
-      WorkerAvailability::Absent => {
+      RendererConnection::Disconnected => {
         LocalRenderer::run(tab.switch(tab.renderer, &mut self.programs, self.viewport))
       }
     };
@@ -1287,21 +1295,11 @@ impl Browser {
     &self,
     direction: Direction,
   ) -> core::result::Result<Option<u32>, console_core_never::Never> {
-    let id = self.active.id;
-    let ids = self.background.iter().map(|tab| tab.id);
-
-    Ok(match direction {
-      Direction::Previous => ids
-        .clone()
-        .reject(|candidate| *candidate >= id)
-        .max()
-        .or_else(|| ids.max()),
-      Direction::Next => ids
-        .clone()
-        .reject(|candidate| *candidate <= id)
-        .min()
-        .or_else(|| ids.min()),
-    })
+    direction.adjacent(
+      &TAB_ID,
+      &self.active.id,
+      self.background.iter().map(|tab| tab.id),
+    )
   }
 
   fn tab_changed(&mut self) -> Result<(), Never> {
@@ -1417,12 +1415,12 @@ impl Browser {
   }
 
   fn close_tab(&mut self) -> io::Result<Closed> {
-    match TabKind::from(self.active.opener.is_some()) {
-      TabKind::Popup => {
+    match self.active.opener {
+      Some(_) => {
         LocalRenderer::run(self.request(Request::from(TabCommand::ClosePopup)))?;
         return Ok(Closed::No);
       }
-      TabKind::Tab => {}
+      None => {}
     }
 
     let Ok(()) = interrupt_download(&mut self.download_notice, self.active.id);
@@ -1482,7 +1480,7 @@ impl Browser {
     match edit {
       Edit::Copy(text) => self.copy(text),
       Edit::Paste => self.paste(),
-      Edit::Compose | Edit::FocusPage => Ok(()),
+      Edit::FocusPage => Ok(()),
     }
   }
 
@@ -1517,9 +1515,9 @@ impl Browser {
   }
 
   fn choose_engine(&mut self, renderer: Renderer) -> Result<(), Never> {
-    match (self.active.renderer == renderer, &self.active.worker) {
-      (true, Some(_)) => Ok(()),
-      (false, _) | (true, None) => {
+    match (self.active.renderer == renderer, &self.active.connection) {
+      (true, RendererConnection::Connected(_)) => Ok(()),
+      (false, _) | (true, RendererConnection::Disconnected) => {
         let result = self.switch(renderer);
         self.report_result(result)
       }
@@ -1527,7 +1525,7 @@ impl Browser {
   }
 
   fn history(&mut self, direction: Direction) -> io::Result<()> {
-    let Ok(()) = self.active.hide_reader();
+    let Ok(()) = self.active.leave_page();
     let command = match direction {
       Direction::Previous => TabCommand::Back,
       Direction::Next => TabCommand::Forward,
@@ -1537,11 +1535,11 @@ impl Browser {
   }
 
   fn reload(&mut self) -> io::Result<()> {
-    let Ok(()) = self.active.hide_reader();
+    let Ok(()) = self.active.leave_page();
 
-    match WorkerAvailability::from(self.active.worker.is_some()) {
-      WorkerAvailability::Ready => LocalRenderer::run(self.request(Request::Reload)),
-      WorkerAvailability::Absent => {
+    match &self.active.connection {
+      RendererConnection::Connected(_) => LocalRenderer::run(self.request(Request::Reload)),
+      RendererConnection::Disconnected => {
         let result = self.switch(self.active.renderer);
         let Ok(()) = self.report_result(result);
         Ok(())
@@ -1586,7 +1584,7 @@ impl Browser {
 
   fn advance_download_refresh(
     &mut self,
-    request: refresh::Request<io::Result<download_catalog::Catalog>>,
+    request: refresh::Request<io::Result<download_catalogue::Catalogue>>,
   ) -> Result<(), Never> {
     let Ok(turn) = DownloadRefresh::transition(self.download_refresh, request);
     self.download_refresh = turn.state;
@@ -1596,13 +1594,13 @@ impl Browser {
         refresh::Effect::Read(_) => {
           let Ok(()) = self.start_download_scan();
         }
-        refresh::Effect::Publish(_, Ok(catalog)) => {
-          let Ok(replace) = self.download_view.replace(catalog);
+        refresh::Effect::Publish(_, Ok(catalogue)) => {
+          let Ok(replace) = self.download_view.replace(catalogue);
 
           replace
         }
         refresh::Effect::Publish(_, Err(fault)) => {
-          console_core_logging::warn!("reading browser download catalog: {fault}");
+          console_core_logging::warn!("reading browser download catalogue: {fault}");
           let Ok(()) = self.download_view.report("Couldn’t refresh downloads");
         }
       }
@@ -1620,7 +1618,7 @@ impl Browser {
     match result {
       Ok(()) => self.download_view.begin(),
       Err(fault) => {
-        console_core_logging::warn!("starting download catalog refresh: {fault}");
+        console_core_logging::warn!("starting download catalogue refresh: {fault}");
         self.download_scanner = None;
         let Ok(recovered) =
           DownloadRefresh::transition(self.download_refresh, refresh::Request::Rejected);
@@ -1646,10 +1644,10 @@ impl Browser {
     let Ok(()) = self.refresh_after_update(changed, update.as_ref());
 
     match update {
-      Some(download_catalog::Update::Catalog(result)) => {
+      Some(download_catalogue::Update::Catalogue(result)) => {
         self.advance_download_refresh(refresh::Request::Completed(result))
       }
-      Some(download_catalog::Update::File { id, action, result }) => {
+      Some(download_catalogue::Update::File { id, action, result }) => {
         let Ok(message) = file_action_message(&id, action, result);
         self.download_view.file_finished(message)
       }
@@ -1660,23 +1658,23 @@ impl Browser {
   fn refresh_after_update(
     &mut self,
     changed: WatchChange,
-    update: Option<&download_catalog::Update>,
+    update: Option<&download_catalogue::Update>,
   ) -> Result<(), Never> {
-    let trashed = matches!(
-      update,
-      Some(download_catalog::Update::File {
-        action: FileAction::Trash,
-        result: Ok(()),
-        ..
-      })
-    );
     let Ok(visible) = self.download_view.visibility();
 
-    match (trashed, changed, visible) {
-      (true, _, _) | (_, WatchChange::Pending, download_view::Visibility::Visible) => {
-        self.refresh_downloads()
-      }
-      _ => Ok(()),
+    match (update, changed, visible) {
+      (
+        Some(download_catalogue::Update::File {
+          action: FileAction::Trash,
+          result: Ok(()),
+          ..
+        }),
+        _,
+        _,
+      )
+      | (_, WatchChange::Pending, download_view::Visibility::Visible) => self.refresh_downloads(),
+      (_, WatchChange::Unchanged, _)
+      | (_, WatchChange::Pending, download_view::Visibility::Hidden) => Ok(()),
     }
   }
 
@@ -1689,7 +1687,7 @@ impl Browser {
     let result = self
       .download_scanner
       .as_ref()
-      .ok_or_else(|| io::Error::other("the download catalog is unavailable"))
+      .ok_or_else(|| io::Error::other("the download catalogue is unavailable"))
       .and_then(|scanner| run_shared(Scanner::file_action(id, action), scanner));
 
     match result {
@@ -1772,15 +1770,15 @@ impl Browser {
 
   fn open_address(&mut self, address: String) -> io::Result<()> {
     let Ok(local) = console_core_file_uniform_resource_locators::path(&address);
-    let destination = match (local, &self.active.worker) {
-      (Some(path), Some(worker)) => worker.share(&path)?,
-      (selection, None) => {
+    let destination = match (local, &self.active.connection) {
+      (Some(path), RendererConnection::Connected(worker)) => worker.share(&path)?,
+      (selection, RendererConnection::Disconnected) => {
         self.active.local_selection = selection;
         address
       }
-      (None, Some(_)) => address,
+      (None, RendererConnection::Connected(_)) => address,
     };
-    let Ok(()) = self.active.hide_reader();
+    let Ok(()) = self.active.leave_page();
     let Ok(()) = self.active.clear_blank_page(&destination);
     let Ok(()) = self.toolbar.blur(&destination);
     self.active.address = destination;
@@ -1788,19 +1786,21 @@ impl Browser {
   }
 
   fn load_address(&mut self) -> io::Result<()> {
-    match WorkerAvailability::from(self.active.worker.is_some()) {
-      WorkerAvailability::Ready => {
+    match &self.active.connection {
+      RendererConnection::Connected(_) => {
         LocalRenderer::run(self.request(Request::Open(self.active.address.clone())))
       }
-      WorkerAvailability::Absent => self.reload(),
+      RendererConnection::Disconnected => self.reload(),
     }
   }
 
   fn submit(&mut self, text: &str) -> io::Result<()> {
-    let prompt = self
-      .prompt
-      .take()
-      .reject(|_| !matches!(self.toolbar.entry_mode(), Ok(EntryMode::Prompt)));
+    let pending = self.prompt.take();
+    let Ok(mode) = self.toolbar.entry_mode();
+    let prompt = match mode {
+      EntryMode::Prompt => pending,
+      EntryMode::Address => None,
+    };
 
     match prompt {
       None => self.open(text),
@@ -1814,9 +1814,11 @@ impl Browser {
   }
 
   fn submit_upload(&mut self, tab: u32, chooser: u64, text: &str) -> io::Result<()> {
-    match self.active.id.cmp(&tab) {
-      std::cmp::Ordering::Equal => {}
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Ok(()),
+    let Ok(relation) = TAB_ID.equivalent(&self.active.id, &tab);
+
+    match relation {
+      Equivalence::Equal => {}
+      Equivalence::Different => return Ok(()),
     }
 
     let Ok(usable) = Self::upload_path(text);
@@ -1838,11 +1840,8 @@ impl Browser {
   }
 
   fn upload(&mut self, chooser: u64, path: &Path) -> io::Result<()> {
-    let worker = self
-      .active
-      .worker
-      .as_ref()
-      .ok_or(io::ErrorKind::NotConnected)?;
+    let Ok(connection) = self.active.connection.worker();
+    let worker = connection.ok_or(io::ErrorKind::NotConnected)?;
     let location = worker.share(path)?;
     LocalRenderer::run(self.request(Request::Command(PageCommand::Upload { chooser, location })))
   }
@@ -1851,7 +1850,7 @@ impl Browser {
     let Ok(url) = resolve(text);
     let path = url.as_deref().and_then(|address| {
       let Ok(path) = console_core_file_uniform_resource_locators::path(address);
-      path.reject(|candidate| !candidate.is_absolute())
+      path.and_then(|candidate| candidate.is_absolute().then_some(candidate))
     });
     let usable = path.and_then(|candidate| {
       let checked = console_operating_system::files::access::selected(&candidate).run(&mut ());
@@ -1885,10 +1884,10 @@ impl Browser {
         let Ok(()) = self.report_action(fault);
       }
       Ok(file_picker::Choice::Waiting) => {}
-      Ok(completed) => {
-        let picker = self.file_picker.take();
-        self.complete_picker(picker, completed)?;
-      }
+      Ok(completed) => match self.file_picker.take() {
+        Some(ticket) => return self.complete_picker(ticket, completed),
+        None => {}
+      },
     }
 
     Ok(Closed::No)
@@ -1896,19 +1895,19 @@ impl Browser {
 
   fn complete_picker(
     &mut self,
-    picker: Option<Picker>,
+    ticket: Picker,
     choice: file_picker::Choice,
-  ) -> io::Result<()> {
-    let completed = match picker {
-      Some(current) => current,
-      None => return Ok(()),
-    };
-    let Ok(request) = completed.request();
+  ) -> io::Result<Closed> {
+    let Ok(request) = ticket.request();
 
-    match request.tab.cmp(&self.active.id) {
-      std::cmp::Ordering::Equal => self.pick_file(choice, request),
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ok(()),
+    let Ok(relation) = TAB_ID.equivalent(&request.tab, &self.active.id);
+
+    match relation {
+      Equivalence::Equal => self.pick_file(choice, request)?,
+      Equivalence::Different => {}
     }
+
+    Ok(Closed::No)
   }
 
   fn pick_file(
@@ -2032,130 +2031,161 @@ impl Browser {
 
     match command {
       Some(effect) => self.perform_edit(effect),
-      None => self.physical_shortcut(press),
+      None => self.keyboard(press),
     }
   }
 
   fn physical_shortcut(&mut self, press: PhysicalKeyPress) -> io::Result<Closed> {
-    let Ok(downloads) = self.download_view.visibility();
-    let Ok(action) = match (&self.file_picker, downloads) {
-      (None, download_view::Visibility::Hidden) => self.toolbar.tab_shortcut(press),
-      (Some(_), _) | (_, download_view::Visibility::Visible) => Ok(None),
-    };
+    let Ok(shortcut) = self.toolbar.tab_shortcut(&self.shortcuts.tabs, press);
 
-    match action {
-      Some(shortcut) => {
-        let closed = self.action(shortcut)?;
-        let Ok(()) = self.toolbar.focus();
-        Ok(closed)
-      }
-      None => self.keyboard(press.translated),
+    match shortcut {
+      Some(command) => self.tab_command(command),
+      None => self.browsing_shortcut(press),
     }
   }
 
-  fn keyboard(&mut self, press: KeyPress) -> io::Result<Closed> {
-    let Ok(mods) = toolbar::modifiers(press);
+  fn tab_command(&mut self, command: tabs::Command) -> io::Result<Closed> {
+    let Ok(visible) = self.download_view.visibility();
 
+    match (visible, command) {
+      (download_view::Visibility::Visible, tabs::Command::Close) => {
+        return self.download_action(download_view::Action::Dismiss);
+      }
+      (download_view::Visibility::Visible, _) => {
+        let Ok(()) = self.close_downloads();
+      }
+      (download_view::Visibility::Hidden, _) => {}
+    }
+
+    self.apply_tab_command(command)
+  }
+
+  fn apply_tab_command(&mut self, command: tabs::Command) -> io::Result<Closed> {
+    let Ok(action) = self.toolbar.tab_command(command);
+    let closed = self.action(action)?;
+
+    match command {
+      tabs::Command::FocusNext | tabs::Command::FocusPrevious => {
+        let Ok(()) = self.toolbar.focus();
+      }
+      tabs::Command::New
+      | tabs::Command::Private
+      | tabs::Command::Close
+      | tabs::Command::Next
+      | tabs::Command::Previous => {}
+    }
+
+    Ok(closed)
+  }
+
+  fn keyboard(&mut self, physical: PhysicalKeyPress) -> io::Result<Closed> {
     match &mut self.file_picker {
       Some(picker) => {
-        let choice = match (mods, press.key) {
-          (toolbar::CONTROL, Keysym::l) => Ok(file_picker::Choice::PathEntry),
-          _ => LocalFiles::run(picker.key(press.key, self.viewport.height)),
+        let Ok(action) = self.shortcuts.picker(physical);
+        let choice = match action {
+          Some(command) => LocalFiles::run(picker.apply(command, self.viewport.height)),
+          None => return Ok(Closed::No),
         };
 
         self.choose(choice)
       }
-      None => self.window_key(press, mods),
+      None => self.physical_shortcut(physical),
     }
   }
 
-  fn window_key(&mut self, press: KeyPress, mods: u32) -> io::Result<Closed> {
+  fn browsing_context(&self) -> Result<browsing::Context, Never> {
+    let Ok(downloads) = self.download_view.visibility();
+    let Ok(settings) = self.toolbar.settings_visibility();
     let Ok(entry) = self.toolbar.entry_mode();
 
-    match (entry, mods, press.key) {
-      (EntryMode::Prompt, toolbar::CONTROL, Keysym::l) => {
+    Ok(match (downloads, settings, entry) {
+      (download_view::Visibility::Visible, _, _) => browsing::Context::Downloads,
+      (_, settings::Visibility::Visible, _) => browsing::Context::Settings,
+      (_, _, EntryMode::Prompt) => browsing::Context::Prompt,
+      (_, _, EntryMode::Address) => browsing::Context::Page,
+    })
+  }
+
+  fn browsing_shortcut(&mut self, press: PhysicalKeyPress) -> io::Result<Closed> {
+    let Ok(context) = self.browsing_context();
+    let Ok(command) = self.shortcuts.command(press, context);
+
+    let Ok(reader) = self.active.page.reader_mode();
+
+    match (command, reader) {
+      (Some(browsing::Command::Navigate(action)), _) => self.navigation_command(action),
+      (Some(browsing::Command::Find(search)), _) => self.search_command(search),
+      (Some(browsing::Command::Scale(zoom)), None) => self.zoom(zoom),
+      (Some(browsing::Command::Scale(_)), Some(_)) | (None, _) => self.window_key(press),
+    }
+  }
+
+  fn navigation_command(&mut self, navigation: browsing::Navigation) -> io::Result<Closed> {
+    let Ok(context) = self.browsing_context();
+
+    match (navigation, context) {
+      (browsing::Navigation::Location, browsing::Context::Downloads) => {
+        let Ok(()) = self.close_downloads();
+      }
+      (browsing::Navigation::Location, browsing::Context::Prompt) => {
         let Ok(()) = self.toolbar.blur(&self.active.address);
         self.prompt = None;
       }
       _ => {}
     }
 
-    self.dispatch_key(press, mods)
+    let Ok(action) = self.toolbar.navigation(navigation);
+    self.action(action)
   }
 
-  fn dispatch_key(&mut self, press: KeyPress, mods: u32) -> io::Result<Closed> {
-    let shortcut = self.page_shortcut(press.key, mods)?;
+  fn window_key(&mut self, physical: PhysicalKeyPress) -> io::Result<Closed> {
     let Ok(downloads) = self.download_view.visibility();
 
-    match (shortcut, downloads) {
-      (Shortcut::Handled, _) => Ok(Closed::No),
-      (Shortcut::Unclaimed, download_view::Visibility::Visible) => self.download_key(press, mods),
-      (Shortcut::Unclaimed, download_view::Visibility::Hidden) => {
-        self.toolbar_key(press.key, mods)
+    match downloads {
+      download_view::Visibility::Visible => {
+        let Ok(target) = self.download_view.target();
+        let Ok(input) = self.shortcuts.window_input(physical, target);
+        self.download_input(input)
+      }
+      download_view::Visibility::Hidden => {
+        let Ok(target) = self.toolbar.target();
+        let Ok(input) = self.shortcuts.window_input(physical, target);
+        let Ok(action) = self.toolbar.input(input, &self.active.address);
+
+        match action {
+          Action::Pass => self.page_keyboard(physical),
+          handled @ (Action::Handled
+          | Action::Window(_)
+          | Action::Page(_)
+          | Action::View(_)
+          | Action::Edit(_)) => self.action(handled),
+        }
       }
     }
   }
 
-  fn download_key(&mut self, press: KeyPress, mods: u32) -> io::Result<Closed> {
-    use console_panel_user_interface::ui::surface::KeyPressKind;
+  fn download_input(&mut self, input: browsing::WindowInput) -> io::Result<Closed> {
+    use browsing::WindowInput;
+    let Ok(shortcut) = match input {
+      WindowInput::Edit(press) => menu::Effect::shortcut(press),
+      WindowInput::Tool(_)
+      | WindowInput::Control(_)
+      | WindowInput::Ignore
+      | WindowInput::Pass => Ok(None),
+    };
 
-    match (mods, press.key, press.kind) {
-      (0, Keysym::Escape, KeyPressKind::Repeated) => Ok(Closed::No),
-      (toolbar::CONTROL, Keysym::l | Keysym::t | Keysym::Tab, _)
-      | (toolbar::CONTROL_SHIFT, Keysym::Tab | Keysym::ISO_Left_Tab | Keysym::p | Keysym::P, _) =>
-      {
-        let Ok(()) = self.close_downloads();
-        self.toolbar_key(press.key, mods)
-      }
-      _ => {
-        let Ok(action) = self.download_view.key(press.key, mods);
+    match shortcut {
+      Some(effect) => self.perform_edit(effect),
+      None => {
+        let Ok(action) = self.download_view.input(input);
         self.download_action(action)
       }
     }
   }
 
-  fn toolbar_key(&mut self, key: Keysym, mods: u32) -> io::Result<Closed> {
-    let Ok(action) = self.toolbar.key(key, mods, &self.active.address);
-    let Ok(letter) = key.char();
-    let character = letter.reject(|value| value.is_control());
-
-    match action {
-      Action::Edit(Edit::Compose) => {
-        match character {
-          Some(value) => {
-            let Ok(()) = self.toolbar.text(&value.to_string());
-          }
-          None => {}
-        }
-
-        let Ok(()) = self.dirty_toolbar();
-        Ok(Closed::No)
-      }
-      Action::Pass => self.page_keyboard(key, mods, character),
-      remaining @ (Action::Handled
-      | Action::Page(_)
-      | Action::Window(_)
-      | Action::View(_)
-      | Action::Edit(Edit::Copy(_) | Edit::Paste | Edit::FocusPage)) => self.action(remaining),
-    }
-  }
-
-  fn page_shortcut(&mut self, key: Keysym, mods: u32) -> io::Result<Shortcut> {
-    let Ok(downloads) = self.download_view.visibility();
-    let Ok(settings) = self.toolbar.settings_visibility();
-    let Ok(entry) = self.toolbar.entry_mode();
-
-    match (downloads, settings, entry) {
-      (download_view::Visibility::Hidden, settings::Visibility::Hidden, EntryMode::Address) => {
-        self.page_command(key, mods)
-      }
-      _ => Ok(Shortcut::Unclaimed),
-    }
-  }
-
-  fn page_command(&mut self, key: Keysym, mods: u32) -> io::Result<Shortcut> {
-    match (mods, key) {
-      (toolbar::CONTROL, Keysym::f) => {
+  fn search_command(&mut self, search: browsing::Search) -> io::Result<Closed> {
+    match search {
+      browsing::Search::Open => {
         let Ok(()) = self.active.hide_reader();
         self.active.find_status = FindStatus::Unreported;
         self.prompt = Some(Prompt::Find);
@@ -2164,60 +2194,67 @@ impl Browser {
           value: &self.active.find,
         });
         let Ok(()) = self.dirty_toolbar();
-        Ok(Shortcut::Handled)
       }
-      (0, Keysym::F3) => self.find(Direction::Next).map(|()| Shortcut::Handled),
-      (toolbar::SHIFT, Keysym::F3) => self.find(Direction::Previous).map(|()| Shortcut::Handled),
-      (toolbar::CONTROL, Keysym::minus | Keysym::equal | Keysym::_0) => self.zoom(key),
-      _ => Ok(Shortcut::Unclaimed),
-    }
-  }
-
-  fn zoom(&mut self, key: Keysym) -> io::Result<Shortcut> {
-    match self.active.page.reader {
-      Reader::Hidden => {}
-      Reader::Pending { .. } | Reader::Open { .. } => return Ok(Shortcut::Unclaimed),
-    }
-
-    self.active.zoom = match key {
-      Keysym::minus => self.active.zoom.within_limits_subtract(10).max(50),
-      Keysym::equal => self.active.zoom.within_limits_add(10).min(200),
-      _ => 100,
-    };
-
-    LocalRenderer::run(self.request(Request::Command(PageCommand::Zoom(self.active.zoom))))
-      .map(|()| Shortcut::Handled)
-  }
-
-  fn page_keyboard(
-    &mut self,
-    key: Keysym,
-    mods: u32,
-    character: Option<char>,
-  ) -> io::Result<Closed> {
-    match &mut self.active.page.reader {
-      Reader::Open { article, .. } => {
-        let Ok(()) = article.key(key, self.viewport.height);
-        self.active.page.redraw = Redraw::Requested;
-      }
-      Reader::Pending { .. } => {}
-      Reader::Hidden => self.renderer_keyboard(key, mods, character)?,
+      browsing::Search::Next => self.find(Direction::Next)?,
+      browsing::Search::Previous => self.find(Direction::Previous)?,
     }
 
     Ok(Closed::No)
   }
 
-  fn renderer_keyboard(
-    &mut self,
-    key: Keysym,
-    mods: u32,
-    character: Option<char>,
-  ) -> io::Result<()> {
-    match (mods, key) {
-      (toolbar::CONTROL, Keysym::v) => self.paste_to_page(),
-      (toolbar::CONTROL, Keysym::c) => self.copy_from_page(),
-      _ => self.type_on_page(key, mods, character),
+  fn zoom(&mut self, change: browsing::Zoom) -> io::Result<Closed> {
+    self.active.zoom = match change {
+      browsing::Zoom::Out => self.active.zoom.within_limits_subtract(10).max(50),
+      browsing::Zoom::In => self.active.zoom.within_limits_add(10).min(200),
+      browsing::Zoom::Reset => 100,
+    };
+
+    LocalRenderer::run(self.request(Request::Command(PageCommand::Zoom(self.active.zoom))))
+      .map(|()| Closed::No)
+  }
+
+  fn page_keyboard(&mut self, press: PhysicalKeyPress) -> io::Result<Closed> {
+    let Ok(reader) = self.active.page.reader.entry_mut();
+
+    match reader {
+      SlotEntry::Vacant(Reader::Open { article, .. }) => {
+        let Ok(command) = self.shortcuts.reader(press);
+        let action = match command {
+          Some(navigation) => navigation,
+          None => return Ok(Closed::No),
+        };
+        let Ok(()) = article.navigate(action, self.viewport.height);
+        self.active.page.redraw = Redraw::Requested;
+      }
+      SlotEntry::Occupied(_) => {}
+      SlotEntry::Vacant(Reader::Hidden) => {
+        return self
+          .renderer_keyboard(press.translated)
+          .map(|()| Closed::No);
+      }
     }
+
+    Ok(Closed::No)
+  }
+
+  fn renderer_keyboard(&mut self, press: KeyPress) -> io::Result<()> {
+    use browsing::PagePress;
+    let Ok(action) = PagePress::from_key(press);
+    let input = match action {
+      PagePress::Paste => return self.paste_to_page(),
+      PagePress::Copy => return self.copy_from_page(),
+      PagePress::Ignore => return Ok(()),
+      PagePress::Text(text) => PageInput::Text(text.to_string()),
+      PagePress::Key(key) => {
+        let Ok(symbol) = page_key(key);
+
+        match symbol {
+          Some(name) => PageInput::Key(name.to_owned()),
+          None => return Ok(()),
+        }
+      }
+    };
+    LocalRenderer::run(self.request(Request::Input(input)))
   }
 
   fn paste_to_page(&mut self) -> io::Result<()> {
@@ -2232,31 +2269,8 @@ impl Browser {
   }
 
   fn copy_from_page(&mut self) -> io::Result<()> {
-    let id = self.active.next_tool()?;
-    LocalRenderer::run(self.request(Request::from(TextRequest::Selection(id))))?;
-    self.active.selection = self
-      .active
-      .worker
-      .as_ref()
-      .map_or(ClipboardSelection::Idle, |_| {
-        ClipboardSelection::Waiting(id)
-      });
-    Ok(())
-  }
-
-  fn type_on_page(&mut self, key: Keysym, mods: u32, character: Option<char>) -> io::Result<()> {
-    let page_mods = mods & !crate::toolbar::SHIFT;
-    let Ok(special) = page_key(key);
-
-    match (page_mods, character, special) {
-      (0, Some(text), _) => {
-        LocalRenderer::run(self.request(Request::Input(PageInput::Text(text.to_string()))))
-      }
-      (0, None, Some(known_key)) => {
-        LocalRenderer::run(self.request(Request::Input(PageInput::Key(known_key.to_owned()))))
-      }
-      _ => Ok(()),
-    }
+    let sent = self.active.request_text(TextTool::Selection);
+    self.handle_worker_result(sent)
   }
 
   fn pointer(&mut self, pointer: PointerEvent) -> io::Result<Closed> {
@@ -2301,18 +2315,17 @@ impl Browser {
   }
 
   fn press(&mut self, point: Point<f64>) -> io::Result<Closed> {
-    let height = f64::from(toolbar::HEIGHT);
     let Ok(downloads) = self.download_view.visibility();
     let Ok(settings) = self.toolbar.settings_visibility();
 
-    match (ClickRegion::from(point.y < height), settings, downloads) {
+    match (ClickRegion::from(point), settings, downloads) {
       (ClickRegion::Toolbar, _, _) | (_, settings::Visibility::Visible, _) => {
         self.press_toolbar(point)
       }
       (ClickRegion::Page, settings::Visibility::Hidden, download_view::Visibility::Visible) => {
         let Ok(at) = toolbar_point(Point {
           x: point.x,
-          y: point.y - height,
+          y: point.y - f64::from(toolbar::HEIGHT),
         });
         let Ok(action) = self.download_view.click(at);
         self.download_action(action)
@@ -2341,14 +2354,16 @@ impl Browser {
   }
 
   fn scroll_page(&mut self, by: LogicalPixels) -> io::Result<()> {
-    match &mut self.active.page.reader {
-      Reader::Open { article, .. } => {
+    let Ok(reader) = self.active.page.reader.entry_mut();
+
+    match reader {
+      SlotEntry::Vacant(Reader::Open { article, .. }) => {
         let Ok(()) = article.scroll(by, self.viewport.height);
         self.active.page.redraw = Redraw::Requested;
         Ok(())
       }
-      Reader::Pending { .. } => Ok(()),
-      Reader::Hidden => LocalRenderer::run(
+      SlotEntry::Occupied(_) => Ok(()),
+      SlotEntry::Vacant(Reader::Hidden) => LocalRenderer::run(
         self.request(Request::Input(PageInput::Scroll(Point { x: 0.0, y: by.0 }))),
       ),
     }
@@ -2358,9 +2373,11 @@ impl Browser {
     let Ok(()) = self.toolbar.blur(&self.active.address);
     let Ok(()) = self.dirty_toolbar();
 
-    match self.active.page.reader {
-      Reader::Hidden => {}
-      Reader::Pending { .. } | Reader::Open { .. } => return Ok(Closed::No),
+    let Ok(reader) = self.active.page.reader_mode();
+
+    match reader {
+      None => {}
+      Some(Mode::Dark | Mode::Desktop) => return Ok(Closed::No),
     }
 
     let Ok(mapped) = page_position(self.viewport, at);
@@ -2430,7 +2447,11 @@ impl Browser {
       None => return Ok(()),
     };
     let Ok(pointer) = self.surface.pointer_pixel();
-    let Ok(()) = self.hover_toolbar(pointer.reject(|_| self.file_picker.is_some()));
+    let hover = match self.file_picker {
+      Some(_) => None,
+      None => pointer,
+    };
+    let Ok(()) = self.hover_toolbar(hover);
     let Ok(layout) = PageLayout::new(window);
     self.resize(layout.viewport)?;
     let Ok(()) = self.prepare_reader();
@@ -2458,8 +2479,10 @@ impl Browser {
   }
 
   fn prepare_reader(&mut self) -> Result<(), Never> {
-    match &mut self.active.page.reader {
-      Reader::Open { mode, article } => {
+    let Ok(reader) = self.active.page.reader.entry_mut();
+
+    match reader {
+      SlotEntry::Vacant(Reader::Open { mode, article }) => {
         let (family, size) = match mode {
           Mode::Dark => (console_core_fonts::SERIF, self.active.reader_text_size),
           Mode::Desktop => (self.desktop_font.family.as_str(), self.desktop_font.height),
@@ -2467,7 +2490,7 @@ impl Browser {
 
         article.prepare(self.viewport, family, size)
       }
-      Reader::Hidden | Reader::Pending { .. } => Ok(()),
+      SlotEntry::Vacant(Reader::Hidden) | SlotEntry::Occupied(_) => Ok(()),
     }
   }
 
@@ -2503,14 +2526,16 @@ impl Browser {
   fn repaint(&self, layout: PageLayout, frame: Frame) -> Result<presentation::Repaint, Never> {
     let Ok(geometry) = self.bar.geometry(frame);
     let Ok(downloads) = self.download_view.visibility();
-    let page = match downloads {
+    let content = match downloads {
       download_view::Visibility::Visible => {
         let Ok(drawing) = self.download_view.drawing();
-        Redraw::from(drawing == download_view::Drawing::Pending)
+        drawing
       }
       download_view::Visibility::Hidden => self.active.page.redraw,
     };
     let Ok(layers) = self.layers(downloads);
+    let Ok(toolbar) = self.bar.redraw.including(geometry);
+    let Ok(page) = content.including(geometry);
     Ok(presentation::Repaint {
       before: self.backdrop,
       geometry: presentation::Geometry {
@@ -2518,8 +2543,8 @@ impl Browser {
         toolbar: frame,
       },
       layers,
-      toolbar: Redraw::from([&self.bar.redraw, &geometry].contains(&&Redraw::Requested)),
-      page: Redraw::from([&page, &geometry].contains(&&Redraw::Requested)),
+      toolbar,
+      page,
     })
   }
 
@@ -2624,7 +2649,7 @@ fn file_action_message(
 
 fn started_scanner() -> io::Result<Scanner> {
   let folder = downloads::LocalDownloads::run(downloads::folder())?;
-  let scanner = Scanner::new(folder).run(&mut LocalCatalogWorkers)?;
+  let scanner = Scanner::new(folder).run(&mut LocalCatalogueWorkers)?;
   run_shared(Scanner::refresh(), &scanner)?;
   Ok(scanner)
 }
@@ -2664,13 +2689,14 @@ fn picker_scroll(
   height: u32,
   LogicalPixels(by): LogicalPixels,
 ) -> io::Result<PickerPointer> {
-  let key = match by.partial_cmp(&0.0) {
-    Some(std::cmp::Ordering::Greater) => Keysym::Down,
-    Some(std::cmp::Ordering::Less) => Keysym::Up,
+  let step = match by.partial_cmp(&0.0) {
+    Some(std::cmp::Ordering::Greater) => browsing::Movement::Down,
+    Some(std::cmp::Ordering::Less) => browsing::Movement::Up,
     Some(std::cmp::Ordering::Equal) | None => return Ok(PickerPointer::Ignored),
   };
 
-  LocalFiles::run(picker.key(key, height)).map(PickerPointer::Interacted)
+  let Ok(()) = picker.move_selection(step, height);
+  Ok(PickerPointer::Interacted(file_picker::Choice::Waiting))
 }
 
 fn page_position(viewport: Size<u32>, at: Point<f64>) -> Result<Option<Point<f64>>, Never> {
@@ -2705,6 +2731,24 @@ fn toolbar_point(at: Point<f64>) -> core::result::Result<Point<i32>, console_cor
 }
 
 impl PageFrame {
+  fn reader_mode(&self) -> Result<Option<Mode>, Never> {
+    let Ok(reader) = self.reader.entry();
+
+    Ok(match reader {
+      SlotEntry::Occupied(mode) | SlotEntry::Vacant(Reader::Open { mode, .. }) => Some(*mode),
+      SlotEntry::Vacant(Reader::Hidden) => None,
+    })
+  }
+
+  fn visible_reader(&self) -> Result<&Reader, Never> {
+    let Ok(reader) = self.reader.entry();
+
+    Ok(match reader {
+      SlotEntry::Occupied(_) => &Reader::Hidden,
+      SlotEntry::Vacant(view) => view,
+    })
+  }
+
   fn paint(
     &self,
     pixels: &mut [u8],
@@ -2727,16 +2771,16 @@ impl PageFrame {
     frame: Frame,
     desktop_colors: ReaderColors,
   ) -> Result<(), painting::Cannot> {
-    match (&self.reader, &self.picture) {
+    let Ok(reader) = self.visible_reader();
+
+    match (reader, &self.picture) {
       (Reader::Open { mode, article }, _) => {
         let Ok(colors) = mode.colors(desktop_colors);
 
         article.paint(pixels, frame, colors)
       }
-      (Reader::Hidden | Reader::Pending { .. }, Some(picture)) => {
-        paint_page(pixels, frame, picture, desktop_colors.0)
-      }
-      (Reader::Hidden | Reader::Pending { .. }, None) => {
+      (Reader::Hidden, Some(picture)) => paint_page(pixels, frame, picture, desktop_colors.0),
+      (Reader::Hidden, None) => {
         let Ok(background) = crate::reader::background(frame.points, desktop_colors.0);
         painting::onto(pixels, frame, &[background])
       }
@@ -2768,9 +2812,11 @@ impl PageFrame {
       .replace(picture)
       .map_or_else(Vec::new, |previous| previous.bytes);
 
-    match self.reader {
+    let Ok(reader) = self.visible_reader();
+
+    match reader {
       Reader::Open { .. } => {}
-      Reader::Hidden | Reader::Pending { .. } => self.redraw = Redraw::Requested,
+      Reader::Hidden => self.redraw = Redraw::Requested,
     }
 
     Ok(())
@@ -2801,9 +2847,16 @@ impl PaintedToolbar {
 }
 
 impl ToolbarFrame {
+  fn matching(&self, requested: Frame) -> Result<Option<&PaintedToolbar>, Never> {
+    Identity::<Frame>::SCHEMA
+      .first_by_key(self.visible.as_slice(), &requested, |prior| prior.frame)
+      .run(&mut ())
+  }
+
   fn geometry(&self, requested: Frame) -> Result<Redraw, Never> {
-    Ok(match self.visible.as_ref() {
-      Some(previous) => Redraw::from(requested != previous.frame),
+    let Ok(prior) = self.matching(requested);
+    Ok(match prior {
+      Some(_) => Redraw::Current,
       None => Redraw::Requested,
     })
   }
@@ -2817,12 +2870,8 @@ impl ToolbarFrame {
     let mut pixels = std::mem::take(&mut self.spare);
     resize_pixels(&mut pixels, layout)?;
     toolbar.paint(&mut pixels, frame)?;
-    let area = self
-      .visible
-      .as_ref()
-      .reject(|prior| prior.frame != frame)
-      .map(|prior| prior.changes(&pixels))
-      .transpose()?;
+    let Ok(matched) = self.matching(frame);
+    let area = matched.map(|prior| prior.changes(&pixels)).transpose()?;
     let changed = area.flatten();
 
     self.spare = self
@@ -2915,9 +2964,11 @@ fn draw_page_layer(
   layout: PageLayout,
   desktop_colors: ReaderColors,
 ) -> Result<Visible, Box<dyn Error>> {
-  match (layout.entire.height > layout.bar_height).then_some((&page.picture, &page.reader)) {
+  let Ok(reader) = page.visible_reader();
+
+  match (layout.entire.height > layout.bar_height).then_some((&page.picture, reader)) {
     Some((Some(_), _) | (_, Reader::Open { .. })) => {}
-    Some((None, Reader::Hidden | Reader::Pending { .. })) | None => return Ok(Visible::NotYet),
+    Some((None, Reader::Hidden)) | None => return Ok(Visible::NotYet),
   }
 
   let y = i32::try_from(layout.bar_height)?;
@@ -3019,12 +3070,14 @@ fn paint_page(
   let Ok(content) = picture.size();
   let Ok(visible) = fitted_page(frame.points, content);
 
-  match TabUpdate::from(visible.size != frame.points) {
-    TabUpdate::Modified => {
+  let Ok(size) = Identity::SCHEMA.equivalent(&visible.size, &frame.points);
+
+  match size {
+    Equivalence::Different => {
       let Ok(backdrop) = crate::reader::background(frame.points, background);
       painting::onto(pixels, frame, &[backdrop])?;
     }
-    TabUpdate::Unchanged => {}
+    Equivalence::Equal => {}
   }
 
   let Ok(image) = Picture::rectangular(visible.at, visible.size, picture);
@@ -3183,6 +3236,21 @@ enum BrowserRun {
 }
 
 impl BrowserRun {
+  fn participant(&self) -> Result<Option<Participant>, Never> {
+    Ok(match self {
+      Self::SmokeTest(_) => None,
+      Self::Interactive(_) => match Participant::register() {
+        Ok(participant) => Some(participant),
+        Err(fault) => {
+          console_core_logging::warn!(
+            "console-application-browser: registering for checkpoints: {fault}"
+          );
+          None
+        }
+      },
+    })
+  }
+
   fn start(
     programs: &RendererPrograms,
     test: Option<Renderer>,
@@ -3228,6 +3296,7 @@ struct WindowRun<'clock> {
   clock: &'clock dyn MonotonicClock<Instant = Instant>,
   browser: Browser,
   mode: BrowserRun,
+  participant: Option<Participant>,
   closed: Closed,
 }
 
@@ -3266,13 +3335,17 @@ impl WindowRun<'_> {
     };
 
     match input {
-      Closed::Yes => Ok(Closed::Yes),
+      Closed::Yes => {
+        let Ok(()) = self.remember();
+        Ok(Closed::Yes)
+      }
       Closed::No => self.present(),
     }
   }
 
   fn present(&mut self) -> Result<Closed, Box<dyn Error>> {
     let Ok(()) = self.remember();
+    let Ok(()) = self.prepare();
     self.browser.refresh()?;
     let plan = self.wait_plan()?;
 
@@ -3285,12 +3358,17 @@ impl WindowRun<'_> {
   fn wait(&mut self, remaining: Option<Duration>) -> Result<Closed, Box<dyn Error>> {
     let channels: Vec<_> = std::iter::once(&self.browser.active)
       .chain(&self.browser.background)
-      .flat_map(|tab| tab.worker.as_ref().map(|worker| worker.channel.as_fd()))
+      .flat_map(|tab| {
+        let Ok(connection) = tab.connection.worker();
+
+        connection.map(|worker| worker.channel.as_fd())
+      })
       .chain(self.browser.download_scanner.iter().flat_map(|scanner| {
         let Ok(descriptors) = scanner.descriptors();
 
         descriptors
       }))
+      .chain(self.participant.iter().map(AsFd::as_fd))
       .collect();
     self
       .browser
@@ -3315,6 +3393,38 @@ impl WindowRun<'_> {
     }
 
     Ok(())
+  }
+
+  fn prepare(&mut self) -> Result<(), Never> {
+    let request = match self.participant.as_ref().map(Participant::poll).transpose() {
+      Ok(Some(Some(request))) => request,
+      Ok(Some(None) | None) => return Ok(()),
+      Err(fault) => {
+        console_core_logging::warn!(
+          "console-application-browser: receiving checkpoint request: {fault}"
+        );
+        return Ok(());
+      }
+    };
+    let Ok(result) = self.confirm_session(request.deadline);
+
+    match request.reply(result) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!(
+        "console-application-browser: replying to checkpoint request: {fault}"
+      ),
+    }
+
+    Ok(())
+  }
+
+  fn confirm_session(&mut self, deadline: Instant) -> Result<Outcome, Never> {
+    match &mut self.mode {
+      BrowserRun::Interactive(Some(writer)) => {
+        SessionWriter::prepare(deadline, self.clock).run(writer)
+      }
+      BrowserRun::Interactive(None) | BrowserRun::SmokeTest(_) => Ok(Outcome::AtRisk),
+    }
   }
 
   fn wait_plan(&mut self) -> io::Result<WaitPlan> {
@@ -3366,9 +3476,11 @@ fn launch_engine(browser: &mut Browser, retry_with: Vec<Renderer>) -> io::Result
   let launch = engine_start::Launch { first, retry_with };
   let launched = EngineStart::open(&launch, browser, try_engine)?;
 
-  match RendererChoice::from(launched != first) {
-    RendererChoice::Modified => browser.default_engine = launched,
-    RendererChoice::Unchanged => {}
+  let Ok(choice) = Identity::SCHEMA.equivalent(&launched, &first);
+
+  match choice {
+    Equivalence::Different => browser.default_engine = launched,
+    Equivalence::Equal => {}
   }
 
   Ok(())
@@ -3395,10 +3507,12 @@ fn show(
 ) -> Result<(), Box<dyn Error>> {
   launch_engine(&mut browser, retry_with)?;
   let mode = BrowserRun::start(&browser.programs, test, clock)?;
+  let Ok(participant) = mode.participant();
   WindowRun {
     clock,
     browser,
     mode,
+    participant,
     closed: Closed::No,
   }
   .run()
@@ -3436,7 +3550,10 @@ impl WorkerDirectory {
         let Ok(home) = locations.home();
         let selected = home
           .map(|path| path.join(".local/state/console-setup/browser-engines/bin"))
-          .reject(|path| !locations.metadata(path).is_ok_and(|entry| entry.is_dir()));
+          .and_then(|path| match locations.metadata(&path) {
+            Ok(entry) => entry.is_dir().then_some(path),
+            Err(_unavailable) => None,
+          });
         Ok(selected.map_or_else(|| Self::System(directory.to_owned()), Self::Packaged))
       }
       Some(_) | None => Ok(Self::Packaged(directory.to_owned())),
@@ -3724,12 +3841,10 @@ impl<'a> BrowserLaunch<'a> {
 
   fn default_engine(&self, programs: &RendererPrograms) -> io::Result<Renderer> {
     let fallback = programs.initial_engine(self.engine)?;
-    let Ok(available) = programs.available();
-    let saved = self
-      .restored
-      .as_ref()
-      .map(|window| window.default_engine)
-      .reject(|renderer| !available.contains(renderer));
+    let saved = self.restored.as_ref().and_then(|window| {
+      let Ok(path) = programs.path(window.default_engine);
+      path.map(|_| window.default_engine)
+    });
     let selected = match (self.engine, saved) {
       (None, Some(renderer)) => renderer,
       _ => fallback,
@@ -3807,6 +3922,7 @@ fn open_window(
   ))?;
   let Ok(available) = programs.available();
   let mut toolbar = Toolbar::with_renderers(&available)?;
+  let Ok(shortcuts) = browsing::Controls::for_application(APP_ID);
   let Ok(_) = toolbar.address(&active.address);
   let Ok(download_refresh) = DownloadRefresh::initial_transition(&download_refresh::POLICY, None);
   let Ok(desktop_font) = crate::reader::desktop_font().run(&mut (LocalPlaces, LocalFiles));
@@ -3815,6 +3931,7 @@ fn open_window(
   Ok(Browser {
     surface,
     toolbar,
+    shortcuts,
     default_engine,
     active,
     programs,
@@ -3883,54 +4000,26 @@ enum LocalAddress {
   Relative,
 }
 
-impl From<bool> for LocalAddress {
-  fn from(value: bool) -> Self {
-    match value {
+impl From<&Path> for LocalAddress {
+  fn from(path: &Path) -> Self {
+    match path.is_absolute() {
       true => Self::Absolute,
       false => Self::Relative,
     }
   }
 }
 
-enum TabKind {
-  Popup,
-  Tab,
+enum RendererConnection {
+  Connected(Worker),
+  Disconnected,
 }
 
-impl From<bool> for TabKind {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Popup,
-      false => Self::Tab,
-    }
-  }
-}
-
-enum ReaderMode {
-  Unchanged,
-  Modified,
-}
-
-impl From<bool> for ReaderMode {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Unchanged,
-      false => Self::Modified,
-    }
-  }
-}
-
-enum WorkerAvailability {
-  Ready,
-  Absent,
-}
-
-impl From<bool> for WorkerAvailability {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Ready,
-      false => Self::Absent,
-    }
+impl RendererConnection {
+  fn worker(&self) -> Result<Option<&Worker>, Never> {
+    Ok(match self {
+      Self::Connected(worker) => Some(worker),
+      Self::Disconnected => None,
+    })
   }
 }
 
@@ -3939,53 +4028,16 @@ enum PopupGroup {
   Closed,
 }
 
-impl From<bool> for PopupGroup {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Open,
-      false => Self::Closed,
-    }
-  }
-}
-
-enum RendererFailure {
-  Disconnected,
-  Other,
-}
-
-impl From<bool> for RendererFailure {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Disconnected,
-      false => Self::Other,
-    }
-  }
-}
-
 enum ClickRegion {
   Toolbar,
   Page,
 }
 
-impl From<bool> for ClickRegion {
-  fn from(value: bool) -> Self {
-    match value {
+impl From<Point<f64>> for ClickRegion {
+  fn from(point: Point<f64>) -> Self {
+    match (..f64::from(toolbar::HEIGHT)).contains(&point.y) {
       true => Self::Toolbar,
       false => Self::Page,
-    }
-  }
-}
-
-enum RendererChoice {
-  Modified,
-  Unchanged,
-}
-
-impl From<bool> for RendererChoice {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Modified,
-      false => Self::Unchanged,
     }
   }
 }
@@ -3996,23 +4048,176 @@ mod tests {
   use std::os::unix::ffi::OsStringExt;
 
   #[test]
+  fn tab_titles_keep_the_last_visible_character_intact() {
+    let Ok(mut tab) = Tab::new(1, Browsing::Standard, Renderer::Servo, BLANK.to_owned());
+    let prefix = "x".repeat(159);
+
+    for ending in ["e\u{301}", "👩‍💻"] {
+      tab.title = format!("{prefix}{ending}!");
+      assert_eq!(tab.display_title(), Ok(format!("{prefix}{ending}")));
+    }
+  }
+
+  #[test]
   fn only_the_outstanding_copy_request_can_supply_clipboard_text() -> io::Result<()> {
     let Ok(mut tab) = Tab::new(1, Browsing::Private, Renderer::Servo, BLANK.to_owned());
-    let first = tab.next_tool()?;
-    let second = tab.next_tool()?;
-    tab.selection = ClipboardSelection::Waiting(second);
-    let Ok(()) = tab.selection.accept(first, "old page".to_owned());
+    let first = tab.begin_text(TextTool::Selection)?;
+    let second = tab.begin_text(TextTool::Selection)?;
+    assert_ne!(first, second);
+    let Ok(_) = tab.text_reply(first, "old page".to_owned(), TabUpdate::Unchanged);
     assert_eq!(tab.selected_text(), Ok(None));
-    let Ok(()) = tab.selection.accept(second, "chosen".to_owned());
-    let Ok(()) = tab.selection.accept(second, "duplicate".to_owned());
+    let Ok(_) = tab.text_reply(second, "chosen".to_owned(), TabUpdate::Unchanged);
+    let Ok(_) = tab.text_reply(second, "duplicate".to_owned(), TabUpdate::Unchanged);
     assert_eq!(tab.selected_text(), Ok(Some("chosen".to_owned())));
     assert_eq!(tab.selected_text(), Ok(None));
 
-    let third = tab.next_tool()?;
-    tab.selection = ClipboardSelection::Waiting(third);
-    let Ok(()) = tab.selection.accept(third, String::new());
-    let Ok(()) = tab.selection.accept(third, "late".to_owned());
+    let third = tab.begin_text(TextTool::Selection)?;
+    let Ok(_) = tab.text_reply(third, String::new(), TabUpdate::Unchanged);
+    let Ok(_) = tab.text_reply(third, "late".to_owned(), TabUpdate::Unchanged);
     assert_eq!(tab.selected_text(), Ok(None));
+    Ok(())
+  }
+
+  fn renderer_text(tab: &mut Tab, request: TextRequest, text: &str) -> Result<TabUpdate, Never> {
+    tab.page_update(
+      PageUpdate::Text(request, text.to_owned()),
+      &mut None,
+      TabUpdate::Unchanged,
+    )
+  }
+
+  fn deliver_twice(tab: &mut Tab, request: TextRequest) -> Result<(), Never> {
+    let text = match request {
+      TextRequest::Selection(_) => "chosen",
+      TextRequest::Article(_) => "article",
+    };
+    let Ok(first) = renderer_text(tab, request, text);
+    assert!(matches!(
+      (request, first),
+      (TextRequest::Article(_), TabUpdate::Modified)
+        | (TextRequest::Selection(_), TabUpdate::Unchanged)
+    ));
+    let Ok(duplicate) = renderer_text(tab, request, "duplicate");
+    assert!(matches!(duplicate, TabUpdate::Unchanged));
+    Ok(())
+  }
+
+  #[test]
+  fn article_and_copy_replies_are_scoped_to_their_tool_in_either_order() -> io::Result<()> {
+    let article = TextRequest::Article(1);
+    let selection = TextRequest::Selection(1);
+
+    for order in [[article, selection], [selection, article]] {
+      let Ok(mut tab) = Tab::new(1, Browsing::Private, Renderer::Servo, BLANK.to_owned());
+      let reading = tab.begin_text(TextTool::Article(Mode::Dark))?;
+      let copying = tab.begin_text(TextTool::Selection)?;
+      assert_eq!((reading, copying), (article, selection));
+      tab.read(Mode::Desktop)?;
+      assert!(matches!(tab.page.visible_reader(), Ok(Reader::Hidden)));
+
+      for request in order {
+        let Ok(()) = deliver_twice(&mut tab, request);
+      }
+
+      assert!(matches!(
+        tab.page.visible_reader(),
+        Ok(Reader::Open {
+          mode: Mode::Desktop,
+          ..
+        })
+      ));
+      assert_eq!(tab.selected_text(), Ok(Some("chosen".to_owned())));
+      assert_eq!(tab.selected_text(), Ok(None));
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn navigation_revokes_pending_text_without_resetting_either_counter() -> io::Result<()> {
+    let Ok(mut tab) = Tab::new(1, Browsing::Private, Renderer::Servo, BLANK.to_owned());
+    let old_article = tab.begin_text(TextTool::Article(Mode::Dark))?;
+    let old_copy = tab.begin_text(TextTool::Selection)?;
+    let Ok(()) = tab.observe_load(LoadEvent::Started);
+    assert_eq!(tab.page.reader_mode(), Ok(None));
+    let article = tab.begin_text(TextTool::Article(Mode::Dark))?;
+    let copy = tab.begin_text(TextTool::Selection)?;
+    assert_ne!(old_article, article);
+    assert_ne!(old_copy, copy);
+    let Ok(stale) = renderer_text(&mut tab, old_article, "old page");
+    assert!(matches!(stale, TabUpdate::Unchanged));
+    let Ok(_) = renderer_text(&mut tab, old_copy, "old page");
+    assert_eq!(tab.selected_text(), Ok(None));
+    let Ok(_) = renderer_text(&mut tab, copy, "new page");
+    let Ok(shown) = renderer_text(&mut tab, article, "new page");
+    assert!(matches!(shown, TabUpdate::Modified));
+    assert_eq!(tab.selected_text(), Ok(Some("new page".to_owned())));
+    Ok(())
+  }
+
+  #[test]
+  fn failed_text_requests_cannot_deliver_a_late_answer() -> io::Result<()> {
+    let Ok(mut tab) = Tab::new(1, Browsing::Private, Renderer::Servo, BLANK.to_owned());
+
+    for tool in [TextTool::Selection, TextTool::Article(Mode::Dark)] {
+      let request = tab.begin_text(tool)?;
+      let failure = tab.text_submitted(request, Err(io::Error::from(io::ErrorKind::WouldBlock)));
+      assert_eq!(
+        failure.map_err(|fault| fault.kind()),
+        Err(io::ErrorKind::WouldBlock)
+      );
+      let Ok(late) = renderer_text(&mut tab, request, "not delivered");
+      assert!(matches!(late, TabUpdate::Unchanged));
+      assert_eq!(tab.selected_text(), Ok(None));
+      assert_eq!(tab.page.reader_mode(), Ok(None));
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn changing_address_discards_copy_text_awaiting_clipboard_delivery() -> io::Result<()> {
+    let Ok(mut tab) = Tab::new(1, Browsing::Private, Renderer::Servo, BLANK.to_owned());
+    let copy = tab.begin_text(TextTool::Selection)?;
+    let Ok(_) = renderer_text(&mut tab, copy, "old selection");
+    let Ok(()) = tab.observe_address("https://example.test/next".to_owned());
+    assert_eq!(tab.selected_text(), Ok(None));
+    let Ok(_) = renderer_text(&mut tab, copy, "duplicate");
+    assert_eq!(tab.selected_text(), Ok(None));
+    Ok(())
+  }
+
+  #[test]
+  fn replacing_a_page_revokes_text_before_a_load_event_arrives() -> io::Result<()> {
+    let Ok(mut tab) = Tab::new(1, Browsing::Private, Renderer::Servo, BLANK.to_owned());
+    let copy = tab.begin_text(TextTool::Selection)?;
+    let article = tab.begin_text(TextTool::Article(Mode::Dark))?;
+    let Ok(_) = tab.page_update(PageUpdate::Popup(true), &mut None, TabUpdate::Unchanged);
+    let Ok(_) = renderer_text(&mut tab, copy, "previous selection");
+    let Ok(change) = renderer_text(&mut tab, article, "previous article");
+    assert!(matches!(change, TabUpdate::Unchanged));
+    assert_eq!(tab.selected_text(), Ok(None));
+    assert_eq!(tab.page.reader_mode(), Ok(None));
+    Ok(())
+  }
+
+  #[test]
+  fn stopping_a_renderer_revokes_copy_and_settles_a_pending_article_once() -> io::Result<()> {
+    let Ok(mut tab) = Tab::new(1, Browsing::Private, Renderer::Servo, BLANK.to_owned());
+    let copy = tab.begin_text(TextTool::Selection)?;
+    let article = tab.begin_text(TextTool::Article(Mode::Desktop))?;
+    let Ok(()) = tab.stopped(io::Error::from(io::ErrorKind::BrokenPipe));
+    let Ok(_) = renderer_text(&mut tab, copy, "late selection");
+    let Ok(change) = renderer_text(&mut tab, article, "late article");
+    assert!(matches!(change, TabUpdate::Unchanged));
+    assert_eq!(tab.selected_text(), Ok(None));
+    assert!(matches!(
+      tab.page.visible_reader(),
+      Ok(Reader::Open {
+        mode: Mode::Desktop,
+        ..
+      })
+    ));
     Ok(())
   }
 

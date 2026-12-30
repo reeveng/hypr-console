@@ -1,0 +1,59 @@
+warning: a remainder implements circular list navigation
+  --> $DIR/circular.rs:8:13
+   |
+LL |     let _ = (position + 1) % plan.len();
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for lists and positions that fit u32, use `console_core_walking::Ring::of`, handle an empty list, then use `Ring::step` or `Ring::at`
+   = note: `#[warn(explicit137_owned_walking)]` on by default
+
+warning: a remainder implements circular list navigation
+  --> $DIR/circular.rs:9:13
+   |
+LL |     let _ = (position + plan.len() - 1) % plan.len();
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for lists and positions that fit u32, use `console_core_walking::Ring::of`, handle an empty list, then use `Ring::step` or `Ring::at`
+
+warning: a remainder implements circular list navigation
+  --> $DIR/circular.rs:10:13
+   |
+LL |     let _ = position.wrapping_add(1).checked_rem(count);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for lists and positions that fit u32, use `console_core_walking::Ring::of`, handle an empty list, then use `Ring::step` or `Ring::at`
+
+warning: a remainder implements circular list navigation
+  --> $DIR/circular.rs:11:13
+   |
+LL |     let _ = usize::rem_euclid(position + 1, queue.len());
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for lists and positions that fit u32, use `console_core_walking::Ring::of`, handle an empty list, then use `Ring::step` or `Ring::at`
+
+warning: a remainder implements circular list navigation
+  --> $DIR/circular.rs:12:22
+   |
+LL |     let _ = plan.get(position % plan.len());
+   |                      ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for lists and positions that fit u32, use `console_core_walking::Ring::of`, handle an empty list, then use `Ring::step` or `Ring::at`
+
+warning: a remainder implements circular list navigation
+  --> $DIR/circular.rs:13:19
+   |
+LL |     let _ = queue[position % count];
+   |                   ^^^^^^^^^^^^^^^^
+   |
+   = help: for lists and positions that fit u32, use `console_core_walking::Ring::of`, handle an empty list, then use `Ring::step` or `Ring::at`
+
+warning: a remainder implements circular list navigation
+  --> $DIR/circular.rs:14:13
+   |
+LL |     let _ = position.checked_rem(plan.len()).and_then(|at| plan.get(at));
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for lists and positions that fit u32, use `console_core_walking::Ring::of`, handle an empty list, then use `Ring::step` or `Ring::at`
+
+warning: 7 warnings emitted
+

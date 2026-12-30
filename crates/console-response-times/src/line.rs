@@ -148,27 +148,43 @@ impl<'de> Visitor<'de> for JournalLine {
         None => return Ok(line),
       };
 
-      let read = match name.as_str() {
-        "at" => read_field(&mut map, &mut line.at, "at"),
-        "up" => read_field(&mut map, &mut line.up, "up"),
-        "load" => read_field(&mut map, &mut line.load, "load"),
-        "who" => read_field(&mut map, &mut line.who, "who"),
-        "what" => read_field(&mut map, &mut line.what, "what"),
-        "waited" => read_field(&mut map, &mut line.waited, "waited"),
-        "with" => read_field(&mut map, &mut line.notes, "with"),
-        _phase_name => {
-          let elapsed = map.next_value()?;
-          let _earlier_phase = line.marks.insert(name, elapsed);
-
-          Ok(())
-        }
-      };
-      read?;
+      line.field(&mut map, name)?;
     }
 
     Err(M::Error::custom(
       "journal fields exceed the byte length of the line",
     ))
+  }
+}
+
+impl TimedLine {
+  fn field<'de, M: MapAccess<'de>>(&mut self, map: &mut M, name: String) -> Result<(), M::Error> {
+    match name.as_str() {
+      "at" => read_field(map, &mut self.at, "at"),
+      "up" => read_field(map, &mut self.up, "up"),
+      "load" => read_field(map, &mut self.load, "load"),
+      _ => self.operation_field(map, name),
+    }
+  }
+
+  fn operation_field<'de, M: MapAccess<'de>>(
+    &mut self,
+    map: &mut M,
+    name: String,
+  ) -> Result<(), M::Error> {
+    match name.as_str() {
+      "who" => read_field(map, &mut self.who, "who"),
+      "what" => read_field(map, &mut self.what, "what"),
+      "waited" => read_field(map, &mut self.waited, "waited"),
+      "with" => read_field(map, &mut self.notes, "with"),
+      _ => self.phase(map, name),
+    }
+  }
+
+  fn phase<'de, M: MapAccess<'de>>(&mut self, map: &mut M, name: String) -> Result<(), M::Error> {
+    let elapsed = map.next_value()?;
+    let _earlier_phase = self.marks.insert(name, elapsed);
+    Ok(())
   }
 }
 
@@ -203,71 +219,93 @@ pub fn read(said: &str) -> Result<Option<Entry>, Never> {
     Ok(logged) => logged,
     Err(_unreadable) => return Ok(None),
   };
-  let (at, who, what, duration) = match (logged.at, logged.who, logged.what, logged.waited) {
-    (Some(at), Some(who), Some(what), Some(duration)) => (at, who, what, duration),
-    (_, _, _, _) => return Ok(None),
+  let (at, who, what, duration) = match logged
+    .at
+    .zip(logged.who)
+    .zip(logged.what.zip(logged.waited))
+  {
+    Some(((at, who), (what, duration))) => (at, who, what, duration),
+    None => return Ok(None),
   };
-  let milliseconds = match duration.as_f64() {
+  let Ok(elapsed) = read_duration(&duration);
+  let Ok(marks) = phases(logged.marks);
+  let Ok(notes) = details(logged.notes);
+
+  Ok(elapsed.map(|waited| {
+    Entry {
+      at,
+      up: logged
+        .up
+        .as_ref()
+        .and_then(serde_json::Value::as_f64)
+        .map_or(UptimeSeconds(0.0), UptimeSeconds),
+      load: logged
+        .load
+        .as_ref()
+        .and_then(serde_json::Value::as_f64)
+        .map_or(LoadAverage(0.0), LoadAverage),
+      who,
+      what,
+      waited,
+      marks,
+      notes,
+    }
+  }))
+}
+
+fn read_duration(number: &serde_json::Number) -> Result<Option<Duration>, Never> {
+  let milliseconds = match number.as_f64() {
     Some(milliseconds) => milliseconds,
     None => return Ok(None),
   };
-  let waited = match Duration::try_from_secs_f64(milliseconds / 1000.0) {
-    Ok(waited) => waited,
-    Err(_out_of_range) => return Ok(None),
+  Ok(match Duration::try_from_secs_f64(milliseconds / 1000.0) {
+    Ok(waited) => Some(waited),
+    Err(_out_of_range) => None,
+  })
+}
+
+fn phases(
+  marks: serde_json::Map<String, serde_json::Value>,
+) -> Result<Vec<(String, Duration)>, Never> {
+  Ok(
+    marks
+      .into_iter()
+      .flat_map(|(name, value)| {
+        let number = value.as_number()?;
+        let Ok(elapsed) = read_duration(number);
+        elapsed.map(|took| (name, took))
+      })
+      .collect(),
+  )
+}
+
+fn details(raw: Option<serde_json::Value>) -> Result<Vec<(String, Value)>, Never> {
+  let notes = match raw {
+    Some(serde_json::Value::Object(notes)) => notes,
+    Some(_) | None => return Ok(Vec::new()),
   };
-  let marks = logged
-    .marks
-    .into_iter()
-    .flat_map(|(name, value)| {
-      let took = value.as_f64()?;
 
-      match Duration::try_from_secs_f64(took / 1000.0) {
-        Ok(elapsed) => Some((name, elapsed)),
-        Err(_invalid_phase_duration) => None,
-      }
-    })
-    .collect();
-  let recorded_notes = match logged.notes {
-    Some(serde_json::Value::Object(notes)) => Some(notes),
-    Some(_) | None => None,
-  };
-  let notes = recorded_notes
-    .into_iter()
-    .flatten()
-    .flat_map(|(name, value)| {
-      let note = match value {
-        serde_json::Value::Number(many) => {
-          let count = many.as_u64()?;
+  Ok(
+    notes
+      .into_iter()
+      .flat_map(|(name, value)| {
+        let Ok(note) = detail(value);
 
-          Value::Count(count)
-        }
-        serde_json::Value::String(word) => Value::Word(word),
-        serde_json::Value::Null
-        | serde_json::Value::Bool(_)
-        | serde_json::Value::Array(_)
-        | serde_json::Value::Object(_) => return None,
-      };
+        note.map(|held| (name, held))
+      })
+      .collect(),
+  )
+}
 
-      Some((name, note))
-    })
-    .collect();
-
-  Ok(Some(Entry {
-    at,
-    up: match logged.up.as_ref().and_then(serde_json::Value::as_f64) {
-      Some(up) => UptimeSeconds(up),
-      None => UptimeSeconds(0.0),
-    },
-    load: match logged.load.as_ref().and_then(serde_json::Value::as_f64) {
-      Some(load) => LoadAverage(load),
-      None => LoadAverage(0.0),
-    },
-    who,
-    what,
-    waited,
-    marks,
-    notes,
-  }))
+fn detail(value: serde_json::Value) -> Result<Option<Value>, Never> {
+  Ok(match value {
+    serde_json::Value::Number(many) => many.as_u64().map(Value::Count),
+    serde_json::Value::String(word) => Some(Value::Word(word)),
+    serde_json::Value::Null
+    | serde_json::Value::Bool(_)
+    | serde_json::Value::Array(_)
+    | serde_json::Value::Object(_) => None,
+  })
 }
 
 #[cfg(test)]
@@ -326,13 +364,13 @@ mod tests {
         .and_then(serde_json::Value::as_str),
       Some("she said \"go\"")
     );
-    assert!(!said.contains('\n'), "a line is one line");
+    assert_eq!(said.find('\n'), None, "a line is one line");
 
     Ok(())
   }
 
   #[test]
-  fn the_stretches_stay_in_the_order_they_happened() {
+  fn the_stretches_stay_in_the_order_they_happened() -> Result<(), Box<dyn Error>> {
     let Ok(mut entry) = an_opening();
 
     entry.marks = vec![
@@ -346,7 +384,8 @@ mod tests {
       .split_once("gtk")
       .and_then(|(_, rest)| rest.split_once("built"))
       .and_then(|(_, rest)| rest.split_once("frame"));
-    assert!(in_order.is_some(), "{said}");
+    let _frame = in_order.ok_or("expected gtk, built and frame in that order")?;
+    Ok(())
   }
 
   #[test]
@@ -359,16 +398,12 @@ mod tests {
     assert_eq!(back.who, entry.who);
     assert_eq!(back.what, entry.what);
     assert_eq!(milliseconds(back.waited), milliseconds(entry.waited));
-    assert!(back.notes.contains(&("rows".to_string(), Value::Count(73))));
-    assert!(
-      back
-        .notes
-        .contains(&("door".to_string(), Value::Word("menu".to_string())))
-    );
+    let notes: std::collections::BTreeMap<_, _> = back.notes.into_iter().collect();
+    assert_eq!(notes.get("rows"), Some(&Value::Count(73)));
+    assert_eq!(notes.get("door"), Some(&Value::Word("menu".to_string())));
 
-    let named: Vec<&str> = back.marks.iter().map(|(name, _)| name.as_str()).collect();
-    assert!(named.contains(&"press"));
-    assert!(named.contains(&"gtk"));
+    let recorded_marks: std::collections::BTreeMap<_, _> = back.marks.into_iter().collect();
+    assert_eq!(recorded_marks, entry.marks.into_iter().collect());
 
     Ok(())
   }
@@ -381,15 +416,9 @@ mod tests {
     let Ok(back) = read(&said);
     let back_2 = back.ok_or("a line")?;
 
-    let named: Vec<&str> = back_2.marks.iter().map(|(name, _)| name.as_str()).collect();
-    assert!(!named.contains(&"up"));
-    assert!(
-      !named.contains(&"load"),
-      "what else the machine was doing is not a stretch"
-    );
-    assert!(!named.contains(&"at"));
-    assert!(!named.contains(&"waited"));
-    assert!(!named.contains(&"rows"), "a count is not a stretch");
+    let mut named: Vec<&str> = back_2.marks.iter().map(|(name, _)| name.as_str()).collect();
+    named.sort_unstable();
+    assert_eq!(named, ["gtk", "press"]);
 
     Ok(())
   }
@@ -402,6 +431,19 @@ mod tests {
       Ok(None)
     );
     assert_eq!(read("{\"who\":\"launcher\"}"), Ok(None));
+  }
+
+  #[test]
+  fn duplicate_record_fields_are_invalid_but_the_last_phase_overwrites_the_first() {
+    let repeated = r#"{"at":1,"who":"files","what":"search","waited":20,"waited":25}"#;
+    assert_eq!(read(repeated), Ok(None));
+    let phases = r#"{"at":1,"who":"files","what":"search","waited":20,"draw":3,"draw":5}"#;
+    let Ok(record) = read(phases);
+
+    assert_eq!(
+      record.map(|entry| entry.marks),
+      Some(vec![("draw".to_owned(), Duration::from_millis(5))])
+    );
   }
 
   #[test]

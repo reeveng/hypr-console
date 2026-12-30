@@ -345,40 +345,36 @@ mod tests {
   use super::*;
   use std::io::Write;
 
+  fn local_link() -> io::Result<(Link, io::PipeWriter)> {
+    let (reader, writer) = io::pipe()?;
+    let copy = writer.try_clone()?;
+    let input = LocalPipes::run(TimedReadPipe::new(OwnedFd::from(reader)))?;
+    let output = LocalPipes::run(TimedPipe::new(OwnedFd::from(copy)))?;
+
+    Ok((Link { input, output }, writer))
+  }
+
   #[test]
   fn local_frames_keep_their_length_and_reject_truncation() -> io::Result<()> {
-    let (reader, mut b) = io::pipe()?;
-    let output = b.try_clone()?;
-    let receiver = Link {
-      input: LocalPipes::run(TimedReadPipe::new(OwnedFd::from(reader)))?,
-      output: LocalPipes::run(TimedPipe::new(OwnedFd::from(output)))?,
-    };
+    let (receiver, mut writer) = local_link()?;
     let mut buffer = [0; 32];
 
     receiver.send(b"fixture")?;
-    assert_eq!(Link::read_frame(&receiver.input, &mut buffer)?, b"fixture");
-    b.write_all(&33_u32.to_be_bytes())?;
-    assert_eq!(
-      Link::read_frame(&receiver.input, &mut buffer)
-        .unwrap_err()
-        .kind(),
-      io::ErrorKind::InvalidData
-    );
-    b.write_all(&5_u32.to_be_bytes())?;
-    b.write_all(b"cut")?;
-    drop(b);
+    let payload = Link::read_frame(&receiver.input, &mut buffer)?;
+    assert_eq!(payload, b"fixture");
+    writer.write_all(&33_u32.to_be_bytes())?;
+    let oversized = Link::read_frame(&receiver.input, &mut buffer);
+    assert!(matches!(oversized, Err(fault) if fault.kind() == io::ErrorKind::InvalidData));
+    writer.write_all(b"\0\0\0\x05cut")?;
+    drop(writer);
     drop(receiver.output);
-    assert_eq!(
-      Link::read_frame(&receiver.input, &mut buffer)
-        .unwrap_err()
-        .kind(),
-      io::ErrorKind::UnexpectedEof
-    );
+    let truncated = Link::read_frame(&receiver.input, &mut buffer);
+    assert!(matches!(truncated, Err(fault) if fault.kind() == io::ErrorKind::UnexpectedEof));
     Ok(())
   }
 
   #[test]
-  fn replies_only_to_the_fixture_name_and_complete_packets() {
+  fn replies_only_to_the_fixture_name_and_complete_packets() -> Result<(), NoReply> {
     let mut frame = vec![0; 42];
     frame[..6].copy_from_slice(MAC);
     frame[6..12].copy_from_slice(b"client");
@@ -388,7 +384,8 @@ mod tests {
     frame[34..38].copy_from_slice(&[1, 2, 0, 53]);
     frame.extend_from_slice(b"ID\0\0\0\x01\0\0\0\0\0\0");
     frame.extend_from_slice(QUESTION);
-    let length = u16::try_from(frame.len() - 34).unwrap();
+    let datagram = frame.get(34..).ok_or(NoReply)?;
+    let length = u16::try_from(datagram.len()).map_err(|_too_large| NoReply)?;
     frame[38..40].copy_from_slice(&length.to_be_bytes());
     let root = Path::new(".");
 
@@ -396,7 +393,7 @@ mod tests {
       assert!(answer(&frame[..end], root).is_err());
     }
 
-    let response = answer(&frame, root).unwrap();
+    let response = answer(&frame, root)?;
     assert_eq!(&response[..6], b"client");
     assert_eq!(&response[34..38], &[0, 53, 1, 2]);
     assert_eq!(&response[42..44], b"ID");
@@ -410,5 +407,6 @@ mod tests {
     assert_eq!((sum & 65535) + (sum >> 16), 65535);
     frame[55] ^= 1;
     assert!(answer(&frame, root).is_err());
+    Ok(())
   }
 }

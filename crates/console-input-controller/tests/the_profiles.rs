@@ -38,13 +38,6 @@ fn every_word() -> Result<Vec<(&'static str, Option<String>)>, Never> {
 }
 
 #[test]
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "the relative profile path is checked for normal components before joining it to the fixture root"
-  )
-)]
 fn every_profile_the_switcher_names_is_one_of_these() -> Result<(), Box<dyn Error>> {
   let written = format!("{PROFILES}{}", router::FILE);
   let Ok(every) = every_word();
@@ -55,29 +48,44 @@ fn every_profile_the_switcher_names_is_one_of_these() -> Result<(), Box<dyn Erro
 
     match Equality::from(path == written) {
       Equality::Equal => {}
-      Equality::Unequal => {
-        let relative = Path::new(&path).strip_prefix("/")?;
-
-        assert!(
-          relative
-            .components()
-            .all(|part| matches!(part, Component::Normal(_))),
-          "{path}"
-        );
-        let held = root.join("files").join(relative);
-        let metadata = console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::metadata(held),
-        )?;
-
-        assert!(
-          metadata.is_file(),
-          "controller-profile loads {path}, which is not in the tree"
-        );
-      }
+      Equality::Unequal => check_profile(&root, &path)?,
     }
   }
 
   Ok(())
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit086_no_climbing_join",
+  expect(
+    explicit086_no_climbing_join,
+    reason = "the relative profile path is checked for normal components before joining it to the fixture root"
+  )
+)]
+fn check_profile(root: &Path, path: &str) -> Result<(), Box<dyn Error>> {
+  let relative = Path::new(path).strip_prefix("/")?;
+
+  for part in relative.components() {
+    match part {
+      Component::Normal(_) => {}
+      Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => {
+        return Err(Box::<dyn Error>::from(format!(
+          "invalid profile path {path}"
+        )));
+      }
+    }
+  }
+
+  let held = root.join("files").join(relative);
+  let metadata = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(held),
+  )?;
+
+  metadata.is_file().then_some(()).ok_or_else(|| {
+    Box::<dyn Error>::from(format!(
+      "controller-profile loads {path}, which is not a regular file in the tree"
+    ))
+  })
 }
 
 #[test]

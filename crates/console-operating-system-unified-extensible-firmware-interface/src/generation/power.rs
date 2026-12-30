@@ -66,7 +66,7 @@ impl<S: SessionFiles> Host for Session<'_, S> {
   type Failure = Error;
 
   fn lock_seat(&mut self) -> Result<(), Error> {
-    self.configuration.seat().lock()
+    self.runtime.configuration.seat().lock()
   }
 
   fn cover(&mut self) -> Result<(), Never> {
@@ -79,7 +79,7 @@ impl<S: SessionFiles> Host for Session<'_, S> {
   }
 
   fn wait(&mut self) -> Result<(), Never> {
-    self.access.wait()
+    self.wait_for_input()
   }
 
   fn wake(&mut self) -> Result<(), Never> {
@@ -100,7 +100,7 @@ impl<S: SessionFiles> Session<'_, S> {
   }
 
   fn route_power(&mut self, event: Event) -> Result<Option<Action>, Never> {
-    let Ok(seat) = self.configuration.seat().state();
+    let Ok(seat) = self.runtime.configuration.seat().state();
     let Ok((power, route)) = self.power.dispatch(seat, event).run(self);
     self.power = power;
     Ok(match route {

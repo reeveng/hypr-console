@@ -31,7 +31,9 @@ use std::path::PathBuf;
 
 use console_core_never::Never;
 use console_core_state_machine::portable;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
+use console_core_state_machine::{
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition,
+};
 use console_default_applications::keyboard::{Automatic, LocalDefaults, Store};
 use console_operating_system::program_runtime::{Clock, Interpreter};
 use console_program_contract::{Effect, Event, Exit};
@@ -77,13 +79,7 @@ impl Command {
   }
 
   pub fn read(word: &str) -> Result<Option<Command>, Never> {
-    let word_2 = word.trim();
-
-    Ok(EVERY.iter().copied().find(|said| {
-      let Ok(spelled) = said.word();
-
-      spelled == word_2
-    }))
+    keyboard_socket::decode(word, &EVERY, Self::word)
   }
 }
 
@@ -241,97 +237,119 @@ pub struct Toggle;
 
 pub struct Show;
 
-impl Machine for Toggle {
+#[doc = "Owner = the keyboard client owns one pending command"]
+#[doc = "Lifetime = 1 turn per request or answer"]
+#[doc = "Cost = 1 command per invocation"]
+#[doc = "Failure = stop with the socket failure"]
+#[doc = "Recovery = start a new invocation to retry"]
+#[doc = "Late events = ignore answers before sending and repeated opens"]
+#[doc = "Authorize Initialize by runtime -> none"]
+#[doc = "Authorize Chosen by runtime -> none"]
+#[doc = "Authorize Custom by keyboard transport -> Stop"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Opened by runtime -> Custom"]
+#[doc = "Authorize Replied by runtime -> none"]
+#[doc = "Authorize Stopping by runtime -> none"]
+#[doc = "Authorize Tick by runtime -> none"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Forbid Fork, Interrupt, Notify, Print, Prompt, Run, Spawn, Stream, Subscribe, Unsubscribe, Write"]
+impl SingleEffectMachine for Toggle {
   type Input = ();
   type State = Request;
   type Request = Event<Answer>;
   type Effect = Effect<Command>;
 
   fn initialize(
-    _input: &(),
-    _previous: Option<Request>,
-    _effects: &mut Effects,
-  ) -> Result<Request, Never> {
-    Ok(Request::Pending(Command::Toggle))
+    _: &(),
+    _: Option<Request>,
+  ) -> Result<SingleTransition<Request, Effect<Command>>, Never> {
+    Ok(SingleTransition {
+      state: Request::Pending(Command::Toggle),
+      effect: None,
+    })
   }
 
   fn handle(
     state: Request,
     event: Event<Answer>,
-    effects: &mut Effects,
-  ) -> Result<Request, Never> {
-    let Ok(decided) = step(&state, &event);
-
-    decided.offered(effects)
+  ) -> Result<SingleTransition<Request, Effect<Command>>, Never> {
+    state.step(event)
   }
 }
 
-impl Machine for Show {
+#[doc = "Owner = the keyboard client owns one pending command"]
+#[doc = "Lifetime = 1 turn per request or answer"]
+#[doc = "Cost = 1 command per invocation"]
+#[doc = "Failure = stop with the socket failure"]
+#[doc = "Recovery = start a new invocation to retry"]
+#[doc = "Late events = ignore answers before sending and repeated opens"]
+#[doc = "Authorize Initialize by runtime -> none"]
+#[doc = "Authorize Chosen by runtime -> none"]
+#[doc = "Authorize Custom by keyboard transport -> Stop"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Opened by runtime -> Custom"]
+#[doc = "Authorize Replied by runtime -> none"]
+#[doc = "Authorize Stopping by runtime -> none"]
+#[doc = "Authorize Tick by runtime -> none"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Forbid Fork, Interrupt, Notify, Print, Prompt, Run, Spawn, Stream, Subscribe, Unsubscribe, Write"]
+impl SingleEffectMachine for Show {
   type Input = ();
   type State = Request;
   type Request = Event<Answer>;
   type Effect = Effect<Command>;
 
   fn initialize(
-    _input: &(),
-    _previous: Option<Request>,
-    _effects: &mut Effects,
-  ) -> Result<Request, Never> {
-    Ok(Request::Pending(Command::Show))
+    _: &(),
+    _: Option<Request>,
+  ) -> Result<SingleTransition<Request, Effect<Command>>, Never> {
+    Ok(SingleTransition {
+      state: Request::Pending(Command::Show),
+      effect: None,
+    })
   }
 
   fn handle(
     state: Request,
     event: Event<Answer>,
-    effects: &mut Effects,
-  ) -> Result<Request, Never> {
-    let Ok(decided) = step(&state, &event);
-
-    decided.offered(effects)
+  ) -> Result<SingleTransition<Request, Effect<Command>>, Never> {
+    state.step(event)
   }
 }
 
-type Effects = Queue<Effect<Command>>;
+impl Request {
+  fn step(self, event: Event<Answer>) -> Result<SingleTransition<Self, Effect<Command>>, Never> {
+    let (state, effect) = match (self, event) {
+      (Self::Pending(asked), Event::Opened) => (Self::Sent(asked), Some(Effect::Custom(asked))),
+      (Self::Sent(_), Event::Custom(answer)) => {
+        let Ok(exit) = answered(answer);
+        (self, Some(Effect::Stop(exit)))
+      }
+      (Self::Pending(_) | Self::Sent(_), _) => (self, None),
+    };
 
-fn step(
-  state: &Request,
-  event: &Event<Answer>,
-) -> Result<Transition<Request, Effect<Command>>, Never> {
-  match (state, event) {
-    (Request::Pending(asked), Event::Opened) => {
-      Transition::new(Request::Sent(*asked), vec![Effect::Custom(*asked)])
-    }
-
-    (Request::Sent(_), Event::Custom(answer)) => answered(*state, answer),
-
-    (Request::Pending(_) | Request::Sent(_), _) => Transition::without_effects(*state),
+    Ok(SingleTransition { state, effect })
   }
 }
 
-fn answered(
-  state: Request,
-  answer: &Answer,
-) -> Result<Transition<Request, Effect<Command>>, Never> {
-  Transition::new(
-    state,
-    vec![match answer {
-      Answer::Received => Effect::Stop(Exit::Success),
-      Answer::Sessionless => Effect::Stop(Exit::Failure(
-        "XDG_RUNTIME_DIR: nothing says where a keyboard would be listening".to_string(),
-      )),
-      Answer::Failed { at, why } => Effect::Stop(Exit::Failure(format!(
-        "nothing is listening at {} ({why}), so there is no keyboard to ask",
-        at.display()
-      ))),
-    }],
-  )
+fn answered(answer: Answer) -> Result<Exit, Never> {
+  Ok(match answer {
+    Answer::Received => Exit::Success,
+    Answer::Sessionless => Exit::Failure(
+      "XDG_RUNTIME_DIR: nothing says where a keyboard would be listening".to_string(),
+    ),
+    Answer::Failed { at, why } => Exit::Failure(format!(
+      "nothing is listening at {} ({why}), so there is no keyboard to ask",
+      at.display()
+    )),
+  })
 }
 
 #[cfg(test)]
 mod tests {
   use std::path::Path;
 
-  use console_core_state_machine::run;
+  use console_core_state_machine::{Queued, run};
   use console_input_alphabets::keyboard_socket::{NAME, filename};
 
   use super::*;
@@ -350,8 +368,21 @@ mod tests {
   }
 
   #[test]
+  fn an_early_answer_and_repeated_open_do_not_send_a_second_command() {
+    let Ok(initial) = Toggle::initialize(&(), None);
+    assert_eq!(initial.effect, None);
+    let Ok(early) = Toggle::handle(initial.state, Event::Custom(Answer::Received));
+    assert_eq!(early.effect, None);
+    let Ok(opened) = Toggle::handle(early.state, Event::Opened);
+    assert_eq!(opened.effect, Some(Effect::Custom(Command::Toggle)));
+    let Ok(repeated) = Toggle::handle(opened.state, Event::Opened);
+    assert_eq!(repeated.state, Request::Sent(Command::Toggle));
+    assert_eq!(repeated.effect, None);
+  }
+
+  #[test]
   fn the_button_asks_the_keyboard_to_change_its_mind_and_says_no_more() {
-    let Ok(trace) = run::<Toggle>(&(), &[Event::Opened, Event::Custom(Answer::Received)]);
+    let Ok(trace) = run::<Queued<Toggle>>(&(), &[Event::Opened, Event::Custom(Answer::Received)]);
 
     assert_eq!(
       trace.on(0),
@@ -365,7 +396,7 @@ mod tests {
 
   #[test]
   fn asking_on_someones_behalf_only_ever_shows() {
-    let Ok(trace) = run::<Show>(&(), &[Event::Opened]);
+    let Ok(trace) = run::<Queued<Show>>(&(), &[Event::Opened]);
 
     assert_eq!(
       trace.on(0),
@@ -380,7 +411,7 @@ mod tests {
       at: at.clone(),
       why: ErrorKind::ConnectionRefused,
     };
-    let Ok(trace) = run::<Toggle>(&(), &[Event::Opened, Event::Custom(unheard)]);
+    let Ok(trace) = run::<Queued<Toggle>>(&(), &[Event::Opened, Event::Custom(unheard)]);
 
     assert_eq!(
       trace.on(1),
@@ -402,6 +433,17 @@ mod tests {
 
       assert_eq!(Command::read(word), Ok(Some(asked)));
     }
+  }
+
+  #[test]
+  fn a_command_occupies_exactly_one_trimmed_socket_line() {
+    assert_eq!(Command::read(" show\r\n"), Ok(Some(Command::Show)));
+    assert_eq!(Command::read("show\nhide"), Ok(None));
+    let ambiguous = [Command::Show, Command::Show];
+    assert_eq!(
+      keyboard_socket::decode("show", &ambiguous, Command::word),
+      Ok(None)
+    );
   }
 
   #[test]

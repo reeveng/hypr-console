@@ -67,6 +67,19 @@ pub struct Task;
 type Turn = SingleTransition<Intent, Operation>;
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = The task controller owns persistent intent and the driver owns the worker."]
+#[doc = "Lifetime = 1 managed task until removal or controller teardown"]
+#[doc = "Cost = 1 start or stop action at most per event"]
+#[doc = "Failure = Failures advance retry intent until the last attempt requires attention."]
+#[doc = "Recovery = Recover starts an eligible task only when its worker is idle."]
+#[doc = "Late events = The driver routes results from one worker and removed tasks cannot restart."]
+#[doc = "Authorize Initialize by task owner -> none"]
+#[doc = "Authorize Manage by task owner -> Start, Stop"]
+#[doc = "Authorize Recover by worker monitor -> Start"]
+#[doc = "Authorize Interrupted by worker -> none"]
+#[doc = "Authorize Succeeded by worker -> none"]
+#[doc = "Authorize RequiresAttention by worker -> none"]
+#[doc = "Authorize Failed by worker -> none"]
 impl SingleEffectMachine for Task {
   type Input = ();
   type State = Intent;

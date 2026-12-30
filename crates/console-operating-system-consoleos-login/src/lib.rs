@@ -3,6 +3,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod desktop;
 pub mod layout;
 pub mod seat;
 

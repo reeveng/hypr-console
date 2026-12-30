@@ -8,13 +8,11 @@ use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_input_event_devices::presses::ButtonPress;
 use console_lock_screen::Method;
-use console_lock_screen::controls::{
-  self, Key, MethodTabs, PasswordKeyboard, Style, TabFocus, TabInput,
-};
+use console_lock_screen::controls::{self, Key, MethodTabs, PasswordKeyboard, Style, TabInput};
 use console_login_greeter::greeting::{Greeting, Status};
 use console_login_greeter::picture::{self, FONT, from_the_room};
-use console_login_greeter::session::{press, touch};
-use console_login_pattern::{Clicked, Direction, Pattern, Secret, Target, Touch};
+use console_login_greeter::session::{PatternAction, press, touch};
+use console_login_pattern::{Clicked, Pattern, Secret, Target, Touch};
 use console_login_window::password::{Entry, Password};
 use console_panel_user_interface::keys::TabMotion;
 use console_panel_user_interface::ui::painting::{Rendered, painter};
@@ -114,7 +112,7 @@ enum Focus {
 }
 
 impl<'a> Dialog<'a> {
-  fn new(selection: Selection<'a>) -> Result<Self, Never> {
+  fn new(selection: Selection<'a>, tabs: MethodTabs) -> Result<Self, Never> {
     let opening = selection
       .preferred
       .reject(|method| !selection.methods.contains(method));
@@ -123,7 +121,7 @@ impl<'a> Dialog<'a> {
     Ok(Self {
       methods: selection.methods,
       credential,
-      tabs: MethodTabs::default(),
+      tabs,
       focus: Focus::Credential,
       feedback: selection.feedback,
     })
@@ -158,32 +156,14 @@ impl<'a> Dialog<'a> {
   }
 
   fn key(&mut self, physical: PhysicalKeyPress) -> Result<Outcome, Never> {
-    let Ok(continued) = self.tab_key(physical);
+    let Ok(current) = self.credential.method();
 
-    match continued {
-      Some(outcome) => Ok(outcome),
-      None => self.credential_key(physical.translated),
-    }
-  }
+    let Ok(choice) = controls::TabChoice::from_methods(self.methods.iter().copied());
 
-  fn tab_key(&mut self, physical: PhysicalKeyPress) -> Result<Option<Outcome>, Never> {
-    let tab_focus = match (self.focus, &self.credential) {
-      (Focus::Credential, Credential::Password { .. }) => TabFocus::Password,
-      (Focus::Cancel, _)
-      | (
-        Focus::Credential,
-        Credential::Unavailable | Credential::Fingerprint | Credential::Pattern(_),
-      ) => TabFocus::Navigation,
-    };
-
-    match self.tabs.key(physical, tab_focus) {
-      Ok(TabInput::Switch(motion)) => {
-        let Ok(outcome) = self.cycle(motion);
-
-        Ok(Some(outcome))
-      }
-      Ok(TabInput::Consumed) => Ok(Some(Outcome::AwaitingInput)),
-      Ok(TabInput::Continue) => Ok(None),
+    match self.tabs.key(physical, choice, current) {
+      Ok(TabInput::Switch(motion)) => self.cycle(motion),
+      Ok(TabInput::Consumed) => Ok(Outcome::AwaitingInput),
+      Ok(TabInput::Continue) => self.credential_key(physical.translated),
     }
   }
 
@@ -206,18 +186,12 @@ impl<'a> Dialog<'a> {
     match (&mut self.credential, key.key) {
       (
         Credential::Pattern(Pattern {
-          at: Target::Login, ..
-        }),
-        Keysym::Down,
-      ) => self.cycle(TabMotion::Next),
-      (
-        Credential::Pattern(Pattern {
           at: Target::Dot(0), ..
         }),
         Keysym::Up,
       ) => self.focus_cancel(),
-      (Credential::Pattern(pattern), symbol) => {
-        let Ok(button) = press(symbol);
+      (Credential::Pattern(pattern), _) => {
+        let Ok(button) = press(key);
 
         pattern_press(pattern, button, &mut self.feedback)
       }
@@ -237,8 +211,6 @@ impl<'a> Dialog<'a> {
     match (&mut self.credential, key.key) {
       (_, Keysym::Up) => self.focus_cancel(),
       (Credential::Unavailable | Credential::Pattern(_), _) => Ok(Outcome::AwaitingInput),
-      (_, Keysym::Left) => self.cycle(TabMotion::Previous(1)),
-      (_, Keysym::Right | Keysym::Down) => self.cycle(TabMotion::Next),
       (method, _) => enter_credential(method, key),
     }
   }
@@ -324,37 +296,25 @@ fn pattern_press(
   button: Option<ButtonPress>,
   feedback: &mut Option<&'static str>,
 ) -> Result<Outcome, Never> {
-  match button {
-    Some(ButtonPress::Choose) => {
+  match button.map(PatternAction::from) {
+    Some(PatternAction::Choose) => {
       let Ok(clicked) = pattern.click();
 
       pattern_clicked(pattern, clicked, feedback)
     }
-    Some(ButtonPress::Back) => {
+    Some(PatternAction::Back) => {
       let Ok(undone) = pattern.undone();
       *pattern = undone;
 
       Ok(Outcome::AwaitingInput)
     }
-    Some(
-      direction @ (ButtonPress::Up | ButtonPress::Down | ButtonPress::Left | ButtonPress::Right),
-    ) => move_pattern(pattern, direction),
+    Some(PatternAction::Move(direction)) => {
+      let Ok(moved) = pattern.moved(direction);
+      *pattern = moved;
+      Ok(Outcome::AwaitingInput)
+    }
     None => Ok(Outcome::AwaitingInput),
   }
-}
-
-fn move_pattern(pattern: &mut Pattern, button: ButtonPress) -> Result<Outcome, Never> {
-  let direction = match button {
-    ButtonPress::Left => Direction::Left,
-    ButtonPress::Right => Direction::Right,
-    ButtonPress::Up => Direction::Up,
-    ButtonPress::Down => Direction::Down,
-    ButtonPress::Choose | ButtonPress::Back => return Ok(Outcome::AwaitingInput),
-  };
-  let Ok(moved) = pattern.moved(direction);
-  *pattern = moved;
-
-  Ok(Outcome::AwaitingInput)
 }
 
 fn pattern_clicked(
@@ -384,28 +344,13 @@ fn password_key(
   keyboard: &mut PasswordKeyboard,
   key: Key,
 ) -> Result<Outcome, Never> {
-  match key {
-    Key::Type(letter) => {
-      let Ok(()) = password.push(letter);
+  let Ok(change) = keyboard.apply(password, key);
 
+  match change {
+    controls::PasswordChange::Submit => submit_password(password),
+    controls::PasswordChange::Typed | controls::PasswordChange::Adjusted => {
       Ok(Outcome::AwaitingInput)
     }
-    Key::Erase => {
-      let Ok(()) = password.erase();
-
-      Ok(Outcome::AwaitingInput)
-    }
-    Key::Shift => {
-      let Ok(()) = keyboard.shift();
-
-      Ok(Outcome::AwaitingInput)
-    }
-    Key::Symbols => {
-      let Ok(()) = keyboard.symbols();
-
-      Ok(Outcome::AwaitingInput)
-    }
-    Key::Submit => submit_password(password),
   }
 }
 
@@ -418,45 +363,22 @@ fn submit_password(password: &mut Password) -> Result<Outcome, Never> {
   })
 }
 
-fn erase_password(password: &mut Password, modifiers: u32) -> Result<Outcome, Never> {
-  let Ok(()) = match (modifiers & KeyPress::CONTROL).cmp(&0) {
-    std::cmp::Ordering::Equal => password.erase(),
-    std::cmp::Ordering::Greater | std::cmp::Ordering::Less => password.erase_previous_word(),
-  };
-
-  Ok(Outcome::AwaitingInput)
-}
-
 fn enter_credential(method: &mut Credential, key: KeyPress) -> Result<Outcome, Never> {
-  match (method, key.key) {
-    (Credential::Fingerprint, Keysym::Return | Keysym::KP_Enter | Keysym::space) => {
+  let Ok(current) = method.method();
+  let selected = match current {
+    Some(active) => active,
+    None => return Ok(Outcome::AwaitingInput),
+  };
+  let Ok(command) = controls::credential_key(selected, key);
+
+  match (method, command) {
+    (Credential::Fingerprint, controls::CredentialKey::Scan) => {
       Ok(Outcome::Submitted(Proof::Fingerprint))
     }
-    (Credential::Password { password, keyboard }, Keysym::Return | Keysym::KP_Enter) => {
-      password_key(password, keyboard, Key::Submit)
+    (Credential::Password { password, keyboard }, controls::CredentialKey::Password(action)) => {
+      password_key(password, keyboard, action)
     }
-    (Credential::Password { password, .. }, Keysym::BackSpace) => {
-      erase_password(password, key.modifiers)
-    }
-    (Credential::Password { password, keyboard }, symbol) => {
-      type_password(password, keyboard, symbol)
-    }
-    (Credential::Unavailable | Credential::Fingerprint | Credential::Pattern(_), _) => {
-      Ok(Outcome::AwaitingInput)
-    }
-  }
-}
-
-fn type_password(
-  password: &mut Password,
-  keyboard: &mut PasswordKeyboard,
-  letter: Keysym,
-) -> Result<Outcome, Never> {
-  let Ok(translated) = letter.char();
-
-  match translated {
-    Some(character) => password_key(password, keyboard, Key::Type(character)),
-    None => Ok(Outcome::AwaitingInput),
+    _ => Ok(Outcome::AwaitingInput),
   }
 }
 
@@ -478,7 +400,8 @@ pub(super) fn prompt(
     room: Room::Over,
     under: Under::None,
   }))?;
-  let Ok(dialog) = Dialog::new(selection);
+  let Ok(tabs) = console_lock_screen::LocalPreferences::run(MethodTabs::configured());
+  let Ok(dialog) = Dialog::new(selection, tabs);
   let starting_window = Window {
     surface,
     dialog,
@@ -641,7 +564,7 @@ impl Dialog<'_> {
     for (method, area) in tabs {
       let Ok(label) = method.label();
       let Ok(style) = Style::for_tab(current, method);
-      let Ok(()) = controls::panel(canvas, wearing, area, style, label, &mut shapes);
+      let Ok(()) = controls::panel(canvas, wearing, area, (style, label), &mut shapes);
     }
 
     let Ok(title) = heading(canvas, Point { x: 0, y: -63 }, 354, approval.title, wearing);
@@ -657,12 +580,18 @@ impl Dialog<'_> {
       Focus::Credential => Style::Ordinary,
       Focus::Cancel => Style::Highlighted,
     };
-    let Ok(()) = controls::panel(canvas, wearing, CLOSE, cancel_style, "Cancel", &mut shapes);
+    let Ok(()) = controls::panel(
+      canvas,
+      wearing,
+      CLOSE,
+      (cancel_style, "Cancel"),
+      &mut shapes,
+    );
 
     match self.feedback {
       Some(note) => {
         let Ok(at) = controls::bounds(Point { x: 0, y: 479 }, 440);
-        let Ok(()) = controls::panel(canvas, wearing, at, Style::Ordinary, note, &mut shapes);
+        let Ok(()) = controls::panel(canvas, wearing, at, (Style::Ordinary, note), &mut shapes);
       }
       None => {}
     }
@@ -702,8 +631,7 @@ impl Dialog<'_> {
           canvas,
           wearing,
           at,
-          Style::Ordinary,
-          "No update approval methods available",
+          (Style::Ordinary, "No update approval methods available"),
           &mut shapes,
         );
       }
@@ -712,8 +640,7 @@ impl Dialog<'_> {
           canvas,
           wearing,
           controls::FINGERPRINT,
-          Style::Highlighted,
-          "Use fingerprint",
+          (Style::Highlighted, "Use fingerprint"),
           &mut shapes,
         );
       }
@@ -781,16 +708,14 @@ fn password_shapes(
     canvas,
     drawing.wearing,
     controls::PASSWORD_LABEL,
-    Style::Ordinary,
-    "Account password",
+    (Style::Ordinary, "Account password"),
     shapes,
   );
   let Ok(()) = controls::panel(
     canvas,
     drawing.wearing,
     controls::PASSWORD_FIELD,
-    Style::Ordinary,
-    &mask,
+    (Style::Ordinary, &mask),
     shapes,
   );
 
@@ -799,8 +724,7 @@ fn password_shapes(
       canvas,
       drawing.wearing,
       key.area,
-      Style::Ordinary,
-      key.label,
+      (Style::Ordinary, key.label),
       shapes,
     );
   }
@@ -826,37 +750,43 @@ mod tests {
 
   #[test]
   fn tabs_switch_credentials_and_clear_the_password() {
-    let Ok(mut dialog) = Dialog::new(Selection {
-      methods: &[Method::Fingerprint, Method::Password],
-      preferred: Some(Method::Password),
-      feedback: None,
-    });
+    let Ok(mut dialog) = Dialog::new(
+      Selection {
+        methods: &[Method::Fingerprint, Method::Password],
+        preferred: Some(Method::Password),
+        feedback: None,
+      },
+      MethodTabs::default(),
+    );
     let Ok(typed) = key_at(KeyCode::KEY_A, Keysym::a, 0);
-    let Ok(tab) = key_at(KeyCode::KEY_TAB, Keysym::Tab, 0);
+    let Ok(next) = key_at(KeyCode::KEY_RIGHT, Keysym::Right, 64);
     let Ok(enter) = key_at(KeyCode::KEY_ENTER, Keysym::Return, 0);
 
     assert!(matches!(dialog.key(typed), Ok(Outcome::AwaitingInput)));
-    assert!(matches!(dialog.key(tab), Ok(Outcome::AwaitingInput)));
+    assert!(matches!(dialog.key(next), Ok(Outcome::AwaitingInput)));
     assert_eq!(dialog.credential.method(), Ok(Some(Method::Fingerprint)));
     assert!(matches!(
       dialog.key(enter),
       Ok(Outcome::Submitted(Proof::Fingerprint))
     ));
-    assert!(matches!(dialog.key(tab), Ok(Outcome::AwaitingInput)));
+    assert!(matches!(dialog.key(next), Ok(Outcome::AwaitingInput)));
     assert_eq!(dialog.credential.method(), Ok(Some(Method::Password)));
     assert!(matches!(dialog.key(enter), Ok(Outcome::AwaitingInput)));
   }
 
   #[test]
   fn shortcut_direction_follows_the_order_of_the_credential_tabs() {
-    let Ok(mut dialog) = Dialog::new(Selection {
-      methods: &Method::ALL,
-      preferred: Some(Method::Pattern),
-      feedback: None,
-    });
-    let Ok(previous) = key_at(KeyCode::KEY_H, Keysym::M, 1);
-    let Ok(next) = key_at(KeyCode::KEY_L, Keysym::I, 1);
-    let Ok(page_up) = key_at(KeyCode::KEY_PAGEUP, Keysym::Page_Up, 0);
+    let Ok(mut dialog) = Dialog::new(
+      Selection {
+        methods: &Method::ALL,
+        preferred: Some(Method::Pattern),
+        feedback: None,
+      },
+      MethodTabs::default(),
+    );
+    let Ok(previous) = key_at(KeyCode::KEY_H, Keysym::m, 64);
+    let Ok(next) = key_at(KeyCode::KEY_L, Keysym::i, 64);
+    let Ok(left) = key_at(KeyCode::KEY_LEFT, Keysym::Left, 64);
     let Ok(page_down) = key_at(KeyCode::KEY_PAGEDOWN, Keysym::Page_Down, 0);
     let Ok(shift_tab) = key_at(KeyCode::KEY_TAB, Keysym::ISO_Left_Tab, 1);
 
@@ -864,9 +794,11 @@ mod tests {
       (previous, Method::Fingerprint),
       (next, Method::Pattern),
       (next, Method::Password),
-      (page_up, Method::Pattern),
       (page_down, Method::Password),
-      (shift_tab, Method::Pattern),
+      (shift_tab, Method::Password),
+      (next, Method::Fingerprint),
+      (left, Method::Password),
+      (previous, Method::Pattern),
     ] {
       assert!(matches!(dialog.key(press), Ok(Outcome::AwaitingInput)));
       assert_eq!(dialog.credential.method(), Ok(Some(method)));
@@ -875,11 +807,14 @@ mod tests {
 
   #[test]
   fn the_scaled_cancel_button_dismisses_the_prompt() {
-    let Ok(mut dialog) = Dialog::new(Selection {
-      methods: &[Method::Pattern],
-      preferred: None,
-      feedback: None,
-    });
+    let Ok(mut dialog) = Dialog::new(
+      Selection {
+        methods: &[Method::Pattern],
+        preferred: None,
+        feedback: None,
+      },
+      MethodTabs::default(),
+    );
     let canvas = Size {
       width: 400,
       height: 420,
@@ -902,11 +837,14 @@ mod tests {
 
   #[test]
   fn a_pattern_can_be_submitted_from_the_gamepad() {
-    let Ok(mut dialog) = Dialog::new(Selection {
-      methods: &[Method::Pattern],
-      preferred: None,
-      feedback: None,
-    });
+    let Ok(mut dialog) = Dialog::new(
+      Selection {
+        methods: &[Method::Pattern],
+        preferred: None,
+        feedback: None,
+      },
+      MethodTabs::default(),
+    );
     dialog.credential = Credential::Pattern(Pattern {
       at: Target::Login,
       path: vec![0, 1, 2, 3],

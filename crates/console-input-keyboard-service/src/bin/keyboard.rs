@@ -51,6 +51,7 @@ use console_core_highlight::Activation;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_state_machine::SingleEffectMachine;
 use console_operating_system::{run_shared, unix_datagram};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -61,10 +62,10 @@ use console_core_time::{Effect, MonotonicClock};
 use console_input_alphabets::Orientation;
 use console_input_focus::{Received, Spans};
 use console_input_keyboard_client::remote::{self, Command};
-use console_input_keyboard_service::configuration::{self, Configuration};
+use console_input_keyboard_service::configuration::{self, Configuration, OpeningVisibility};
 use console_input_keyboard_service::drawing::Surface;
-use console_input_keyboard_service::gamepad::{self, Change, Element, KeyboardCommand};
-use console_input_keyboard_service::key_repeat::{KeyRepeat, Press, RepeatMode, TYPING};
+use console_input_keyboard_service::gamepad::{self, Change, KeyboardCommand};
+use console_input_keyboard_service::key_repeat::RepeatMode;
 use console_input_keyboard_service::layout::{
   Drops, Kind, LayoutKind, find_layout, key, layout_keys, modifiers, of, toward, under,
 };
@@ -72,11 +73,15 @@ use console_input_keyboard_service::paint;
 use console_operating_system::wayland::scale::Scale;
 use console_response_times::{Wait, Waiting};
 use console_screen::Shape;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 use surface::{Closed, PointerEvent, Retention, Screen, Showing, SurfaceError, Visibility};
 use typing::{After, Typist};
 
+use holds::Holds;
 use host::{Controller, LocalHost, Services};
+
+#[path = "keyboard/holds.rs"]
+mod holds;
 
 #[path = "keyboard/surface.rs"]
 mod surface;
@@ -285,35 +290,9 @@ fn dressed(passed: &[String], services: &mut impl Services) -> Result<Vec<String
   console_input_keyboard_service::palette::arguments(&palette, passed)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Input {
-  Controller(Element),
-  Touch,
-}
-
 enum FocusSelection {
   Absent,
   Selected,
-}
-
-enum OpeningVisibility {
-  Hidden,
-  Visible,
-}
-
-impl From<bool> for OpeningVisibility {
-  fn from(hidden: bool) -> Self {
-    match hidden {
-      true => Self::Hidden,
-      false => Self::Visible,
-    }
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Repeat {
-  Command(KeyboardCommand),
-  Key(u32),
 }
 
 struct TouchAt {
@@ -328,7 +307,7 @@ struct State<'a, Dependency: Services> {
   configuration: &'a Configuration,
   height: u32,
   typist: Typist<Dependency::Clock, Dependency::Memory>,
-  repeat: KeyRepeat<Input, Repeat>,
+  holds: Holds,
   pressed: Option<u32>,
   shown: Option<KeyboardState>,
   kept: Option<KeyboardState>,
@@ -403,7 +382,7 @@ impl<Dependency: Services> State<'_, Dependency> {
     self.handle_commands(events, services)?;
     let Ok(()) = self.wants(now, services);
     let Ok(()) = self.pointer_events(now, services);
-    let Ok(()) = self.repeats(now, services);
+    let Ok(()) = self.input(holds::Input::Tick(now), services);
     self.screen.perform(Screen::send_keys())?;
 
     Ok(())
@@ -428,7 +407,7 @@ impl<Dependency: Services> State<'_, Dependency> {
     let Ok(()) = self.typist.reload_layouts(walk, wanted);
 
     self.worn = self.typist.last_alphabet;
-    let Ok(()) = self.repeat.stop();
+    let Ok(()) = self.holds.stop();
     self.selected = None;
     self.pressed = None;
     self.shown = None;
@@ -636,7 +615,7 @@ impl<Dependency: Services> State<'_, Dependency> {
       None => {}
     }
 
-    let Ok(until) = self.repeat.until(now);
+    let Ok(until) = self.holds.until(now);
 
     self.screen.perform(Screen::wait_with(&watching, until))
   }
@@ -702,7 +681,7 @@ impl<Dependency: Services> State<'_, Dependency> {
     }
 
     for change in changes {
-      let Ok(()) = self.changed(change, now, services);
+      let Ok(()) = self.input(holds::Input::Controller(change, now), services);
     }
 
     match unplugged.len() {
@@ -711,64 +690,23 @@ impl<Dependency: Services> State<'_, Dependency> {
         eprintln!("console-keyboard: the controller is missing; taking it again");
         self.reading = None;
 
-        let Ok(()) = self.repeat.stop();
+        let Ok(()) = self.holds.stop();
       }
     }
 
     Ok(())
   }
 
-  fn changed(
-    &mut self,
-    change: Change,
-    now: Instant,
-    services: &mut Dependency,
-  ) -> Result<(), Never> {
-    match change {
-      Change::Released { element } => self.repeat.released(Input::Controller(element)),
-      Change::Pressed { element, command } => {
-        let Ok(cadence) = command.cadence();
-        let Ok(press) = self.repeat.pressed(
-          Input::Controller(element),
-          Repeat::Command(command),
-          cadence,
-          now,
-        );
-
-        match press {
-          Press::AlreadyDown => Ok(()),
-          Press::New => {
-            let Ok(mode) = self.command(command, services);
-
-            self.repeating(mode)
-          }
-        }
-      }
-    }
-  }
-
-  fn repeats(&mut self, now: Instant, services: &mut Dependency) -> Result<(), Never> {
-    let Ok(due) = self.repeat.due(now);
-
-    let again = match due {
-      Some(again) => again,
+  fn input(&mut self, input: holds::Input, services: &mut Dependency) -> Result<(), Never> {
+    let Ok(work) = Holds::apply_to(&mut self.holds, holds::Request::Input(input));
+    let Ok(mode) = match work {
+      Some(holds::Work::Command(command)) => self.command(command, services),
+      Some(holds::Work::Key(at)) => self.activate_key(Activation::At(at), services),
       None => return Ok(()),
     };
+    let Ok(_) = Holds::apply_to(&mut self.holds, holds::Request::Activated(mode));
 
-    let Ok(mode) = match again {
-      Repeat::Command(command) => self.command(command, services),
-      Repeat::Key(at) => self.activate_key(Activation::At(at), services),
-    };
-
-    self.repeating(mode)
-  }
-
-  fn repeating(&mut self, mode: RepeatMode) -> Result<(), Never> {
-    match mode {
-      RepeatMode::Deleting => self.repeat.deleting(),
-      RepeatMode::Repeating => Ok(()),
-      RepeatMode::Once => self.repeat.stop(),
-    }
+    Ok(())
   }
 
   fn command(
@@ -962,9 +900,7 @@ impl<Dependency: Services> State<'_, Dependency> {
       PointerEvent::Moved { .. } => Ok(()),
       PointerEvent::Up => {
         self.pressed = None;
-        let Ok(()) = self.repeat.released(Input::Touch);
-
-        Ok(())
+        self.input(holds::Input::Lift, services)
       }
     }
   }
@@ -987,23 +923,13 @@ impl<Dependency: Services> State<'_, Dependency> {
       Ok(Some(hit)) => hit,
       Ok(None) | Err(_) => return Ok(()),
     };
-    let Ok(mode) = self.activate_key(Activation::At(hit.at), services);
-
-    self.hold_repeat(mode, hit.at, touch.now)
-  }
-
-  fn hold_repeat(&mut self, mode: RepeatMode, at: u32, now: Instant) -> Result<(), Never> {
-    match mode {
-      RepeatMode::Repeating | RepeatMode::Deleting => {
-        let Ok(_) = self
-          .repeat
-          .pressed(Input::Touch, Repeat::Key(at), TYPING, now);
-        let Ok(()) = self.repeating(mode);
-
-        Ok(())
-      }
-      RepeatMode::Once => self.repeat.stop(),
-    }
+    self.input(
+      holds::Input::Touch {
+        key: hit.at,
+        now: touch.now,
+      },
+      services,
+    )
   }
 
   fn activate_key(
@@ -1133,7 +1059,7 @@ impl<Dependency: Services> State<'_, Dependency> {
     self.showing = None;
     self.pressed = None;
 
-    let Ok(()) = self.repeat.stop();
+    let Ok(()) = self.holds.stop();
 
     Ok(())
   }
@@ -1259,7 +1185,7 @@ fn run_with(
     configuration,
     height: placed.height,
     typist: built.typist,
-    repeat: KeyRepeat::default(),
+    holds: Holds::default(),
     pressed: None,
     shown: None,
     kept: None,
@@ -1336,7 +1262,7 @@ fn show_opening(
   configuration: &Configuration,
   height: u32,
 ) -> Result<(), Unopened> {
-  match OpeningVisibility::from(configuration.hidden) {
+  match configuration.opening {
     OpeningVisibility::Hidden => Ok(()),
     OpeningVisibility::Visible => {
       screen.perform(Screen::show(height))?;
@@ -1660,9 +1586,7 @@ fn keeps_its_own(showing: LayoutKind, services: &mut impl Services) -> Result<()
   };
 
   let Ok(of) = of(showing);
-  let named = console_input_alphabets::EVERY
-    .iter()
-    .find(|alphabet| [&alphabet.width, &alphabet.upright].contains(&&of.name));
+  let Ok(named) = of.input_alphabet();
 
   let alphabet = match named {
     Some(alphabet) => alphabet,
@@ -1891,7 +1815,11 @@ mod tests {
     let third = receive_commands(&receiving)?;
 
     assert_eq!(count, REMOTE_COMMANDS_PER_TURN);
-    assert!(first.iter().all(|command| *command == Command::Show));
+
+    for command in first {
+      assert_eq!(command, Command::Show);
+    }
+
     assert_eq!(second, [Command::Hide]);
     assert!(third.is_empty());
 

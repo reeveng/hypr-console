@@ -27,7 +27,7 @@
 //! keyboards use it. The compositor also uses that choice for new keyboards.
 
 use console_core_atomic_writes::{Effect, Reader, Writer, filesystem};
-use console_core_iteration::reject::*;
+use console_core_schema::first_by_key;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -118,7 +118,9 @@ pub fn among(
   let told = every.get(whose).and_then(|key| {
     let Ok(one) = crate::one(key);
 
-    one.reject(|alphabet| !walk.iter().any(|kept| kept.key == alphabet.key))
+    let alphabet = one?;
+    let Ok(position) = crate::position(walk, alphabet.key);
+    position.map(|_| alphabet)
   });
 
   match told {
@@ -126,9 +128,10 @@ pub fn among(
     None => {}
   }
 
-  let selected = every
-    .get(PHYSICAL_LAYOUT)
-    .and_then(|xkb| walk.iter().find(|alphabet| alphabet.xkb == xkb));
+  let selected = every.get(PHYSICAL_LAYOUT).and_then(|xkb| {
+    let Ok(found) = first_by_key(walk, xkb.as_str(), |alphabet| alphabet.xkb).run(&mut ());
+    found
+  });
 
   match selected.or_else(|| walk.first()) {
     Some(alphabet) => Ok(alphabet),
@@ -234,33 +237,49 @@ fn select_with(
 ) -> Result<(), Unselected> {
   let (at, _directory) = lock(home, files).map_err(Unselected::Store)?;
   let Ok(previous) = every(home).run(files);
-  let mut selected = previous.clone();
+  let Ok(selected) = selection(&previous, alphabet);
   let devices: Vec<&str> = previous
     .keys()
-    .map(String::as_str)
-    .reject(|name| matches!(*name, SCREEN | PHYSICAL_LAYOUT))
-    .reject(|name| name.starts_with("hl-virtual-keyboard"))
+    .flat_map(|name| match name.as_str() {
+      SCREEN | PHYSICAL_LAYOUT => None,
+      device => match device.strip_prefix("hl-virtual-keyboard") {
+        Some(_) => None,
+        None => Some(device),
+      },
+    })
     .collect();
-
-  for chosen in selected.values_mut() {
-    *chosen = alphabet.key.to_string();
-  }
-
-  let _ = selected.insert(SCREEN.to_string(), alphabet.key.to_string());
-  let _ = selected.insert(PHYSICAL_LAYOUT.to_string(), alphabet.xkb.to_string());
 
   save(&at, &selected, files).map_err(Unselected::Store)?;
 
   match apply(&devices) {
     Ok(()) => Ok(()),
-    Err(apply_fault) => match save(&at, &previous, files) {
-      Ok(()) => Err(Unselected::Apply(apply_fault)),
-      Err(restore) => Err(Unselected::Rollback {
-        apply: apply_fault,
-        restore,
-      }),
-    },
+    Err(fault) => rollback(&at, &previous, fault, files),
   }
+}
+
+fn rollback(
+  at: &Path,
+  previous: &BTreeMap<String, String>,
+  apply: String,
+  files: &mut impl Writer,
+) -> Result<(), Unselected> {
+  match save(at, previous, files) {
+    Ok(()) => Err(Unselected::Apply(apply)),
+    Err(restore) => Err(Unselected::Rollback { apply, restore }),
+  }
+}
+
+fn selection(
+  previous: &BTreeMap<String, String>,
+  alphabet: &Alphabet,
+) -> Result<BTreeMap<String, String>, Never> {
+  let mut selected: BTreeMap<_, _> = previous
+    .keys()
+    .map(|name| (name.clone(), alphabet.key.to_string()))
+    .collect();
+  let _ = selected.insert(SCREEN.to_string(), alphabet.key.to_string());
+  let _ = selected.insert(PHYSICAL_LAYOUT.to_string(), alphabet.xkb.to_string());
+  Ok(selected)
 }
 
 fn lock(
@@ -355,6 +374,17 @@ mod tests {
   }
 
   #[test]
+  fn a_removed_keyboard_choice_falls_back_to_the_installed_physical_layout() {
+    let mut every = BTreeMap::new();
+    let _ = every.insert(String::from("desk"), String::from("thai"));
+    let _ = every.insert(PHYSICAL_LAYOUT.to_string(), String::from("gr"));
+    let Ok(walk) = crate::read("greek");
+    let Ok(worn) = among(&every, "desk", &walk);
+
+    assert_eq!(worn.key, "greek");
+  }
+
+  #[test]
   fn a_word_no_one_here_wrote_is_not_an_alphabet() {
     let Ok(every) = of("Logitech K380 = klingon\n");
     let Ok(walk) = crate::read("latin,greek");
@@ -445,11 +475,12 @@ mod tests {
 
   #[cfg(test)]
   fn check_thai(
-    home: &PathBuf,
+    home: &Path,
     thai: Option<&Alphabet>,
   ) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
     let thai_2 = thai.ok_or("Thai is missing")?;
     LocalFiles::run(remember(home, "desk-keyboard", thai_2))?;
+    LocalFiles::run(remember(home, "hl-virtual-keyboard-1", thai_2))?;
     let Ok(before) = LocalFiles::run(every(home));
     Ok(before)
   }

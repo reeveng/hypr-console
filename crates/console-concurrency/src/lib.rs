@@ -8,14 +8,17 @@ pub mod pair;
 #[cfg(feature = "host")]
 mod host;
 #[cfg(feature = "host")]
-pub use console_core_parallel_execution::{Failed, Worker, WorkerId, WorkerState, Workers};
+pub use console_core_parallel_execution::{
+  Failed, ScopedThreads, Worker, WorkerId, WorkerState, Workers,
+};
 #[cfg(feature = "host")]
 pub use console_core_randomness::{SharedRegistry, Uuid};
 #[cfg(feature = "host")]
 pub use console_core_state_machine::portable::Effect;
 #[cfg(feature = "host")]
 pub use host::{
-  Cores, Error, FifoPool, HostWorkers, Latest, LatestValue, Unsubmitted, WorkQueue, WorkerStopped,
+  Cores, Error, FifoPool, HostWorkers, Latest, LatestReceiver, LatestSender, LatestValue,
+  Unsubmitted, WorkQueue, WorkerStopped,
 };
 #[cfg(feature = "host")]
 pub use host::{for_each, map, map_with_threads};

@@ -68,7 +68,7 @@ fn packets(bytes: &[u8]) -> Result<Vec<&[u8]>, FixtureError> {
 }
 
 fn decode(packets: &[&[u8]]) -> Result<DecodeStats, FixtureError> {
-  let Ok(mut decoder) = Decoder::with_threads(1);
+  let Ok(mut decoder) = Decoder::new();
 
   for (frame, packet) in packets.iter().enumerate() {
     let timestamp = i64::try_from(frame).map_err(|_| FixtureError::TimestampOverflow)?;

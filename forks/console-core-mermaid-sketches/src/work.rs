@@ -185,13 +185,28 @@ mod tests {
                 RoughJsSeed::new(seed),
                 RoughMathRandom::new(7),
             ))
-            .fill(crate::Srgba::new(0.2, 0.3, 0.4, 1.0))
-            .stroke(crate::Srgba::new(0.0, 0.0, 0.0, 1.0))
+            .fill(console_core_color::Srgba::from([0.2, 0.3, 0.4, 1.0]))
+            .stroke(console_core_color::Srgba::from([0.0, 0.0, 0.0, 1.0]))
             .fill_style(style)
             .hachure_gap(6.0)
             .roughness(0.7)
             .build()
             .unwrap()
+    }
+
+    #[test]
+    fn sketch_paints_use_shared_channels_without_quantizing_or_premultiplying()
+    -> Result<(), crate::core::OptionsBuilderError> {
+        let fill = console_core_color::Srgba::from([0.12345, 0.45678, 0.98765, 0.0]);
+        let stroke = console_core_color::Srgba::from([114, 87, 82, 255]);
+        let paint = OptionsBuilder::default()
+            .randomness(RoughRandomness::new(RoughJsSeed::new(1.0), RoughMathRandom::new(7)))
+            .fill(fill)
+            .stroke(stroke)
+            .build()?;
+        assert_eq!(paint.fill, Some(fill));
+        assert_eq!(paint.stroke, Some(stroke));
+        Ok(())
     }
 
     #[test]

@@ -66,22 +66,36 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(cores) = SystemProcessorBudget::run(cores());
-  let every = console_concurrency::map(cores, &wanted, |of| decode(of, side));
+  let Ok(written) = generate(side, &wanted);
 
-  let every_3 = match every {
-    Ok(every_2) => every_2,
+  match written {
+    Written::Yes => ExitCode::SUCCESS,
+    Written::No => ExitCode::FAILURE,
+  }
+}
+
+fn generate(side: pictures::Side, wanted: &[String]) -> Result<Written, Never> {
+  let Ok(cores) = SystemProcessorBudget::run(cores());
+  let every = console_concurrency::map(cores, wanted, |of| decode(of, side));
+
+  match every {
+    Ok(decoded) => update_store(side, wanted, decoded),
     Err(fault) => {
       eprintln!("panel-pictures: {fault}");
-
-      return ExitCode::FAILURE;
+      Ok(Written::No)
     }
-  };
+  }
+}
 
+fn update_store(
+  side: pictures::Side,
+  wanted: &[String],
+  decoded: Vec<Result<Option<Picture>, Never>>,
+) -> Result<Written, Never> {
   let Ok(_held) = hold_store();
   let Ok(mut made) = load_store();
 
-  for (of, drawn) in wanted.iter().zip(every_3) {
+  for (of, drawn) in wanted.iter().zip(decoded) {
     let Ok(named) = pictures::key(of, side);
     let Ok(drawn_2) = drawn;
 
@@ -103,12 +117,7 @@ fn main() -> ExitCode {
 
   let pictures: Vec<Picture> = made.into_values().collect();
 
-  let Ok(written) = save_store(&pictures);
-
-  match written {
-    Written::Yes => ExitCode::SUCCESS,
-    Written::No => ExitCode::FAILURE,
-  }
+  save_store(&pictures)
 }
 
 fn request(
@@ -200,37 +209,42 @@ fn load_store() -> Result<BTreeMap<String, Picture>, Never> {
     Err(_unreadable) => return Ok(BTreeMap::new()),
   };
 
-  let index = match pictures::read(&bytes) {
-    Ok(Some(index)) => index,
-    Ok(None) | Err(_) => return Ok(BTreeMap::new()),
+  existing_pictures(&bytes)
+}
+
+fn existing_pictures(bytes: &[u8]) -> Result<BTreeMap<String, Picture>, Never> {
+  let Ok(stored) = pictures::read(bytes);
+  let index = match stored {
+    Some(entries) => entries,
+    None => return Ok(BTreeMap::new()),
   };
 
   Ok(
     index
       .into_iter()
-      .reject(|(named, _)| !match pictures::parse_key(named) {
-        Ok(Some((of, _))) => {
-          match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(of)) {
-            Ok(_source_is_present) => true,
-            Err(_source_cannot_be_read) => false,
-          }
-        }
-        Ok(None) | Err(_) => false,
+      .reject(|(named, _)| {
+        let Ok(source) = existing_source(named);
+        source.is_none()
       })
       .flat_map(|(of, found)| {
-        let Ok(pixels) = found.pixels(&bytes);
-        let pixels_2 = pixels?;
-
-        Some((
-          of.clone(),
-          Picture {
-            of,
-            pixels: pixels_2,
-          },
-        ))
+        let Ok(available) = found.pixels(bytes);
+        available.map(|pixels| (of.clone(), Picture { of, pixels }))
       })
       .collect(),
   )
+}
+
+fn existing_source(named: &str) -> Result<Option<&str>, Never> {
+  let Ok(parsed) = pictures::parse_key(named);
+  let source = match parsed {
+    Some((of, _)) => of,
+    None => return Ok(None),
+  };
+
+  Ok(match LocalFiles::run(filesystem::metadata(source)) {
+    Ok(_source_is_present) => Some(source),
+    Err(_source_cannot_be_read) => None,
+  })
 }
 
 fn decode(of: &str, side: pictures::Side) -> Result<Option<Picture>, Never> {

@@ -52,15 +52,6 @@ impl PageCommand {
   }
 }
 
-impl FindDirection {
-  fn verb(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Next => "find",
-      Self::Previous => "find-back",
-    })
-  }
-}
-
 impl TextRequest {
   fn encode(self) -> Result<String, Never> {
     Ok(match self {
@@ -134,26 +125,24 @@ impl<'a> Line<'a> {
 
   fn command(&self) -> Result<Option<Request>, Never> {
     match self.verb {
-      "find" | "find-back" => self.find(),
       "read" => self.value(|id| Request::from(TextRequest::Article(id))),
       "copy-selection" => self.value(|id| Request::from(TextRequest::Selection(id))),
       "upload" => self.upload(),
-      _ => self.tab(),
+      _ => self.find_or_tab(),
     }
   }
 
-  fn find(&self) -> Result<Option<Request>, Never> {
-    let direction = match self.verb {
-      "find" => FindDirection::Next,
-      _ => FindDirection::Previous,
-    };
+  fn find_or_tab(&self) -> Result<Option<Request>, Never> {
+    let Ok(requested) = FindDirection::from_verb(self.verb);
 
-    Ok((!self.payload.is_empty()).then(|| {
-      Request::Command(PageCommand::Find {
-        text: self.payload.to_string(),
+    match (requested, self.payload) {
+      (None, _) => self.tab(),
+      (Some(_), "") => Ok(None),
+      (Some(direction), text) => Ok(Some(Request::Command(PageCommand::Find {
+        text: text.to_string(),
         direction,
-      })
-    }))
+      }))),
+    }
   }
 
   fn upload(&self) -> Result<Option<Request>, Never> {
@@ -260,21 +249,14 @@ impl TextRequest {
       Self::Article(id) => {
         let plain: String = bounded
           .chars()
-          .reject(|ch| *ch != '\n' && ch.is_control())
+          .reject(|ch| match ch {
+            '\n' => false,
+            _ => ch.is_control(),
+          })
           .collect();
         format!("reader {id} {plain}")
       }
       Self::Selection(id) => format!("selection {id} {bounded}"),
-    })
-  }
-}
-
-impl DownloadState {
-  fn verb(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Started => "downloading",
-      Self::Saved => "downloaded",
-      Self::Failed => "download-failed",
     })
   }
 }
@@ -312,14 +294,9 @@ impl Line<'_> {
   }
 
   fn download(&self) -> Result<Option<PageUpdate>, Never> {
-    let state = match self.verb {
-      "downloading" => DownloadState::Started,
-      "downloaded" => DownloadState::Saved,
-      "download-failed" => DownloadState::Failed,
-      _ => return Ok(None),
-    };
+    let Ok(state) = DownloadState::from_verb(self.verb);
 
-    Ok(Some(PageUpdate::Download(state, self.payload.to_string())))
+    Ok(state.map(|status| PageUpdate::Download(status, self.payload.to_string())))
   }
 
   fn text_reply(&self) -> Result<Option<Event>, Never> {
@@ -359,7 +336,10 @@ fn bounded_text(text: &str) -> Result<String, Never> {
   Ok(
     bounded
       .chars()
-      .reject(|character| !matches!(character, '\n' | '\r' | '\t') && character.is_control())
+      .reject(|character| match character {
+        '\n' | '\r' | '\t' => false,
+        _ => character.is_control(),
+      })
       .collect(),
   )
 }

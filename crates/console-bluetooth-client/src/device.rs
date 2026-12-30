@@ -117,19 +117,33 @@ pub fn of(object: &Value) -> Result<Option<Device>, Never> {
     None => return Ok(None),
   };
 
-  let adapter = match path.rsplit_once(DEVICE) {
-    Some((adapter, _device)) => adapter,
-    None => return Ok(None),
-  };
+  let Ok(identity) = identity(path, properties);
 
+  Ok(identity.map(|(adapter, address)| {
+    let Ok(device) = describe(path, adapter, address, properties);
+    device
+  }))
+}
+
+fn identity<'a>(path: &'a str, properties: &Value) -> Result<Option<(&'a str, Address)>, Never> {
   let Ok(written) = objects::property(properties, PropertyName(ADDRESS), Value::text);
 
-  let address = match written.map(str::parse::<Address>) {
-    Some(Ok(address)) => address,
-    Some(Err(_not_an_address)) => return Ok(None),
-    None => return Ok(None),
-  };
+  Ok(written.and_then(|name| {
+    let (adapter, _) = path.rsplit_once(DEVICE)?;
 
+    match name.parse::<Address>() {
+      Ok(address) => Some((adapter, address)),
+      Err(_not_an_address) => None,
+    }
+  }))
+}
+
+fn describe(
+  path: &str,
+  adapter: &str,
+  address: Address,
+  properties: &Value,
+) -> Result<Device, Never> {
   let Ok(called) = objects::property(properties, PropertyName(ALIAS), Value::text);
   let Ok(paired) = objects::property(properties, PropertyName(PAIRED), Value::truth);
   let Ok(connected) = objects::property(properties, PropertyName(CONNECTED), Value::truth);
@@ -138,7 +152,7 @@ pub fn of(object: &Value) -> Result<Option<Device>, Never> {
   let Ok(icon) = objects::property(properties, PropertyName(ICON), Value::text);
   let Ok(sort) = category(icon);
 
-  Ok(Some(Device {
+  Ok(Device {
     path: path.to_string(),
     adapter: adapter.to_string(),
     address,
@@ -163,7 +177,7 @@ pub fn of(object: &Value) -> Result<Option<Device>, Never> {
       pairing_method
     },
     category: sort,
-  }))
+  })
 }
 
 fn of_called(address: Address, called: Option<&str>) -> Result<String, Never> {

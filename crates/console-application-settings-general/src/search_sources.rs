@@ -1,43 +1,14 @@
 //! The sources the launcher may search while a query is present.
 
-use std::collections::BTreeMap;
-
 use console_core_atomic_writes::Effect;
-use console_core_controls::Switch;
 use console_core_never::Never;
-use console_defaults::Store;
-use console_panel_user_interface::page::{Aside, Handler, Row};
+use console_core_words::Words;
+use console_defaults::{Profile, Store};
+use console_panel_user_interface::page::{Aside, Row};
 
 pub use console_defaults::LocalDefaults;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Source {
-  Apps,
-  Settings,
-  Files,
-  Folders,
-  Web,
-}
-
-impl Source {
-  const EVERY: [Self; 5] = [
-    Self::Apps,
-    Self::Settings,
-    Self::Files,
-    Self::Folders,
-    Self::Web,
-  ];
-
-  const fn preference(self) -> Result<(&'static str, &'static str), Never> {
-    Ok(match self {
-      Self::Apps => ("launcher-search-apps", "Apps"),
-      Self::Settings => ("launcher-search-settings", "Settings"),
-      Self::Files => ("launcher-search-files", "Files"),
-      Self::Folders => ("launcher-search-folders", "Folders"),
-      Self::Web => ("launcher-search-web", "Web"),
-    })
-  }
-}
+pub use console_launcher_search::Source;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Sources {
@@ -48,10 +19,13 @@ pub struct Sources {
   web: State,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Words)]
+#[schema(key)]
 pub enum State {
   #[default]
+  #[words(key = "included")]
   Included,
+  #[words(key = "excluded")]
   Excluded,
 }
 
@@ -88,67 +62,36 @@ impl Sources {
     })
   }
 
-  fn from_settings(settings: &[(String, String)]) -> Result<Self, Never> {
-    let values: BTreeMap<_, _> = settings
-      .iter()
-      .rev()
-      .map(|(key, value)| (key.as_str(), value.as_str()))
-      .collect();
+  fn from_settings(settings: &Profile) -> Result<Self, Never> {
     let mut sources = Self::default();
 
     for source in Source::EVERY {
-      let Ok((key, _)) = source.preference();
-
-      match values.get(key).copied() {
-        Some("excluded") => {
-          let Ok(updated) = sources.with(source, State::Excluded);
-          sources = updated;
-        }
-        None | Some("included") => {}
-        Some(unrecognized) => console_core_logging::warn!(
-          "launcher search: ignoring {key}={unrecognized:?}, expected included or excluded"
-        ),
-      }
+      let Ok(schema) = preference(source);
+      let Ok(stored) = schema.preference(State::default());
+      let Ok(state) = stored.resolve(settings);
+      let Ok(updated) = sources.with(source, state);
+      sources = updated;
     }
 
     Ok(sources)
   }
 }
 
-#[must_use = "this effect does nothing until it is run"]
+#[must_use = "resolve every search source from a single snapshot"]
 pub fn current<SettingsStore: Store>() -> impl Effect<Sources, Never, SettingsStore> {
   |store: &mut SettingsStore| {
-    let Ok(path) = store.path();
-    let at = match path {
-      Some(at) => at,
-      None => return Ok(Sources::default()),
-    };
-    let text = match store.read(&at) {
-      Ok(text) => text,
-      Err(fault) => {
-        console_core_logging::warn!("launcher search: reading defaults: {fault}");
-
-        return Ok(Sources::default());
-      }
-    };
-    let Ok(settings) = console_defaults::read(&text);
-
+    let Ok(settings) = console_defaults::snapshot().run(store);
     Sources::from_settings(&settings)
   }
 }
 
-#[must_use = "this effect does nothing until it is run"]
-fn set<SettingsStore: Store>(
-  source: Source,
-  state: State,
-) -> impl Effect<(), Never, SettingsStore> {
-  let Ok((key, _)) = source.preference();
-  let value = match state {
-    State::Included => "included",
-    State::Excluded => "excluded",
-  };
-
-  console_defaults::set(console_defaults::Setting { key, value })
+fn preference(source: Source) -> Result<console_defaults::Toggle<State>, Never> {
+  let Ok((key, label)) = source.preference();
+  Ok(console_defaults::Toggle {
+    key,
+    label,
+    variants: State::SCHEMA_VARIANTS,
+  })
 }
 
 pub(crate) fn rows() -> Result<Vec<Row>, Never> {
@@ -157,18 +100,12 @@ pub(crate) fn rows() -> Result<Vec<Row>, Never> {
   let mut rows = vec![heading];
 
   for source in Source::EVERY {
-    let Ok((_, title)) = source.preference();
+    let Ok(schema) = preference(source);
     let Ok(state) = sources.state(source);
-    let (switch, next) = match state {
-      State::Included => (Switch::On, State::Excluded),
-      State::Excluded => (Switch::Off, State::Included),
-    };
-    let Ok(change) = Handler::and_stay(move |showing| {
-      let Ok(()) = LocalDefaults::run(set(source, next));
+    let Ok(switched) = crate::preferences::toggle(schema, state, move |showing, next| {
+      let Ok(()) = LocalDefaults::run(schema.choose(next));
       showing.refresh();
     });
-    let Ok(row) = Row::new(title, Aside(""), change);
-    let Ok(switched) = row.switched(switch);
     rows.push(switched);
   }
 
@@ -181,8 +118,9 @@ mod tests {
 
   #[test]
   fn search_sources_remain_independent_with_older_defaults() {
-    let Ok(settings) =
-      console_defaults::read("search=wikipedia\nlauncher-search-files=excluded\n");
+    let Ok(settings) = Profile::from_text(
+      "search=wikipedia\nlauncher-search-files=excluded\nlauncher-search-files=included\n",
+    );
     let Ok(sources) = Sources::from_settings(&settings);
 
     assert_eq!(sources.state(Source::Files), Ok(State::Excluded));

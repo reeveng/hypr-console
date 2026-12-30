@@ -5,7 +5,6 @@
 //! decides, it decides.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::error::Error;
 
@@ -166,8 +165,7 @@ impl Did {
       self
         .written
         .iter()
-        .reject(|out| (&out.kind, &out.code) != (&kind, &code))
-        .map(|out| out.value)
+        .flat_map(|out| ((out.kind, out.code) == (kind, code)).then_some(out.value))
         .collect(),
     )
   }

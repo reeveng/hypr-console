@@ -8,7 +8,7 @@ use console_core_never::Never;
 use serde_json::{Map, Value};
 
 use super::{
-  DownloadEnd, Message, PendingDownload, Reply, ScreencastFrame, TargetInfo, recovery,
+  DownloadEnd, Message, PendingDownload, Reply, ReplyBody, ScreencastFrame, TargetInfo, recovery,
 };
 
 type Fields = Map<String, Value>;
@@ -21,7 +21,7 @@ pub(super) enum DevtoolsEvent {
 
 pub(super) enum PageEvent {
   Screencast(ScreencastFrame),
-  Finished,
+  LoadEventFired,
   TitleChanged(String),
   FileChooser(u64),
 }
@@ -46,8 +46,11 @@ pub(super) fn decode_message(mut envelope: Fields) -> io::Result<Message> {
     Some(id) => Ok(Message::Reply(Reply {
       id,
       session,
-      result: envelope.remove("result"),
-      error: envelope.remove("error"),
+      body: match (envelope.remove("result"), envelope.remove("error")) {
+        (Some(value), None) => ReplyBody::Result(value),
+        (_, Some(error)) => ReplyBody::Error(error),
+        (None, None) => ReplyBody::Missing,
+      },
     })),
     None => {
       let Ok(method) = take_string(&mut envelope, "method");
@@ -69,7 +72,7 @@ fn decode_event(
       return decode_frame(fields)
         .map(|frame| Some(DevtoolsEvent::Page(PageEvent::Screencast(frame))));
     }
-    (Some("Page.loadEventFired"), _) => Some(PageEvent::Finished),
+    (Some("Page.loadEventFired"), _) => Some(PageEvent::LoadEventFired),
     (Some("Page.fileChooserOpened"), Some(fields)) => fields
       .get("backendNodeId")
       .and_then(Value::as_u64)
@@ -248,6 +251,25 @@ fn take_object(fields: &mut Fields, name: &str) -> Result<Option<Fields>, Never>
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_protocol_error_takes_precedence_over_a_result_and_missing_data_fails() {
+    let both = Fields::from_iter([
+      ("id".to_owned(), Value::from(9)),
+      ("result".to_owned(), Value::Null),
+      ("error".to_owned(), Value::from("refused")),
+    ]);
+    let missing = Fields::from_iter([("id".to_owned(), Value::from(10))]);
+
+    assert!(matches!(
+      decode_message(both),
+      Ok(Message::Reply(Reply { id: 9, body: ReplyBody::Error(_), .. }))
+    ));
+    assert!(matches!(
+      decode_message(missing),
+      Ok(Message::Reply(Reply { id: 10, body: ReplyBody::Missing, .. }))
+    ));
+  }
 
   #[test]
   fn progress_keeps_its_page_session_and_browser_progress_has_none() -> io::Result<()> {

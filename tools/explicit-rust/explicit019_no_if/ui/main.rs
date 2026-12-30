@@ -45,7 +45,7 @@ fn asked(x: Option<u8>) -> u8 {
     }
 }
 
-// GOOD — a guard inside a macro's arm is the macro author's.
+// BAD EXPLICIT019 — a guard written in macro input is still an `if`.
 fn in_a_macro(x: Option<u8>) -> bool {
     matches!(x, Some(n) if n > 2)
 }
@@ -91,7 +91,7 @@ mod custom_prelude {
     }
 }
 
-// GOOD — a `while` is a loop, not an `if` someone wrote.
+// BAD EXPLICIT019 — only the written comparison is checked here.
 fn drains(mut n: u8) -> u8 {
     while n > 0 {
         n = n.saturating_sub(1);

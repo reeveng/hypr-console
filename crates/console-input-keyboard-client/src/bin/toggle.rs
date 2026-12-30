@@ -5,11 +5,15 @@
 
 use std::process::ExitCode;
 
+use console_core_state_machine::Queued;
 use console_input_keyboard_client::remote::{Sending, Toggle};
 
 fn main() -> ExitCode {
   let Ok(code) = console_operating_system::Effect::run(
-    console_operating_system::program_runtime::run::<Toggle, Sending>("keyboard-toggle", &()),
+    console_operating_system::program_runtime::run::<Queued<Toggle>, Sending>(
+      "keyboard-toggle",
+      &(),
+    ),
     &mut Sending,
   );
 

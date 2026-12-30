@@ -25,10 +25,7 @@ enum ClipboardReply {
 }
 
 fn decode_reply(bytes: &[u8]) -> io::Result<ClipboardReply> {
-  let leading = bytes
-    .iter()
-    .copied()
-    .find(|byte| !byte.is_ascii_whitespace());
+  let leading = bytes.trim_ascii_start().first().copied();
 
   match leading {
     Some(b'"') => decode_status(bytes),

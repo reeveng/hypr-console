@@ -1,6 +1,5 @@
 //! Monitor declarations and the Lua configuration used to apply them.
 
-
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_screen_orientation::{ParseError, Transform};
@@ -148,14 +147,20 @@ fn after_equals(after_name: &str) -> Result<Option<String>, Never> {
 
 fn field_said(rest: &str) -> Result<String, Never> {
   Ok(match rest.strip_prefix('"') {
-    Some(quoted) => quoted
-      .chars()
-      .take_while(|character| *character != '"')
-      .collect(),
-    None => rest
-      .chars()
-      .take_while(|character| matches!(*character, '0'..='9' | '.'))
-      .collect(),
+    Some(quoted) => match quoted.split_once('"') {
+      Some((field, _)) => field.to_owned(),
+      None => quoted.to_owned(),
+    },
+    None => {
+      let mut field = String::new();
+      for character in rest.chars() {
+        match character {
+          '0'..='9' | '.' => field.push(character),
+          _ => break,
+        }
+      }
+      field
+    }
   })
 }
 

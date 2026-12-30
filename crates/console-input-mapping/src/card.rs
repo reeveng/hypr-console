@@ -35,26 +35,26 @@
 //! `crate::update` is what a press decides, and neither has
 //! ever seen one.
 
-use crate::Unmapped;
 use crate::rows::{Choice, PUT_BACK_SURE, PUT_BACK_YES, Part, choices, every, parts, row, rows};
 use crate::table::{self, LocalMappings};
 use crate::update::{Empty, MappingEffect, MappingEvent, Setting, Setup};
 use console_button_guide::guide::{Section, in_front, reference};
 use console_compositor::LocalCompositor;
 use console_core_arguments::{Command, Operands, Presence, Takes, read};
+use console_core_atomic_writes::LocalFiles;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_places::LocalPlaces;
-use console_core_state_machine::{Machine, Transition};
+use console_core_state_machine::{MultiEffectMachine, Transition};
 use console_input_bindings::bound::{Binding, EVERY, Input};
 use console_input_controller::actions::{MappedAction, Table};
 use console_input_controller::mode::{Focused, Mode, WakeState};
 use console_operating_system_unix::file_paths;
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{
-  ActionOutcome, Answer, Aside, Handler, Initial, Page, Row, Rows, Showing, Subject,
+  ActionOutcome, Answer, Aside, Handler, Initial, Nowhere, Page, Row, Rows, Showing, Subject,
 };
-use console_program_contract::{Effect, Event, ExitStatus, FileWrite, Notification};
+use console_program_contract::{Effect, Event, ExitStatus, Notification};
 
 const DOOR: &str = "buttons";
 
@@ -78,8 +78,8 @@ fn carry(
     Effect::Custom(custom) => carry_custom(custom, setting, showing),
     Effect::Notify(notice) => tell(&notice.summary, notice.body.as_deref()),
     Effect::Run(runs) => run_task(runs, showing),
-    Effect::Write(writing) => write_table(writing),
-    Effect::Stream(_)
+    Effect::Write(_)
+    | Effect::Stream(_)
     | Effect::Fork(_)
     | Effect::Interrupt(_)
     | Effect::Prompt(_)
@@ -98,7 +98,14 @@ fn carry_custom(
 ) -> Result<(), Never> {
   match custom {
     MappingEffect::Notify(said) => tell(said, None),
-    MappingEffect::Sure => sure_put_back(showing),
+    MappingEffect::Defaults(defaults) => match LocalFiles::run(defaults.save()) {
+      Ok(()) => Ok(()),
+      Err(fault) => tell(
+        "Could not save controller mappings",
+        Some(&fault.to_string()),
+      ),
+    },
+    MappingEffect::Sure => sure_put_back(setting, showing),
     MappingEffect::AskForWorkspaceName => ask_workspace_name(setting, showing),
     MappingEffect::RegisterSpecialWorkspace(command) => register_workspace(command, showing),
   }
@@ -115,8 +122,8 @@ fn tell(summary: &str, body: Option<&str>) -> Result<(), Never> {
   Ok(())
 }
 
-fn sure_put_back(showing: &dyn Showing) -> Result<(), Never> {
-  let Ok(putting) = putting_back();
+fn sure_put_back(setting: &Setting, showing: &dyn Showing) -> Result<(), Never> {
+  let putting = setting.clone();
 
   showing.sure(
     PUT_BACK_SURE,
@@ -187,43 +194,6 @@ fn run_task(
   showing.run(task);
 
   Ok(())
-}
-
-fn write_table(writing: &FileWrite) -> Result<(), Never> {
-  let Ok(path) = file_paths::decode(&writing.path);
-  let saved =
-    console_core_atomic_writes::LocalFiles::run(table::write_contents(path, &writing.contents));
-
-  match saved {
-    Ok(()) => Ok(()),
-    Err(fault) => tell(
-      "Could not save controller mappings",
-      Some(&fault.to_string()),
-    ),
-  }
-}
-
-fn wrote_initial(writing: &FileWrite) -> Result<(), Unmapped> {
-  use console_core_atomic_writes::LocalFiles;
-  use console_core_atomic_writes::Unwritten;
-
-  let Ok(path) = file_paths::decode(&writing.path);
-
-  match LocalFiles::run(console_core_atomic_writes::whole_in_new_file_with_folders(
-    path,
-    writing.contents.as_ref(),
-  )) {
-    Ok(()) => Ok(()),
-    Err(Unwritten::Moving(at, fault)) => {
-      match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {
-        ::core::cmp::Ordering::Equal => Ok(()),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          Err(Unmapped::Writing(Unwritten::Moving(at, fault)))
-        }
-      }
-    }
-    Err(fault) => Err(Unmapped::Writing(fault)),
-  }
 }
 
 fn putting_back() -> Result<Setting, Never> {
@@ -354,7 +324,11 @@ fn pages(application: Option<Section>) -> Result<Vec<Page>, Never> {
       rows
     });
     let Ok(says) = on.says();
-    let Ok(page) = Page::new(says, asked);
+    let Ok(content) = Page::new(says, asked);
+    let Ok(page) = content.with_subscription(
+      console_program_contract::EventGroup::KeyboardShortcuts,
+      console_events_client::again::always,
+    );
 
     pages.push(page);
   }
@@ -435,19 +409,10 @@ pub fn card(argv: &[String]) -> Result<Card, Never> {
   let Ok(setting) = opening(argv);
 
   let Ok(opened) = Setup::initial_transition(&setting, None);
-  let Ok(Transition { state: _, effects }) = Setup::transition(opened.state, Event::Opened);
+  let Ok(Transition { state, effects }) = Setup::transition(opened.state, Event::Opened);
 
-  let writings = effects.iter().flat_map(|effect| {
-    let Ok(writing) = effect.as_file_write();
-
-    writing
-  });
-
-  for writing in writings {
-    match wrote_initial(writing) {
-      Ok(()) => {}
-      Err(fault) => console_core_logging::warn!("mapping-panel: {fault}"),
-    }
+  for effect in &effects {
+    let Ok(()) = carry(effect, &state, &Nowhere);
   }
 
   let Ok(application) = shortcuts::focused();
@@ -465,7 +430,7 @@ fn opens_on() -> Result<String, Never> {
   let Ok(home) = LocalPlaces::run(console_core_places::home());
 
   let Ok(on) = match home {
-    Some(home_2) => console_input_bindings::active::read(&home_2),
+    Some(home_2) => LocalFiles::run(console_input_bindings::active::read(&home_2)),
     None => Ok(console_input_bindings::active::FIRST),
   };
 

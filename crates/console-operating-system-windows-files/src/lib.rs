@@ -22,6 +22,15 @@ impl FileOptions for WindowsFiles {
 
 pub struct Positioned<'file>(pub &'file File);
 
+impl console_operating_system_files::WriteAt for Positioned<'_> {
+  type Error = io::Error;
+
+  #[doc = "Decline positioned writes because FileExt::seek_write updates the shared file cursor."]
+  fn write_all_at(&mut self, _offset: u64, _bytes: &[u8]) -> io::Result<()> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
+  }
+}
+
 impl ReadAt for Positioned<'_> {
   type Error = io::Error;
 

@@ -1,14 +1,13 @@
 //! The default applications on the Configuration tab.
 
 use console_content_types::MimeType;
-use console_core_atomic_writes::Effect;
 use console_core_external_programs::Programs;
-use console_core_iteration::reject::*;
 use console_core_never::Never;
+use console_core_schema::{Effect, Identity, Schema, first_by_key};
 use console_default_applications::editors::{self, Application, Support};
 use console_default_applications::{browsers, opening};
 use console_defaults::Store;
-use console_panel_user_interface::page::{Aside, Handler, NOW, Row, Showing, YET};
+use console_panel_user_interface::page::{Aside, Handler, Row, Showing, YET};
 
 use console_application_settings_controls::rows::configuration;
 
@@ -56,14 +55,23 @@ impl Kind {
       }
     }
 
-    match self.mime.as_ref().cmp(MimeType::HTTPS_HANDLER.as_ref()) {
-      std::cmp::Ordering::Equal => match browsers::set_default(desktop).run(programs) {
+    self.associate_browser(desktop, programs)
+  }
+
+  fn associate_browser(&self, desktop: &str, programs: &mut impl Programs) -> Result<(), Never> {
+    let Ok(selected) =
+      Identity::<MimeType>::SCHEMA.when_equivalent(&self.mime, &MimeType::HTTPS_HANDLER, || {
+        browsers::set_default(desktop)
+      });
+
+    match selected {
+      None => {}
+      Some(action) => match action.run(programs) {
         Ok(()) => {}
         Err(fault) => {
           console_core_logging::warn!("could not select {desktop} as default browser: {fault}");
         }
       },
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
     }
 
     Ok(())
@@ -185,12 +193,9 @@ pub fn defaults_rows(
   kind_rows(
     |kind| {
       let Ok(opening) = now(kind);
-      let found = applications.iter().find(|app| app.id == opening);
-
-      Ok(match found {
-        Some(app) => app.says.as_str(),
-        None => "",
-      })
+      first_by_key(applications, opening.as_str(), |app| app.id.as_str())
+        .map(|found| found.map_or("", |app| app.says.as_str()))
+        .run(&mut ())
     },
     open,
   )
@@ -232,7 +237,10 @@ pub fn choice_rows(
   let Ok(default) = now(kind);
   let mut opening: Vec<&Application> = applications
     .iter()
-    .reject(|application| kind.support(application) != Ok(Support::Yes))
+    .flat_map(|application| match kind.support(application) {
+      Ok(Support::Yes) => Some(application),
+      Ok(Support::No) => None,
+    })
     .collect();
   opening.sort_by_key(|application| application.says.to_lowercase());
 
@@ -253,14 +261,8 @@ pub fn choice_rows(
 
   for application in opening {
     let Ok(uses) = use_(kind, application);
-    let Ok(row) = Row::new(
-      &application.says,
-      Aside(match application.id.cmp(&default) {
-        std::cmp::Ordering::Equal => NOW,
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => "",
-      }),
-      uses,
-    );
+    let Ok(mark) = crate::rows::selection_mark(&application.id, &default);
+    let Ok(row) = Row::new(&application.says, Aside(mark), uses);
 
     rows.push(row);
   }
@@ -275,7 +277,24 @@ mod tests {
   use super::*;
   use console_panel_user_interface::page::{Active, Heading};
 
-  const A_ROW: &str = "a row the list was to have";
+  #[derive(Debug)]
+  enum Missing {
+    Application,
+    Browser,
+    Kind,
+    Links,
+    Row,
+  }
+
+  fn kind_named(label: &str) -> Result<&'static Kind, Missing> {
+    let Ok(found) = first_by_key(&KINDS, label, |kind| kind.says).run(&mut ());
+    found.ok_or(Missing::Kind)
+  }
+
+  fn row_named<'a>(rows: &'a [Row], label: &str) -> Result<&'a Row, Missing> {
+    let Ok(found) = first_by_key(rows, label, |row| row.says.as_str()).run(&mut ());
+    found.ok_or(Missing::Row)
+  }
 
   fn nothing(_: &Kind, _: &Application) -> Result<Handler, Never> {
     Handler::and_stay(|_| ())
@@ -324,8 +343,6 @@ mod tests {
     )
   }
 
-  const LINKS_FIRST: &str = "the kinds start with links";
-
   fn links(set: &str) -> Result<Option<Vec<Row>>, Never> {
     Ok(KINDS.first().map(|links| {
       let Ok(rows) = choices(links, set);
@@ -345,13 +362,13 @@ mod tests {
   }
 
   #[test]
-  fn a_desktop_file_gives_its_name_and_what_it_opens() -> Result<(), &'static str> {
+  fn a_desktop_file_gives_its_name_and_what_it_opens() -> Result<(), Missing> {
     let Ok(read) = editors::LocalPrograms::run(Application::read(
       Path::new("librewolf.desktop"),
       "[Desktop Entry]\nType=Application\nName=LibreWolf\n\
                  MimeType=text/html;image/png;\n",
     ));
-    let read_2 = read.ok_or("an application")?;
+    let read_2 = read.ok_or(Missing::Application)?;
 
     assert_eq!(read_2.says, "LibreWolf");
     assert_eq!(read_2.opens(&MimeType::PNG), Ok(Support::Yes));
@@ -361,13 +378,13 @@ mod tests {
   }
 
   #[test]
-  fn only_the_first_group_of_a_desktop_file_is_read() -> Result<(), &'static str> {
+  fn only_the_first_group_of_a_desktop_file_is_read() -> Result<(), Missing> {
     let Ok(read) = editors::LocalPrograms::run(Application::read(
       Path::new("librewolf.desktop"),
       "[Desktop Entry]\nType=Application\nName=LibreWolf\n\
              [Desktop Effect new-private-window]\nName=New Private Window\n",
     ));
-    let read_2 = read.ok_or("an application")?;
+    let read_2 = read.ok_or(Missing::Application)?;
 
     assert_eq!(read_2.says, "LibreWolf");
 
@@ -410,17 +427,11 @@ mod tests {
   }
 
   #[test]
-  fn the_program_in_effect_is_the_one_marked() -> Result<(), &'static str> {
+  fn the_program_in_effect_is_the_one_marked() -> Result<(), Missing> {
     let Ok(rows) = links("chromium.desktop");
-    let rows_2 = rows.ok_or(LINKS_FIRST)?;
-    let chromium = rows_2
-      .iter()
-      .find(|row| row.says == "Chromium")
-      .ok_or(A_ROW)?;
-    let librewolf = rows_2
-      .iter()
-      .find(|row| row.says == "LibreWolf")
-      .ok_or(A_ROW)?;
+    let rows_2 = rows.ok_or(Missing::Links)?;
+    let chromium = row_named(&rows_2, "Chromium")?;
+    let librewolf = row_named(&rows_2, "LibreWolf")?;
 
     assert_eq!(chromium.now(), Ok(Active::Yes));
     assert_eq!(librewolf.now(), Ok(Active::No));
@@ -429,13 +440,13 @@ mod tests {
   }
 
   #[test]
-  fn the_console_browser_can_be_chosen_for_links_and_web_pages() -> Result<(), &'static str> {
+  fn the_console_browser_can_be_chosen_for_links_and_web_pages() -> Result<(), Missing> {
     let Ok(browser) = editors::LocalPrograms::run(Application::read(
       Path::new("console-browser-window.desktop"),
       include_str!("../../../files/usr/share/applications/console-browser-window.desktop"),
     ));
-    let browser_2 = browser.ok_or("missing Console Browser desktop entry")?;
-    let links = KINDS.first().ok_or(LINKS_FIRST)?;
+    let browser_2 = browser.ok_or(Missing::Browser)?;
+    let links = KINDS.first().ok_or(Missing::Links)?;
 
     for kind in [links, &WEB_PAGES] {
       assert_eq!(kind.support(&browser_2), Ok(Support::Yes));
@@ -479,15 +490,9 @@ mod tests {
   }
 
   #[test]
-  fn html_has_separate_viewer_and_editor_choices() -> Result<(), &'static str> {
-    let view = KINDS
-      .iter()
-      .find(|kind| kind.says == "View Web Pages")
-      .ok_or(A_ROW)?;
-    let edit = KINDS
-      .iter()
-      .find(|kind| kind.says == "Edit Web Pages")
-      .ok_or(A_ROW)?;
+  fn html_has_separate_viewer_and_editor_choices() -> Result<(), Missing> {
+    let view = kind_named("View Web Pages")?;
+    let edit = kind_named("Edit Web Pages")?;
     let Ok(viewing) = choices(view, "librewolf.desktop");
     let Ok(editing) = choices(edit, "org.kde.kate.desktop");
 
@@ -506,16 +511,15 @@ mod tests {
   fn every_setting_says_that_it_opens_onto_something() {
     let Ok(rows) = defaults(&|_| Ok(String::new()));
 
-    assert!(
-      rows.iter().all(|row| row.opens),
-      "a setting that does not say it opens"
-    );
+    for row in rows {
+      assert!(row.opens, "{} does not say it opens", row.says);
+    }
   }
 
   #[test]
-  fn a_setting_reads_as_the_name_of_what_it_is_set_to() -> Result<(), &'static str> {
+  fn a_setting_reads_as_the_name_of_what_it_is_set_to() -> Result<(), Missing> {
     let Ok(rows) = defaults(&|_| Ok("librewolf.desktop".to_string()));
-    let first = rows.first().ok_or(A_ROW)?;
+    let first = rows.first().ok_or(Missing::Row)?;
 
     assert_eq!(first.aside, "LibreWolf");
 
@@ -523,9 +527,9 @@ mod tests {
   }
 
   #[test]
-  fn a_setting_pointed_at_a_program_that_is_gone_says_nothing() -> Result<(), &'static str> {
+  fn a_setting_pointed_at_a_program_that_is_gone_says_nothing() -> Result<(), Missing> {
     let Ok(rows) = defaults(&|_| Ok("dolphin.desktop".to_string()));
-    let first = rows.first().ok_or(A_ROW)?;
+    let first = rows.first().ok_or(Missing::Row)?;
 
     assert_eq!(first.aside, "");
 
@@ -533,13 +537,12 @@ mod tests {
   }
 
   #[test]
-  fn a_list_under_a_setting_is_the_way_back_and_then_what_it_is_about() -> Result<(), &'static str>
-  {
+  fn a_list_under_a_setting_is_the_way_back_and_then_what_it_is_about() -> Result<(), Missing> {
     let Ok(rows) = links("");
-    let rows_2 = rows.ok_or(LINKS_FIRST)?;
+    let rows_2 = rows.ok_or(Missing::Links)?;
     let Ok(configuration) = configuration();
-    let back = rows_2.first().ok_or(A_ROW)?;
-    let named = rows_2.get(1).ok_or(A_ROW)?;
+    let back = rows_2.first().ok_or(Missing::Row)?;
+    let named = rows_2.get(1).ok_or(Missing::Row)?;
 
     assert!(
       back.says.ends_with(&configuration),
@@ -557,11 +560,8 @@ mod tests {
   }
 
   #[test]
-  fn a_kind_nothing_opens_says_so_on_its_own_list() -> Result<(), &'static str> {
-    let music = KINDS
-      .iter()
-      .find(|kind| kind.says == "Music")
-      .ok_or(A_ROW)?;
+  fn a_kind_nothing_opens_says_so_on_its_own_list() -> Result<(), Missing> {
+    let music = kind_named("Music")?;
     let Ok(rows) = choices(music, "");
     let Ok(said) = says(&rows);
 

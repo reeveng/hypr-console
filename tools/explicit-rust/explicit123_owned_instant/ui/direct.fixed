@@ -1,0 +1,9 @@
+// run-rustfix
+// edition:2024
+// aux-build:console_waiting.rs
+extern crate console_waiting;
+pub use ::console_waiting::clock::Instant as Stamp;
+fn main() {
+    let _: Option<::console_waiting::clock::Instant> = None::<Stamp>;
+    let _: Option<console_waiting::clock::Instant> = None;
+}

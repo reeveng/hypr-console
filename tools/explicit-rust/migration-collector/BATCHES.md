@@ -64,6 +64,15 @@ each distinct diagnostic at each primary span
 once across build targets. A discriminant rule can report multiple pairs on
 one enum, and each pair counts separately.
 
+When a host audit includes EXPLICIT108, EXPLICIT109 or EXPLICIT123, the
+batch compiler asks rustc to load the metadata for existing direct
+dependencies on `console-waiting`, `console-core-time` and
+`console-core-atomic-writes`. This lets the lint verify the provider's
+exports even before its first use. Cargo still selects the artifacts and
+features. The wrapper only changes the Dylint invocation for selected host
+packages. Setting `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` preserves
+that wrapper and can leave an unused provider unavailable for suggestions.
+
 The terminal shows a preview with source locations, lint help, and whether a
 compiler suggestion is available. Open `findings.txt` in the run directory for
 the complete listing. With `--baseline`, both the preview and `findings.txt`
@@ -153,9 +162,10 @@ just explicit-batch audit --package console-input-controller \
   --rules explicit105_no_blocking_in_handler --selected-rules-only
 ```
 
-EXPLICIT105 follows local calls from `Machine::initialize` and
-`Machine::handle`. A finding points to the call in the machine and the first
-blocking operation it reaches. The inventory groups these as review findings
+EXPLICIT105 follows local calls from `initialize` and `handle` on both
+`MultiEffectMachine` and `SingleEffectMachine`. A finding points to the
+call in the machine and the first blocking operation it reaches.
+The inventory groups these as review findings
 because the migration must decide which state owns an outstanding effect and
 how to handle its reply. The [state machines and effects guide](../README.md#state-machines-and-effects)
 shows how to make that decision and test it.

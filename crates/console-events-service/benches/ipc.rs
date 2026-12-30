@@ -394,19 +394,7 @@ impl Connection {
         mut client,
         generation,
       } => {
-        let deadline = began.checked_add(TIMEOUT).ok_or("clock overflow")?;
-        let stale = console_events_client::ipc::Effect::run(
-          console_events_client::ipc::Client::next_workspace(Some(deadline)),
-          &mut client,
-        )?;
-
-        match stale {
-          Workspace::Stale => {}
-          Workspace::Fresh { .. } => return Err(Failure::from("expected a stale notification")),
-        }
-
-        let _connected = fixture.source()?;
-        let _generation = fixture::fresh(&mut client, 2, generation)?;
+        Self::reconnect_snapshot(&fixture, &mut client, began, generation)?;
       }
       Feed::Legacy(mut peer) => {
         let mut connected = fixture.source()?;
@@ -422,6 +410,36 @@ impl Connection {
       },
       fixture,
     ))
+  }
+
+  fn reconnect_snapshot(
+    fixture: &Fixture,
+    client: &mut Client,
+    began: console_waiting::clock::Instant,
+    generation: u64,
+  ) -> Result<(), Failure> {
+    Self::await_stale(client, began)?;
+    let _connected = fixture.source()?;
+    let _generation = fixture::fresh(client, 2, generation)?;
+    Ok(())
+  }
+
+  fn await_stale(
+    client: &mut Client,
+    began: console_waiting::clock::Instant,
+  ) -> Result<(), Failure> {
+    let deadline = began.checked_add(TIMEOUT).ok_or("clock overflow")?;
+    let stale = console_events_client::ipc::Effect::run(
+      console_events_client::ipc::Client::next_workspace(Some(deadline)),
+      client,
+    )?;
+
+    match stale {
+      Workspace::Stale => {}
+      Workspace::Fresh { .. } => return Err(Failure::from("expected a stale notification")),
+    }
+
+    Ok(())
   }
 
   fn reconnect_for_legacy(
@@ -584,7 +602,8 @@ fn decode(criterion: &mut Criterion) -> Result<(), Never> {
   let clients = format!("[{}]", windows.join(","));
   let monitors =
     r#"[{"name":"eDP-1","width":1920,"height":1200,"scale":1.5,"refreshRate":144.0}]"#;
-  let batch = format!("{front}\n\n\n{workspaces}\n\n\n{clients}\n\n\n{monitors}");
+  let batch =
+    format!("{front}\n\n\n{workspaces}\n\n\n{clients}\n\n\n{monitors}\n\n\n{{}}\n\n\n{{}}");
   let Ok(snapshot) =
     checked(workspace_snapshot::decode_batch(batch.as_bytes()).map_err(Failure::from));
   let Ok(typed) = checked(serde_json::to_vec(&snapshot).map_err(Failure::from));

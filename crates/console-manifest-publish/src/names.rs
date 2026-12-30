@@ -34,7 +34,10 @@ fn push(names: &mut Vec<Watched>, found: Watched) -> Result<(), Never> {
   let Watched { name, what } = found;
   let name_2 = name.trim().to_ascii_lowercase();
 
-  let worth = name_2.len() > 2 && !names.iter().any(|held: &Watched| held.name == name_2);
+  let worth = match name_2.len() {
+    0..=2 => false,
+    _ => !names.iter().any(|held: &Watched| held.name == name_2),
+  };
 
   match Candidate::from(worth) {
     Candidate::Watch => names.push(Watched { name: name_2, what }),

@@ -130,11 +130,13 @@ impl Terminal {
   }
 
   pub fn matches(&self, executable: &Path, class: &str) -> Result<Matches, Never> {
-    let same = executable.file_name() == self.executable.file_name()
-      || self
+    let same = match Matches::from(executable.file_name() == self.executable.file_name()) {
+      Matches::Yes => true,
+      Matches::No => self
         .application_id
         .as_ref()
-        .is_some_and(|id| id.eq_ignore_ascii_case(class));
+        .is_some_and(|id| id.eq_ignore_ascii_case(class)),
+    };
 
     Ok(Matches::from(same))
   }
@@ -306,13 +308,15 @@ fn from_entry(
   action: Option<&str>,
 ) -> Result<Option<Terminal>, Never> {
   let Ok(entry) = DesktopEntry::read(said);
-  let usable = entry.kind == Some("Application")
-    && entry.hidden != Some("true")
-    && entry.categories.is_some_and(|categories| {
+  let usable = match (entry.kind, entry.hidden) {
+    (Some("Application"), Some("true")) => false,
+    (Some("Application"), _) => entry.categories.is_some_and(|categories| {
       categories
         .split(';')
         .any(|category| category == "TerminalEmulator")
-    });
+    }),
+    _ => false,
+  };
 
   match TerminalEntry::from(usable) {
     TerminalEntry::Usable => {}
@@ -359,6 +363,20 @@ fn from_command_for(
   )
 }
 
+fn working_directory_flag<'a>(
+  program: &str,
+  flag: Option<&'a str>,
+) -> Result<Option<&'a str>, Never> {
+  let Ok(alacritty) = Program::Alacritty.name();
+
+  Ok(match flag.reject(|value| value.is_empty()) {
+    Some(explicit) => Some(explicit),
+    None => {
+      (Path::new(program).file_name() == Some(alacritty.as_ref())).then_some(ALACRITTY_DIRECTORY)
+    }
+  })
+}
+
 fn command_for(
   id: &str,
   command: Option<&str>,
@@ -369,12 +387,7 @@ fn command_for(
     let Ok(stripped) = words::without_field_codes(exec);
     let Ok(parsed) = words::split(&stripped);
     let (program, arguments) = parsed.as_deref().and_then(<[String]>::split_first)?;
-    let Ok(alacritty) = Program::Alacritty.name();
-    let directory = match directory_flag.reject(|flag| flag.is_empty()) {
-      Some(flag) => Some(flag),
-      None => (Path::new(program).file_name() == Some(alacritty.as_ref()))
-        .then_some(ALACRITTY_DIRECTORY),
-    };
+    let Ok(directory) = working_directory_flag(program, directory_flag);
 
     match try_exec
       .map(|required| LocalPrograms::run(provide(required)))

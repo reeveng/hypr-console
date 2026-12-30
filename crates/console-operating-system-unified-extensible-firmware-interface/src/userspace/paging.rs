@@ -7,7 +7,6 @@
 //! of its remaining identity-mapped, writable pages. A reservation keeps its
 //! pages exclusively owned and mapped for the kernel's lifetime.
 
-use console_core_arithmetic::WithinLimits;
 use console_core_computer_concepts::Equality;
 use core::arch::{asm, x86_64::__cpuid};
 use core::fmt;
@@ -93,10 +92,12 @@ pub struct Reserved {
   document: Page<Document>,
   #[cfg(feature = "native-task-scheduling")]
   pub(super) scheduled: [AddressSpace; 3],
-  #[cfg(feature = "consoleos")]
+  #[cfg(feature = "desktop-clients")]
   pub(super) desktop: [AddressSpace; 3],
   #[cfg(feature = "native-session")]
   pub(super) reader: AddressSpace,
+  #[cfg(feature = "native-session")]
+  pub(super) providers: [AddressSpace; 2],
   #[cfg(feature = "native-ipc-benchmark")]
   benchmark_ring: Page<[u64; 512]>,
   trap_stack: Page<[u8; 16_384]>,
@@ -176,42 +177,69 @@ impl<'space> Task<'space> {
   }
 }
 
-#[cfg(not(feature = "native-task-scheduling"))]
-const BASE_PAGES: u64 = 18;
-#[cfg(all(
-  feature = "native-task-scheduling",
-  not(feature = "native-ipc-benchmark")
-))]
-const BASE_PAGES: u64 = 36;
-#[cfg(feature = "native-ipc-benchmark")]
-const BASE_PAGES: u64 = 37;
+const RESERVED_PAGES: u64 = u64::from_le_bytes(size_of::<Reserved>().to_le_bytes()) / PAGE;
 
-#[cfg(feature = "native-session")]
-const SESSION_PAGES: u64 = {
-  let Ok(total) = WithinLimits(BASE_PAGES).add(6);
-  total
-};
-#[cfg(not(feature = "native-session"))]
-const SESSION_PAGES: u64 = BASE_PAGES;
-#[cfg(feature = "consoleos")]
-const RESERVED_PAGES: u64 = {
-  let Ok(total) = WithinLimits(SESSION_PAGES).add(18);
-  total
-};
-#[cfg(not(feature = "consoleos"))]
-const RESERVED_PAGES: u64 = SESSION_PAGES;
-const _: () = assert!(
-  u64::from_le_bytes(size_of::<Reserved>().to_le_bytes()) == {
-    let Ok(value) = WithinLimits(RESERVED_PAGES).multiply(PAGE);
-    value
-  }
-);
+#[cfg_attr(
+  dylint_lib = "explicit051_no_machine_width",
+  expect(
+    explicit051_no_machine_width,
+    reason = "The static assembly layout checks compare Rust size_of and offset_of values in bytes. Physical page counts use u64."
+  )
+)]
+mod reservation_layout {
+  use super::Reserved;
+  use core::mem::{offset_of, size_of};
+
+  const ADDRESS_SPACE_BYTES: usize = 6 * 4096;
+  const FIXED_BYTES: usize = 2 * ADDRESS_SPACE_BYTES + 2 * 4096;
+  #[cfg(feature = "native-task-scheduling")]
+  const DESKTOP_OFFSET: usize = FIXED_BYTES + 3 * ADDRESS_SPACE_BYTES;
+  #[cfg(feature = "desktop-clients")]
+  const READER_OFFSET: usize = DESKTOP_OFFSET + 3 * ADDRESS_SPACE_BYTES;
+  #[cfg(all(feature = "native-task-scheduling", not(feature = "desktop-clients")))]
+  const READER_OFFSET: usize = DESKTOP_OFFSET;
+  #[cfg(feature = "native-session")]
+  const PROVIDERS_OFFSET: usize = READER_OFFSET + ADDRESS_SPACE_BYTES;
+  #[cfg(feature = "native-session")]
+  const RING_OFFSET: usize = PROVIDERS_OFFSET + 2 * ADDRESS_SPACE_BYTES;
+  #[cfg(all(feature = "native-task-scheduling", not(feature = "native-session")))]
+  const RING_OFFSET: usize = READER_OFFSET;
+  #[cfg(feature = "native-ipc-benchmark")]
+  const STACK_OFFSET: usize = RING_OFFSET + 4096;
+  #[cfg(all(
+    feature = "native-task-scheduling",
+    not(feature = "native-ipc-benchmark")
+  ))]
+  const STACK_OFFSET: usize = RING_OFFSET;
+  #[cfg(not(feature = "native-task-scheduling"))]
+  const STACK_OFFSET: usize = FIXED_BYTES;
+  const RESERVED_BYTES: usize = STACK_OFFSET + 16_384;
+
+  const _: () = assert!(size_of::<Reserved>() == RESERVED_BYTES);
+  const _: () = assert!(core::mem::align_of::<Reserved>() == 4096);
+  const _: () = assert!(offset_of!(Reserved, renderer) == 0);
+  const _: () = assert!(offset_of!(Reserved, browser) == ADDRESS_SPACE_BYTES);
+  const _: () = assert!(offset_of!(Reserved, frame) == 2 * ADDRESS_SPACE_BYTES);
+  const _: () = assert!(offset_of!(Reserved, document) == 2 * ADDRESS_SPACE_BYTES + 4096);
+  #[cfg(feature = "native-task-scheduling")]
+  const _: () = assert!(offset_of!(Reserved, scheduled) == FIXED_BYTES);
+  #[cfg(feature = "desktop-clients")]
+  const _: () = assert!(offset_of!(Reserved, desktop) == DESKTOP_OFFSET);
+  #[cfg(feature = "native-session")]
+  const _: () = assert!(offset_of!(Reserved, reader) == READER_OFFSET);
+  #[cfg(feature = "native-session")]
+  const _: () = assert!(offset_of!(Reserved, providers) == PROVIDERS_OFFSET);
+  #[cfg(feature = "native-ipc-benchmark")]
+  const _: () = assert!(offset_of!(Reserved, benchmark_ring) == RING_OFFSET);
+  const _: () = assert!(offset_of!(Reserved, trap_stack) == STACK_OFFSET);
+}
 
 pub(crate) struct IdentityMappedFrames<'cursor, 'map> {
   frames: &'cursor mut Frames<'map>,
 }
 
 impl<'cursor, 'map> IdentityMappedFrames<'cursor, 'map> {
+  // SAFETY REVIEW: owner=boot frame cursor | bounds=only writable identity-mapped conventional frames | lifetime=exclusive cursor borrow | synchronization=no other allocator until handoff
   pub(crate) unsafe fn borrow(frames: &'cursor mut Frames<'map>) -> Result<Self, Never> {
     Ok(Self { frames })
   }
@@ -292,13 +320,18 @@ impl Reserved {
       space.inherit(supervisor)?;
     }
 
-    #[cfg(feature = "consoleos")]
+    #[cfg(feature = "desktop-clients")]
     for space in &mut self.desktop {
       space.inherit(supervisor)?;
     }
 
     #[cfg(feature = "native-session")]
-    self.reader.inherit(supervisor)?;
+    {
+      self.reader.inherit(supervisor)?;
+      for provider in &mut self.providers {
+        provider.inherit(supervisor)?;
+      }
+    }
 
     Ok(())
   }
@@ -345,6 +378,7 @@ impl Reserved {
       let reserved = core::ptr::with_exposed_provenance_mut::<Self>(at);
 
       // SAFETY: IdentityMappedFrames owns writable, identity-mapped RAM. The cursor has removed these page-aligned frames from the range available to the heap. Zero is valid for every member of Reserved.
+      // SAFETY REVIEW: owner=task memory reservation | bounds=page-aligned Reserved allocation of RESERVED_PAGES | lifetime=entire boot | synchronization=removed from frame cursor before zeroing
       unsafe {
         reserved.cast::<u8>().write_bytes(0, size_of::<Self>());
         Ok(&mut *reserved)
@@ -383,6 +417,7 @@ impl UserExecution for BootstrapProcessor {
     let kernel: u64;
 
     // SAFETY: the boot code is running in kernel mode on the BSP.
+    // SAFETY REVIEW: owner=active processor | bounds=one CR3 snapshot | lifetime=during kernel mapping setup | synchronization=read before switching roots
     unsafe { asm!("mov {}, cr3", out(reg) kernel, options(nomem, nostack, preserves_flags)) };
 
     let root = console_core_number_conversion::checked_index(kernel & ADDRESS)
@@ -398,6 +433,7 @@ impl UserExecution for BootstrapProcessor {
       .enumerate()
     {
       // SAFETY: CR3 names the identity-mapped firmware root, a page of 512 entries. The CPU may update accessed bits while it is active.
+      // SAFETY REVIEW: owner=firmware page root | bounds=one of 512 aligned entries | lifetime=while inherited page root remains mapped | synchronization=volatile read permits hardware accessed-bit updates
       let inherited = unsafe { source.add(index).read_volatile() };
       let Ok(supervisor) = supervisor_entry(inherited);
 
@@ -427,6 +463,7 @@ impl UserExecution for BootstrapProcessor {
     // SAFETY: the physical pages and trap stack belong to the fixed boot reservation.
     // No Rust access to the frame overlaps these fixed user programs. The assembly
     // restores the kernel page root before returning.
+    // SAFETY REVIEW: owner=current task | bounds=prepared task root, program and trap stack | lifetime=until trap restores kernel CR3 | synchronization=exclusive frame access throughout user turn
     let trap = unsafe {
       match observed {
         Some(registers) => super::console_probe_user(
@@ -477,6 +514,16 @@ impl AddressSpace {
     load_code(&mut self.code, &mut self.stack, program)?;
     let Ok(root) = self.root.physical();
     Ok(root)
+  }
+
+  #[cfg(feature = "native-session")]
+  #[doc = "Private scratch at the bottom of a stopped task's stack. No user pointer is followed."]
+  pub(super) fn scratch<const N: usize>(&mut self) -> Result<&mut [u8; N], PagingError> {
+    self
+      .stack
+      .0
+      .first_chunk_mut()
+      .ok_or(PagingError::ProgramTooLarge)
   }
 
   #[cfg(feature = "native-hibernation")]
@@ -612,13 +659,14 @@ fn enable_nx() -> Result<(), PagingError> {
   let controls: u64;
 
   // SAFETY: the BSP is already in long mode with a readable CR4.
+  // SAFETY REVIEW: owner=active processor | bounds=one CR4 read | lifetime=preparation of user mappings | synchronization=local control register
   unsafe { asm!("mov {}, cr4", out(reg) controls, options(nomem, nostack, preserves_flags)) };
 
   validate_controls(controls)?;
   configure_nx()
 }
 
-fn validate_controls(controls: u64) -> Result<(), PagingError> {
+pub(crate) fn validate_controls(controls: u64) -> Result<(), PagingError> {
   match __cpuid(0x8000_0000).eax {
     0x8000_0001.. => {}
     _without_extended_features => return Err(PagingError::Unsupported),
@@ -647,6 +695,7 @@ fn configure_nx() -> Result<(), PagingError> {
 
   // SAFETY: long mode exposes this register and processor identification confirmed
   // execute-disable support. The interrupt gate is the installed system call entry.
+  // SAFETY REVIEW: owner=active processor | bounds=one supported EFER read | lifetime=before NX configuration | synchronization=read on processor performing write
   unsafe {
     asm!("rdmsr", in("ecx") EFER, out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags));
   }
@@ -655,6 +704,7 @@ fn configure_nx() -> Result<(), PagingError> {
 
   // SAFETY: the previous bits are preserved except for enabling execute-disable
   // and disabling the unused fast system call entry.
+  // SAFETY REVIEW: owner=active processor | bounds=EFER NX and syscall enable bits | lifetime=while executing these user mappings | synchronization=local read-modify-write before user entry
   unsafe {
     asm!("wrmsr", in("ecx") EFER, in("eax") configured, in("edx") high, options(nostack, preserves_flags));
   }
@@ -664,6 +714,7 @@ fn configure_nx() -> Result<(), PagingError> {
     1.. => {
       // SAFETY: processor identification says this register exists. A zero code
       // selector disables the entry and is a valid register value.
+      // SAFETY REVIEW: owner=active processor | bounds=supported SYSENTER selector MSR | lifetime=until next processor configuration | synchronization=clear before user entry
       unsafe {
         asm!("wrmsr", in("ecx") SYSENTER_CODE_SELECTOR, in("eax") 0_u32, in("edx") 0_u32, options(nostack, preserves_flags));
       }
@@ -673,7 +724,7 @@ fn configure_nx() -> Result<(), PagingError> {
   Ok(())
 }
 
-#[cfg(feature = "consoleos")]
+#[cfg(feature = "desktop-clients")]
 impl AddressSpace {
   #[doc = "Borrow the trapped task’s display buffer and incoming edit on its private stack."]
   pub(super) fn fields(&mut self) -> Result<&mut [[u8; 64]; 2], PagingError> {

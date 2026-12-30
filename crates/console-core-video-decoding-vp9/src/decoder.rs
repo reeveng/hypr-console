@@ -23,6 +23,7 @@ use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
+use console_core_parallel_execution::{Serial, Workers};
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
@@ -116,6 +117,8 @@ pub struct Decoder {
   jobs: VecDeque<std::sync::mpsc::Receiver<()>>,
   #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
   post_workers: Option<console_concurrency::WorkQueue<PostWork>>,
+  #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+  tile_threads: u32,
 }
 
 impl Default for Decoder {
@@ -124,19 +127,6 @@ impl Default for Decoder {
 
     decoder
   }
-}
-
-#[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-fn default_threads() -> std::result::Result<u64, Never> {
-  match std::thread::available_parallelism() {
-    Ok(available) => fixed_index(available.get().min(16)),
-    Err(_executor_could_not_measure_parallelism) => Ok(1),
-  }
-}
-
-#[cfg(not(all(feature = "threads", not(target_arch = "wasm32"))))]
-fn default_threads() -> std::result::Result<u64, Never> {
-  Ok(1)
 }
 
 struct DecodedStrips {
@@ -337,19 +327,18 @@ fn segment_quantizers(
 }
 
 impl Decoder {
-  pub fn new() -> core::result::Result<Self, console_core_never::Never> {
-    let Ok(threads) = default_threads();
-    Self::for_threads(threads)
+  pub fn new() -> core::result::Result<Self, Never> {
+    Self::with_workers(&Serial)
   }
 
-  pub fn with_threads(
-    threads: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> std::result::Result<Self, Never> {
-    let Ok(count) = fixed_index(threads);
-    Self::for_threads(count)
-  }
-
-  fn for_threads(threads: u64) -> std::result::Result<Self, Never> {
+  pub fn with_workers(workers: &impl Workers) -> core::result::Result<Self, Never> {
+    #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+    let Ok((post_workers, threads, tile_threads)) = post_pool(workers);
+    #[cfg(not(all(feature = "threads", not(target_arch = "wasm32"))))]
+    let threads = {
+      let _unused = workers;
+      1_u64
+    };
     Ok(Decoder {
       st: HeaderState::default(),
       slots: Default::default(),
@@ -358,14 +347,16 @@ impl Decoder {
       last_size: None,
       last_visibility: crate::header::Visibility::Hidden,
       stats: DecodeStats::default(),
-      threads: threads.max(1),
+      threads,
       bufs: SharedPools::default(),
       draft: DecodeQuality::Full,
       pending: VecDeque::new(),
       #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
       jobs: VecDeque::new(),
       #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-      post_workers: None,
+      post_workers,
+      #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+      tile_threads,
     })
   }
 
@@ -745,9 +736,8 @@ impl Decoder {
     };
 
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-    match (self.threads, columns.len()) {
-      (2.., 2..) => {
-        let Ok(width) = console_core_number_conversion::fitted::<_, u32>(self.threads);
+    match (self.tile_threads, columns.len()) {
+      (width @ 2.., 2..) => {
         return Ok(
           match console_concurrency::map_with_threads(width, columns, decode) {
             Ok(decoded) => decoded,
@@ -1009,32 +999,7 @@ impl Decoder {
     let delivery = OutputDelivery::from(job.out.is_some());
     let workers = match &mut self.post_workers {
       Some(workers) => workers,
-      empty @ None => {
-        let Ok(width) = console_core_number_conversion::fitted::<_, u32>(
-          self.threads.wrapping_div(3).clamp(2, 6),
-        );
-        let width_2 = match std::num::NonZeroU32::new(width) {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => std::num::NonZeroU32::MIN,
-        };
-
-        match console_concurrency::HostWorkers::run(console_concurrency::WorkQueue::start(
-          "vp9-post",
-          width_2,
-          width_2,
-          |work| {
-            let Ok(()) = post_worker(work);
-          },
-        )) {
-          Ok(workers) => empty.insert(workers),
-          Err(fault) => {
-            console_core_logging::warn!(
-              "VP9 post workers could not start, finishing on the caller thread: {fault}"
-            );
-            return self.run_serial_post(job);
-          }
-        }
-      }
+      None => return self.run_serial_post(job),
     };
     let (picture, receive_picture) = std::sync::mpsc::sync_channel(1);
     let (done, finished) = std::sync::mpsc::sync_channel(0);
@@ -1171,29 +1136,55 @@ impl Decoder {
 
 #[doc = "Closing the FIFO drains all post jobs and joins the workers. Only flush needs per-picture waits because it keeps the pool running."]
 impl Decoder {
-  pub fn close(mut self) -> std::result::Result<(), Never> {
-    self.stop_workers()
-  }
-
-  fn stop_workers(&mut self) -> std::result::Result<(), Never> {
+  pub fn close(self, executor: &impl Workers) -> std::result::Result<(), Never> {
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-    match self.post_workers.take() {
-      Some(workers) => match console_concurrency::HostWorkers::run(workers.drain()) {
-        Ok(()) => {}
-        Err(console_concurrency::Failed) => {
-          console_core_logging::error!("a VP9 post worker failed before it could be joined");
-        }
-      },
-      None => {}
+    if let Some(workers) = self.post_workers {
+      use console_concurrency::Effect;
+      let mut executor = executor;
+
+      if let Err(console_concurrency::Failed) = workers.drain().run(&mut executor) {
+        console_core_logging::error!("a VP9 post worker failed before it could be joined");
+      }
     }
 
+    #[cfg(not(all(feature = "threads", not(target_arch = "wasm32"))))]
+    let _unused = executor;
     Ok(())
   }
 }
 
-impl Drop for Decoder {
-  fn drop(&mut self) {
-    let Ok(()) = self.stop_workers();
+#[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+type PostPool = Option<console_concurrency::WorkQueue<PostWork>>;
+
+#[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+fn post_pool(mut workers: &impl Workers) -> std::result::Result<(PostPool, u64, u32), Never> {
+  use console_concurrency::{Effect, WorkQueue};
+  use console_core_parallel_execution::ScopedThreads;
+
+  let Ok(limit) = workers.parallelism();
+  let total = limit.get();
+  // Post jobs can overlap the next frame. Reserve at least the caller
+  // for tiles, even with a grant of only two slots.
+  let reserved = total.wrapping_div(3).clamp(2, 6).min(total.wrapping_sub(1));
+  let width = match core::num::NonZeroU32::new(reserved) {
+    Some(width) => width,
+    None => return Ok((None, 1, 1)),
+  };
+  let Ok(scoped) = workers.scoped_threads();
+  let tiles = match scoped {
+    ScopedThreads::CallerOnly => 1,
+    ScopedThreads::Host => total.wrapping_sub(reserved),
+  };
+  let start = WorkQueue::start("vp9-post", width, width, |work| {
+    let Ok(()) = post_worker(work);
+  });
+
+  match start.run(&mut workers) {
+    Ok(pool) => Ok((Some(pool), u64::from(total), tiles)),
+    Err(fault) => {
+      console_core_logging::warn!("VP9 worker startup failed, decoding serially: {fault}");
+      Ok((None, 1, 1))
+    }
   }
 }
 

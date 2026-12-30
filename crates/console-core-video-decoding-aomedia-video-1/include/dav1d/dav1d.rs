@@ -174,7 +174,7 @@ mod settings_abi {
   const INVISIBLE: NativeSize = STRICTNESS.wrapping_add(4);
   const FILTERS: NativeSize = INVISIBLE.wrapping_add(4);
   const FRAME_TYPE: NativeSize = FILTERS.wrapping_add(4);
-  const RESERVED: NativeSize = FRAME_TYPE.wrapping_add(4);
+  const RESERVED: NativeSize = FRAME_TYPE.strict_add(4);
   const SETTINGS_BYTES: NativeSize = RESERVED.wrapping_add(16);
 
   const _: () = {

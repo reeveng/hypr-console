@@ -8,12 +8,12 @@
 //! manga and newer books are the opposite on every count, which is why there is
 //! no tab for them.
 //!
-//! Gutenberg's own catalog is the search, asked for the OPDS feed its search
+//! Gutenberg's own catalogue is the search, asked for the OPDS feed its search
 //! page is also written as, most read first, so the first ten rows are the
 //! books people mean. A book is then fetched from gutenberg.org by its number,
 //! so the only address a press can reach is the library's.
 //!
-//! Gutendex was the search before it: the same catalog answered as JSON, by a
+//! Gutendex was the search before it: the same catalogue answered as JSON, by a
 //! volunteer's server rather than the library's. It took half a minute or more
 //! for any word it had not been asked lately, which is every word a person on
 //! this device types, so the search sat on "Searching for" until curl gave up.

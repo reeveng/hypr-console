@@ -236,3 +236,158 @@ fn a_wake_for_a_task_nobody_declared_is_refused() -> Result<(), SchedulingError>
 
   Ok(())
 }
+
+use console_kernel_scheduling::{Energy, Outcome, Phase, Replay};
+
+#[test]
+fn separate_runs_can_pause_with_different_owners_and_finish_independently()
+-> Result<(), SchedulingError> {
+  let mut workload = light_interactive()?;
+  workload.cores = Cores { count: 1 };
+  let Ok(mut first) = Replay::new(&workload);
+  let Ok(mut second) = Replay::new(&workload);
+  let end = Instant {
+    since_boot: Duration::from_micros(100),
+  };
+  assert_eq!(first.step(&RoundRobin), Ok(Some(end)));
+  assert_eq!(second.phase(COMPOSITOR), Ok(Phase::Sleeping));
+  assert_eq!(
+    first.phase(COMPOSITOR),
+    Ok(Phase::Running {
+      left: Duration::from_micros(200),
+      slice: Duration::from_micros(3900),
+    })
+  );
+  assert_eq!(
+    first.phase(INDEXER),
+    Ok(Phase::Queued {
+      since: Instant {
+        since_boot: Duration::ZERO
+      },
+      left: Duration::from_millis(2),
+    })
+  );
+  assert_eq!(second.step(&Lavd), Ok(Some(end)));
+  assert_eq!(first.finish(&RoundRobin), replay(&RoundRobin, &workload));
+  assert_eq!(second.finish(&Lavd), replay(&Lavd, &workload));
+  Ok(())
+}
+
+#[test]
+fn a_running_wake_keeps_the_slice_and_a_partial_window_is_charged_once()
+-> Result<(), SchedulingError> {
+  let mut workload = game_under_a_cap()?;
+  let start = Instant {
+    since_boot: Duration::ZERO,
+  };
+  let first = Instant {
+    since_boot: Duration::from_micros(100),
+  };
+  let last = Instant {
+    since_boot: Duration::from_micros(200),
+  };
+  let task = TaskId(10);
+  let work = Duration::from_micros(200);
+  workload.wakes = vec![
+    Wake {
+      at: first,
+      task,
+      work,
+    },
+    Wake {
+      at: start,
+      task,
+      work,
+    },
+  ];
+  workload.until = Instant {
+    since_boot: Duration::from_micros(250),
+  };
+  workload.budgets = vec![JobBudget {
+    job: GAME,
+    cap: Power { milliwatts: 1000 },
+  }];
+  let Ok(mut run) = Replay::new(&workload);
+  assert_eq!(run.step(&RoundRobin), Ok(Some(first)));
+  assert_eq!(run.step(&RoundRobin), Ok(Some(last)));
+  assert_eq!(run.step(&RoundRobin), Ok(None));
+  assert_eq!(
+    run.phase(task),
+    Ok(Phase::Running {
+      left: work,
+      slice: Duration::from_micros(3800)
+    })
+  );
+  assert_eq!(
+    run.finish(&RoundRobin),
+    Ok(Outcome {
+      cores_awake: Duration::from_micros(1600),
+      critical_waiting: Duration::ZERO,
+      over_budget: Energy { microjoules: 400 },
+    })
+  );
+  Ok(())
+}
+
+#[test]
+fn energy_overflow_stops_replay_before_any_retry_can_hide_it() -> Result<(), SchedulingError> {
+  let mut workload = light_interactive()?;
+  workload.busy_core = Power {
+    milliwatts: u64::MAX,
+  };
+  workload.budgets = vec![JobBudget {
+    job: DESKTOP,
+    cap: Power { milliwatts: 0 },
+  }];
+  workload.wakes = vec![Wake {
+    at: Instant {
+      since_boot: Duration::ZERO,
+    },
+    task: COMPOSITOR,
+    work: SECOND,
+  }];
+
+  for period in [SECOND, Duration::from_micros(100)] {
+    workload.budget_window = period;
+    let Ok(mut run) = Replay::new(&workload);
+
+    for _ in 0..10 {
+      let advanced = run.step(&RoundRobin)?;
+      assert!(advanced.is_some());
+    }
+
+    assert_eq!(run.step(&RoundRobin), Err(SchedulingError::EnergyOverflow));
+    assert_eq!(run.phase(COMPOSITOR), Err(SchedulingError::EnergyOverflow));
+    assert_eq!(run.step(&RoundRobin), Err(SchedulingError::EnergyOverflow));
+    assert_eq!(
+      run.finish(&RoundRobin),
+      Err(SchedulingError::EnergyOverflow)
+    );
+  }
+
+  Ok(())
+}
+
+#[test]
+fn a_bad_wake_cannot_partially_advance_a_batch() -> Result<(), SchedulingError> {
+  let mut workload = light_interactive()?;
+  workload.wakes.push(Wake {
+    at: Instant {
+      since_boot: Duration::ZERO,
+    },
+    task: TaskId(99),
+    work: SECOND,
+  });
+  let Ok(mut run) = Replay::new(&workload);
+
+  for _ in 0..2 {
+    assert_eq!(
+      run.step(&Lavd),
+      Err(SchedulingError::UnknownTask(TaskId(99)))
+    );
+    assert_eq!(run.phase(COMPOSITOR), Ok(Phase::Sleeping));
+    assert_eq!(run.phase(INDEXER), Ok(Phase::Sleeping));
+  }
+
+  Ok(())
+}

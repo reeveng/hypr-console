@@ -1,6 +1,5 @@
 //! Own the writable buffer on each controller until the kernel completes its flip.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_time::Duration;
@@ -37,6 +36,12 @@ pub(super) struct Flip {
   pub(super) controller: crtc::Handle,
   pub(super) timestamp: Duration,
   pub(super) sequence: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Completion {
+  Accepted,
+  Ignored,
 }
 
 pub(super) enum Progress {
@@ -133,26 +138,34 @@ impl Presentations {
     &mut self,
     controller: crtc::Handle,
     time: Duration,
-    frame: u32,
-  ) -> Result<(), Never> {
+    frame_id: u32,
+  ) -> Result<Completion, Never> {
     let updated = self.slots.get_mut(&u32::from(controller));
     let presentation = match updated {
       Some(presentation) => presentation,
-      None => return Ok(()),
+      None => return Ok(Completion::Ignored),
     };
     let next = match presentation.buffer {
       Presentation::Queued { next_writable } => next_writable,
-      Presentation::Ready(_) => return Ok(()),
+      Presentation::Ready(_) => return Ok(Completion::Ignored),
     };
-    presentation.buffer = Presentation::Ready(next);
     let sequence = match presentation.sequence {
       Some(previous) => {
         let Ok(low) = fitted::<u64, u32>(previous & u64::from(u32::MAX));
 
-        previous.within_limits_add(u64::from(frame.wrapping_sub(low)))
+        let advance = frame_id.wrapping_sub(low);
+
+        match advance {
+          0 | 0x8000_0000.. => return Ok(Completion::Ignored),
+          1..=0x7fff_ffff => match previous.checked_add(u64::from(advance)) {
+            Some(sequence) => sequence,
+            None => return Ok(Completion::Ignored),
+          },
+        }
       }
-      None => u64::from(frame),
+      None => u64::from(frame_id),
     };
+    presentation.buffer = Presentation::Ready(next);
     presentation.sequence = Some(sequence);
 
     match &mut self.batch {
@@ -164,10 +177,10 @@ impl Presentations {
       Batch::Idle | Batch::Aborted => {}
     }
 
-    Ok(())
+    Ok(Completion::Accepted)
   }
 
-  pub(super) fn take_completed(&mut self) -> Result<Option<Vec<Flip>>, Never> {
+  pub(super) fn drain_flips(&mut self) -> Result<Option<Vec<Flip>>, Never> {
     Ok(match &mut self.batch {
       Batch::Submitted(events) => match events.as_slice() {
         [] => None,
@@ -221,14 +234,20 @@ mod tests {
 
     for (slot, sequence) in [(Slot::Second, 1), (Slot::First, 2)] {
       let Ok(()) = flips.queued(fast, slot);
-      let Ok(()) = flips.complete(fast, Duration::ZERO, sequence);
-      let Ok(events) = flips.take_completed();
+      assert_eq!(
+        flips.complete(fast, Duration::ZERO, sequence),
+        Ok(Completion::Accepted)
+      );
+      let Ok(events) = flips.drain_flips();
       assert_eq!(events.as_deref().map(<[_]>::len), Some(1));
       assert_eq!(flips.writable(slow), Ok(None));
-      assert_eq!(flips.take_completed(), Ok(None));
+      assert_eq!(flips.drain_flips(), Ok(None));
     }
 
-    let Ok(()) = flips.complete(slow, Duration::ZERO, 1);
+    assert_eq!(
+      flips.complete(slow, Duration::ZERO, 1),
+      Ok(Completion::Accepted)
+    );
     let Ok(events) = flips.finish_batch();
     assert_eq!(
       events
@@ -240,6 +259,36 @@ mod tests {
   }
 
   #[test]
+  fn late_retraces_cannot_retire_a_new_frame() -> Result<(), &'static str> {
+    let controller = drm::control::from_u32(1).ok_or("controller needs an ID")?;
+    let mut flips = Presentations::default();
+    let Ok(()) = flips.add(controller);
+    let Ok(()) = flips.queued(controller, Slot::First);
+    assert_eq!(
+      flips.complete(controller, Duration::ZERO, 10),
+      Ok(Completion::Accepted)
+    );
+    let Ok(_first) = flips.finish_batch();
+    let Ok(()) = flips.queued(controller, Slot::Second);
+
+    for frame_id in [10, 9, 0x8000_000a] {
+      assert_eq!(
+        flips.complete(controller, Duration::ZERO, frame_id),
+        Ok(Completion::Ignored)
+      );
+      assert_eq!(flips.writable(controller), Ok(None));
+      assert_eq!(flips.drain_flips(), Ok(None));
+    }
+
+    assert_eq!(
+      flips.complete(controller, Duration::ZERO, 11),
+      Ok(Completion::Accepted)
+    );
+    assert_eq!(flips.writable(controller), Ok(Some(Slot::First)));
+    Ok(())
+  }
+
+  #[test]
   fn shared_scanout_does_not_consume_a_writable_software_slot() -> Result<(), &'static str> {
     let controller = drm::control::from_u32(1).ok_or("controller needs an ID")?;
     let mut flips = Presentations::default();
@@ -247,11 +296,17 @@ mod tests {
     let Ok(()) = flips.queue_with_next_writable(controller, Slot::Second);
     assert_eq!(flips.writable(controller), Ok(None));
 
-    let Ok(()) = flips.complete(controller, Duration::from_millis(1), 1);
+    assert_eq!(
+      flips.complete(controller, Duration::from_millis(1), 1),
+      Ok(Completion::Accepted)
+    );
     assert_eq!(flips.writable(controller), Ok(Some(Slot::Second)));
 
     let Ok(()) = flips.queued(controller, Slot::Second);
-    let Ok(()) = flips.complete(controller, Duration::from_millis(2), 2);
+    assert_eq!(
+      flips.complete(controller, Duration::from_millis(2), 2),
+      Ok(Completion::Accepted)
+    );
     assert_eq!(flips.writable(controller), Ok(Some(Slot::First)));
 
     Ok(())
@@ -267,15 +322,27 @@ mod tests {
     let Ok(()) = flips.add(right);
     let Ok(()) = flips.queued(left, Slot::Second);
     let Ok(()) = flips.queued(right, Slot::Second);
-    let Ok(()) = flips.complete(other, Duration::from_millis(100), 99);
-    let Ok(()) = flips.complete(right, Duration::from_millis(17), 10);
-    let Ok(()) = flips.complete(right, Duration::from_millis(90), 13);
+    assert_eq!(
+      flips.complete(other, Duration::from_millis(100), 99),
+      Ok(Completion::Ignored)
+    );
+    assert_eq!(
+      flips.complete(right, Duration::from_millis(17), 10),
+      Ok(Completion::Accepted)
+    );
+    assert_eq!(
+      flips.complete(right, Duration::from_millis(90), 13),
+      Ok(Completion::Ignored)
+    );
 
     assert_eq!(flips.writable(left), Ok(None));
     assert_eq!(flips.writable(right), Ok(Some(Slot::First)));
     assert_eq!(flips.finish_batch(), Ok(None));
 
-    let Ok(()) = flips.complete(left, Duration::from_millis(16), 20);
+    assert_eq!(
+      flips.complete(left, Duration::from_millis(16), 20),
+      Ok(Completion::Accepted)
+    );
     assert_eq!(flips.writable(left), Ok(Some(Slot::First)));
     assert_eq!(
       flips.finish_batch(),
@@ -309,15 +376,24 @@ mod tests {
     let Ok(()) = flips.abort_batch();
 
     assert_eq!(flips.writable(left), Ok(None));
-    let Ok(()) = flips.complete(left, Duration::from_millis(17), 11);
+    assert_eq!(
+      flips.complete(left, Duration::from_millis(17), 11),
+      Ok(Completion::Accepted)
+    );
     assert_eq!(flips.writable(left), Ok(Some(Slot::First)));
     assert_eq!(flips.writable(right), Ok(Some(Slot::Second)));
     assert_eq!(flips.finish_batch(), Ok(None));
 
     let Ok(()) = flips.queued(left, Slot::First);
     let Ok(()) = flips.queued(right, Slot::Second);
-    let Ok(()) = flips.complete(left, Duration::from_millis(20), 12);
-    let Ok(()) = flips.complete(right, Duration::from_millis(21), 17);
+    assert_eq!(
+      flips.complete(left, Duration::from_millis(20), 12),
+      Ok(Completion::Accepted)
+    );
+    assert_eq!(
+      flips.complete(right, Duration::from_millis(21), 17),
+      Ok(Completion::Accepted)
+    );
     assert_eq!(
       flips.finish_batch(),
       Ok(Some(vec![
@@ -358,11 +434,17 @@ mod tests {
     let mut flips = Presentations::default();
     let Ok(()) = flips.add(controller);
     let Ok(()) = flips.queued(controller, Slot::Second);
-    let Ok(()) = flips.complete(controller, Duration::ZERO, u32::MAX);
+    assert_eq!(
+      flips.complete(controller, Duration::ZERO, u32::MAX),
+      Ok(Completion::Accepted)
+    );
     let Ok(_first) = flips.finish_batch();
     let Ok(()) = flips.modeset(controller, Slot::First);
     let Ok(()) = flips.queued(controller, Slot::Second);
-    let Ok(()) = flips.complete(controller, Duration::from_millis(16), 1);
+    assert_eq!(
+      flips.complete(controller, Duration::from_millis(16), 1),
+      Ok(Completion::Accepted)
+    );
     assert_eq!(
       flips.finish_batch(),
       Ok(Some(vec![Flip {

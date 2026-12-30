@@ -24,7 +24,7 @@ use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
 use document::{Change, Document};
-use gesture::{Action, Gesture, Pointer};
+use gesture::{Action, Edit, Gesture, Pointer};
 pub use outline::Path;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
@@ -46,35 +46,26 @@ pub enum Tool {
   Erase,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Selection {
-  All,
-  Clear,
-  Group,
-  Ungroup,
-  Duplicate,
-  Delete,
-  Nudge(Point<i32>),
-  StartArrowhead(Option<Arrowhead>),
-  EndArrowhead(Option<Arrowhead>),
+console_core_state_machine::message_groups! {
+  #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+  #[serde(rename_all = "snake_case")]
+  pub enum Selection => enum SelectionCommand {
+    Scope { All, Clear },
+    Grouping { Group, Ungroup },
+    Mutation { Duplicate, Delete, Nudge(delta: Point<i32>) },
+    Marker { StartArrowhead(head: Option<Arrowhead>), EndArrowhead(head: Option<Arrowhead>) },
+  }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Request {
-  Selection(Selection),
-  Choose(Tool),
-  Style(Style),
-  Down(Point<i32>),
-  Move(Point<i32>),
-  Up,
-  Type(char),
-  Backspace,
-  Finish,
-  Cancel,
-  Undo,
-  Redo,
+console_core_state_machine::message_groups! {
+  #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+  #[serde(rename_all = "snake_case")]
+  pub enum Request => enum Input {
+    Command { Selection(command: Selection), Choose(tool: Tool), Style(style: Style) },
+    Contact { Down(at: Point<i32>), Move(at: Point<i32>), Up },
+    TextInput { Type(letter: char), Backspace, Finish },
+    HistoryCommand { Cancel, Undo, Redo },
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -186,58 +177,60 @@ impl Editor {
   }
 
   pub fn send(&mut self, request: Request) -> Result<Option<Effect>, serde_json::Error> {
-    let Ok(turn) = Gesture::handle(
-      std::mem::take(&mut self.pointer),
+    let Ok(action) = Gesture::apply_to(
+      &mut self.pointer,
       (&self.document, &self.selected, self.style, request),
     );
-    self.pointer = turn.state;
-    let action = match turn.effect {
-      None => return Ok(None),
-      Some(action) => action,
-    };
 
+    match action {
+      None => Ok(None),
+      Some(next) => self.apply_action(next),
+    }
+  }
+
+  fn apply_action(&mut self, action: Action) -> Result<Option<Effect>, serde_json::Error> {
     let revision = match action {
-      Action::Style(style) => {
-        let change = self.document.restyle(&self.selected, self.style, style)?;
-        self.style = style;
-
-        match change {
-          Some(edit) => Revision::Commit(edit),
-          None => return Ok(Some(Effect::Repaint)),
-        }
-      }
+      Action::Paint => return Ok(Some(Effect::Repaint)),
       Action::Pick(slots) => {
         self.selected = slots;
         return Ok(Some(Effect::Repaint));
       }
-      Action::Selection(command) => {
-        let change = self.document.edit(&mut self.selected, command)?;
-
-        match change {
-          Some(edit) => Revision::Commit(edit),
-          None => return Ok(Some(Effect::Repaint)),
-        }
-      }
-      Action::Paint => return Ok(Some(Effect::Repaint)),
-      Action::Commit(draft) => {
-        let slots = match &draft {
-          gesture::Draft::Move { selection, .. } | gesture::Draft::Resize { selection, .. } => {
-            selection.keys().copied().collect()
-          }
-          gesture::Draft::Draw { .. }
-          | gesture::Draft::Label { .. }
-          | gesture::Draft::Erase(_) => BTreeSet::new(),
-        };
-        let change = self.document.prepare(draft)?;
-        self.selected = slots;
-        Revision::Commit(change)
-      }
+      Action::Edit(edit) => return self.edit(edit),
       Action::Undo => Revision::Undo,
       Action::Redo => Revision::Redo,
     };
     let Ok(effect) = History::apply_to(self, revision);
 
     Ok(effect)
+  }
+
+  fn edit(&mut self, edit: Edit) -> Result<Option<Effect>, serde_json::Error> {
+    let change = self.prepare_edit(edit)?;
+
+    match change {
+      None => Ok(Some(Effect::Repaint)),
+      Some(prepared) => {
+        let Ok(effect) = History::apply_to(self, Revision::Commit(prepared));
+        Ok(effect)
+      }
+    }
+  }
+
+  fn prepare_edit(&mut self, edit: Edit) -> Result<Option<Change>, serde_json::Error> {
+    match edit {
+      Edit::Style(style) => {
+        let change = self.document.restyle(&self.selected, self.style, style)?;
+        self.style = style;
+        Ok(change)
+      }
+      Edit::Selection(command) => self.document.edit(&mut self.selected, command),
+      Edit::Commit(draft) => {
+        let Ok(slots) = draft.selection_after_commit();
+        let change = self.document.prepare(draft)?;
+        self.selected = slots;
+        Ok(Some(change))
+      }
+    }
   }
 }
 
@@ -249,6 +242,16 @@ enum Revision {
   Redo,
 }
 
+#[doc = "Owner = Drawing editor"]
+#[doc = "Lifetime = 1 document edit session"]
+#[doc = "Cost = 1 inverse change at most per edit"]
+#[doc = "Failure = Empty undo and redo requests produce no save."]
+#[doc = "Recovery = A new committed edit clears redo history."]
+#[doc = "Late events = Revisions are applied synchronously in editor order."]
+#[doc = "Authorize Initialize by document host -> Repaint"]
+#[doc = "Authorize Commit by drawing editor -> Save"]
+#[doc = "Authorize Undo by drawing editor -> Save"]
+#[doc = "Authorize Redo by drawing editor -> Save"]
 impl SingleEffectMachine for History {
   type Input = ();
   type State = Editor;
@@ -320,6 +323,45 @@ impl History {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn undo_during_a_draft_only_cancels_the_draft() -> Result<(), serde_json::Error> {
+    let mut editor = Editor::default();
+    let at = Point { x: 12, y: 17 };
+    let _ = editor.send(Request::Down(at))?;
+    let saved = editor.send(Request::Up)?;
+    assert_eq!(saved, Some(Effect::Save));
+    let before = editor.scene()?;
+
+    cancel_drafts(&mut editor, &before)?;
+    let undone = editor.send(Request::Undo)?;
+    assert_eq!(undone, Some(Effect::Save));
+    Ok(())
+  }
+
+  fn cancel_drafts(editor: &mut Editor, before: &str) -> Result<(), serde_json::Error> {
+    for tool in [Tool::Text, Tool::Pen, Tool::Move] {
+      check_cancel(editor, tool, before)?;
+    }
+
+    Ok(())
+  }
+
+  fn check_cancel(
+    editor: &mut Editor,
+    tool: Tool,
+    before: &str,
+  ) -> Result<(), serde_json::Error> {
+    let _ = editor.send(Request::Choose(tool))?;
+    let _ = editor.send(Request::Down(Point { x: 100, y: 100 }))?;
+    let cancelled = editor.send(Request::Undo)?;
+    assert_eq!(cancelled, Some(Effect::Repaint));
+    let after = editor.scene()?;
+    assert_eq!(after, before);
+    let release = editor.send(Request::Up)?;
+    assert_eq!(release, None);
+    Ok(())
+  }
 
   #[test]
   fn groups_labels_and_connectors_change_in_one_revision() -> Result<(), serde_json::Error> {

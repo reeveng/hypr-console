@@ -113,10 +113,10 @@ fn counted(
 
   let mapping = counted_mapping(family, channels, table)?;
 
-  match mapping
-    .iter()
-    .find(|&&place| place != SILENCE && u32::from(place) >= coded_channels)
-  {
+  match mapping.iter().find(|&&place| match place {
+    SILENCE => false,
+    _ => u32::from(place) >= coded_channels,
+  }) {
     Some(_out_of_range) => Err(Error::MappingOutOfRange),
     None => Ok((streams, coupled, mapping.to_vec())),
   }

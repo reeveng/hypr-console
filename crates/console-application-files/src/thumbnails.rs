@@ -101,18 +101,25 @@ pub fn drawn<'request, Films: FilmFiles, Pictures: PictureSources>(
   stamp: Option<Stamp<'request>>,
 ) -> impl Effect<Option<Bytes>, ThumbnailError, (Films, Pictures)> {
   move |(films, pictures): &mut (Films, Pictures)| {
-    draw_with(cores, thing, kind, stamp, films, pictures)
+    let loaded = load_picture(cores, thing, kind, films, pictures)?;
+    let Ok(text) = draw_text(stamp);
+
+    match loaded {
+      Some(picture) => encoded_with_text(&picture, &text)
+        .map(|bytes| Some(Bytes::from(bytes)))
+        .map_err(ThumbnailError::Unwritten),
+      None => Ok(None),
+    }
   }
 }
 
-fn draw_with(
+fn load_picture(
   cores: Cores,
   thing: &Path,
   kind: &MimeType,
-  stamp: Option<Stamp<'_>>,
   films: &mut impl FilmFiles,
   pictures: &mut impl PictureSources,
-) -> Result<Option<Bytes>, ThumbnailError> {
+) -> Result<Option<Picture>, ThumbnailError> {
   let within = Size {
     width: SIDE,
     height: SIDE,
@@ -125,31 +132,20 @@ fn draw_with(
 
   let frame = film.map_err(ThumbnailError::Unplayed)?;
 
-  let drawn = match frame {
-    Some(picture) => Some(picture),
-    None => {
-      let read = decoded(cores, thing, within)
-        .run(pictures)
-        .map_err(ThumbnailError::Unread)?;
-
-      read.map(|pixels| {
-        let Ok(size) = pixels.size();
-
-        Picture {
-          size,
-          bytes: pixels.bytes,
-        }
-      })
-    }
-  };
-
-  let Ok(text) = draw_text(stamp);
-
-  match drawn {
-    Some(picture) => encoded_with_text(&picture, &text)
-      .map(|bytes| Some(Bytes::from(bytes)))
-      .map_err(ThumbnailError::Unwritten),
-    None => Ok(None),
+  match frame {
+    Some(picture) => Ok(Some(picture)),
+    None => decoded(cores, thing, within)
+      .run(pictures)
+      .map_err(ThumbnailError::Unread)
+      .map(|image| {
+        image.map(|pixels| {
+          let Ok(size) = pixels.size();
+          Picture {
+            size,
+            bytes: pixels.bytes,
+          }
+        })
+      }),
   }
 }
 
@@ -262,6 +258,14 @@ fn find_with(
     None => return Ok(None),
   };
 
+  check_timestamps(picture, path, files)
+}
+
+fn check_timestamps(
+  picture: PathBuf,
+  path: &Path,
+  files: &mut impl FileSystem,
+) -> Result<Option<PathBuf>, Never> {
   let made = match filesystem::metadata(&picture)
     .run(files)
     .and_then(|held| held.modified())
@@ -402,18 +406,27 @@ mod tests {
   -> Result<(), Box<dyn Error>> {
     let answers = prepare_answers()?;
     let mut images = answers.into_iter();
-    let long_answer = images.next().ok_or("the long film did not finish")?;
-    let long_png = long_answer?;
-    let short_answer = images.next().ok_or("the short film did not finish")?;
-    let short_png = short_answer?;
-    let long_encoded = long_png.ok_or("nothing was drawn from the long film")?;
-    let short_encoded = short_png.ok_or("nothing was drawn from the short film")?;
+    let long_encoded = film_image(&mut images, "long")?;
+    let short_encoded = film_image(&mut images, "short")?;
     check_short_encoded(&long_encoded, &short_encoded)
   }
 
+  type FilmResult = Result<Option<Bytes>, ThumbnailError>;
+
+  fn film_image(
+    images: &mut impl Iterator<Item = FilmResult>,
+    length: &str,
+  ) -> Result<Bytes, Box<dyn Error>> {
+    let completed = images
+      .next()
+      .ok_or_else(|| format!("the {length} film did not finish"))?;
+    let image = completed?;
+    image
+      .ok_or_else(|| Box::<dyn Error>::from(format!("nothing was drawn from the {length} film")))
+  }
+
   #[cfg(test)]
-  fn prepare_answers()
-  -> Result<Vec<core::result::Result<Option<Bytes>, ThumbnailError>>, Box<dyn Error>> {
+  fn prepare_answers() -> Result<Vec<FilmResult>, Box<dyn Error>> {
     let long_file = fixture("console-film-decoding/tests/films/dark-then-green.h264.mp4")?;
     let short_file = fixture("console-film-decoding/tests/films/red-then-blue.h264.mp4")?;
     let workers = std::num::NonZeroU32::MIN.within_limits_add(1);
@@ -577,6 +590,12 @@ mod tests {
     let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("thumbnail-lookup"),
     )?;
+    check_lookup(&root)?;
+    LocalFiles::run(filesystem::remove_folder_tree(root))?;
+    Ok(())
+  }
+
+  fn check_lookup(root: &Path) -> Result<(), Box<dyn Error>> {
     let source = root.join("image.jpg");
     let cache = root.join("cache");
     let Ok(cache_store) = store(&cache);
@@ -594,29 +613,41 @@ mod tests {
       &thumbnail,
       b"thumbnail",
     ))?;
-    let file = LocalFiles::run(filesystem::open_read_only(&thumbnail))?;
-    let original = LocalFiles::run(filesystem::open_read_only(&source))?;
+    check_freshness(&cache_store, &source, &thumbnail)
+  }
+
+  fn check_freshness(
+    cache_store: &Path,
+    source: &Path,
+    thumbnail: &Path,
+  ) -> Result<(), Box<dyn Error>> {
+    let file = LocalFiles::run(filesystem::open_read_only(thumbnail))?;
+    let original = LocalFiles::run(filesystem::open_read_only(source))?;
     let epoch = SystemTime::UNIX_EPOCH;
     let later = epoch
       .checked_add(Duration::from_secs(60))
       .ok_or("later time")?;
-    filesystem::set_file_modified(epoch).run(&mut &original)?;
-    filesystem::set_file_modified(later).run(&mut &file)?;
+    set_modified([(&original, epoch), (&file, later)])?;
 
     assert_eq!(
-      LocalFiles::run(find_thumbnail(&cache_store, &source)),
-      Ok(Some(thumbnail))
+      LocalFiles::run(find_thumbnail(cache_store, source)),
+      Ok(Some(thumbnail.to_path_buf()))
     );
 
-    filesystem::set_file_modified(later).run(&mut &original)?;
-    filesystem::set_file_modified(epoch).run(&mut &file)?;
+    set_modified([(&original, later), (&file, epoch)])?;
 
     assert_eq!(
-      LocalFiles::run(find_thumbnail(&cache_store, &source)),
+      LocalFiles::run(find_thumbnail(cache_store, source)),
       Ok(None)
     );
 
-    LocalFiles::run(filesystem::remove_folder_tree(root))?;
+    Ok(())
+  }
+
+  fn set_modified(times: [(&std::fs::File, SystemTime); 2]) -> Result<(), Box<dyn Error>> {
+    for (mut file, time) in times {
+      filesystem::set_file_modified(time).run(&mut file)?;
+    }
 
     Ok(())
   }

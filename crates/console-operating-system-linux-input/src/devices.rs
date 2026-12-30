@@ -286,17 +286,14 @@ impl Devices {
       let report = match device.file.read(&mut buffer) {
         Ok(0) => continue,
         Ok(count) => buffer.get(..count),
-        Err(why)
-          if matches!(
-            why.kind(),
-            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-          ) =>
-        {
-          kept.push(device);
-          continue;
-        }
         Err(why) => {
-          warn!("{} went away: {why}", device.path.display());
+          let transient = [io::ErrorKind::WouldBlock, io::ErrorKind::Interrupted];
+
+          match (!transient.contains(&why.kind())).then_some(why) {
+            Some(fault) => warn!("{} went away: {fault}", device.path.display()),
+            None => kept.push(device),
+          }
+
           continue;
         }
       };

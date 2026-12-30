@@ -2,6 +2,7 @@
 //!
 //! Edited byte offsets advance to the first following grapheme boundary.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_text_boundaries::{ClusterKind, UnicodeSegmentation};
@@ -25,9 +26,14 @@ pub(crate) fn byte(text: &str, grapheme: u32) -> Result<u32, Never> {
 pub(crate) fn at_or_after(text: &str, byte: u32) -> Result<u32, Never> {
   let Ok(graphemes) = text.grapheme_indices(ClusterKind::Extended);
 
-  fitted(
-    graphemes
-      .take_while(|&(start, _)| start < u64::from(byte))
-      .count(),
-  )
+  let mut before = 0_u32;
+
+  for (start, _) in graphemes {
+    match start.cmp(&u64::from(byte)) {
+      core::cmp::Ordering::Less => before = before.within_limits_add(1),
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => break,
+    }
+  }
+
+  Ok(before)
 }

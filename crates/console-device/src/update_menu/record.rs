@@ -80,10 +80,12 @@ impl From<bool> for Hex {
 }
 
 pub fn hex<const LENGTH: u8>(text: &str) -> Result<Hex, Never> {
-  let valid = u8::try_from(text.len()) == Ok(LENGTH)
-    && text
+  let valid = match Hex::from(u8::try_from(text.len()) == Ok(LENGTH)) {
+    Hex::Valid => text
       .bytes()
-      .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+      .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
+    Hex::Invalid => false,
+  };
 
   Ok(Hex::from(valid))
 }

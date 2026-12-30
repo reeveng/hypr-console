@@ -1,0 +1,75 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000">
+  <title>Console OS — Terminal</title>
+  <defs>
+    <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="290" x2="1200" y1="160" y2="500">
+      <stop stop-color="#285c43"/>
+      <stop offset=".23" stop-color="#74bd7d"/>
+      <stop offset=".36" stop-color="#aeeac3"/>
+      <stop offset=".44" stop-color="#f8ffe3"/>
+      <stop offset=".57" stop-color="#599b6d"/>
+      <stop offset=".78" stop-color="#a6e8ac"/>
+      <stop offset=".85" stop-color="#efffe7"/>
+      <stop offset="1" stop-color="#82bb90"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M20 18v4m-2-2h4" stroke="#1b3c2c"/>
+    </pattern>
+    <g id="registration" fill="none" stroke="#66a383" stroke-width="2">
+      <path d="M60 94V60h34M34 60h14M60 34v14"/>
+    </g>
+    <g id="spark" fill="none" stroke="#bce9ae" stroke-width="3">
+      <path d="M0-12v24M-10 0h20M-4-4l8 8m0-8-8 8"/>
+    </g>
+    <g id="track" fill="#659576">
+      <path d="M98 643h210v2H98zM98 653h210v2H98z"/>
+      <path d="M320 656l9-16h10l-9 16zm17 0 9-16h10l-9 16zm17 0 9-16h10l-9 16z"/>
+    </g>
+  </defs>
+  <rect width="1600" height="1000" fill="#07100b"/>
+  <rect x="60" y="60" width="1480" height="880" fill="url(#grid)"/>
+  <use xlink:href="#registration"/><use xlink:href="#registration" transform="translate(1600 0) scale(-1 1)"/>
+  <use xlink:href="#registration" transform="translate(0 1000) scale(1 -1)"/>
+  <use xlink:href="#registration" transform="translate(1600 1000) scale(-1 -1)"/>
+  <use xlink:href="#spark" x="416" y="174"/><use xlink:href="#spark" x="1284" y="464"/>
+  <use xlink:href="#spark" x="1071" y="140"/><use xlink:href="#spark" x="215" y="383"/>
+  <use xlink:href="#spark" x="792" y="511"/><use xlink:href="#spark" x="1350" y="221"/>
+  <g font-family="DejaVu Sans Mono,monospace" font-weight="bold">
+    <text fill="url(#light)" font-size="18" xml:space="preserve"><tspan x="252" y="93">                               .:.</tspan>
+<tspan x="252" y="109">                                *@@%#*=-.</tspan>
+<tspan x="252" y="125">                                 :%@@@@@@@%#*+:.</tspan>
+<tspan x="252" y="141">                                   +%@@%%%%%%%%%%#*=:</tspan>
+<tspan x="252" y="157">                                     *@@%%#######%%%%%#+-.</tspan>
+<tspan x="252" y="173">                                       +@@%####*######%%%#=:</tspan>
+<tspan x="252" y="189">                                         =%@%#*********###%%#+.</tspan>
+<tspan x="252" y="205">                           .::---===+++*##%%@@%#*+++++++***##%%*-.</tspan>
+<tspan x="252" y="221">                                .:--=+**###%%##%%#*+====++++**#%%#:</tspan>
+<tspan x="252" y="237">                                     .-=***###%%#%@@%#+=---==+**#%%*.</tspan>
+<tspan x="252" y="253">                                         .=++**###%%##%%#+=--==+*#%%#-      .-+#%%%#+:.</tspan>
+<tspan x="252" y="269">                                            :=+***##%%##%@%#*+=--=*#%%#+:-+#%@@%%%%%%@@#-</tspan>
+<tspan x="252" y="285">        .:--====+++***#######%%%%%%%@@@@@@@@%%##***###%%#*#%@%%#*==+*%@@@@@@@%%%#=  =#%@@@%#*=:.</tspan>
+<tspan x="252" y="301">               .:-=+***#####%%%%%%%%%%%%#####%%%%%%%%%##%%##*#%@%%##*#%@@@@%%%###%%%%%%#***+=--:.</tspan>
+<tspan x="252" y="317">                       .:-=+**####%%%%%#####****#######%%%%%%%%##%@@%#*##%%##*******##*:</tspan>
+<tspan x="252" y="333">                               .:=+*###%%%%%###****+++++++***************+++===++#%#:</tspan>
+<tspan x="252" y="349">                              .:+*##%%%%%###***++=----:::.....::::---===+++**##%%*-</tspan>
+<tspan x="252" y="365">                        .:-+*##%%%%%##***++=-::.      .:-=*#%%%%%%######%%%%%%*-</tspan>
+<tspan x="252" y="381">                  .:-=*#%%%%%###**+=-:.          .-=*#%%%%##*****####%%%%%#+:.</tspan>
+<tspan x="252" y="397">             .-=*#%%%%##*+=-:.               :=*#%%%%##*******##%%%%%#+-.</tspan>
+<tspan x="252" y="413">         .-*#%%#*=-:.                    :=#%%%%#******###%%%%%#+-.</tspan>
+<tspan x="252" y="429">      :+#*=:                         .-*%%%%#*****##%%%%%#*=:.</tspan>
+<tspan x="252" y="445">    .:                             -*%%%#****##%%%%#*=-.</tspan>
+<tspan x="252" y="461">                                :+%%%#**##%%%#+-.</tspan>
+<tspan x="252" y="477">                              =#%%###%%%#+:.</tspan>
+<tspan x="252" y="493">                            +%%##%%#+:.</tspan>
+<tspan x="252" y="509">                          +%%%#*=.</tspan>
+<tspan x="252" y="525">                        =%#+-.</tspan>
+<tspan x="252" y="541">                       -*:</tspan></text>
+    <use xlink:href="#track"/><use xlink:href="#track" transform="translate(1600 0) scale(-1 1)"/>
+    <text xml:space="preserve" x="805" y="677" text-anchor="middle" fill="#e0f2e7" font-size="91" letter-spacing="20">CONSOLE<tspan fill="#b7e6b4"> OS</tspan></text>
+    <g font-size="17" letter-spacing="4" fill="#86ae93">
+      <text x="104" y="103">[ COS ]</text>
+      <text x="1496" y="103" text-anchor="end">[ TERMINAL ]</text>
+      <text x="104" y="907">+ - = * # % @</text>
+      <text x="1496" y="907" text-anchor="end">@ % # * = - +</text>
+    </g>
+  </g>
+</svg>

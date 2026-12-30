@@ -6,6 +6,7 @@
 //! is bounded by that count. Its arithmetic is the section's, unsigned and 32 bits wide, and
 //! never leaves fifteen bits.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::cmp::Ordering;
 
 use console_core_computer_concepts::Bit;
@@ -108,10 +109,10 @@ fn coarse_step(
   dec: &mut RangeDecoder<'_>,
   prob: &[u8; 42],
   band: u32,
-  budget: i32,
+  frame_bits: i64,
 ) -> Result<i32, Never> {
   let Ok(told) = dec.tell();
-  let left = budget.wrapping_sub(told);
+  let left = frame_bits.within_limits_subtract(i64::from(told));
 
   match (left.cmp(&15), left.cmp(&2), left.cmp(&1)) {
     (Ordering::Equal | Ordering::Greater, _, _) => coarse_step_wrapping_mul(dec, prob, band),
@@ -182,14 +183,13 @@ pub(crate) fn unquant_coarse_energy(
       BETA_COEF.get(row).map_or(0.0, |beta| *beta),
     ),
   };
-  let Ok(storage) = dec.storage();
-  let budget = storage.wrapping_mul(8).cast_signed();
+  let Ok(frame_bits) = dec.storage_bits();
   let mut carried = [0f32; 2];
   let Ok(channels) = index(layout.channels);
 
   for band in layout.start..layout.end {
     for (channel, carry) in (0u32..).zip(carried.iter_mut()).take(channels) {
-      let Ok(step) = coarse_step(dec, prob, band, budget);
+      let Ok(step) = coarse_step(dec, prob, band, frame_bits);
       let Ok(quantum) = narrow_f32(f64::from(step));
       let Ok(at) = index(band.wrapping_add(channel.wrapping_mul(BANDS)));
 

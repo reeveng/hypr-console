@@ -1,4 +1,5 @@
-//! Wayland offers, history, and pending pipe transfers belong to one event queue.
+//! The Wayland queue owns the live selection and its transfers. Only the
+//! session watcher can retain completed offers or consult saved entries.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_iteration::reject::*;
@@ -6,12 +7,12 @@ use console_core_time::ElapsedTime;
 use console_operating_system::wayland::client::{
   EventResult, HandleEvent, QueueEvents, RegistryEvents, delegate_dispatch,
 };
+use console_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixListener;
-use std::time::Instant;
 
 use client::backend::{ObjectId, WaylandError};
 use client::globals::GlobalListContents;
@@ -21,11 +22,10 @@ use console_core_bytes::Bytes;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
 use console_core_processes::pipe::{LocalPipes, PipeService};
-use console_core_state_machine::Machine;
 use console_core_time::Duration;
 use console_operating_system::descriptor_wait::{self, LocalPolling, Polling, Wake};
 use console_operating_system::wayland::{client, protocols, registry};
-use console_operating_system_descriptors::{Conditions, WatchSource};
+use console_operating_system_descriptors::{Conditions, IoCondition, WatchSource, classify_io};
 use protocols::ext::data_control::v1::client::{
   ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
   ext_data_control_manager_v1::ExtDataControlManagerV1,
@@ -34,8 +34,10 @@ use protocols::ext::data_control::v1::client::{
 };
 
 use crate::copying::{self, Copying};
-use crate::history::{Capture, Contents, Format, History, OWN_OFFER, PNG, format};
+use crate::history::History;
 use crate::ipc::{self, Effect, LocalClipboard, Peer, Reply, Request};
+use crate::selection::{Contents, Format, OWN_OFFER, PNG, format};
+use console_clipboard_client::Capture;
 
 #[doc = "Uses no services."]
 mod session;
@@ -95,13 +97,18 @@ impl From<bool> for Readiness {
   }
 }
 
+enum CaptureTransfer {
+  Idle,
+  Offered,
+  Reading(Incoming),
+}
+
 struct Clipboard {
-  history: History,
   pipes: Box<dyn TransferPipes>,
   selection: Option<ExtDataControlOfferV1>,
   primary: Option<ExtDataControlOfferV1>,
   offered: HashMap<ObjectId, Vec<String>>,
-  incoming: Option<Incoming>,
+  incoming: CaptureTransfer,
   published: HashMap<ObjectId, Published>,
   local_source: Option<ObjectId>,
   outgoing: Vec<Outgoing>,
@@ -167,20 +174,29 @@ fn receive_mime(
 }
 
 fn progress(result: io::Result<u32>) -> Result<transfer::Request, Never> {
-  Ok(match result {
+  Ok(match classify_io(result) {
     Ok(count) => transfer::Request::Progress(count),
-    Err(fault)
-      if matches!(
-        fault.kind(),
-        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-      ) =>
-    {
+    Err((IoCondition::WouldBlock | IoCondition::Interrupted, _retry)) => {
       transfer::Request::Blocked
     }
-    Err(fault) => {
+    Err((IoCondition::Other, fault)) => {
       console_core_logging::debug!("clipboard transfer stopped: {fault}");
       transfer::Request::Failed
     }
+  })
+}
+
+fn read_chunk<'a>(
+  reply: &transfer::Request,
+  buffer: &'a [u8],
+) -> Result<Option<&'a [u8]>, Never> {
+  Ok(match reply {
+    transfer::Request::Progress(count) => {
+      let Ok(end) = index(*count);
+      buffer.get(..end)
+    }
+    transfer::Request::Blocked => Some(&[]),
+    transfer::Request::Failed | transfer::Request::Ready(_) => None,
   })
 }
 
@@ -195,14 +211,11 @@ impl Incoming {
 
     let mut buffer = [0_u8; 64 * 1024];
     let Ok(reply) = progress(pipes.read(self.fd.as_fd(), &mut buffer));
-    let chunk: Option<&[u8]> = match reply {
-      transfer::Request::Progress(count) => {
-        let Ok(end) = index(count);
-        buffer.get(..end)
-      }
-      transfer::Request::Blocked => Some(&[]),
-      transfer::Request::Failed | transfer::Request::Ready(_) => None,
-    };
+    self.append(reply, &buffer)
+  }
+
+  fn append(mut self, reply: transfer::Request, buffer: &[u8]) -> Result<Received, Never> {
+    let Ok(chunk) = read_chunk(&reply, buffer);
     let Ok(_) = self.state.update(reply);
     Ok(match (self.state, chunk) {
       (transfer::State::Complete, _) => Received::Complete(Contents {
@@ -256,14 +269,13 @@ impl Outgoing {
 }
 
 impl Clipboard {
-  fn new(history: History, now: Instant, pipes: Box<dyn TransferPipes>) -> Result<Self, Never> {
+  fn new(now: Instant, pipes: Box<dyn TransferPipes>) -> Result<Self, Never> {
     Ok(Self {
-      history,
       pipes,
       selection: None,
       primary: None,
       offered: HashMap::new(),
-      incoming: None,
+      incoming: CaptureTransfer::Idle,
       published: HashMap::new(),
       local_source: None,
       outgoing: Vec::new(),
@@ -288,39 +300,55 @@ impl Clipboard {
     let previous = self.selection.take();
     let Ok(()) = self.retire_offer(previous);
 
-    self.incoming = match (self.history.capture, new.as_ref()) {
-      (Capture::Paused, _) | (Capture::Recording, None) => None,
-      (Capture::Recording, Some(offered)) => {
-        let mimes: &[String] = self.offered.get(&offered.id()).map_or(&[], Vec::as_slice);
-
-        match receive(offered, mimes, self.now, self.pipes.as_mut()) {
-          Ok(transfer) => transfer,
-          Err(fault) => {
-            console_core_logging::debug!("couldn’t receive clipboard offer: {fault}");
-            None
-          }
-        }
-      }
-    };
+    self.incoming = new
+      .as_ref()
+      .map_or(CaptureTransfer::Idle, |_| CaptureTransfer::Offered);
     self.selection = new;
-
     Ok(())
   }
 
-  fn ingest(&mut self) -> Result<(), Never> {
-    let transfer = match self.incoming.take() {
-      Some(pending) => pending,
-      None => return Ok(()),
+  fn receive_selection(&mut self) -> Result<Option<Incoming>, Never> {
+    let offered = match &self.selection {
+      Some(offered) => offered,
+      None => return Ok(None),
+    };
+    let mimes: &[String] = self.offered.get(&offered.id()).map_or(&[], Vec::as_slice);
+
+    match receive(offered, mimes, self.now, self.pipes.as_mut()) {
+      Ok(transfer) => Ok(transfer),
+      Err(fault) => {
+        console_core_logging::debug!("couldn’t receive clipboard offer: {fault}");
+        Ok(None)
+      }
+    }
+  }
+
+  #[doc = "Consume the offer once, even when paused. Resuming must never replay it."]
+  fn take_incoming(&mut self, capture: Capture) -> Result<Option<Incoming>, Never> {
+    let pending = std::mem::replace(&mut self.incoming, CaptureTransfer::Idle);
+
+    match (capture, pending) {
+      (Capture::Paused, _) | (Capture::Recording, CaptureTransfer::Idle) => Ok(None),
+      (Capture::Recording, CaptureTransfer::Offered) => self.receive_selection(),
+      (Capture::Recording, CaptureTransfer::Reading(transfer)) => Ok(Some(transfer)),
+    }
+  }
+
+  fn ingest(&mut self, capture: Capture) -> Result<Option<Contents>, Never> {
+    let Ok(incoming) = self.take_incoming(capture);
+    let transfer = match incoming {
+      Some(transfer) => transfer,
+      None => return Ok(None),
     };
     let Ok(received) = transfer.read(self.now, self.pipes.io());
 
     match received {
-      Received::Complete(contents) => self.history.remember(contents),
-      Received::Pending(transfer_2) => {
-        self.incoming = Some(transfer_2);
-        Ok(())
+      Received::Complete(contents) => Ok(Some(contents)),
+      Received::Pending(remaining) => {
+        self.incoming = CaptureTransfer::Reading(remaining);
+        Ok(None)
       }
-      Received::Discarded => Ok(()),
+      Received::Discarded => Ok(None),
     }
   }
 
@@ -362,7 +390,16 @@ impl Clipboard {
       0..MAX_WRITES => {}
     }
 
-    let published = match self.published.get(&id) {
+    let Ok(available) = self.send_length(&id, mime);
+    let length = match available {
+      Some(length) => length,
+      None => return Ok(()),
+    };
+    self.queue_send(id, fd, length)
+  }
+
+  fn send_length(&self, id: &ObjectId, mime: &str) -> Result<Option<u32>, Never> {
+    let published = match self.published.get(id) {
       Some(Published {
         status: SourceStatus::Active,
         contents,
@@ -371,18 +408,21 @@ impl Clipboard {
         status: SourceStatus::Cancelled,
         ..
       })
-      | None => return Ok(()),
+      | None => return Ok(None),
     };
     let Ok(offered) = published.format.offered();
 
     match offered.iter().find(|wire| **wire == mime) {
       Some(_advertised) => {}
-      None => return Ok(()),
+      None => return Ok(None),
     }
 
+    published.length().map(Some)
+  }
+
+  fn queue_send(&mut self, id: ObjectId, fd: OwnedFd, length: u32) -> io::Result<()> {
     self.pipes.io().configure_nonblocking(fd.as_fd())?;
     let until = deadline(self.now)?;
-    let Ok(length) = published.length();
     self.outgoing.push(Outgoing {
       fd,
       source: id,
@@ -399,7 +439,7 @@ impl Clipboard {
   fn publish(
     &mut self,
     contents: Contents,
-    service: &Service<'_>,
+    service: &Publisher<'_>,
     queue: &QueueHandle<Self>,
   ) -> Result<Reply, Never> {
     let Ok(offered) = contents.format.offered();
@@ -418,7 +458,7 @@ impl Clipboard {
     }
 
     service.device.set_selection(Some(&source));
-    self.incoming = None;
+    self.incoming = CaptureTransfer::Idle;
 
     Ok(match service.connection.flush() {
       Ok(()) => Reply::Finished,
@@ -459,68 +499,65 @@ impl Clipboard {
       ::core::option::Option::None => {}
     }
 
-    let selection = match &self.selection {
-      Some(matched_selection) => matched_selection,
-      ::core::option::Option::None => return Ok(Reply::Unavailable),
-    };
+    self.paste_remote(connection, clock, polling)
+  }
 
-    let offered = match self.offered.get(&selection.id()) {
-      Some(mimes) => mimes.iter().map(String::as_str).collect::<HashSet<_>>(),
+  fn paste_remote(
+    &mut self,
+    connection: &Connection,
+    clock: &impl Fn() -> Instant,
+    polling: &mut impl Polling,
+  ) -> io::Result<Reply> {
+    let Ok(offer) = self.text_offer();
+    let (selection, mime) = match offer {
+      Some(selected) => selected,
       None => return Ok(Reply::Unavailable),
     };
-    let Ok(text_types) = Format::Text.offered();
-
-    let mime = {
-      let optional_mime = text_types.into_iter().find(|mime| offered.contains(mime));
-
-      match optional_mime {
-        Some(matched_mime) => matched_mime,
-        ::core::option::Option::None => return Ok(Reply::Unavailable),
-      }
-    };
-
     let until = clock()
       .checked_add(PASTE_TIME)
       .ok_or_else(|| io::Error::other("clipboard paste deadline overflow"))?;
-    let mut transfer = receive_mime(selection, Format::Text, mime, until, self.pipes.as_mut())?;
+    let transfer = receive_mime(&selection, Format::Text, mime, until, self.pipes.as_mut())?;
     connection.flush().map_err(io::Error::other)?;
 
+    transfer.paste(until, clock, self.pipes.io(), polling)
+  }
+
+  fn text_offer(&self) -> Result<Option<(ExtDataControlOfferV1, &'static str)>, Never> {
+    let selection = match &self.selection {
+      Some(current) => current,
+      None => return Ok(None),
+    };
+    let offered = match self.offered.get(&selection.id()) {
+      Some(mimes) => mimes.iter().map(String::as_str).collect::<HashSet<_>>(),
+      None => return Ok(None),
+    };
+    let Ok(types) = Format::Text.offered();
+    Ok(
+      types
+        .into_iter()
+        .find(|mime| offered.contains(mime))
+        .map(|mime| (selection.clone(), mime)),
+    )
+  }
+}
+
+impl Incoming {
+  fn paste(
+    mut self,
+    until: Instant,
+    clock: &impl Fn() -> Instant,
+    pipes: &mut dyn PipeService,
+    polling: &mut impl Polling,
+  ) -> io::Result<Reply> {
     for _ in 0..64 {
-      let now = clock();
-
-      let remaining = {
-        let optional_remaining = until.checked_duration_since(now);
-
-        match optional_remaining {
-          Some(matched_remaining) => matched_remaining,
-          ::core::option::Option::None => break,
-        }
-      };
-
-      let mut watched = [WatchSource::from((&transfer.fd, Conditions::READABLE))];
-      let wake = descriptor_wait::wait(&mut watched, Some(remaining)).run(polling)?;
-
-      match wake {
-        Wake::Interrupted => continue,
-        Wake::TimedOut => break,
-        Wake::Ready => {}
-      }
-
-      let Ok(received) = transfer.read(clock(), self.pipes.io());
+      let received = self.paste_step(until, clock, pipes, polling)?;
 
       match received {
         Received::Complete(contents) => {
           let Ok(reply) = paste_text(&contents);
           return Ok(reply);
         }
-        Received::Pending(next) => {
-          let Ok(length) = fitted::<_, u32>(next.bytes.len());
-
-          match length.cmp(&ipc::MAX_PASTE) {
-            Ordering::Less | Ordering::Equal => transfer = next,
-            Ordering::Greater => break,
-          }
-        }
+        Received::Pending(next) => self = next,
         Received::Discarded => break,
       }
     }
@@ -528,22 +565,108 @@ impl Clipboard {
     Ok(Reply::Unavailable)
   }
 
-  fn request(
-    &mut self,
-    request: Request,
-    service: &Service<'_>,
-    queue: &QueueHandle<Self>,
+  fn paste_step(
+    self,
+    until: Instant,
     clock: &impl Fn() -> Instant,
-    services: &mut impl WatchServices,
-  ) -> Result<Reply, Never> {
+    pipes: &mut dyn PipeService,
+    polling: &mut impl Polling,
+  ) -> io::Result<Received> {
+    let wake = self.wait_for_paste(until, clock(), polling)?;
+
+    match wake {
+      Wake::Interrupted => Ok(Received::Pending(self)),
+      Wake::TimedOut => Ok(Received::Discarded),
+      Wake::Ready => {
+        let Ok(received) = self.read(clock(), pipes);
+        let Ok(bounded) = received.limit_paste();
+        Ok(bounded)
+      }
+    }
+  }
+
+  fn wait_for_paste(
+    &self,
+    until: Instant,
+    now: Instant,
+    polling: &mut impl Polling,
+  ) -> io::Result<Wake> {
+    let remaining = match until.checked_duration_since(now) {
+      Some(remaining) => remaining,
+      None => return Ok(Wake::TimedOut),
+    };
+    let mut watched = [WatchSource::from((&self.fd, Conditions::READABLE))];
+    descriptor_wait::wait(&mut watched, Some(remaining)).run(polling)
+  }
+}
+
+impl Received {
+  fn limit_paste(self) -> Result<Self, Never> {
+    let pending = match &self {
+      Self::Pending(next) => next,
+      Self::Complete(_) | Self::Discarded => return Ok(self),
+    };
+    let Ok(length) = fitted::<_, u32>(pending.bytes.len());
+    Ok(match length.cmp(&ipc::MAX_PASTE) {
+      Ordering::Less | Ordering::Equal => self,
+      Ordering::Greater => Self::Discarded,
+    })
+  }
+}
+
+impl<C: Fn() -> Instant, S: WatchServices, P: Polling> Driver<'_, C, S, P> {
+  fn request(&mut self, request: Request) -> Result<Reply, Never> {
+    let queue = self.queue.handle();
+
     match request {
-      Request::ReadText => Ok(match self.paste(service.connection, clock, services) {
+      Request::ReadText => self.read_text(),
+      Request::CopyText(text) => self.service.copy(
+        Contents {
+          format: Format::Text,
+          bytes: Bytes::from(text),
+        },
+        &mut self.clipboard,
+        &queue,
+      ),
+      Request::CopyPng(bytes) => self.service.copy(
+        Contents {
+          format: Format::Image(&PNG),
+          bytes,
+        },
+        &mut self.clipboard,
+        &queue,
+      ),
+      Request::Restore(id) => self.service.restore(id, &mut self.clipboard, &queue),
+      history @ (Request::List | Request::Clear | Request::Pause(_)) => self
+        .service
+        .history_request(history, &mut self.clipboard.incoming, self.services),
+    }
+  }
+
+  fn read_text(&mut self) -> Result<Reply, Never> {
+    Ok(
+      match self
+        .clipboard
+        .paste(self.service.publisher.connection, &self.clock, self.polling)
+      {
         Ok(reply) => reply,
         Err(fault) => {
           console_core_logging::debug!("couldn’t read clipboard text: {}", fault.kind());
           Reply::Unavailable
         }
-      }),
+      },
+    )
+  }
+}
+
+impl Service<'_> {
+  fn history_request(
+    &mut self,
+    request: Request,
+    incoming: &mut CaptureTransfer,
+    services: &mut impl ipc::SessionFiles,
+  ) -> Result<Reply, Never> {
+    match request {
       Request::List => {
         let Ok(entries) = self.history.previews();
         Ok(Reply::List {
@@ -551,79 +674,67 @@ impl Clipboard {
           entries,
         })
       }
-      Request::Restore(id) => {
-        let Ok(restored) = self.history.restore(id);
-
-        match restored.cloned() {
-          Some(contents) => self.publish(contents, service, queue),
-          None => Ok(Reply::Unavailable),
-        }
-      }
-      Request::CopyText(text) => self.copy(
-        Contents {
-          format: Format::Text,
-          bytes: Bytes::from(text),
-        },
-        service,
-        queue,
-      ),
-      Request::CopyPng(bytes) => self.copy(
-        Contents {
-          format: Format::Image(&PNG),
-          bytes,
-        },
-        service,
-        queue,
-      ),
       Request::Clear => {
-        self.incoming = None;
+        *incoming = CaptureTransfer::Idle;
         let Ok(()) = self.history.clear();
         Ok(Reply::Finished)
       }
-      Request::Pause(capture) => self.change_capture(capture, services),
+      Request::Pause(capture) => self.change_capture(capture, incoming, services),
+      Request::ReadText | Request::CopyText(_) | Request::CopyPng(_) | Request::Restore(_) => {
+        Ok(Reply::Unavailable)
+      }
+    }
+  }
+
+  fn restore(
+    &mut self,
+    id: u64,
+    clipboard: &mut Clipboard,
+    queue: &QueueHandle<Clipboard>,
+  ) -> Result<Reply, Never> {
+    let Ok(restored) = self.history.restore(id);
+
+    match restored.cloned() {
+      Some(contents) => clipboard.publish(contents, &self.publisher, queue),
+      None => Ok(Reply::Unavailable),
     }
   }
 
   fn copy(
     &mut self,
     contents: Contents,
-    service: &Service<'_>,
-    queue: &QueueHandle<Self>,
+    clipboard: &mut Clipboard,
+    queue: &QueueHandle<Clipboard>,
   ) -> Result<Reply, Never> {
-    let Ok(initial) = Copying::initial_transition(&self.history.capture, None);
-    let Ok(first) = Copying::transition(initial.state, copying::Request::Copy(contents));
-    let mut state = first.state;
+    let Ok(initial) = Copying::initialize(&self.history.capture, None);
+    let Ok(first) = Copying::handle(initial.state, copying::Request::Copy(contents));
+    let finished = match first.effect {
+      Some(copying::Effect::Publish(data)) => {
+        let Ok(reply) = clipboard.publish(data, &self.publisher, queue);
+        let Ok(turn) = Copying::handle(first.state, copying::Request::Published(reply));
+        turn
+      }
+      None | Some(copying::Effect::Remember(_)) => first,
+    };
 
-    for effect in first.effects {
-      let contents_2 = match effect {
-        copying::Effect::Publish(contents_2) => contents_2,
-        copying::Effect::Remember(_) => continue,
-      };
-
-      let Ok(reply) = self.publish(contents_2, service, queue);
-      let Ok(finished) = Copying::transition(state, copying::Request::Published(reply));
-      state = finished.state;
-
-      for effect_2 in finished.effects {
-        match effect_2 {
-          copying::Effect::Remember(contents_3) => {
-            let Ok(()) = self.history.remember(contents_3);
-          }
-          copying::Effect::Publish(_) => {}
-        }
+    match (finished.state, finished.effect) {
+      (copying::State::Finished(reply), Some(copying::Effect::Remember(data))) => {
+        let Ok(()) = self.history.remember(data);
+        Ok(reply)
+      }
+      (copying::State::Finished(reply), None) => Ok(reply),
+      (copying::State::Ready(_) | copying::State::Publishing(_), _)
+      | (copying::State::Finished(_), Some(copying::Effect::Publish(_))) => {
+        Ok(Reply::Unavailable)
       }
     }
-
-    Ok(match state {
-      copying::State::Finished(reply) => reply,
-      copying::State::Ready(_) | copying::State::Publishing(_) => Reply::Unavailable,
-    })
   }
 
   fn change_capture(
     &mut self,
     capture: Capture,
-    services: &mut impl ipc::ClipboardServices,
+    incoming: &mut CaptureTransfer,
+    services: &mut impl ipc::SessionFiles,
   ) -> Result<Reply, Never> {
     match ipc::set_capture(capture).run(services) {
       Ok(()) => {}
@@ -634,7 +745,7 @@ impl Clipboard {
     }
 
     self.history.capture = capture;
-    self.incoming = None;
+    *incoming = CaptureTransfer::Idle;
 
     Ok(Reply::Finished)
   }
@@ -643,10 +754,10 @@ impl Clipboard {
 type WatchError = Box<dyn std::error::Error>;
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn read_system_text(
+pub fn read_system_text<Provider: SelectionServices>(
   clock: &impl console_core_time::MonotonicClock<Instant = Instant>,
-) -> impl Effect<Option<String>, WatchError, LocalClipboard> {
-  move |wayland: &mut LocalClipboard| {
+) -> impl Effect<Option<String>, WatchError, Provider> {
+  move |wayland: &mut Provider| {
     read_connected(
       || {
         let Ok(now) = time_from(clock);
@@ -663,25 +774,16 @@ fn read_connected(
   services: &mut impl SelectionServices,
 ) -> Result<Option<String>, WatchError> {
   let connection = console_operating_system::wayland::connect().run(services)?;
-  let (globals, mut queue) = registry::queue::<Clipboard>(&connection)?;
-  let hand = queue.handle();
-  let history = read_history(&globals, &hand)?;
-  let Ok(mut clipboard) = Clipboard::new(history, clock(), services.transfer_pipes());
+  let Registered {
+    mut queue,
+    manager: _manager,
+    device: _device,
+  } = register(&connection)?;
+  let Ok(mut clipboard) = Clipboard::new(clock(), services.transfer_pipes());
   queue.roundtrip(&mut clipboard)?;
   let paste = clipboard.paste(&connection, &clock, services)?;
 
   read_paste(paste)
-}
-
-fn read_history(
-  globals: &console_operating_system::wayland::client::globals::GlobalList,
-  hand: &QueueHandle<Clipboard>,
-) -> Result<History, WatchError> {
-  let manager: ExtDataControlManagerV1 = globals.bind(hand, 1..=1, ())?;
-  let seat = registry::seat(globals, hand, 1..=1)?;
-  let _device = manager.get_data_device(&seat, hand, ());
-  let Ok(history) = History::new(Capture::Paused, 0);
-  Ok(history)
 }
 
 fn read_paste(paste: Reply) -> Result<Option<String>, WatchError> {
@@ -713,11 +815,13 @@ impl TransferPipes for LocalTransferPipes {
   }
 }
 
-pub trait WatchServices: ipc::ClipboardServices + SelectionServices {
+pub trait WatchServices: ipc::SessionFiles + ipc::SessionSockets {
   fn restrict_process_dumps(&mut self) -> io::Result<()>;
 }
 
-impl console_operating_system::wayland::Connections for LocalClipboard {
+pub struct LocalSelection;
+
+impl console_operating_system::wayland::Connections for LocalSelection {
   fn connect(&mut self) -> Result<Connection, client::ConnectError> {
     console_operating_system::wayland::LocalWayland::run(
       console_operating_system::wayland::connect(),
@@ -725,7 +829,7 @@ impl console_operating_system::wayland::Connections for LocalClipboard {
   }
 }
 
-impl Polling for LocalClipboard {
+impl Polling for LocalSelection {
   fn wait(
     &mut self,
     descriptors: &mut [WatchSource<'_>],
@@ -735,7 +839,7 @@ impl Polling for LocalClipboard {
   }
 }
 
-impl SelectionServices for LocalClipboard {
+impl SelectionServices for LocalSelection {
   fn transfer_pipes(&mut self) -> Box<dyn TransferPipes> {
     Box::new(LocalTransferPipes(LocalPipes))
   }
@@ -749,11 +853,11 @@ impl WatchServices for LocalClipboard {
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn watch(
+pub fn watch<Provider: WatchServices, Selection: SelectionServices>(
   seed: u64,
   clock: &impl console_core_time::MonotonicClock<Instant = Instant>,
-) -> impl Effect<(), WatchError, LocalClipboard> {
-  move |services: &mut LocalClipboard| {
+) -> impl Effect<(), WatchError, (Provider, Selection)> {
+  move |(services, selection): &mut (Provider, Selection)| {
     watch_with(
       seed,
       || {
@@ -762,6 +866,7 @@ pub fn watch(
         now
       },
       services,
+      selection,
     )
   }
 }
@@ -777,36 +882,94 @@ fn watch_with(
   seed: u64,
   clock: impl Fn() -> Instant,
   services: &mut impl WatchServices,
+  selection: &mut impl SelectionServices,
 ) -> Result<(), WatchError> {
   services.restrict_process_dumps()?;
-  let connection = console_operating_system::wayland::connect().run(services)?;
-  let (globals, queue) = registry::queue::<Clipboard>(&connection)?;
+  let connection = console_operating_system::wayland::connect().run(selection)?;
+  let Registered {
+    queue,
+    manager,
+    device,
+  } = register(&connection)?;
+  let listener = ipc::listen().run(services)?;
+  let capture = ipc::capture().run(services)?;
+  let Ok(history) = History::new(capture, seed);
+  let Ok(clipboard) = Clipboard::new(clock(), selection.transfer_pipes());
+  let service = Service {
+    publisher: Publisher {
+      connection: &connection,
+      manager: &manager,
+      device: &device,
+    },
+    listener: &listener,
+    history,
+  };
+
+  Driver {
+    service,
+    queue,
+    clipboard,
+    clock,
+    services,
+    polling: selection,
+    peers: VecDeque::new(),
+  }
+  .run()
+}
+
+struct Registered {
+  queue: EventQueue<Clipboard>,
+  manager: ExtDataControlManagerV1,
+  device: ExtDataControlDeviceV1,
+}
+
+fn register(connection: &Connection) -> Result<Registered, WatchError> {
+  let (globals, queue) = registry::queue::<Clipboard>(connection)?;
   let hand = queue.handle();
   let manager: ExtDataControlManagerV1 = globals.bind(&hand, 1..=1, ())?;
   let seat = registry::seat(&globals, &hand, 1..=1)?;
   let device = manager.get_data_device(&seat, &hand, ());
-  let listener = ipc::listen().run(services)?;
-  let capture = ipc::capture().run(services)?;
-  let Ok(history) = History::new(capture, seed);
-  let Ok(clipboard) = Clipboard::new(history, clock(), services.transfer_pipes());
-  let service = Service {
-    connection: &connection,
-    listener: &listener,
-    manager: &manager,
-    device: &device,
-  };
-
-  service.run(queue, clipboard, &clock, services)
+  Ok(Registered {
+    queue,
+    manager,
+    device,
+  })
 }
 
-struct Service<'a> {
+struct Driver<'a, C, S, P> {
+  service: Service<'a>,
+  queue: EventQueue<Clipboard>,
+  clipboard: Clipboard,
+  clock: C,
+  services: &'a mut S,
+  polling: &'a mut P,
+  peers: VecDeque<Peer>,
+}
+
+struct Publisher<'a> {
   connection: &'a Connection,
-  listener: &'a UnixListener,
   manager: &'a ExtDataControlManagerV1,
   device: &'a ExtDataControlDeviceV1,
 }
 
+struct Service<'a> {
+  publisher: Publisher<'a>,
+  listener: &'a UnixListener,
+  history: History,
+}
+
 impl Service<'_> {
+  fn ingest(&mut self, clipboard: &mut Clipboard) -> Result<(), Never> {
+    let Ok(complete) = clipboard.ingest(self.history.capture);
+
+    match complete {
+      Some(contents) => self.history.remember(contents),
+      None => Ok(()),
+    }
+  }
+}
+
+impl<C: Fn() -> Instant, S: WatchServices, P: Polling> Driver<'_, C, S, P> {
   #[cfg_attr(
     dylint_lib = "explicit053_no_while",
     expect(
@@ -814,116 +977,91 @@ impl Service<'_> {
       reason = "the clipboard service lives for its Wayland session and exits on a disconnect or an I/O failure rather than after a fixed number of events"
     )
   )]
-  fn run(
-    &self,
-    mut queue: EventQueue<Clipboard>,
-    mut clipboard: Clipboard,
-    clock: &impl Fn() -> Instant,
-    services: &mut impl WatchServices,
-  ) -> Result<(), WatchError> {
-    let mut peers = VecDeque::new();
-
-    while let Session::Connected = clipboard.session {
-      self.tick(&mut queue, &mut clipboard, &mut peers, clock, services)?;
+  fn run(mut self) -> Result<(), WatchError> {
+    while let Session::Connected = self.clipboard.session {
+      self.tick()?;
     }
 
     Err(Box::new(io::Error::other("clipboard device disconnected")))
   }
 
-  fn tick(
-    &self,
-    queue: &mut EventQueue<Clipboard>,
-    clipboard: &mut Clipboard,
-    peers: &mut VecDeque<Peer>,
-    clock: &impl Fn() -> Instant,
-    services: &mut impl WatchServices,
-  ) -> Result<(), WatchError> {
-    clipboard.now = clock();
-    peers.retain(|peer| {
+  fn tick(&mut self) -> Result<(), WatchError> {
+    let now = (self.clock)();
+    self.clipboard.now = now;
+    self.peers.retain(|peer| {
       let Ok(expires) = peer.expires();
-
-      expires.is_some_and(|deadline| deadline > clipboard.now)
+      expires.is_some_and(|deadline| deadline > now)
     });
-    queue.dispatch_pending(clipboard)?;
-
-    let Ok(turn) = Watcher::handle(clipboard.session, session::Request::Transfers);
+    self.queue.dispatch_pending(&mut self.clipboard)?;
+    let Ok(turn) = Watcher::handle(self.clipboard.session, session::Request::Transfers);
 
     match turn.effect {
-      Some(session::Work::Transfer) => {}
-      None | Some(session::Work::HandlePeers | session::Work::Destroy) => return Ok(()),
+      Some(session::Work::Transfer) => self.transfer(),
+      None | Some(session::Work::HandlePeers | session::Work::Destroy) => Ok(()),
     }
+  }
 
-    let Ok(()) = clipboard.ingest();
-    let Ok(()) = clipboard.deliver();
-    let flags = flush(self.connection)?;
-
-    let read = match self.connection.prepare_read() {
+  fn transfer(&mut self) -> Result<(), WatchError> {
+    let Ok(()) = self.service.ingest(&mut self.clipboard);
+    let Ok(()) = self.clipboard.deliver();
+    let connection = self.service.publisher.connection;
+    let flags = flush(connection)?;
+    let read = match connection.prepare_read() {
       Some(guard) => guard,
       None => return Ok(()),
     };
-
     let ready = readiness(
-      self.connection,
-      self.listener,
-      clipboard,
-      peers,
+      &self.service,
+      &self.clipboard,
+      &self.peers,
       flags,
-      services,
+      self.polling,
     )?;
-    clipboard.now = clock();
+    self.clipboard.now = (self.clock)();
 
+    self.events(ready, read)
+  }
+
+  fn events(
+    &mut self,
+    ready: ReadyFds,
+    read: client::backend::ReadEventsGuard,
+  ) -> Result<(), WatchError> {
     match ready.wayland {
       Readiness::Ready => {
         read_events(read.read().map(|_count| ()))?;
-        queue.dispatch_pending(clipboard)?;
+        self.queue.dispatch_pending(&mut self.clipboard)?;
       }
       Readiness::Waiting => drop(read),
     }
 
-    let Ok(turn_2) = Watcher::handle(clipboard.session, session::Request::Peers);
-
-    match turn_2.effect {
-      None | Some(session::Work::Transfer | session::Work::Destroy) => return Ok(()),
-      Some(session::Work::HandlePeers) => {
-        Self::tick_for_handle_peers(clipboard, &ready)?;
-
-        let Ok(()) = self.advance_peer(
-          ready.peer,
-          peers,
-          clipboard,
-          &queue.handle(),
-          clock,
-          services,
-        );
-        let Ok(()) = self.accept_peer(ready.listener, peers, clipboard.now, services);
-      }
-    }
-
-    Ok(())
+    self.handle_peers(ready)
   }
 
-  fn tick_for_handle_peers(
-    clipboard: &mut Clipboard,
-    ready: &ReadyFds,
-  ) -> Result<(), WatchError> {
+  fn handle_peers(&mut self, ready: ReadyFds) -> Result<(), WatchError> {
+    let Ok(turn) = Watcher::handle(self.clipboard.session, session::Request::Peers);
+
+    match turn.effect {
+      None | Some(session::Work::Transfer | session::Work::Destroy) => return Ok(()),
+      Some(session::Work::HandlePeers) => {}
+    }
+
     match ready.wayland {
-      Readiness::Ready => clipboard.ingest()?,
+      Readiness::Ready => self.service.ingest(&mut self.clipboard)?,
       Readiness::Waiting => {}
     }
 
+    let Ok(()) = self.advance_peer(ready.peer);
+    let Ok(()) = self.accept_peer(ready.listener);
     Ok(())
   }
 
-  fn accept_peer(
-    &self,
-    ready: Readiness,
-    peers: &mut VecDeque<Peer>,
-    now: Instant,
-    services: &mut impl WatchServices,
-  ) -> Result<(), Never> {
+  fn accept_peer(&mut self, ready: Readiness) -> Result<(), Never> {
     match ready {
-      Readiness::Ready => match Peer::accept(self.listener, now).run(services.sockets()) {
-        Ok(peer) => peers.push_back(peer),
+      Readiness::Ready => match Peer::accept(self.service.listener, self.clipboard.now)
+        .run(self.services.sockets())
+      {
+        Ok(peer) => self.peers.push_back(peer),
         Err(fault) => console_core_logging::debug!("couldn’t accept clipboard request: {fault}"),
       },
       Readiness::Waiting => {}
@@ -932,48 +1070,35 @@ impl Service<'_> {
     Ok(())
   }
 
-  fn advance_peer(
-    &self,
-    ready: Option<u64>,
-    peers: &mut VecDeque<Peer>,
-    clipboard: &mut Clipboard,
-    hand: &QueueHandle<Clipboard>,
-    clock: &impl Fn() -> Instant,
-    services: &mut impl WatchServices,
-  ) -> Result<(), Never> {
+  fn take_peer(&mut self, ready: Option<u64>) -> Result<Option<Peer>, Never> {
     let at = match ready {
       Some(at) => at,
-      None => return Ok(()),
+      None => return Ok(None),
     };
     let Ok(position) = index(at);
-    let peer = match peers.remove(position) {
+    let peer = self.peers.remove(position);
+    Ok(peer.reject(|client| {
+      let Ok(expires) = client.expires();
+      expires.is_none_or(|deadline| deadline <= self.clipboard.now)
+    }))
+  }
+
+  fn advance_peer(&mut self, ready: Option<u64>) -> Result<(), Never> {
+    let Ok(selected) = self.take_peer(ready);
+    let peer = match selected {
       Some(peer) => peer,
       None => return Ok(()),
     };
-
-    let Ok(expires) = peer.expires();
-
-    match expires.reject(|deadline| *deadline <= clipboard.now) {
-      Some(_deadline) => {}
-      None => return Ok(()),
-    }
-
     let Ok(first) = peer.request_bytes();
-    let used = peers.iter().fold(first, |total, other| {
+    let used = self.peers.iter().fold(first, |total, other| {
       let Ok(bytes) = other.request_bytes();
-
       total.within_limits_add(bytes)
     });
     let room = ipc::REQUEST_MEMORY.within_limits_subtract(used);
-    let completed = peer.ready(
-      room,
-      clipboard.now,
-      &mut (clipboard, services),
-      |(state, host), request| state.request(request, self, hand, clock, *host),
-    );
+    let completed = peer.ready(room, self.clipboard.now, self, Self::request);
 
     match completed {
-      Ok(Some(waiting)) => peers.push_back(waiting),
+      Ok(Some(waiting)) => self.peers.push_back(waiting),
       Ok(None) => {}
       Err(fault) => console_core_logging::debug!("couldn’t answer clipboard request: {fault}"),
     }
@@ -1005,39 +1130,19 @@ fn read_events(read: Result<(), WaylandError>) -> Result<(), WaylandError> {
 }
 
 fn readiness(
-  connection: &Connection,
-  listener: &UnixListener,
+  service: &Service<'_>,
   clipboard: &Clipboard,
   peers: &VecDeque<Peer>,
   flags: Conditions,
   polling: &mut impl Polling,
 ) -> io::Result<ReadyFds> {
   let Ok(count) = fixed_index(peers.len());
-  let listener_flags = match count.cmp(&ipc::PEERS) {
-    Ordering::Less => Conditions::READABLE,
-    Ordering::Greater | Ordering::Equal => Conditions::EMPTY,
-  };
-  let mut fds = vec![
-    WatchSource::from((connection, flags)),
-    WatchSource::from((listener, listener_flags)),
-  ];
-
-  for peer in peers {
-    let Ok((socket, interest)) = peer.socket();
-    fds.push(WatchSource::from((socket, interest)));
-  }
-
-  match &clipboard.incoming {
-    Some(incoming) => fds.push(WatchSource::from((&incoming.fd, Conditions::READABLE))),
-    None => {}
-  }
-
-  for outgoing in &clipboard.outgoing {
-    fds.push(WatchSource::from((&outgoing.fd, Conditions::WRITABLE)));
-  }
-
-  let transfer = (!matches!((&clipboard.incoming, clipboard.outgoing.len()), (None, 0)))
-    .then_some(Duration::from_secs(1));
+  let Ok(mut fds) = sources(service, clipboard, peers, flags, count);
+  let transfer = (!matches!(
+    (&clipboard.incoming, clipboard.outgoing.len()),
+    (CaptureTransfer::Idle, 0)
+  ))
+  .then_some(Duration::from_secs(1));
   let deadline = peers
     .iter()
     .flat_map(|peer| {
@@ -1058,6 +1163,48 @@ fn readiness(
       listener: Readiness::Waiting,
       peer: None,
     }),
+  }
+}
+
+fn sources<'a>(
+  service: &'a Service<'_>,
+  clipboard: &'a Clipboard,
+  peers: &'a VecDeque<Peer>,
+  flags: Conditions,
+  count: u64,
+) -> Result<Vec<WatchSource<'a>>, Never> {
+  let listener_flags = match count.cmp(&ipc::PEERS) {
+    Ordering::Less => Conditions::READABLE,
+    Ordering::Greater | Ordering::Equal => Conditions::EMPTY,
+  };
+  let mut fds = vec![
+    WatchSource::from((service.publisher.connection, flags)),
+    WatchSource::from((service.listener, listener_flags)),
+  ];
+
+  for peer in peers {
+    let Ok((socket, interest)) = peer.socket();
+    fds.push(WatchSource::from((socket, interest)));
+  }
+
+  let Ok(()) = clipboard.watch_pipes(&mut fds);
+  Ok(fds)
+}
+
+impl Clipboard {
+  fn watch_pipes<'a>(&'a self, fds: &mut Vec<WatchSource<'a>>) -> Result<(), Never> {
+    match &self.incoming {
+      CaptureTransfer::Reading(incoming) => {
+        fds.push(WatchSource::from((&incoming.fd, Conditions::READABLE)))
+      }
+      CaptureTransfer::Idle | CaptureTransfer::Offered => {}
+    }
+
+    for outgoing in &self.outgoing {
+      fds.push(WatchSource::from((&outgoing.fd, Conditions::WRITABLE)));
+    }
+
+    Ok(())
   }
 }
 
@@ -1178,7 +1325,7 @@ impl Clipboard {
     clipboard: &mut Self,
     device: &ExtDataControlDeviceV1,
   ) -> core::result::Result<(), Never> {
-    let Ok(turn) = Watcher::handle(clipboard.session, session::Request::Finished);
+    let Ok(turn) = Watcher::handle(clipboard.session, session::Request::Disconnect);
     clipboard.session = turn.state;
 
     match turn.effect {
@@ -1232,14 +1379,44 @@ mod tests {
   use super::*;
 
   #[test]
+  fn paused_capture_discards_a_pending_transfer_without_replaying_it() -> io::Result<()> {
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    let Ok(mut clipboard) = Clipboard::new(now, Box::new(LocalTransferPipes(LocalPipes)));
+
+    for capture in [Capture::Paused, Capture::Recording] {
+      let (reader, writer) = console_operating_system_descriptors::notification_pipe()?;
+      drop(writer);
+      let until = deadline(now)?;
+      clipboard.incoming = CaptureTransfer::Reading(Incoming {
+        fd: reader,
+        format: Format::Text,
+        bytes: b"completed selection".to_vec(),
+        state: transfer::State::Reading { until, room: 64 },
+      });
+
+      let Ok(received) = clipboard.ingest(capture);
+
+      match capture {
+        Capture::Paused => assert!(received.is_none()),
+        Capture::Recording => assert_eq!(
+          received.as_ref().map(|contents| contents.bytes.as_ref()),
+          Some(b"completed selection".as_slice())
+        ),
+      }
+
+      let Ok(replayed) = clipboard.ingest(Capture::Recording);
+      assert!(replayed.is_none());
+    }
+
+    Ok(())
+  }
+
+  #[test]
   fn a_cancelled_source_keeps_the_payload_until_its_pending_pipe_finishes() -> io::Result<()> {
     let Ok(now) =
       console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
-    let Ok(mut clipboard) = Clipboard::new(
-      History::default(),
-      now,
-      Box::new(LocalTransferPipes(LocalPipes)),
-    );
+    let Ok(mut clipboard) = Clipboard::new(now, Box::new(LocalTransferPipes(LocalPipes)));
     let source = ObjectId::null();
     let payload = b"the active selection";
     clipboard.published.insert(

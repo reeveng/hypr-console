@@ -22,7 +22,7 @@
 extern crate alloc;
 
 #[cfg(feature = "fs")]
-mod catalog;
+mod catalogue;
 mod faces;
 #[cfg(feature = "fs")]
 mod files;

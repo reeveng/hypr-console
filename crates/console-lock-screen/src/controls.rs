@@ -1,18 +1,24 @@
 //! Shared controls for the lock screen and update approval.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_atomic_writes::{Effect, Reader};
 use console_core_color::palette::Wearing;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_shapes::{Edge, Font, Panel, Round, Shape, Text, Weight};
-use console_draw_surface::{KeyPressKind, Keysym, PhysicalKeyPress};
+use console_draw_surface::{KeyPress, KeyPressKind, Keysym, PhysicalKeyPress};
+use console_input_configuration::bindings::{
+  self, Chord, FOCUS_LEFT, FOCUS_RIGHT, Focus, KeyConfiguration, Shortcuts, Tasks,
+};
 use console_login_greeter::picture::{FONT, from_the_room};
-use console_panel_user_interface::keys::{TabMotion, tab_shortcut};
+use console_login_window::password::Password;
+use console_panel_user_interface::keys::TabMotion;
 use console_panel_user_interface::strip::{self, Stop};
+use std::path::Path;
 
-use crate::Method;
+use crate::{Method, Preferences};
 
 const TABS_Y: i32 = 427;
 const TAB_WIDTH: i32 = 130;
@@ -75,56 +81,118 @@ impl Style {
   }
 }
 
-pub enum TabFocus {
-  Navigation,
-  Password,
-}
-
 pub enum TabInput {
   Switch(TabMotion),
   Consumed,
   Continue,
 }
 
-#[derive(Default)]
+pub enum TabChoice {
+  Fixed,
+  Multiple,
+}
+
+impl TabChoice {
+  pub fn from_methods(methods: impl Iterator<Item = Method>) -> Result<Self, Never> {
+    Ok(match methods.take(2).count() {
+      0 | 1 => Self::Fixed,
+      2.. => Self::Multiple,
+    })
+  }
+}
+
 pub struct MethodTabs {
+  shortcuts: Shortcuts<TabMotion>,
   shortcut_key: Option<u32>,
 }
 
+impl Default for MethodTabs {
+  fn default() -> Self {
+    let Ok(tabs) = Self::bindings().run(&mut Tasks::default());
+    tabs
+  }
+}
+
 impl MethodTabs {
-  pub fn key(&mut self, press: PhysicalKeyPress, focus: TabFocus) -> Result<TabInput, Never> {
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn configured<Dependency: Preferences>() -> impl Effect<Self, Never, Dependency> {
+    |services: &mut Dependency| {
+      let Ok(home) = console_core_places::home().run(services.places());
+
+      match home {
+        Some(directory) => Self::for_home(&directory).run(services.files()),
+        None => Ok(Self::default()),
+      }
+    }
+  }
+
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn for_home<Files: Reader>(home: &Path) -> impl Effect<Self, Never, Files> {
+    move |files: &mut Files| {
+      let Ok(mut tasks) = bindings::for_home(home).run(files);
+      Self::bindings().run(&mut tasks)
+    }
+  }
+
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn bindings<Dependency: KeyConfiguration>() -> impl Effect<Self, Never, Dependency> {
+    |configuration: &mut Dependency| {
+      let Ok(shortcuts) = bindings::shortcuts([
+        (FOCUS_LEFT, TabMotion::Previous(1)),
+        (FOCUS_RIGHT, TabMotion::Next),
+      ])
+      .run(configuration);
+      Ok(Self {
+        shortcuts,
+        shortcut_key: None,
+      })
+    }
+  }
+
+  pub fn key(
+    &mut self,
+    press: PhysicalKeyPress,
+    methods: TabChoice,
+    current: Option<Method>,
+  ) -> Result<TabInput, Never> {
     let same_key = Equality::from(self.shortcut_key == Some(press.code));
 
     match (press.translated.kind, same_key) {
       (KeyPressKind::Repeated, Equality::Equal) => return Ok(TabInput::Consumed),
       (KeyPressKind::Initial, Equality::Equal) => self.shortcut_key = None,
-      (KeyPressKind::Initial | KeyPressKind::Repeated, Equality::Unequal) => {}
+      (KeyPressKind::Initial, Equality::Unequal) => {}
+      (KeyPressKind::Repeated, Equality::Unequal) => return Ok(TabInput::Continue),
     }
 
-    Ok(match (press.translated.key, focus, press.translated.kind) {
-      (Keysym::Tab | Keysym::Page_Down, _, _) => TabInput::Switch(TabMotion::Next),
-      (Keysym::ISO_Left_Tab | Keysym::Page_Up, _, _) => TabInput::Switch(TabMotion::Previous(1)),
-      (_, TabFocus::Password, _) | (_, TabFocus::Navigation, KeyPressKind::Repeated) => {
-        TabInput::Continue
-      }
-      (_, TabFocus::Navigation, KeyPressKind::Initial) => {
-        let Ok(tab_input) = self.key_shortcut(press);
-        tab_input
-      }
-    })
+    self.resolve(press, methods, current)
   }
 
-  fn key_shortcut(&mut self, press: PhysicalKeyPress) -> Result<TabInput, Never> {
-    Ok({
-      let Ok(shortcut) = tab_shortcut(press);
-
-      match shortcut {
-        Some(motion) => {
-          self.shortcut_key = Some(press.code);
-          TabInput::Switch(motion)
-        }
-        None => TabInput::Continue,
+  fn resolve(
+    &mut self,
+    press: PhysicalKeyPress,
+    methods: TabChoice,
+    current: Option<Method>,
+  ) -> Result<TabInput, Never> {
+    let focus = match (methods, current) {
+      (TabChoice::Fixed, _) => return Ok(TabInput::Continue),
+      (TabChoice::Multiple, Some(Method::Password)) => Focus::Text,
+      (TabChoice::Multiple, Some(Method::Fingerprint | Method::Pattern) | None) => {
+        Focus::Navigation
       }
+    };
+    let Ok(found) = self.shortcuts.action(
+      Chord {
+        code: press.code,
+        depressed: press.depressed_modifiers,
+      },
+      focus,
+    );
+    Ok(match found {
+      Some(motion) => {
+        self.shortcut_key = Some(press.code);
+        TabInput::Switch(motion)
+      }
+      None => TabInput::Continue,
     })
   }
 }
@@ -188,7 +256,53 @@ pub enum Key {
   Type(char),
   Shift,
   Symbols,
-  Erase,
+  Erase(Erasure),
+  Submit,
+}
+
+#[derive(Clone, Copy)]
+pub enum Erasure {
+  Character,
+  Word,
+}
+
+pub enum CredentialKey {
+  Scan,
+  Password(Key),
+  Pattern,
+  Ignore,
+}
+
+pub fn credential_key(method: Method, press: KeyPress) -> Result<CredentialKey, Never> {
+  Ok(match (method, press.key) {
+    (Method::Pattern, _) => CredentialKey::Pattern,
+    (Method::Fingerprint, Keysym::Return | Keysym::KP_Enter | Keysym::space) => {
+      CredentialKey::Scan
+    }
+    (Method::Fingerprint, _) => CredentialKey::Ignore,
+    (Method::Password, _) => return password_key(press),
+  })
+}
+
+fn password_key(press: KeyPress) -> Result<CredentialKey, Never> {
+  let key = match (press.key, press.modifiers & KeyPress::CONTROL) {
+    (Keysym::Return | Keysym::KP_Enter, _) => Key::Submit,
+    (Keysym::BackSpace, 0) => Key::Erase(Erasure::Character),
+    (Keysym::BackSpace, _) => Key::Erase(Erasure::Word),
+    (symbol, _) => {
+      let Ok(letter) = symbol.char();
+      return Ok(letter.map_or(CredentialKey::Ignore, |value| {
+        CredentialKey::Password(Key::Type(value))
+      }));
+    }
+  };
+
+  Ok(CredentialKey::Password(key))
+}
+
+pub enum PasswordChange {
+  Typed,
+  Adjusted,
   Submit,
 }
 
@@ -207,6 +321,28 @@ pub enum PasswordKeyboard {
 }
 
 impl PasswordKeyboard {
+  pub fn apply(&mut self, password: &mut Password, key: Key) -> Result<PasswordChange, Never> {
+    let Ok(()) = match key {
+      Key::Type(letter) => {
+        let Ok(()) = password.push(letter);
+        return Ok(PasswordChange::Typed);
+      }
+      Key::Shift => self.shift(),
+      Key::Symbols => self.symbols(),
+      Key::Erase(unit) => return Self::erase(password, unit),
+      Key::Submit => return Ok(PasswordChange::Submit),
+    };
+    Ok(PasswordChange::Adjusted)
+  }
+
+  fn erase(password: &mut Password, unit: Erasure) -> Result<PasswordChange, Never> {
+    let Ok(()) = match unit {
+      Erasure::Word => password.erase_previous_word(),
+      Erasure::Character => password.erase(),
+    };
+    Ok(PasswordChange::Adjusted)
+  }
+
   pub fn shift(&mut self) -> Result<(), Never> {
     *self = match self {
       Self::Shifted => Self::Letters,
@@ -227,34 +363,18 @@ impl PasswordKeyboard {
 
   #[must_use]
   pub fn controls(&self, submit: &'static str) -> Result<Vec<KeyControl>, Never> {
-    let rows = match self {
-      Self::Letters => KEYS,
-      Self::Shifted => SHIFTED,
-      Self::Symbols => SYMBOLS,
-    };
+    let Ok(rows) = self.rows();
     let mut keys = Vec::new();
 
     for (row, y) in rows.into_iter().zip([147, 194, 241, 288]) {
-      for (label, x) in row.split_whitespace().zip((2..440).step_by(44)) {
-        match label.chars().next() {
-          Some(character) => {
-            let Ok(area) = bounds(Point { x, y }, 41);
-            keys.push(KeyControl {
-              label,
-              area,
-              action: Key::Type(character),
-            });
-          }
-          None => {}
-        }
-      }
+      let Ok(()) = Self::letter_row(&mut keys, row, y);
     }
 
     for (x, y, width, label, action) in [
       (2, 335, 70, "Shift", Key::Shift),
       (76, 335, 94, "Symbols", Key::Symbols),
       (174, 335, 143, "Space", Key::Type(' ')),
-      (321, 335, 117, "Backspace", Key::Erase),
+      (321, 335, 117, "Backspace", Key::Erase(Erasure::Character)),
       (154, 381, 132, submit, Key::Submit),
     ] {
       let Ok(area) = bounds(Point { x, y }, width);
@@ -267,14 +387,39 @@ impl PasswordKeyboard {
 
     Ok(keys)
   }
+
+  fn rows(&self) -> Result<[&'static str; 4], Never> {
+    Ok(match self {
+      Self::Letters => KEYS,
+      Self::Shifted => SHIFTED,
+      Self::Symbols => SYMBOLS,
+    })
+  }
+
+  fn letter_row(keys: &mut Vec<KeyControl>, row: &'static str, y: i32) -> Result<(), Never> {
+    for (label, x) in row.split_whitespace().zip((2..440).step_by(44)) {
+      match label.chars().next() {
+        Some(character) => {
+          let Ok(area) = bounds(Point { x, y }, 41);
+          keys.push(KeyControl {
+            label,
+            area,
+            action: Key::Type(character),
+          });
+        }
+        None => {}
+      }
+    }
+
+    Ok(())
+  }
 }
 
 pub fn panel(
   canvas: Size<u32>,
   wearing: &Wearing,
   bounds: Rectangle<i32>,
-  style: Style,
-  label: &str,
+  (style, label): (Style, &str),
   shapes: &mut Vec<Shape>,
 ) -> Result<(), Never> {
   let Ok(at) = from_the_room(canvas, bounds.origin);
@@ -343,6 +488,47 @@ pub fn panel(
     }),
   ]);
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn space_is_text_only_in_the_password_field() {
+    let Ok(space) = KeyPress::unmodified(Keysym::space);
+    assert!(matches!(
+      credential_key(Method::Fingerprint, space),
+      Ok(CredentialKey::Scan)
+    ));
+    assert!(matches!(
+      credential_key(Method::Password, space),
+      Ok(CredentialKey::Password(Key::Type(' ')))
+    ));
+    assert!(matches!(
+      credential_key(Method::Pattern, space),
+      Ok(CredentialKey::Pattern)
+    ));
+  }
+
+  #[test]
+  fn password_edits_distinguish_backspace_from_word_erasure() {
+    let Ok(back) = KeyPress::unmodified(Keysym::BackSpace);
+    let Ok(word) = KeyPress::with_modifiers(Keysym::BackSpace, KeyPress::CONTROL);
+    let Ok(enter) = KeyPress::unmodified(Keysym::KP_Enter);
+    assert!(matches!(
+      password_key(back),
+      Ok(CredentialKey::Password(Key::Erase(Erasure::Character)))
+    ));
+    assert!(matches!(
+      password_key(word),
+      Ok(CredentialKey::Password(Key::Erase(Erasure::Word)))
+    ));
+    assert!(matches!(
+      password_key(enter),
+      Ok(CredentialKey::Password(Key::Submit))
+    ));
+  }
 }
 
 fn panel_fill(

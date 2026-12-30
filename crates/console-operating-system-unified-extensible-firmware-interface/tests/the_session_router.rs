@@ -2,25 +2,28 @@
 mod routing;
 
 use console_core_state_machine::{Never, portable::Effect};
+use console_operating_system_consoleos::{
+  events::KeyEdge,
+  input::{BootReport, Turn, tablet::Contact},
+};
 use routing::{Desktop, Stage, dispatch};
 
 #[derive(Default)]
 struct Session {
   owner: Option<Stage>,
-  visits: Vec<(Stage, u16)>,
-  received: Vec<u16>,
+  visits: Vec<Stage>,
+  received: Vec<Turn>,
 }
 
 impl Desktop for Session {
-  type Input = u16;
   type Action = Option<Stage>;
 
-  fn intercept(&mut self, stage: Stage, turn: &u16) -> Result<Option<Self::Action>, Never> {
-    self.visits.push((stage, *turn));
+  fn intercept(&mut self, stage: Stage, _turn: &Turn) -> Result<Option<Self::Action>, Never> {
+    self.visits.push(stage);
     Ok((self.owner == Some(stage)).then_some(Some(stage)))
   }
 
-  fn deliver(&mut self, turn: u16) -> Result<Self::Action, Never> {
+  fn deliver(&mut self, turn: Turn) -> Result<Self::Action, Never> {
     self.received.push(turn);
     Ok(None)
   }
@@ -41,28 +44,57 @@ fn the_first_owner_finishes_the_turn_before_any_later_service_runs() {
       owner: Some(owner),
       ..Session::default()
     };
-    let effect = dispatch(0x16);
+    let effect = dispatch(Turn::Idle);
     assert!(session.visits.is_empty());
     assert_eq!(effect.run(&mut session), Ok(Some(owner)));
-    assert!(
-      session
-        .visits
-        .iter()
-        .copied()
-        .eq(expected.iter().map(|stage| (*stage, 0x16)))
-    );
+    assert_eq!(session.visits, expected);
     assert!(session.received.is_empty());
   }
 }
 
 #[test]
-fn the_focused_application_receives_unclaimed_input_once() {
+fn a_pending_worker_never_runs_ahead_of_keys_or_taps() -> Result<(), &'static str> {
   use Stage::{Display, Panels, Playback, Seat, Worker};
+  let Ok(contact) = Contact::default().report([1, 0, 0, 0, 0, 0, 0, 0]);
+  let tap = contact.ok_or("expected a tablet press")?;
+
+  for event in [
+    Turn::Tap(tap),
+    Turn::Key {
+      code: 0x16,
+      edge: KeyEdge::Press,
+      report: BootReport::EMPTY,
+    },
+  ] {
+    let mut session = Session {
+      owner: Some(Worker),
+      ..Session::default()
+    };
+    assert_eq!(dispatch(event).run(&mut session), Ok(None));
+    assert_eq!(session.visits, [Display, Seat, Playback, Panels]);
+    assert_eq!(session.received.len(), 1);
+    assert_eq!(dispatch(Turn::Idle).run(&mut session), Ok(Some(Worker)));
+    assert_eq!(session.received.len(), 1);
+  }
+
+  Ok(())
+}
+
+#[test]
+fn the_focused_application_receives_unclaimed_input_once() {
   let mut session = Session::default();
-  assert_eq!(dispatch(0x16).run(&mut session), Ok(None));
-  assert_eq!(
-    session.visits,
-    [Display, Seat, Playback, Panels, Worker].map(|stage| (stage, 0x16))
-  );
-  assert_eq!(session.received, [0x16]);
+  let key = Turn::Key {
+    code: 0x16,
+    edge: KeyEdge::Release,
+    report: BootReport::EMPTY,
+  };
+  assert_eq!(dispatch(key).run(&mut session), Ok(None));
+  assert!(matches!(
+    session.received.as_slice(),
+    [Turn::Key {
+      code: 0x16,
+      edge: KeyEdge::Release,
+      ..
+    }]
+  ));
 }

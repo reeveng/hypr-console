@@ -205,27 +205,11 @@ fn manifest(at: &Path, id: &str) -> io::Result<Option<Applet>> {
     None => return Ok(None),
   };
   let manifest: Manifest = serde_json::from_str(&text)?;
-  let name = manifest.name.0;
-  let named_icon = manifest.settings_icon.and_then(|Text(named)| {
-    EVERY
-      .iter()
-      .copied()
-      .find(|icon| icon.name() == Ok(named.as_str()))
-  });
-  let settings_icon = {
-    let Ok(selected_named_icon) = manifest_named_icon(named_icon);
-    selected_named_icon
-  };
-  let fallback = match manifest.text {
-    Some(text_2) => text_2.0,
-    None => {
-      let Ok(default) = label(&name);
+  applet_from_manifest(manifest, id).map(Some)
+}
 
-      default
-    }
-  };
-
-  match name.as_str() {
+fn applet_from_manifest(manifest: Manifest, id: &str) -> io::Result<Applet> {
+  match manifest.name.0.as_str() {
     "" => {
       return Err(io::Error::new(
         io::ErrorKind::InvalidData,
@@ -235,7 +219,25 @@ fn manifest(at: &Path, id: &str) -> io::Result<Option<Applet>> {
     _ => {}
   }
 
-  let application = match (manifest.requires_application, manifest.application) {
+  let application = application_for(manifest.requires_application, manifest.application)?;
+  let Ok((settings_icon, fallback)) =
+    appearance(&manifest.name.0, manifest.settings_icon, manifest.text);
+  Ok(Applet {
+    id: id.to_owned(),
+    name: manifest.name.0,
+    settings_icon,
+    live_name: AppletFileName(format!("{id}.txt")),
+    text: fallback,
+    application,
+    states: manifest.states,
+  })
+}
+
+fn application_for(
+  requirement: ApplicationRequirement,
+  desktop: Option<DesktopEntry>,
+) -> io::Result<Application> {
+  Ok(match (requirement, desktop) {
     (ApplicationRequirement::Optional, None) => Application::None,
     (ApplicationRequirement::Optional, Some(entry)) => Application::Optional(entry),
     (ApplicationRequirement::Required, Some(entry)) => Application::Required(entry),
@@ -245,17 +247,31 @@ fn manifest(at: &Path, id: &str) -> io::Result<Option<Applet>> {
         "an applet that requires an application needs a desktop entry",
       ));
     }
+  })
+}
+
+fn appearance(
+  name: &str,
+  icon: Option<Text>,
+  text: Option<Text>,
+) -> Result<(Icon, String), Never> {
+  let named_icon = icon.and_then(|Text(named)| {
+    EVERY
+      .iter()
+      .copied()
+      .find(|candidate| candidate.name() == Ok(named.as_str()))
+  });
+  let Ok(settings_icon) = manifest_named_icon(named_icon);
+  let fallback = match text {
+    Some(value) => value.0,
+    None => {
+      let Ok(default) = label(name);
+
+      default
+    }
   };
 
-  Ok(Some(Applet {
-    id: id.to_owned(),
-    name,
-    settings_icon,
-    live_name: AppletFileName(format!("{id}.txt")),
-    text: fallback,
-    application,
-    states: manifest.states,
-  }))
+  Ok((settings_icon, fallback))
 }
 
 fn manifest_named_icon(named_icon: Option<Icon>) -> core::result::Result<Icon, Never> {
@@ -312,56 +328,7 @@ pub fn discover(folders: &[PathBuf], applications: &[PathBuf]) -> Result<Vec<App
   let mut applets = BTreeMap::new();
 
   for folder in folders {
-    let entries = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_directory(folder),
-    ) {
-      Ok(entries) => entries,
-      Err(error) => match error.kind().cmp(&io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => continue,
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          console_core_logging::warn!("{}: {error}", folder.display());
-
-          continue;
-        }
-      },
-    };
-
-    'entries: for entry in entries {
-      let path = match entry {
-        Ok(file) => file.path(),
-        Err(error) => {
-          console_core_logging::warn!("{}: {error}", folder.display());
-          continue 'entries;
-        }
-      };
-
-      match path.extension().and_then(|extension| extension.to_str()) {
-        Some("json") => {}
-        Some(_) | None => continue 'entries,
-      }
-
-      let id = match path.file_stem().and_then(|stem| stem.to_str()) {
-        Some(id) => id,
-        None => continue 'entries,
-      };
-      let Ok(validity) = id_validity(id);
-
-      match validity {
-        IdValidity::Valid => {}
-        IdValidity::Invalid => continue 'entries,
-      }
-
-      match applets.entry(id.to_owned()) {
-        Entry::Vacant(entry_2) => match manifest(&path, id) {
-          Ok(Some(applet)) => {
-            entry_2.insert(applet);
-          }
-          Ok(None) => {}
-          Err(error) => console_core_logging::warn!("{}: {error}", path.display()),
-        },
-        Entry::Occupied(_preferred_applet) => {}
-      }
-    }
+    let Ok(()) = discover_folder(folder, &mut applets);
   }
 
   Ok(
@@ -374,6 +341,74 @@ pub fn discover(folders: &[PathBuf], applications: &[PathBuf]) -> Result<Vec<App
       })
       .collect(),
   )
+}
+
+fn discover_folder(folder: &Path, applets: &mut BTreeMap<String, Applet>) -> Result<(), Never> {
+  let entries = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(folder),
+  ) {
+    Ok(entries) => entries,
+    Err(error) => return directory_error(folder, error),
+  };
+
+  for entry in entries {
+    match entry {
+      Ok(file) => {
+        let Ok(()) = discover_entry(&file.path(), applets);
+      }
+      Err(error) => console_core_logging::warn!("{}: {error}", folder.display()),
+    }
+  }
+
+  Ok(())
+}
+
+fn directory_error(folder: &Path, error: io::Error) -> Result<(), Never> {
+  match error.kind().cmp(&io::ErrorKind::NotFound) {
+    std::cmp::Ordering::Equal => {}
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+      console_core_logging::warn!("{}: {error}", folder.display());
+    }
+  }
+
+  Ok(())
+}
+
+fn discover_entry(path: &Path, applets: &mut BTreeMap<String, Applet>) -> Result<(), Never> {
+  let id = match (
+    path.extension().and_then(|ext| ext.to_str()),
+    path.file_stem().and_then(|stem| stem.to_str()),
+  ) {
+    (Some("json"), Some(id)) => id,
+    _ => return Ok(()),
+  };
+  let Ok(validity) = id_validity(id);
+
+  match validity {
+    IdValidity::Valid => insert_applet(path, id, applets),
+    IdValidity::Invalid => Ok(()),
+  }
+}
+
+fn insert_applet(
+  path: &Path,
+  id: &str,
+  applets: &mut BTreeMap<String, Applet>,
+) -> Result<(), Never> {
+  let available = match applets.entry(id.to_owned()) {
+    Entry::Vacant(slot) => slot,
+    Entry::Occupied(_preferred_applet) => return Ok(()),
+  };
+
+  match manifest(path, id) {
+    Ok(Some(applet)) => {
+      available.insert(applet);
+    }
+    Ok(None) => {}
+    Err(error) => console_core_logging::warn!("{}: {error}", path.display()),
+  }
+
+  Ok(())
 }
 
 pub fn slots(
@@ -662,14 +697,24 @@ mod tests {
   #[test]
   fn the_installed_obs_applet_uses_one_dot_after_the_user_enables_it()
   -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("obs-applet"),
     )?;
+    let Ok(root) =
+      console_core_atomic_writes::filesystem::TemporaryPath::directory(folder, |_, fault| {
+        console_core_logging::warn!("cleaning the OBS fixture: {fault}")
+      });
+    let config = root.join("status-bar.json");
+    let (installed, live) = install_obs(&root)?;
+    let preferences = enable_obs(&config, &installed, &live)?;
+    check_obs(&installed, &preferences, &live)?;
+    check_update(&live, &config, &installed)
+  }
+
+  fn install_obs(root: &Path) -> Result<(Vec<Applet>, PathBuf), Box<dyn std::error::Error>> {
     let applications = [root.join("applications")];
     let manifests = [root.join("bar-applets")];
     let live = root.join("live");
-    let status = live.join("obs.txt");
-    let config = root.join("status-bar.json");
     let [application_folder] = &applications;
     let [manifest_folder] = &manifests;
     make_test_folders([
@@ -688,14 +733,31 @@ mod tests {
       b"[Desktop Entry]\nName=OBS Studio\n",
     ))?;
     let Ok(installed) = discover(&manifests, &applications);
-    let defaults = Preferences::load(&config)?;
-    let Ok(hidden) = slots(&installed, &defaults, Some(&live));
+    Ok((installed, live))
+  }
+
+  fn enable_obs(
+    config: &Path,
+    installed: &[Applet],
+    live: &Path,
+  ) -> Result<Preferences, Box<dyn std::error::Error>> {
+    let defaults = Preferences::load(config)?;
+    let Ok(hidden) = slots(installed, &defaults, Some(live));
     assert!(hidden.is_empty());
-    Preferences::update(&config, |preferences| {
+    Preferences::update(config, |preferences| {
       let Ok(()) = preferences.toggle_applet("obs");
     })?;
-    let preferences = Preferences::load(&config)?;
-    let reading = || slots(&installed, &preferences, Some(&live));
+    let enabled = Preferences::load(config)?;
+    Ok(enabled)
+  }
+
+  fn check_obs(
+    installed: &[Applet],
+    preferences: &Preferences,
+    live: &Path,
+  ) -> Result<(), Box<dyn std::error::Error>> {
+    let status = live.join("obs.txt");
+    let reading = || slots(installed, preferences, Some(live));
     let Ok(closed) = reading();
     let dot = closed.first().ok_or("missing closed OBS indicator")?;
     assert_eq!(dot.action, Some(BarAction::Applet(0)));
@@ -724,7 +786,7 @@ mod tests {
       assert_eq!(indicator.spans, dot.spans, "{state}");
     }
 
-    check_update(&live, &config, &installed)
+    Ok(())
   }
 
   #[cfg(test)]

@@ -41,6 +41,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::str::FromStr;
 
+use console_core_bytes::hex::{InvalidDigit, decode_pair};
 use console_core_never::Never;
 use console_core_words::Words;
 
@@ -80,15 +81,11 @@ impl core::error::Error for ParseError {}
 impl Address {
   pub fn read(written: &str, separator: Separator) -> Result<Address, ParseError> {
     let Ok(mark) = separator.written();
-    let Ok(bytes) = written
+    let read = written
       .split(mark)
       .map(byte)
-      .collect::<Result<Option<Vec<u8>>, Never>>();
-
-    let read = match bytes {
-      Some(read) => read,
-      None => return Err(ParseError::Digits(written.to_string())),
-    };
+      .collect::<Result<Vec<_>, _>>()
+      .map_err(|InvalidPair| ParseError::Digits(written.to_string()))?;
 
     match <[u8; 6]>::try_from(read) {
       Ok(six) => Ok(Address(six)),
@@ -104,30 +101,11 @@ impl Address {
   }
 }
 
-enum HexPair {
-  TwoDigits,
-  Invalid,
-}
+struct InvalidPair;
 
-impl From<bool> for HexPair {
-  fn from(valid: bool) -> Self {
-    match valid {
-      true => Self::TwoDigits,
-      false => Self::Invalid,
-    }
-  }
-}
-
-fn byte(pair: &str) -> Result<Option<u8>, Never> {
-  let spelling = match HexPair::from(pair.len() == 2) {
-    HexPair::TwoDigits => HexPair::from(pair.bytes().all(|digit| digit.is_ascii_hexdigit())),
-    HexPair::Invalid => HexPair::Invalid,
-  };
-
-  Ok(match spelling {
-    HexPair::TwoDigits => u8::from_str_radix(pair, 16).map_or_else(|_not_a_byte| None, Some),
-    HexPair::Invalid => None,
-  })
+fn byte(pair: &str) -> Result<u8, InvalidPair> {
+  let digits = <[u8; 2]>::try_from(pair.as_bytes()).map_err(|_| InvalidPair)?;
+  decode_pair(digits).map_err(|InvalidDigit(_)| InvalidPair)
 }
 
 impl fmt::Display for Address {
@@ -196,6 +174,10 @@ mod tests {
     assert_eq!(
       "+F:C1:02:00:B0:C3".parse::<Address>(),
       Err(ParseError::Digits("+F:C1:02:00:B0:C3".to_string()))
+    );
+    assert_eq!(
+      "E0:C1:02:00:B0:C3:GG".parse::<Address>(),
+      Err(ParseError::Digits("E0:C1:02:00:B0:C3:GG".to_string()))
     );
     assert_eq!(
       "E0-C1-02-00-B0-C3".parse::<Address>(),

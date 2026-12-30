@@ -16,7 +16,7 @@ fn data_bytes(encoded: &[u8]) -> io::Result<&[u8]> {
   };
   let Ok(length) = fixed_index(data.len());
 
-  (size == length && size >= 37)
+  (matches!((size, size == length), (37.., true)))
     .then_some(data)
     .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
 }
@@ -25,9 +25,12 @@ fn checked(request: Challenge<'_>, value: &[u8]) -> io::Result<()> {
   let Ok(relying) = sha256::of(request.relying_party.as_bytes());
   let prefix = value.get(..32).ok_or(io::ErrorKind::InvalidData)?;
   let flags = value.get(32).ok_or(io::ErrorKind::InvalidData)?;
-  let verified = request.verification == Verification::Preferred || flags & 4 != 0;
+  let verified = matches!(
+    (request.verification, flags & 4),
+    (Verification::Preferred, _) | (_, 4)
+  );
 
-  (prefix == relying && flags & 1 != 0 && verified)
+  (matches!((prefix == relying, flags & 1, verified), (true, 1, true)))
     .then_some(())
     .ok_or_else(|| io::Error::other("The security key could not confirm this sign-in."))
 }
@@ -42,11 +45,12 @@ pub fn attestation(request: &Register<'_>, bytes: &[u8], id: &[u8]) -> io::Resul
   let length = u16::from_be_bytes(pair);
   let Ok(end) = index(55_u32.within_limits_add(u32::from(length)));
 
-  (flags & 64 != 0
-    && data.get(55..end) == Some(id)
-    && !id.is_empty()
-    && end < data.len()
-    && !request.excluded.iter().any(|old| old == id))
+  (match (flags & 64, data.get(55..end), id.len(), end < data.len()) {
+    (64, Some(credential), 1.., true) => (credential == id)
+      .then_some(id)
+      .is_some_and(|identifier| !request.excluded.iter().any(|old| old == identifier)),
+    _ => false,
+  })
   .then_some(())
   .ok_or_else(|| io::Error::other("The security key did not create a new credential."))?;
 

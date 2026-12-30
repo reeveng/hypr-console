@@ -1,4 +1,4 @@
-use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 mod handlers;
 
@@ -505,7 +505,10 @@ impl DiagnosticLocation {
       .lo
       .max(info.span.lo)
       .within_limits_subtract(info.lines_offset);
-    let Ok(line_num) = fitted::<_, u32>(info.lines.partition_point(|start| *start <= lo));
+    let Ok(line_num) = fitted::<_, u32>(match info.lines.binary_search(&lo) {
+      Ok(at) => at.within_limits_add(1),
+      Err(at) => at,
+    });
     let Ok(lines_before) = index(line_num);
     let in_line_offset = match info.lines.get(..lines_before).and_then(<[SpanUnit]>::last) {
       Some(line_lo) => lo.within_limits_subtract(*line_lo),

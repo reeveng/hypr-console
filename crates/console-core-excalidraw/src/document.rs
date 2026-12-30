@@ -5,7 +5,7 @@
 use crate::gesture::{Draft, Pointer};
 use crate::outline::{Kind, Path, rounded};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_geometry::{Containment, Point};
+use console_core_geometry::{Containment, Point, Size};
 use console_core_iteration::reject::*;
 use console_core_number_conversion::{fitted, index, whole_u32};
 use console_core_state_machine::Never;
@@ -48,21 +48,29 @@ impl<'de> serde::de::Visitor<'de> for Object {
 
       match pair {
         None => return Ok(fields),
-        Some((key, value)) => match fields.entry(key) {
-          std::collections::btree_map::Entry::Vacant(slot) => {
-            let _ = slot.insert(value);
-          }
-          std::collections::btree_map::Entry::Occupied(slot) => {
-            return Err(serde::de::Error::custom(format!(
-              "duplicate field {}",
-              slot.key()
-            )));
-          }
-        },
+        Some((key, value)) => Self::insert(&mut fields, key, value)?,
       }
     }
 
     Err(serde::de::Error::custom("too many fields"))
+  }
+}
+
+impl Object {
+  fn insert<E: serde::de::Error>(
+    fields: &mut Fields,
+    key: String,
+    value: Box<RawValue>,
+  ) -> Result<(), E> {
+    match fields.entry(key) {
+      std::collections::btree_map::Entry::Vacant(slot) => {
+        let _ = slot.insert(value);
+        Ok(())
+      }
+      std::collections::btree_map::Entry::Occupied(slot) => {
+        Err(E::custom(format!("duplicate field {}", slot.key())))
+      }
+    }
   }
 }
 
@@ -139,135 +147,217 @@ impl From<bool> for Access {
   }
 }
 
+struct Radians<Number = f64>(Number);
+
+struct Placement {
+  origin: Point<f64>,
+  size: Size<f64>,
+}
+
+impl Placement {
+  fn read(fields: &Fields) -> Result<Self, Error> {
+    let x = required(fields, "x")?;
+    let y = required(fields, "y")?;
+    let width = required(fields, "width")?;
+    let height = required(fields, "height")?;
+    Ok(Self {
+      origin: Point { x, y },
+      size: Size { width, height },
+    })
+  }
+
+  fn path(&self, kind: Kind) -> Result<Path, Never> {
+    let Ok(a) = rounded(self.origin);
+    let Ok(b) = rounded(Point {
+      x: self.origin.x + self.size.width,
+      y: self.origin.y + self.size.height,
+    });
+    Path::new(kind, [a, b])
+  }
+
+  fn rotate(&self, path: &mut Path, angle: Radians) -> Result<(), Never> {
+    let (sin, cos) = angle.0.sin_cos();
+    let center = Point {
+      x: self.origin.x + self.size.width * 0.5,
+      y: self.origin.y + self.size.height * 0.5,
+    };
+    let Ok(rotation) = console_core_geometry::AffineTransform::from_coefficients([
+      cos,
+      sin,
+      -sin,
+      cos,
+      center.x * (1.0 - cos) + center.y * sin,
+      center.y * (1.0 - cos) - center.x * sin,
+    ]);
+
+    for point in &mut path.points {
+      let Ok(start) = point.map(f64::from);
+      let Ok(end) = rotation.apply(start);
+      let Ok(result) = rounded(end);
+      *point = result;
+    }
+
+    Ok(())
+  }
+}
+
 impl Drawing {
   fn read(fields: &Fields) -> Result<Self, Error> {
     let deleted = optional::<bool>(fields, "isDeleted")?;
     let angle = optional::<f64>(fields, "angle")?;
 
     match deleted.then_some(Self::Deleted) {
-      Some(hidden) => return Ok(hidden),
-      None => {}
+      Some(hidden) => Ok(hidden),
+      None => Self::visible(fields, Radians(angle)),
     }
+  }
 
+  fn visible(fields: &Fields, angle: Radians) -> Result<Self, Error> {
     let kind = required::<Kind>(fields, "type")?;
-    let x = required::<f64>(fields, "x")?;
-    let y = required::<f64>(fields, "y")?;
-    let width = required::<f64>(fields, "width")?;
-    let height = required::<f64>(fields, "height")?;
-    let Ok(a) = rounded(Point { x, y });
-    let Ok(b) = rounded(Point {
-      x: x + width,
-      y: y + height,
-    });
-    let Ok(mut path) = Path::new(kind, [a, b]);
+    let placement = Placement::read(fields)?;
+    let Ok(outline) = placement.path(kind);
+    let path = outline.read_content(fields, kind, placement.origin)?;
 
-    match kind {
-      Kind::Freedraw | Kind::Line | Kind::Arrow => {
-        let points = required::<Vec<[f64; 2]>>(fields, "points")?;
-        path.points.clear();
-
-        for [dx, dy] in points {
-          let Ok(point) = rounded(Point {
-            x: x + dx,
-            y: y + dy,
-          });
-          path.points.push(point);
-        }
-
-        match (kind, path.points.len()) {
-          (_, 0..=1) => return Ok(Self::Unsupported),
-          (Kind::Arrow | Kind::Line, _) => {
-            let start = optional::<Option<crate::Arrowhead>>(fields, "startArrowhead")?;
-            let end = match (kind, fields.get("endArrowhead")) {
-              (Kind::Arrow, None) => Some(crate::Arrowhead::Arrow),
-              _ => optional::<Option<crate::Arrowhead>>(fields, "endArrowhead")?,
-            };
-            path.arrowheads = (kind == Kind::Arrow).then_some([start, end]);
-            path.points.reverse();
-            let Ok(first) = crate::stroke::decorate(&mut path.points, start);
-            path.points.reverse();
-            let Ok(last) = crate::stroke::decorate(&mut path.points, end);
-            path.decorations = [first, last];
-          }
-          (
-            Kind::Freedraw
-            | Kind::Rectangle
-            | Kind::Ellipse
-            | Kind::Diamond
-            | Kind::Frame
-            | Kind::Image
-            | Kind::Text,
-            _,
-          ) => {}
-        }
-      }
-      Kind::Text => {
-        let text = required::<String>(fields, "text")?;
-        let size = required::<f64>(fields, "fontSize")?;
-        let Ok(pixels) = whole_u32(size);
-        path.font_size = pixels.clamp(1, 1024);
-        path.text = Some(text);
-      }
-      Kind::Image => {
-        let id = required::<String>(fields, "fileId")?;
-        path.file_id = Some(id);
-      }
-      Kind::Rectangle | Kind::Ellipse | Kind::Diamond | Kind::Frame => {
-        let fill = optional::<Option<String>>(fields, "backgroundColor")?;
-        path.fill = fill.reject(|color| color == "transparent");
-      }
+    match path {
+      None => Ok(Self::Unsupported),
+      Some(shape) => Self::orient(fields, placement, kind, angle, shape),
     }
+  }
 
-    match (kind, angle.abs() > f64::EPSILON) {
+  fn orient(
+    fields: &Fields,
+    placement: Placement,
+    kind: Kind,
+    angle: Radians,
+    mut path: Path,
+  ) -> Result<Self, Error> {
+    match (kind, angle.0.abs() > f64::EPSILON) {
       (Kind::Text | Kind::Image, true) => return Ok(Self::Unsupported),
       (_, false) => {}
       (_, true) => {
-        let (sin, cos) = angle.sin_cos();
-        let center = Point {
-          x: x + width * 0.5,
-          y: y + height * 0.5,
-        };
-        let Ok(rotation) = console_core_geometry::AffineTransform::from_coefficients([
-          cos,
-          sin,
-          -sin,
-          cos,
-          center.x * (1.0 - cos) + center.y * sin,
-          center.y * (1.0 - cos) - center.x * sin,
-        ]);
-
-        for point in &mut path.points {
-          let Ok(start) = point.map(f64::from);
-          let Ok(end) = rotation.apply(start);
-          let Ok(result) = rounded(end);
-          *point = result;
-        }
+        let Ok(()) = placement.rotate(&mut path, angle);
       }
     }
 
+    path.read_stroke(fields)?;
+    let locked = optional::<bool>(fields, "locked")?;
+    let Ok(drawing) = Self::with_access(path, Access::from(locked));
+    Ok(drawing)
+  }
+
+  fn with_access(path: Path, access: Access) -> Result<Self, Never> {
+    Ok(match access {
+      Access::Locked => Self::Fixed(path),
+      Access::Editable => Self::Editable(path),
+    })
+  }
+}
+
+impl Path {
+  fn read_content(
+    mut self,
+    fields: &Fields,
+    kind: Kind,
+    origin: Point<f64>,
+  ) -> Result<Option<Self>, Error> {
+    match kind {
+      Kind::Freedraw | Kind::Line | Kind::Arrow => self.read_points(fields, kind, origin),
+      Kind::Text => self.read_label(fields),
+      Kind::Image => {
+        let id = required(fields, "fileId")?;
+        self.file_id = Some(id);
+        Ok(Some(self))
+      }
+      Kind::Rectangle | Kind::Ellipse | Kind::Diamond | Kind::Frame => self.read_fill(fields),
+    }
+  }
+
+  fn read_label(mut self, fields: &Fields) -> Result<Option<Self>, Error> {
+    let text = required(fields, "text")?;
+    let size = required(fields, "fontSize")?;
+    let Ok(pixels) = whole_u32(size);
+    self.font_size = pixels.clamp(1, 1024);
+    self.text = Some(text);
+    Ok(Some(self))
+  }
+
+  fn read_fill(mut self, fields: &Fields) -> Result<Option<Self>, Error> {
+    let fill = optional::<Option<String>>(fields, "backgroundColor")?;
+    self.fill = fill.reject(|color| color == "transparent");
+    Ok(Some(self))
+  }
+
+  fn read_points(
+    mut self,
+    fields: &Fields,
+    kind: Kind,
+    origin: Point<f64>,
+  ) -> Result<Option<Self>, Error> {
+    let points = required::<Vec<[f64; 2]>>(fields, "points")?;
+    self.points.clear();
+
+    for [dx, dy] in points {
+      let Ok(point) = rounded(Point {
+        x: origin.x + dx,
+        y: origin.y + dy,
+      });
+      self.points.push(point);
+    }
+
+    match (kind, self.points.len()) {
+      (_, 0..=1) => Ok(None),
+      (Kind::Arrow | Kind::Line, _) => self.read_heads(fields, kind),
+      (
+        Kind::Freedraw
+        | Kind::Rectangle
+        | Kind::Ellipse
+        | Kind::Diamond
+        | Kind::Frame
+        | Kind::Image
+        | Kind::Text,
+        _,
+      ) => Ok(Some(self)),
+    }
+  }
+
+  fn read_heads(mut self, fields: &Fields, kind: Kind) -> Result<Option<Self>, Error> {
+    let start = optional::<Option<crate::Arrowhead>>(fields, "startArrowhead")?;
+    let end = match (kind, fields.get("endArrowhead")) {
+      (Kind::Arrow, None) => Some(crate::Arrowhead::Arrow),
+      _ => optional::<Option<crate::Arrowhead>>(fields, "endArrowhead")?,
+    };
+    self.arrowheads = (kind == Kind::Arrow).then_some([start, end]);
+    self.points.reverse();
+    let Ok(first) = crate::stroke::decorate(&mut self.points, start);
+    self.points.reverse();
+    let Ok(last) = crate::stroke::decorate(&mut self.points, end);
+    self.decorations = [first, last];
+    Ok(Some(self))
+  }
+
+  fn read_stroke(&mut self, fields: &Fields) -> Result<(), Error> {
     let pattern = optional(fields, "strokeStyle")?;
-    path.pattern = pattern;
+    self.pattern = pattern;
     let color = optional::<Option<String>>(fields, "strokeColor")?;
     let stroke = optional::<Option<f64>>(fields, "strokeWidth")?;
+    self.apply_stroke(color, stroke)
+  }
 
+  fn apply_stroke(&mut self, color: Option<String>, stroke: Option<f64>) -> Result<(), Error> {
     match color {
-      Some(ink) => path.color = ink,
+      Some(ink) => self.color = ink,
       None => {}
     }
 
     match stroke {
       Some(size) => {
         let Ok(pixels) = whole_u32(size);
-        path.width = pixels.clamp(1, 32);
+        self.width = pixels.clamp(1, 32);
       }
       None => {}
     }
 
-    let locked = optional::<bool>(fields, "locked")?;
-    Ok(match Access::from(locked) {
-      Access::Locked => Self::Fixed(path),
-      Access::Editable => Self::Editable(path),
-    })
+    Ok(())
   }
 }
 
@@ -441,34 +531,34 @@ impl Document {
   }
 
   pub(crate) fn prepare(&mut self, draft: Draft) -> Result<Change, Error> {
-    let change = match draft {
-      Draft::Label {
-        index: Some(slot),
-        path,
-        ..
-      } => self.label(slot, path)?,
-      Draft::Label {
-        index: None,
-        at,
-        path,
-      } => self.append(Kind::Text, [at, at], path)?,
-      Draft::Draw { kind, ends, path } => self.append(kind, ends, path)?,
+    match draft {
+      Draft::Label { index, at, path } => self.commit_label(index, at, path),
+      Draft::Draw { kind, ends, path } => self.append(kind, ends, path),
       Draft::Move { selection, ends } => {
-        let changes = self.related(selection.into_keys().collect(), Operation::Move(ends))?;
-        Change::Replace(changes)
+        self.replace(selection.into_keys().collect(), Operation::Move(ends))
       }
       Draft::Resize {
         selection, resize, ..
-      } => {
-        let changes = self.related(selection.into_keys().collect(), Operation::Resize(resize))?;
-        Change::Replace(changes)
-      }
-      Draft::Erase(slots) => {
-        let changes = self.related(slots, Operation::Erase)?;
-        Change::Replace(changes)
-      }
-    };
-    Ok(change)
+      } => self.replace(selection.into_keys().collect(), Operation::Resize(resize)),
+      Draft::Erase(slots) => self.replace(slots, Operation::Erase),
+    }
+  }
+
+  fn commit_label(
+    &mut self,
+    index: Option<u32>,
+    at: Point<i32>,
+    path: Path,
+  ) -> Result<Change, Error> {
+    match index {
+      Some(slot) => self.label(slot, path),
+      None => self.append(Kind::Text, [at, at], path),
+    }
+  }
+
+  fn replace(&self, slots: BTreeSet<u32>, operation: Operation) -> Result<Change, Error> {
+    let changes = self.related(slots, operation)?;
+    Ok(Change::Replace(changes))
   }
 
   fn fresh(&mut self) -> Result<u32, Error> {
@@ -600,66 +690,8 @@ fn authored(
   [a, b]: [Point<i32>; 2],
   path: &Path,
 ) -> Result<Box<RawValue>, Error> {
-  let mut low = a;
-  let mut high = a;
-
-  for point in &path.points {
-    low.x = low.x.min(point.x);
-    low.y = low.y.min(point.y);
-    high.x = high.x.max(point.x);
-    high.y = high.y.max(point.y);
-  }
-
-  let (origin, extra) = match kind {
-    Kind::Rectangle | Kind::Ellipse | Kind::Diamond => (low, json!({})),
-    Kind::Image => return Err(serde::ser::Error::custom("an image needs a file")),
-    Kind::Frame => (low, json!({"name":null})),
-    Kind::Text => (
-      low,
-      json!({"text":path.text,"originalText":path.text,"fontSize":path.font_size,"fontFamily":1,"textAlign":"left","verticalAlign":"top","lineHeight":1.25,"containerId":null,"autoResize":true}),
-    ),
-    Kind::Freedraw => {
-      let points: Vec<_> = path
-        .points
-        .iter()
-        .map(|p| {
-          [
-            p.x.within_limits_subtract(a.x),
-            p.y.within_limits_subtract(a.y),
-          ]
-        })
-        .collect();
-      (
-        a,
-        json!({"points":points,"pressures":[],"simulatePressure":true,"lastCommittedPoint":null}),
-      )
-    }
-    Kind::Line | Kind::Arrow => {
-      low = Point {
-        x: a.x.min(b.x),
-        y: a.y.min(b.y),
-      };
-      high = Point {
-        x: a.x.max(b.x),
-        y: a.y.max(b.y),
-      };
-      let head = match kind {
-        Kind::Arrow => Some("arrow"),
-        Kind::Line
-        | Kind::Freedraw
-        | Kind::Rectangle
-        | Kind::Ellipse
-        | Kind::Text
-        | Kind::Frame
-        | Kind::Image
-        | Kind::Diamond => None,
-      };
-      (
-        a,
-        json!({"points":[[0,0],[b.x.within_limits_subtract(a.x),b.y.within_limits_subtract(a.y)]],"startBinding":null,"endBinding":null,"startArrowhead":null,"endArrowhead":head,"elbowed":false,"lastCommittedPoint":null}),
-      )
-    }
-  };
+  let Ok([low, high]) = authored_bounds(kind, [a, b], path);
+  let (origin, extra) = authored_content(kind, [a, b], path, low)?;
   let fill = match path.fill.as_deref() {
     Some(color) => color,
     None => "transparent",
@@ -679,4 +711,86 @@ fn authored(
   }
 
   to_raw_value(&Authored { common, extra })
+}
+
+fn authored_bounds(
+  kind: Kind,
+  [a, b]: [Point<i32>; 2],
+  path: &Path,
+) -> Result<[Point<i32>; 2], Never> {
+  let mut low = a;
+  let mut high = a;
+  let points = match kind {
+    Kind::Line | Kind::Arrow => std::slice::from_ref(&b),
+    Kind::Freedraw
+    | Kind::Rectangle
+    | Kind::Ellipse
+    | Kind::Text
+    | Kind::Frame
+    | Kind::Image
+    | Kind::Diamond => path.points.as_slice(),
+  };
+
+  for point in points {
+    low.x = low.x.min(point.x);
+    low.y = low.y.min(point.y);
+    high.x = high.x.max(point.x);
+    high.y = high.y.max(point.y);
+  }
+
+  Ok([low, high])
+}
+
+fn authored_content(
+  kind: Kind,
+  [a, b]: [Point<i32>; 2],
+  path: &Path,
+  low: Point<i32>,
+) -> Result<(Point<i32>, serde_json::Value), Error> {
+  Ok(match kind {
+    Kind::Rectangle | Kind::Ellipse | Kind::Diamond | Kind::Frame | Kind::Text => {
+      let Ok(extra) = shape_fields(kind, path);
+      (low, extra)
+    }
+    Kind::Image => return Err(serde::ser::Error::custom("an image needs a file")),
+    Kind::Freedraw => {
+      let points: Vec<_> = path
+        .points
+        .iter()
+        .map(|p| {
+          [
+            p.x.within_limits_subtract(a.x),
+            p.y.within_limits_subtract(a.y),
+          ]
+        })
+        .collect();
+      (
+        a,
+        json!({"points":points,"pressures":[],"simulatePressure":true,"lastCommittedPoint":null}),
+      )
+    }
+    Kind::Line | Kind::Arrow => {
+      let head = (kind == Kind::Arrow).then_some("arrow");
+      (
+        a,
+        json!({"points":[[0,0],[b.x.within_limits_subtract(a.x),b.y.within_limits_subtract(a.y)]],"startBinding":null,"endBinding":null,"startArrowhead":null,"endArrowhead":head,"elbowed":false,"lastCommittedPoint":null}),
+      )
+    }
+  })
+}
+
+fn shape_fields(kind: Kind, path: &Path) -> Result<serde_json::Value, Never> {
+  Ok(match kind {
+    Kind::Frame => json!({"name":null}),
+    Kind::Text => {
+      json!({"text":path.text,"originalText":path.text,"fontSize":path.font_size,"fontFamily":1,"textAlign":"left","verticalAlign":"top","lineHeight":1.25,"containerId":null,"autoResize":true})
+    }
+    Kind::Rectangle
+    | Kind::Ellipse
+    | Kind::Diamond
+    | Kind::Image
+    | Kind::Line
+    | Kind::Arrow
+    | Kind::Freedraw => json!({}),
+  })
 }

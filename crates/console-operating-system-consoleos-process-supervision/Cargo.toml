@@ -6,7 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-console-kernel = { path = "../console-kernel", features = ["native-session"] }
+console-kernel = { path = "../console-kernel" }
+console-operating-system-consoleos-file-versions.workspace = true
+console-operating-system-consoleos-programs.workspace = true
+console-operating-system-consoleos-software.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 
 [lints]

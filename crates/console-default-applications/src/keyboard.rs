@@ -2,55 +2,62 @@
 
 use console_core_atomic_writes::Effect;
 use console_core_never::Never;
+use console_core_words::Words;
+pub use console_defaults::Toggle;
 pub use console_defaults::{LocalDefaults, Store};
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
+#[schema(key)]
 pub enum Automatic {
+  #[words(key = "on")]
   On,
+  #[words(key = "off")]
   Off,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutomaticAction {
   Open,
   Close,
 }
 
 impl AutomaticAction {
-  fn key(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Open => "automatic-on-screen-keyboard",
-      Self::Close => "automatic-close-on-screen-keyboard",
+  pub const EVERY: [Self; 2] = [Self::Open, Self::Close];
+
+  pub fn schema(self) -> Result<Toggle<Automatic>, Never> {
+    let (key, label) = match self {
+      Self::Open => (
+        "automatic-on-screen-keyboard",
+        "Open the on-screen keyboard automatically",
+      ),
+      Self::Close => (
+        "automatic-close-on-screen-keyboard",
+        "Close the on-screen keyboard automatically",
+      ),
+    };
+    Ok(Toggle {
+      key,
+      label,
+      variants: Automatic::SCHEMA_VARIANTS,
     })
   }
 
-  #[must_use = "this effect does nothing until it is run"]
+  #[must_use = "read the keyboard preference"]
   pub fn setting<SettingsStore: Store>(self) -> impl Effect<Automatic, Never, SettingsStore> {
     move |settings: &mut SettingsStore| {
-      let Ok(key) = self.key();
-      let Ok(saved) = console_defaults::setting(key).run(settings);
-
-      Ok(match saved.as_deref() {
-        Some("off") => Automatic::Off,
-        Some(_) | None => Automatic::On,
-      })
+      let Ok(schema) = self.schema();
+      let Ok(preference) = schema.preference(Automatic::On);
+      preference.current().run(settings)
     }
   }
 
-  #[must_use = "this effect does nothing until it is run"]
+  #[must_use = "store the keyboard preference"]
   pub fn choose<SettingsStore: Store>(
     self,
     automatic: Automatic,
   ) -> impl Effect<(), Never, SettingsStore> {
-    move |settings: &mut SettingsStore| {
-      let Ok(key) = self.key();
-      let value = match automatic {
-        Automatic::On => "on",
-        Automatic::Off => "off",
-      };
-
-      console_defaults::set(console_defaults::Setting { key, value }).run(settings)
-    }
+    let Ok(schema) = self.schema();
+    schema.choose(automatic)
   }
 }
 
@@ -64,4 +71,26 @@ pub fn choose<SettingsStore: Store>(
   automatic: Automatic,
 ) -> impl Effect<(), Never, SettingsStore> {
   AutomaticAction::Open.choose(automatic)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn both_actions_accept_exactly_the_automatic_variants() {
+    for action in AutomaticAction::EVERY {
+      let Ok(schema) = action.schema();
+      let Ok(preference) = schema.preference(Automatic::On);
+      assert_eq!(preference.read(None), Ok(Automatic::On));
+      assert_eq!(preference.read(Some("yes")), Ok(Automatic::On));
+
+      for value in Automatic::VARIANTS {
+        assert_eq!(
+          console_core_schema::laws::round_trip(&schema, value),
+          Ok(())
+        );
+      }
+    }
+  }
 }

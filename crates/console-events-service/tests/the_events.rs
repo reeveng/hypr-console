@@ -20,7 +20,9 @@ use std::path::Path;
 use std::sync::mpsc::sync_channel;
 
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service,
+};
 use console_events_service::serving;
 use console_operating_system::program_runtime::{Clock, Interpreter, run};
 use console_operating_system::unix_stream::{self, LocalSocket};
@@ -54,7 +56,23 @@ impl EffectDependencies for TestEffect {
   }
 }
 
-impl Machine for Rocker {
+#[doc = "Owner = the sound event test owns the timer and subscription"]
+#[doc = "Lifetime = 1 turn per test event"]
+#[doc = "Cost = 2 subscriptions per test"]
+#[doc = "Failure = stop at the test deadline"]
+#[doc = "Recovery = create fresh subscriptions on the next run"]
+#[doc = "Late events = the runtime stops dispatch after termination"]
+#[doc = "Authorize Initialize by test harness -> Subscribe"]
+#[doc = "Authorize Chosen by test runtime -> none"]
+#[doc = "Authorize Custom by test runtime -> none"]
+#[doc = "Authorize Modified by event driver -> Custom, Stop"]
+#[doc = "Authorize Opened by test runtime -> none"]
+#[doc = "Authorize Replied by test runtime -> none"]
+#[doc = "Authorize Stopping by test runtime -> none"]
+#[doc = "Authorize Tick by test clock -> Stop"]
+#[doc = "Authorize Written by test runtime -> none"]
+#[doc = "Forbid Fork, Interrupt, Notify, Print, Prompt, Run, Spawn, Stream, Unsubscribe, Write"]
+impl MultiEffectMachine for Rocker {
   type Input = ();
   type State = Rocker;
   type Request = Event<Never>;
@@ -63,7 +81,7 @@ impl Machine for Rocker {
   fn initialize(
     _input: &(),
     _previous: Option<Rocker>,
-    effects: &mut Queue<Effect<TestEffect>>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Rocker, Never> {
     #[cfg_attr(
       dylint_lib = "explicit043_no_unmatched_listen",
@@ -83,7 +101,7 @@ impl Machine for Rocker {
   fn handle(
     state: Rocker,
     event: Event<Never>,
-    effects: &mut Queue<Effect<TestEffect>>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Rocker, Never> {
     match event {
       Event::Modified(changed) => {
@@ -150,19 +168,18 @@ fn a_program_that_asked_to_be_told_hears_the_pool_rather_than_a_line_on_the_jour
   let where_ = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::fresh("runtime-words"),
   )?;
-  let executable = std::env::current_exe()?;
+  let mut child = console_core_internal_programs::LocalInternalPrograms::run(
+    console_core_internal_programs::current_command(),
+  )?;
   let result = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    {
-      let Ok(prepared_command) = console_core_external_programs::command_for(executable);
-      prepared_command
-    }
-    .args([
-      "--ignored",
-      "--exact",
-      "the_runtime_in_a_private_event_pool",
-    ])
-    .env("XDG_RUNTIME_DIR", &where_),
+    child
+      .args([
+        "--ignored",
+        "--exact",
+        "the_runtime_in_a_private_event_pool",
+      ])
+      .env("XDG_RUNTIME_DIR", &where_),
   );
   console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::remove_folder_tree(&where_),
@@ -190,6 +207,15 @@ fn hears_the_pool(where_: &Path) -> Result<(), Box<dyn Error>> {
   )?;
 
   let at = where_.join("console").join("events.sock");
+  let handed = start_pool(at)?;
+  let ended = start_rocker()?;
+  report_event(handed, ended)
+}
+
+#[cfg(test)]
+fn start_pool(
+  at: std::path::PathBuf,
+) -> Result<std::sync::mpsc::Receiver<serving::Publisher>, Box<dyn Error>> {
   let (handing, handed) = sync_channel(1);
 
   let serving = at.clone();
@@ -216,6 +242,12 @@ fn hears_the_pool(where_: &Path) -> Result<(), Box<dyn Error>> {
     "the pool never opened its socket"
   );
 
+  Ok(handed)
+}
+
+type Report = std::sync::mpsc::Receiver<(std::process::ExitCode, Vec<String>)>;
+
+fn start_rocker() -> Result<Report, Box<dyn Error>> {
   let (done, ended) = sync_channel(1);
 
   let rocker = LocalThreads::run(spawn(std::thread::Builder::new(), move || {
@@ -230,6 +262,14 @@ fn hears_the_pool(where_: &Path) -> Result<(), Box<dyn Error>> {
   }))?;
   let Ok(()) = let_go(rocker);
 
+  Ok(ended)
+}
+
+#[cfg(test)]
+fn report_event(
+  handed: std::sync::mpsc::Receiver<serving::Publisher>,
+  ended: Report,
+) -> Result<(), Box<dyn Error>> {
   let saying = handed.recv_timeout(BEFORE_LONG).map_err(|why| {
     format!(
       "the runtime never asked the pool for the event group the program said it wanted: {why}"

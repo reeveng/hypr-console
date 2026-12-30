@@ -1,0 +1,35 @@
+warning: parsing an f64 accepts NaN and infinity, including overflow to infinity
+  --> $DIR/float_input.rs:8:32
+   |
+LL |     let _: Result<Number, _> = "1e500".parse();
+   |                                ^^^^^^^^^^^^^^^
+   |
+   = help: parse `console_core_finite_numbers::FiniteF64` and handle `ParseError`. Convert with `f64::from` where arithmetic needs the primitive
+   = note: `#[warn(explicit129_finite_float_input)]` on by default
+
+warning: parsing an f64 accepts NaN and infinity, including overflow to infinity
+  --> $DIR/float_input.rs:9:13
+   |
+LL |     let _ = str::parse::<f64>("inf");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: parse `console_core_finite_numbers::FiniteF64` and handle `ParseError`. Convert with `f64::from` where arithmetic needs the primitive
+
+warning: parsing an f64 accepts NaN and infinity, including overflow to infinity
+  --> $DIR/float_input.rs:10:13
+   |
+LL |     let _ = Number::from_str("NaN");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: parse `console_core_finite_numbers::FiniteF64` and handle `ParseError`. Convert with `f64::from` where arithmetic needs the primitive
+
+warning: parsing an f64 accepts NaN and infinity, including overflow to infinity
+  --> $DIR/float_input.rs:11:29
+   |
+LL |     let _: Result<f64, _> = FromStr::from_str("5");
+   |                             ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: parse `console_core_finite_numbers::FiniteF64` and handle `ParseError`. Convert with `f64::from` where arithmetic needs the primitive
+
+warning: 4 warnings emitted
+

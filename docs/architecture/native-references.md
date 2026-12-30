@@ -21,7 +21,7 @@ own request identity, one terminal receipt and one charge refund. Keep the
 as the owner of those rules. A liveness probe needs an independent deadline
 and should detect missing service progress even when a thread is still scheduled.
 
-The [guest storage adapter](../../crates/console-operating-system-unified-extensible-firmware-interface/src/virtio_block/recovery/record.rs)
+The [guest storage adapter](../../crates/console-operating-system-consoleos/src/publication.rs)
 and its [fault tests](../../crates/console-operating-system-unified-extensible-firmware-interface/tests/the_durable_record.rs)
 already use the first idea. The device model covers a single publication.
 Multiple revisions will need another body location so writing the next

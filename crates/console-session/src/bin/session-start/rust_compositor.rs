@@ -371,6 +371,7 @@ fn launch_compositor(
 
 pub(super) fn start(arguments: &[OsString]) -> Result<(), Failure> {
   let invocation = Invocation::parse(arguments)?;
+  let Ok(_reported) = super::migrate_defaults();
 
   let Ok(()) = wear_theme();
 

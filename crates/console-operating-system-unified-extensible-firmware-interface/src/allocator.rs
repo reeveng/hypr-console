@@ -66,6 +66,7 @@ impl Interrupts {
     let flags: u64;
 
     // SAFETY: the allocator runs in kernel privilege; saving flags and disabling interrupts precedes the lock, and the assembly's memory clobber keeps heap operations inside the critical section.
+    // SAFETY REVIEW: owner=calling CPU | bounds=one flags word on its kernel stack | lifetime=until Interrupts drops | synchronization=CLI before the allocator lock
     unsafe { core::arch::asm!("pushfq", "pop {}", "cli", out(reg) flags) };
 
     let restore = match flags & 0x200 {
@@ -92,6 +93,7 @@ impl Drop for Interrupts {
     match self.restore {
       Restore::Enabled => {
         // SAFETY: this guard remains on the core where it disabled interrupts, and every heap guard is dropped before the prior enabled state is restored.
+        // SAFETY REVIEW: owner=guard's original CPU | bounds=restore IF only when previously enabled | lifetime=after leaving the heap | synchronization=last lock guard already dropped
         unsafe { core::arch::asm!("sti", options(nostack)) };
       }
       Restore::Disabled => {}
@@ -118,7 +120,9 @@ struct Kernel;
     reason = "the Rust GlobalAlloc contract is implemented at the single firmware-to-kernel allocator boundary"
   )
 )]
+// SAFETY REVIEW: owner=kernel allocator | bounds=caller layouts and disjoint firmware and kernel pools | lifetime=whole boot including handoff | synchronization=CURRENT lock under local interrupt mask
 unsafe impl GlobalAlloc for Kernel {
+  // SAFETY REVIEW: owner=current allocator phase | bounds=one valid Layout or null on failure | lifetime=allocation until matching free or firmware retention | synchronization=heap guard under local interrupt mask
   unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
     let Ok(_interrupts) = Interrupts::disable();
     let Ok(mut phase) = CURRENT.lock();
@@ -136,6 +140,7 @@ unsafe impl GlobalAlloc for Kernel {
     }
   }
 
+  // SAFETY REVIEW: owner=original allocation holder | bounds=live pointer with unchanged layout | lifetime=consumed exactly once | synchronization=CURRENT lock serializes free and handoff
   unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
     let Ok(_interrupts) = Interrupts::disable();
     let Ok(mut phase) = CURRENT.lock();
@@ -151,6 +156,7 @@ unsafe impl GlobalAlloc for Kernel {
   }
 }
 
+// SAFETY REVIEW: owner=single kernel allocator | bounds=GlobalAlloc layouts for the active pool | lifetime=static through firmware handoff | synchronization=CURRENT serializes allocation and release under masked local interrupts
 #[global_allocator]
 static KERNEL: Kernel = Kernel;
 
@@ -163,6 +169,7 @@ static KERNEL: Kernel = Kernel;
 )]
 fn stop_corrupt_heap() -> ! {
   // SAFETY: the installed invalid-opcode trap terminates boot without accessing the allocator.
+  // SAFETY REVIEW: owner=heap corruption handler | bounds=one invalid opcode without memory access | lifetime=terminal trap | synchronization=interrupts masked and no allocation during trap
   unsafe { core::arch::asm!("ud2", options(noreturn, nostack)) }
 }
 
@@ -177,6 +184,7 @@ fn return_block(heap: &mut Heap<'static>, at: *mut u8, layout: Layout) -> Result
   match ptr::NonNull::new(at) {
     Some(block) => {
       // SAFETY: GlobalAlloc's caller supplies a live allocation and its original layout; the physical heap retains firmware allocations and frees only its own.
+      // SAFETY REVIEW: owner=physical heap | bounds=non-null block and original Layout | lifetime=caller relinquishes block on this call | synchronization=exclusive heap guard
       let freed = unsafe { heap.deallocate(block, layout) };
 
       match freed {

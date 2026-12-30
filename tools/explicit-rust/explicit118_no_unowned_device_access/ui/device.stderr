@@ -1,0 +1,51 @@
+error: raw device operation `read_volatile` escapes its owner
+  --> $DIR/device.rs:2:1
+   |
+LL | pub use std::ptr::read_volatile as read;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: request a typed effect from the owning driver and keep register, mapping and queue access private to that adapter
+   = note: `#[deny(explicit118_no_unowned_device_access)]` on by default
+
+error: raw device operation `read_volatile` escapes its owner
+  --> $DIR/device.rs:15:13
+   |
+LL |     let _ = read::<u8>;
+   |             ^^^^^^^^^^
+   |
+   = help: request a typed effect from the owning driver and keep register, mapping and queue access private to that adapter
+
+error: raw device operation `write_volatile` escapes its owner
+  --> $DIR/device.rs:16:13
+   |
+LL |     let _ = <*mut u8>::write_volatile;
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: request a typed effect from the owning driver and keep register, mapping and queue access private to that adapter
+
+error: raw device operation `submit` escapes its owner
+  --> $DIR/device.rs:17:5
+   |
+LL |     virtio_block::submit();
+   |     ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: request a typed effect from the owning driver and keep register, mapping and queue access private to that adapter
+
+error: raw device operation `user_leaf` escapes its owner
+  --> $DIR/device.rs:18:5
+   |
+LL |     frame_mappings::user_leaf();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: request a typed effect from the owning driver and keep register, mapping and queue access private to that adapter
+
+error: raw port I/O escapes its owner
+  --> $DIR/device.rs:24:14
+   |
+LL |     unsafe { std::arch::asm!("out dx, al", in("dx") 0u16, in("al") 0u8) };
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: request port I/O through the owning device adapter
+
+error: aborting due to 6 previous errors
+

@@ -725,7 +725,7 @@ mod tests {
     }
 
     #[test]
-    fn target_admission_reason_exposes_the_complete_alpha_catalog() {
+    fn target_admission_reason_exposes_the_complete_alpha_catalogue() {
         assert_eq!(
             TargetAdmissionReason::ALL,
             &[

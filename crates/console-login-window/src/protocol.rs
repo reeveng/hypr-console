@@ -47,27 +47,33 @@ impl<R: Read + AsFd> Reader<R> {
 
   pub fn read(&mut self) -> io::Result<Option<String>> {
     match console_core_bounded_reads::Effect::run(self.frame.read_part(), &mut self.input) {
-      Ok(LinePart::Complete) => {
-        let Ok(bytes) = self.frame.bytes();
-        let line = std::str::from_utf8(bytes).map_err(io::Error::other)?;
-        let text = line.to_owned();
-        let Ok(()) = self.frame.clear();
-
-        Ok(Some(text))
-      }
+      Ok(LinePart::Complete) => self.take_line(),
       Ok(LinePart::Partial) => Ok(None),
       Ok(LinePart::End) => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
-      Err(ReadError::Io(fault)) => match ReadRetry::from(matches!(
-        fault.kind(),
-        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-      )) {
-        ReadRetry::Pending => Ok(None),
-        ReadRetry::Failed => Err(fault),
-      },
+      Err(ReadError::Io(fault)) => incomplete(fault),
       Err(fault @ (ReadError::TooLong { .. } | ReadError::NotUtf8(_))) => {
         Err(io::Error::from(fault))
       }
     }
+  }
+
+  fn take_line(&mut self) -> io::Result<Option<String>> {
+    let Ok(bytes) = self.frame.bytes();
+    let line = std::str::from_utf8(bytes).map_err(io::Error::other)?;
+    let text = line.to_owned();
+    let Ok(()) = self.frame.clear();
+
+    Ok(Some(text))
+  }
+}
+
+fn incomplete(fault: io::Error) -> io::Result<Option<String>> {
+  match ReadRetry::from(matches!(
+    fault.kind(),
+    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+  )) {
+    ReadRetry::Pending => Ok(None),
+    ReadRetry::Failed => Err(fault),
   }
 }
 
@@ -186,11 +192,18 @@ pub fn to_greeter(line: &str) -> Result<Option<ToGreeter>, Never> {
 
   Ok(match (word, rest) {
     (FAILED, reason) => Some(ToGreeter::Failed(reason.to_string())),
-    (FINGERPRINT_AVAILABLE, "") => Some(ToGreeter::FingerprintAvailable),
-    (FINGERPRINT_FAILED, "") => Some(ToGreeter::FingerprintFailed),
     (MESSAGE, text) => Some(ToGreeter::Message(text.to_string())),
     (WELCOME, _) => Some(ToGreeter::Welcome),
+    (other, "") => return fingerprint_response(other),
     (_, _) => None,
+  })
+}
+
+fn fingerprint_response(word: &str) -> Result<Option<ToGreeter>, Never> {
+  Ok(match word {
+    FINGERPRINT_AVAILABLE => Some(ToGreeter::FingerprintAvailable),
+    FINGERPRINT_FAILED => Some(ToGreeter::FingerprintFailed),
+    _ => None,
   })
 }
 
@@ -239,6 +252,13 @@ mod tests {
     assert_eq!(first_part, None);
     assert_eq!(wait, None);
 
+    finish_requests(reader, writer)
+  }
+
+  fn finish_requests(
+    mut reader: Reader<std::fs::File>,
+    mut writer: std::fs::File,
+  ) -> io::Result<()> {
     writer.write_all(b"minal\nfingerprint\n")?;
     let first = reader.read()?;
     let Ok(buffered) = reader.buffered();

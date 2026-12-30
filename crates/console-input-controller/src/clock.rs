@@ -151,13 +151,21 @@ mod tests {
       .split_whitespace()
       .next()
       .ok_or("a first word in /proc/uptime")?;
-    let uptime: f64 = first.parse()?;
+    let (seconds, hundredths) = first
+      .split_once('.')
+      .ok_or("uptime in hundredths of a second")?;
+    let fraction = match hundredths.as_bytes() {
+      [b'0'..=b'9', b'0'..=b'9'] => hundredths.parse::<u32>()?,
+      _ => return Err(Box::from("invalid hundredths in /proc/uptime")),
+    };
+    let whole = seconds.parse::<u64>()?;
+    let uptime = Duration::from_secs(whole)
+      .within_limits_add(Duration::from_millis(10).within_limits_multiply(fraction));
     let Ok(booted) = run_shared(monotonic_time(), &LinuxBoottime);
-    let counted = booted.as_secs_f64();
 
     assert!(
-      (counted - uptime).abs() < 2.0,
-      "the kernel says the machine has been up {uptime}s and this says {counted}s"
+      booted.abs_diff(uptime) < Duration::from_secs(2),
+      "the kernel says the machine has been up {uptime:?} and this says {booted:?}"
     );
 
     Ok(())

@@ -43,7 +43,6 @@
 //! LibreWolf requires this filename. Its preference calls are valid TypeScript
 //! and ship verbatim so the palette can still update the marked region.
 
-use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -70,15 +69,6 @@ pub enum Written {
   Once,
 }
 
-impl From<bool> for Written {
-  fn from(once: bool) -> Self {
-    match once {
-      true => Self::Once,
-      false => Self::Always,
-    }
-  }
-}
-
 pub struct LiveFile<'a>(&'a str);
 
 impl<'a> LiveFile<'a> {
@@ -99,11 +89,15 @@ impl<'a> LiveFile<'a> {
 
     let invalid = || Unapplied::InvalidFilePath(live.to_string());
     (!path.contains('\0')).then_some(()).ok_or_else(invalid)?;
-    path
-      .split('/')
-      .all(|name| !matches!(name, "" | "." | ".."))
-      .then_some(Self(path))
-      .ok_or_else(invalid)
+
+    for name in path.split('/') {
+      match name {
+        "" | "." | ".." => return Err(invalid()),
+        _ => {}
+      }
+    }
+
+    Ok(Self(path))
   }
 }
 
@@ -174,7 +168,7 @@ impl Manifest {
       let Ok(held) = self.of(section);
       let Ok(coming) = added.of(section);
       let already: BTreeSet<&String> = held.iter().collect();
-      let twice = coming.iter().find(|entry| already.contains(entry));
+      let twice = coming.iter().find_map(|entry| already.get(entry).copied());
       Self::and_as_for_section(file, section, twice)?;
     }
 
@@ -227,12 +221,10 @@ impl Manifest {
 
     text
       .lines()
-      .map(|line| {
-        let Ok(said) = without_a_comment(line);
-
-        said
+      .flat_map(|line| match without_a_comment(line) {
+        Ok("") => None,
+        Ok(said) => Some(said),
       })
-      .reject(|line| line.is_empty())
       .try_fold((self, None), |(held, current), line| {
         let Ok(heading) = heading(line);
 
@@ -277,20 +269,19 @@ impl Manifest {
   }
 
   pub fn write_policy(&self, path: &str) -> Result<Written, Never> {
-    Ok(Written::from(self.written_once.contains(path)))
+    Ok(match self.written_once.get(path) {
+      Some(_) => Written::Once,
+      None => Written::Always,
+    })
   }
 
   pub fn sections(&self) -> Result<impl Iterator<Item = (Section, &[String])>, Never> {
-    Ok(
-      Section::EVERY
-        .into_iter()
-        .reject(|section| !self.sections.contains_key(section))
-        .map(|section| {
-          let Ok(of) = self.of(section);
-
-          (section, of)
-        }),
-    )
+    Ok(Section::EVERY.into_iter().flat_map(|section| {
+      self
+        .sections
+        .get(&section)
+        .map(|entries| (section, entries.as_slice()))
+    }))
   }
 
   fn opening(mut self, section: Section) -> Result<Self, Never> {
@@ -474,11 +465,8 @@ mod tests {
     let Ok(elsewhere) = read.of(Section::Elsewhere);
 
     assert_eq!(elsewhere, ["/usr/local/bin/kew"]);
-    assert!(
-      !every
-        .iter()
-        .any(|(section, _)| *section == Section::Elsewhere)
-    );
+    let Ok(files) = read.of(Section::Files);
+    assert_eq!(every, [(Section::Files, files)]);
 
     Ok(())
   }

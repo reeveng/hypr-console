@@ -1,0 +1,51 @@
+// run-rustfix
+// edition:2024
+// aux-build:console_waiting.rs
+// aux-build:console_core_time.rs
+// aux-build:console_core_atomic_writes.rs
+extern crate console_waiting;
+extern crate console_core_time;
+extern crate console_core_atomic_writes;
+
+use std::time::Instant as Moment;
+use std::fs as host;
+
+pub fn observed(source: &impl console_core_time::MonotonicClock<Instant = Moment>) -> Moment {
+    let ::core::result::Result::Ok(now) = ::console_core_time::Effect::run(::console_core_time::monotonic_time(), &mut &*source);
+    now
+}
+
+fn main() {
+    let ::core::result::Result::Ok(start) = ::console_waiting::clock::SystemMonotonicClock::observe();
+    let ::core::result::Result::Ok(elapsed) = ::console_waiting::clock::SystemMonotonicClock::elapsed_since(start);
+    let _: (_, std::io::Result<host::Metadata>) = (elapsed, ::console_core_atomic_writes::LocalFiles::run(::console_core_atomic_writes::filesystem::metadata("file")));
+}
+
+pub fn details(files: &mut impl console_core_atomic_writes::filesystem::FileSystem) -> std::io::Result<host::Metadata> {
+    ::console_core_atomic_writes::Effect::run(::console_core_atomic_writes::filesystem::metadata("file"), &mut *files)
+}
+
+pub fn elapsed(source: &impl console_core_time::MonotonicClock<Instant = Moment>, start: Moment) -> std::time::Duration {
+    { let ::core::result::Result::Ok(observed) = ::console_core_time::Effect::run(::console_core_time::monotonic_time(), &mut &*source).map(|now| ::console_core_time::ElapsedTime::time_since_or_zero(now, start)); observed }
+}
+
+pub fn path_details(files: &mut impl console_core_atomic_writes::filesystem::FileSystem, path: std::path::PathBuf) -> std::io::Result<host::Metadata> {
+    let details = ::console_core_atomic_writes::Effect::run(::console_core_atomic_writes::filesystem::metadata(&path), &mut *files);
+    drop(path);
+    details
+}
+
+pub fn inspect(file: &host::File) -> std::io::Result<host::Metadata> {
+    ::console_core_atomic_writes::run_shared(::console_core_atomic_writes::filesystem::file_metadata(), file)
+}
+
+pub fn flush(file: host::File) -> std::io::Result<host::File> {
+    ::console_core_atomic_writes::run_shared(::console_core_atomic_writes::filesystem::sync_file(), &file)?;
+    Ok(file)
+}
+
+pub fn update(file: &host::File, when: std::time::SystemTime, policy: host::Permissions) -> std::io::Result<()> {
+    ::console_core_atomic_writes::run_shared(::console_core_atomic_writes::filesystem::set_file_length(0), file)?;
+    ::console_core_atomic_writes::run_shared(::console_core_atomic_writes::filesystem::set_file_modified(when), file)?;
+    ::console_core_atomic_writes::run_shared(::console_core_atomic_writes::filesystem::set_file_permissions(policy), file)
+}

@@ -3,15 +3,18 @@
 //! are selector read, body write, body flush, selector write and final flush.
 
 use console_core_arithmetic::WithinLimitsAdd;
-#[path = "../src/virtio_block/recovery/record.rs"]
-mod record;
+use console_operating_system_consoleos::publication;
 
 use console_core_computer_concepts::Equality;
 use console_core_effect::portable::Effect;
 use console_core_never::Never;
-use console_kernel::document_store::{Commit, Document, OperationIdentifier, publish, reopen};
-use console_program_contract::services::storage::{Block, BlockDevice};
-use record::{Damaged, VACANT, Volume};
+use console_operating_system_consoleos::interprocess_communication::document_store::{
+  Commit, Document, OperationIdentifier, publish, reopen,
+};
+use console_program_contract::services::storage::{
+  Block, BlockReading, BlockSynchronization, BlockWriting,
+};
+use publication::{Damaged, VACANT, Volume};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Failure {
@@ -75,7 +78,7 @@ impl Device {
   }
 }
 
-impl BlockDevice for Device {
+impl BlockReading for Device {
   type Error = Failure;
 
   fn read_blocks(&mut self, start: Block, into: &mut [u8]) -> Result<(), Failure> {
@@ -84,6 +87,10 @@ impl BlockDevice for Device {
     *destination = *source;
     self.acknowledge()
   }
+}
+
+impl BlockWriting for Device {
+  type Error = Failure;
 
   fn write_blocks(&mut self, start: Block, bytes: &[u8]) -> Result<(), Failure> {
     let block = <[u8; 512]>::try_from(bytes).map_err(|_| Failure::Range)?;
@@ -91,6 +98,10 @@ impl BlockDevice for Device {
     *destination = block;
     self.acknowledge()
   }
+}
+
+impl BlockSynchronization for Device {
+  type Error = Failure;
 
   fn flush(&mut self) -> Result<(), Failure> {
     self.durable = self.pending;
@@ -232,5 +243,75 @@ fn check_bytes(media: Media, block: Block, document: Document) -> Result<(), Fai
     }
   }
 
+  Ok(())
+}
+
+#[test]
+fn a_reader_can_recover_a_revision_without_block_write_access() -> Result<(), Failure> {
+  struct Reader(Device);
+
+  impl BlockReading for Reader {
+    type Error = Failure;
+
+    fn read_blocks(&mut self, start: Block, into: &mut [u8]) -> Result<(), Failure> {
+      self.0.read_blocks(start, into)
+    }
+  }
+
+  impl BlockSynchronization for Reader {
+    type Error = Failure;
+
+    fn flush(&mut self) -> Result<(), Failure> {
+      self.0.flush()
+    }
+  }
+
+  let document = request()?;
+  let Ok(mut writer) = Device::boot(Media::NEW, None);
+  assert_eq!(publish(document).run(&mut writer), Ok(Commit::Published));
+  let mut reader = Volume(Reader(writer.0));
+  let record = reopen().run(&mut reader)?;
+  assert_eq!(record.published(), Ok(Some(document)));
+  Ok(())
+}
+
+#[test]
+fn the_retained_receipt_must_match_the_volume_on_replay() -> Result<(), Failure> {
+  let document = request()?;
+  let Ok(mut writer) = Device::boot(Media::NEW, None);
+  let (outcome, confirmed) = publication::submit(document, [0; 16]).run(&mut writer)?;
+  assert_eq!(outcome, Commit::Published);
+  assert_eq!(
+    publication::submit(document, confirmed).run(&mut writer),
+    Ok((Commit::Recovered, confirmed))
+  );
+  let mut changed = document;
+  changed.bytes = *b"changed!";
+  assert_eq!(
+    publication::submit(changed, confirmed).run(&mut writer),
+    Ok((Commit::Conflict, confirmed))
+  );
+  let Ok(mut empty) = Device::boot(Media::NEW, None);
+  assert_eq!(
+    publication::submit(document, confirmed).run(&mut empty),
+    Err(Failure::Damage)
+  );
+  assert_eq!(empty.0.pending.selector, VACANT);
+  assert_eq!(empty.0.pending.body, [0; 512]);
+  Ok(())
+}
+
+#[test]
+fn a_lost_acknowledgement_reconciles_the_retained_record_from_disk() -> Result<(), Failure> {
+  let document = request()?;
+  let Ok(mut writer) = Device::boot(Media::NEW, Some(5));
+  assert_eq!(
+    publication::submit(document, [0; 16]).run(&mut writer),
+    Err(Failure::Lost)
+  );
+  let Ok(mut restarted) = Device::boot(writer.0.durable, None);
+  let (outcome, recovered) = publication::submit(document, [0; 16]).run(&mut restarted)?;
+  assert_eq!(outcome, Commit::Recovered);
+  assert_eq!(publication::verify(&recovered).run(&mut restarted), Ok(()));
   Ok(())
 }

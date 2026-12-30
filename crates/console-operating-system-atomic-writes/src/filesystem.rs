@@ -176,14 +176,7 @@ impl FileSystem for LocalFiles {
   }
 
   fn set_owner(&mut self, at: &Path, owner: Ownership) -> io::Result<()> {
-    let Ok(mode) = transactions::path_access();
-
-    match mode {
-      PathAccess::Scoped => return privileged::set_owner(at, owner),
-      PathAccess::Ordinary => {}
-    }
-
-    transactions::set_owner(at, owner)
+    privileged::set_owner(at, owner)
   }
 
   fn create_folders(&mut self, at: &Path) -> io::Result<()> {
@@ -357,21 +350,12 @@ fn read_file(at: &Path, limit: u64) -> io::Result<Vec<u8>> {
 }
 
 fn read_descriptor(at: &Path) -> io::Result<std::os::fd::OwnedFd> {
-  use rustix::fs::{Mode, OFlags};
-
   let Ok(mode) = transactions::path_access();
-
-  match mode {
-    PathAccess::Scoped => return privileged::open_read_only(at).map(Into::into),
-    PathAccess::Ordinary => {}
-  }
-
-  let descriptor = rustix::fs::open(
-    at,
-    OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
-    Mode::empty(),
-  )?;
-  Ok(descriptor)
+  let file = match mode {
+    PathAccess::Scoped => privileged::open_read_only(at)?,
+    PathAccess::Ordinary => transactions::open_nonblocking_read(at)?,
+  };
+  Ok(file.into())
 }
 
 #[doc = "Attempt one kernel copy to the start of the destination without moving"]
@@ -387,10 +371,26 @@ pub fn copy_range<'input, 'output>(
     std::os::fd::BorrowedFd<'output>,
   ),
 > {
+  copy_range_at(range, 0)
+}
+
+#[doc = "Copy once at a destination offset. Neither file cursor moves."]
+#[must_use = "this effect does nothing until it is run"]
+pub fn copy_range_at<'input, 'output>(
+  range: std::ops::Range<u64>,
+  target: u64,
+) -> impl Effect<
+  u64,
+  io::Error,
+  (
+    std::os::fd::BorrowedFd<'input>,
+    std::os::fd::BorrowedFd<'output>,
+  ),
+> {
   use std::os::fd::BorrowedFd;
 
   move |(source, destination): &mut (BorrowedFd<'_>, BorrowedFd<'_>)| {
-    transactions::copy_range(range, (*source, *destination))
+    transactions::copy_range_at(range, target, (*source, *destination))
   }
 }
 
@@ -569,12 +569,11 @@ pub fn read_exact_at<'file>(
   }
 }
 
-#[cfg(unix)]
 #[must_use = "write the requested bytes without moving the file cursor"]
 pub fn write_all_at<'file>(offset: u64, bytes: &[u8]) -> impl Effect<(), io::Error, &'file File> {
-  use std::os::unix::fs::FileExt;
-
-  move |file: &mut &'file File| file.write_all_at(bytes, offset)
+  move |file: &mut &'file File| {
+    console_operating_system_files_local::write_all_at(file, offset, bytes)
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -851,19 +850,6 @@ pub fn open_staged_copy(at: &Path) -> impl Effect<File, io::Error, LocalFiles> {
       | OFlags::NOFOLLOW
       | OFlags::NONBLOCK;
     let descriptor = rustix::fs::open(at, flags, Mode::RUSR | Mode::WUSR)?;
-    Ok(File::from(descriptor))
-  }
-}
-
-#[doc = "Read from a device without waiting for it to become ready."]
-#[must_use = "this effect does nothing until it is run"]
-pub fn open_nonblocking_reader(at: &Path) -> impl Effect<File, io::Error, LocalFiles> {
-  move |_files: &mut LocalFiles| {
-    use rustix::fs::{Mode, OFlags};
-
-    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let descriptor = rustix::fs::open(at, flags, Mode::empty())?;
-
     Ok(File::from(descriptor))
   }
 }

@@ -46,13 +46,15 @@
 //! machine deciding they are the same hand.
 
 use console_core_atomic_writes::Effect;
-use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_defaults::Store;
+use console_core_schema::{Catalog, Codec, Identity, Schema, Sentinel};
+use console_defaults::{Preference, Store};
+use std::collections::BTreeSet;
 
 pub mod keyboard_socket;
 pub mod wearing;
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct Alphabet {
   pub key: &'static str,
   pub says: &'static str,
@@ -122,11 +124,73 @@ pub const EVERY: [Alphabet; 8] = [
   },
 ];
 
+pub const ALPHABETS: Catalog<Alphabet> = Catalog {
+  entries: &EVERY,
+  key: |item| item.key,
+  label: |item| item.says,
+};
+
 pub const US: &str = "us";
+
+#[doc = "An empty default follows the session. A remembered physical layout has priority."]
+pub const LAYOUT: Preference<Sentinel<LayoutName>> = Preference {
+  key: console_defaults::input::LAYOUT,
+  schema: Sentinel {
+    schema: LayoutName,
+    none: "",
+  },
+  fallback: None,
+};
+
+pub struct LayoutName;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidLayout {
+  Length,
+  Character,
+}
+
+impl Schema for LayoutName {
+  type Value = String;
+  type Encoded = str;
+  type Requirements = ();
+  type Description = core::ops::RangeInclusive<u64>;
+  type Error = InvalidLayout;
+
+  fn describe(&self) -> Result<Self::Description, Never> {
+    Ok(1..=64)
+  }
+
+  fn check(&self, name: &String) -> Result<(), InvalidLayout> {
+    let Ok(lengths) = self.describe();
+    let size = u64::try_from(name.len()).map_err(|_| InvalidLayout::Length)?;
+    lengths
+      .contains(&size)
+      .then_some(())
+      .ok_or(InvalidLayout::Length)?;
+
+    for byte in name.bytes() {
+      match byte {
+        b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-' => {}
+        _ => return Err(InvalidLayout::Character),
+      }
+    }
+
+    Ok(())
+  }
+
+  fn read(&self, name: &str, _: &mut ()) -> Result<String, InvalidLayout> {
+    Ok(name.to_owned())
+  }
+
+  fn write(&self, name: &String, _: &mut ()) -> Result<String, InvalidLayout> {
+    Ok(name.clone())
+  }
+}
 
 pub const UNLESS_TOLD: &str = "latin,thai";
 
-const SETTING: &str = "alphabets";
+pub const SETTING: &str = "alphabets";
 
 const SHELF_UPRIGHT: &str = "special";
 
@@ -139,7 +203,14 @@ pub enum Orientation {
 }
 
 pub fn one(key: &str) -> Result<Option<&'static Alphabet>, Never> {
-  Ok(EVERY.iter().find(|alphabet| alphabet.key == key))
+  ALPHABETS.entry(key)
+}
+
+#[doc = "The first position of a key in the installed keyboard order."]
+pub fn position(walk: &[&'static Alphabet], key: &str) -> Result<Option<u64>, Never> {
+  Identity::<&str>::SCHEMA
+    .position_by_key(walk, &key, |alphabet| alphabet.key)
+    .run(&mut ())
 }
 
 pub fn latin() -> Result<&'static Alphabet, Never> {
@@ -148,80 +219,102 @@ pub fn latin() -> Result<&'static Alphabet, Never> {
   Ok(first)
 }
 
-pub fn read(said: &str) -> Result<Vec<&'static Alphabet>, Never> {
-  let asked: Vec<&str> = said.split(',').map(str::trim).collect();
+#[doc = "An ordered set of installed alphabets. Latin always comes first."]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed(Vec<&'static Alphabet>);
 
-  Ok(
-    EVERY
-      .iter()
-      .reject(|alphabet| alphabet.key != LATIN && !asked.contains(&alphabet.key))
-      .collect(),
-  )
+impl Installed {
+  pub fn alphabets(&self) -> Result<&[&'static Alphabet], Never> {
+    Ok(&self.0)
+  }
+
+  fn keys(&self) -> Result<Vec<&'static str>, Never> {
+    Ok(self.0.iter().map(|alphabet| alphabet.key).collect())
+  }
 }
 
-#[must_use = "this effect does nothing until it is run"]
+pub struct AlphabetSet;
+
+impl AlphabetSet {
+  fn installed(&self, mut asked: BTreeSet<&str>) -> Result<Installed, Never> {
+    let _ = asked.insert(LATIN);
+    let Ok(all) = self.describe();
+    let kept = all
+      .iter()
+      .flat_map(|alphabet| asked.get(alphabet.key).map(|_| alphabet))
+      .collect();
+    Ok(Installed(kept))
+  }
+}
+
+impl Schema for AlphabetSet {
+  type Value = Installed;
+  type Description = &'static [Alphabet];
+  type Encoded = str;
+  type Error = Never;
+  type Requirements = ();
+
+  fn describe(&self) -> Result<Self::Description, Never> {
+    ALPHABETS.describe()
+  }
+
+  fn check(&self, _: &Installed) -> Result<(), Never> {
+    Ok(())
+  }
+
+  fn read(&self, said: &str, _: &mut ()) -> Result<Installed, Never> {
+    self.installed(said.split(',').map(str::trim).collect())
+  }
+
+  fn write(&self, installed: &Installed, _: &mut ()) -> Result<String, Never> {
+    let Ok(keys) = installed.keys();
+    Ok(keys.join(","))
+  }
+}
+
+pub fn read(said: &str) -> Result<Vec<&'static Alphabet>, Never> {
+  let Ok(installed) = AlphabetSet.decode(said);
+  Ok(installed.0)
+}
+
+pub fn preference() -> Result<Preference<AlphabetSet>, Never> {
+  let Ok(fallback) = AlphabetSet.decode(UNLESS_TOLD);
+  Ok(Preference {
+    key: SETTING,
+    schema: AlphabetSet,
+    fallback,
+  })
+}
+
+#[must_use = "read the selection from the supplied defaults store"]
 pub fn current<Dependency: Store>() -> impl Effect<Vec<&'static Alphabet>, Never, Dependency> {
   |settings: &mut Dependency| {
-    let told = console_defaults::setting(SETTING).run(settings)?;
-
-    let said = match told {
-      Some(said) => said,
-      None => UNLESS_TOLD.to_string(),
-    };
-
-    read(&said)
+    let Ok(alphabets) = preference();
+    let Ok(selected) = alphabets.current().run(settings);
+    Ok(selected.0)
   }
 }
 
-#[must_use = "this effect does nothing until it is run"]
+#[must_use = "normalize the selection before saving it"]
 pub fn choose<Dependency: Store>(keys: &[&str]) -> impl Effect<(), Never, Dependency> {
   move |settings: &mut Dependency| {
-    let Ok(kept) = read(&keys.join(","));
-    let said: Vec<&str> = kept.iter().map(|alphabet| alphabet.key).collect();
-
-    console_defaults::set(console_defaults::Setting {
-      key: SETTING,
-      value: &said.join(","),
-    })
-    .run(settings)
-  }
-}
-
-enum Selection {
-  Selected,
-  Absent,
-}
-
-impl From<bool> for Selection {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::Selected,
-      false => Self::Absent,
-    }
+    let Ok(alphabets) = preference();
+    let asked = keys.iter().flat_map(|key| key.split(',')).map(str::trim);
+    let Ok(selected) = AlphabetSet.installed(asked.collect());
+    alphabets.choose(selected).run(settings)
   }
 }
 
 pub fn toggle(now: &[&'static Alphabet], key: &str) -> Result<Vec<&'static str>, Never> {
-  let selection = Selection::from(now.iter().any(|alphabet| alphabet.key == key));
+  let mut keys: BTreeSet<&str> = now.iter().map(|alphabet| alphabet.key).collect();
 
-  let keys: Vec<&str> = match selection {
-    Selection::Selected => now
-      .iter()
-      .map(|alphabet| alphabet.key)
-      .reject(|kept| *kept == key)
-      .collect(),
-    Selection::Absent => {
-      let mut keys: Vec<&str> = now.iter().map(|alphabet| alphabet.key).collect();
+  match keys.take(key) {
+    Some(_) => {}
+    None => keys.extend(key.split(',').map(str::trim)),
+  }
 
-      keys.push(key);
-
-      keys
-    }
-  };
-
-  let Ok(kept) = read(&keys.join(","));
-
-  Ok(kept.iter().map(|alphabet| alphabet.key).collect())
+  let Ok(kept) = AlphabetSet.installed(keys);
+  kept.keys()
 }
 
 pub fn walk(alphabets: &[&'static Alphabet], held: Orientation) -> Result<Vec<String>, Never> {
@@ -250,12 +343,57 @@ pub fn describe(alphabets: &[&'static Alphabet]) -> Result<String, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_schema::SentinelError::Inner;
   use std::collections::BTreeSet;
 
   fn keys(said: &str) -> Result<Vec<&'static str>, Never> {
     let Ok(kept) = read(said);
 
     Ok(kept.iter().map(|alphabet| alphabet.key).collect())
+  }
+
+  #[test]
+  fn physical_layout_names_are_single_components_or_an_empty_override() {
+    assert_eq!(LAYOUT.schema.decode(""), Ok(None));
+    assert_eq!(LAYOUT.schema.encode(&None).as_deref(), Ok(""));
+    assert_eq!(
+      LAYOUT.schema.decode("../x"),
+      Err(Inner(InvalidLayout::Character))
+    );
+    assert_eq!(
+      LAYOUT.schema.decode(&"a".repeat(65)),
+      Err(Inner(InvalidLayout::Length))
+    );
+    assert_eq!(
+      LAYOUT.schema.encode(&Some(String::new())),
+      Err(Inner(InvalidLayout::Length))
+    );
+
+    for alphabet in &EVERY {
+      let name = Some(alphabet.xkb.to_owned());
+      assert_eq!(
+        console_core_schema::laws::round_trip(&LAYOUT.schema, &name),
+        Ok(())
+      );
+    }
+  }
+
+  #[test]
+  fn alphabet_sets_have_one_canonical_spelling() {
+    let input = "thai,greek,missing,thai, greek ";
+    let Ok(selected) = AlphabetSet.decode(input);
+    assert_eq!(
+      AlphabetSet.encode(&selected).as_deref(),
+      Ok("latin,greek,thai")
+    );
+    assert_eq!(
+      console_core_schema::laws::round_trip(&AlphabetSet, &selected),
+      Ok(())
+    );
+    assert_eq!(
+      console_core_schema::laws::idempotent(&AlphabetSet, input),
+      Ok(())
+    );
   }
 
   #[test]
@@ -278,15 +416,15 @@ mod tests {
   fn every_alphabet_carries_a_layout_the_compositor_would_take() {
     for alphabet in &EVERY {
       assert!(!alphabet.xkb.is_empty(), "{} has no xkb name", alphabet.key);
-      assert!(
-        alphabet
-          .xkb
-          .chars()
-          .all(|letter| letter.is_ascii_lowercase()),
-        "{} is not a layout name: {}",
-        alphabet.key,
-        alphabet.xkb
-      );
+
+      for letter in alphabet.xkb.chars() {
+        assert!(
+          letter.is_ascii_lowercase(),
+          "{} is not a layout name: {}",
+          alphabet.key,
+          alphabet.xkb
+        );
+      }
     }
   }
 

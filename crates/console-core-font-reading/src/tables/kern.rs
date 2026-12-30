@@ -65,18 +65,9 @@ impl<'a> Kern<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum KerningFormat {
+pub enum KerningFormat {
   OpenType,
   Aat,
-}
-
-impl From<bool> for KerningFormat {
-  fn from(is_aat: bool) -> Self {
-    match is_aat {
-      true => Self::Aat,
-      false => Self::OpenType,
-    }
-  }
 }
 
 #[derive(Clone)]
@@ -159,12 +150,12 @@ pub enum Subtable<'a> {
 }
 
 impl ReadArgs for Subtable<'_> {
-  type Arguments = bool;
+  type Arguments = KerningFormat;
 }
 
 impl<'a> FontReadWithArgs<'a> for Subtable<'a> {
   fn read_with_args(data: FontData<'a>, args: &Self::Arguments) -> Result<Self, ReadError> {
-    Self::read_format(data, KerningFormat::from(*args))
+    Self::read_format(data, *args)
   }
 }
 
@@ -360,14 +351,14 @@ pub enum SubtableKind<'a> {
 }
 
 impl ReadArgs for SubtableKind<'_> {
-  type Arguments = (u8, bool);
+  type Arguments = (u8, KerningFormat);
 }
 
 impl<'a> FontReadWithArgs<'a> for SubtableKind<'a> {
   fn read_with_args(data: FontData<'a>, args: &Self::Arguments) -> Result<Self, ReadError> {
-    let (format, is_aat) = *args;
+    let (format, kerning) = *args;
 
-    Self::read_format(data, format, KerningFormat::from(is_aat))
+    Self::read_format(data, format, kerning)
   }
 }
 

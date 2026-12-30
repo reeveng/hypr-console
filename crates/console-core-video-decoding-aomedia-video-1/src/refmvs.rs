@@ -1586,7 +1586,7 @@ pub(crate) fn rav1d_refmvs_find(
     global: globalmv_ctx,
   };
   let Ok(contexts) = matches.contexts();
-  complete_motion_candidates(mvstack, cnt, ctx, contexts, fallback, motion_bounds)
+  finalize_motion_candidates(mvstack, cnt, ctx, contexts, fallback, motion_bounds)
 }
 
 fn rav1d_refmvs_find_for_bw(bw4: i32) -> core::result::Result<u32, Never> {
@@ -1667,7 +1667,7 @@ struct MotionContexts {
   global: i32,
 }
 
-fn complete_motion_candidates(
+fn finalize_motion_candidates(
   mvstack: &mut [RefMvsCandidate; 8],
   count: &mut u8,
   context: &mut i32,
@@ -1679,7 +1679,7 @@ fn complete_motion_candidates(
 
   match secondary {
     1.. => {
-      complete_compound_motion(mvstack, count, &fallback)?;
+      fill_compound_motion(mvstack, count, &fallback)?;
       let Ok(active) = console_core_number_conversion::index(*count);
       let candidates = mvstack.get_mut(..active).ok_or(EINVAL)?;
 
@@ -1764,7 +1764,7 @@ fn prepare_reference_sign(
   Ok(())
 }
 
-fn complete_compound_motion(
+fn fill_compound_motion(
   stack: &mut [RefMvsCandidate; 8],
   count: &mut u8,
   fallback: &MotionFallbackEdges<'_>,

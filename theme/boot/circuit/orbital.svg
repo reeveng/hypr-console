@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="840" viewBox="0 0 600 420">
+  <title>Orbital Circuit</title>
+  <desc>A wedge-shaped sports car follows a rising bend that becomes the ring of a striped planet.</desc>
+  <style>
+    .ink { fill: #11111b; color: #11111b }
+    .light { fill: #fff2cd }
+    .sun { fill: #ffb14d }
+    .shade { fill: #ff6175 }
+  </style>
+  <g class="light">
+    <g transform="rotate(-16 270 145)">
+      <!-- Planet -->
+      <circle class="sun" cx="270" cy="133" r="111"/>
+      <clipPath id="disc"><circle cx="270" cy="133" r="111"/></clipPath>
+      <path class="shade" d="M158 129H382V139H158ZM158 146H382V155H158ZM158 207H382V222H158ZM158 228H382V238H158Z" clip-path="url(#disc)"/>
+      <path class="ink" d="M142 75H395V78H142ZM142 91H395V95H142ZM142 107H395V112H142ZM142 123H395V129H142ZM142 139H395V146H142ZM142 155H395V207H142ZM142 222H395V228H142ZM142 238H395V245H142Z"/>
+      <!-- The ring opens into the road. -->
+      <path d="M389 114C535 132 401 174 224 171C-5 170 -55 246 210 399L472 420C39 224 54 204 248 199C487 190 598 116 389 114Z"/>
+      <path class="ink" d="M429 121C552 142 395 179 221 177C10 176 -15 244 263 407L431 421C-2 219 44 196 248 191C450 186 561 129 429 121Z"/>
+    </g>
+    <!-- Rear three-quarter view -->
+    <g transform="translate(160 237) rotate(10) scale(0.94)">
+      <path class="ink" stroke="currentColor" stroke-width="14" stroke-linejoin="round" d="M0 64L12 42L60 32L101 8H167L215 31L232 39L228 88L211 93L203 108L176 110L167 102H112L99 109H78L63 94L27 83L12 80Z"/>
+      <path d="M0 64L12 42L58 32L99 9L111 6H167L214 32L228 35L235 51L93 59L63 43L20 50L8 65Z"/>
+      <path class="ink" d="M65 36L103 14L83 47ZM110 14H163L203 36L102 44Z"/>
+      <path d="M35 55L65 52L80 62L69 66L62 80L35 74Z"/>
+      <path class="ink" d="M40 60L65 58L56 70Z"/>
+      <path d="M99 78L231 69L226 85L99 94ZM89 90C89 72 69 67 72 86C75 104 90 110 89 90ZM27 70C26 54 12 53 14 67C16 82 28 87 27 70Z"/>
+      <path class="ink" d="M88 43L241 36L232 69L102 76Z"/>
+      <path d="M96 50L235 42L233 48L103 57Z"/>
+      <path class="sun" d="M108 62L145 59V70L108 73ZM190 56L226 54L225 65L190 67Z"/>
+      <path class="ink" d="M118 59V74H121V59ZM129 58V74H132V58ZM204 53V68H207V53ZM215 52V67H218V52Z"/>
+      <path class="ink" d="M150 79L187 77L183 85L154 87Z"/>
+      <path class="ink" stroke="currentColor" stroke-width="6" d="M76 30L234 25V40L90 44Z"/>
+      <path d="M79 32L234 26L242 33L91 40Z"/>
+    </g>
+  </g>
+</svg>

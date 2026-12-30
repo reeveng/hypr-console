@@ -1,7 +1,7 @@
 //! Map pointer gestures to text selection.
 
 use console_core_time::ElapsedTime;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_core_geometry::Point;
 use console_core_never::Never;

@@ -24,11 +24,12 @@ use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
-use console_core_time::ElapsedTime;
 #[cfg(feature = "std")]
-use console_core_time::{MonotonicClock, monotonic_time};
+use console_core_time::{ElapsedTime, MonotonicClock, monotonic_time};
+
 #[cfg(feature = "std")]
-use std::time::Instant;
+#[doc = "The instant observed by [`SystemMonotonicClock`]. Portable callers use their [`MonotonicClock`]'s associated instant."]
+pub type Instant = std::time::Instant;
 
 pub trait Clock {
   fn elapsed(&self) -> Result<Duration, Never>;

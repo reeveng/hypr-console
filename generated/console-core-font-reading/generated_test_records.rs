@@ -117,7 +117,7 @@ impl<'a> BasicTable<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(BasicTable::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - BasicTable::MIN_SIZE;
 
 impl Default for BasicTable<'_> {
     fn default() -> Self {
@@ -180,10 +180,10 @@ pub struct SimpleRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<SimpleRecord>() == 6);
-  assert!(core::mem::align_of::<SimpleRecord>() == 1);
-  assert!(core::mem::offset_of!(SimpleRecord, val1) == 0);
-  assert!(core::mem::offset_of!(SimpleRecord, va2) == 2);
+  let _: [(); 6] = [(); core::mem::size_of::<SimpleRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<SimpleRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(SimpleRecord, val1)];
+  let _: [(); 2] = [(); core::mem::offset_of!(SimpleRecord, va2)];
 };
 
 impl SimpleRecord {
@@ -316,11 +316,11 @@ pub struct ContainsOffsets {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<ContainsOffsets>() == 8);
-  assert!(core::mem::align_of::<ContainsOffsets>() == 1);
-  assert!(core::mem::offset_of!(ContainsOffsets, off_array_count) == 0);
-  assert!(core::mem::offset_of!(ContainsOffsets, array_offset) == 2);
-  assert!(core::mem::offset_of!(ContainsOffsets, other_offset) == 4);
+  let _: [(); 8] = [(); core::mem::size_of::<ContainsOffsets>()];
+  let _: [(); 1] = [(); core::mem::align_of::<ContainsOffsets>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(ContainsOffsets, off_array_count)];
+  let _: [(); 2] = [(); core::mem::offset_of!(ContainsOffsets, array_offset)];
+  let _: [(); 4] = [(); core::mem::offset_of!(ContainsOffsets, other_offset)];
 };
 
 impl ContainsOffsets {
@@ -444,7 +444,7 @@ impl<'a> VarLenItem<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(VarLenItem::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - VarLenItem::MIN_SIZE;
 
 impl Default for VarLenItem<'_> {
     fn default() -> Self {

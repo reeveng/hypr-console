@@ -60,7 +60,6 @@ console-core-state-machine.workspace = true
 console-battery.workspace = true
 console-defaults.workspace = true
 console-core-number-conversion.workspace = true
-console-core-reconnect.workspace = true
 console-default-applications.workspace = true
 console-notifications-client.workspace = true
 console-waiting.workspace = true
@@ -68,8 +67,6 @@ console-panel-user-interface.workspace = true
 console-events-client.workspace = true
 console-program-contract.workspace = true
 console-core-atomic-writes.workspace = true
-console-core-filesystem-contract = { path = "../console-core-filesystem-contract" }
-console-core-bounded-reads.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-places.workspace = true
 serde = { version = "1", features = ["derive"] }

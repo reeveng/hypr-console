@@ -13,6 +13,7 @@ name = "console_battery"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-schema.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-initialization-files.workspace = true

@@ -10,7 +10,7 @@
 //! someone else holds, so a stick held for exactly one second scrolls exactly
 //! as far as the arithmetic says, every run, on any machine.
 
-use console_core_iteration::reject::*;
+use console_core_schema::{Identity, Schema};
 use std::collections::BTreeMap;
 
 use console_core_never::Never;
@@ -19,23 +19,40 @@ use console_input_event_devices::{EventType, InputEvent};
 use crate::capture::Descriptor;
 use crate::devices::{Has, Sink};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connection {
+  Plugged,
+  Unplugged,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Device {
   pub path: String,
   pub waiting: Vec<InputEvent>,
-  pub plugged: bool,
+  connection: Connection,
 }
 
 impl Device {
+  pub fn connection(&self) -> Result<Connection, Never> {
+    Ok(self.connection)
+  }
+
+  fn visible_path(&self) -> Result<Option<&str>, Never> {
+    Ok(match self.connection {
+      Connection::Plugged => Some(&self.path),
+      Connection::Unplugged => None,
+    })
+  }
+
   pub fn unplug(&mut self) -> Result<(), Never> {
-    self.plugged = false;
+    self.connection = Connection::Unplugged;
     self.waiting.clear();
 
     Ok(())
   }
 
   pub fn plug(&mut self) -> Result<(), Never> {
-    self.plugged = true;
+    self.connection = Connection::Plugged;
 
     Ok(())
   }
@@ -68,7 +85,7 @@ impl World {
           let device = Device {
             path: format!("/dev/input/event{number}"),
             waiting: Vec::new(),
-            plugged: true,
+            connection: Connection::Plugged,
           };
           (role.clone(), device)
         })
@@ -82,32 +99,36 @@ impl World {
       self
         .devices
         .values()
-        .reject(|device| !device.plugged)
-        .map(|device| device.path.clone())
+        .flat_map(|device| {
+          let Ok(path) = device.visible_path();
+          path.map(str::to_owned)
+        })
         .collect(),
     )
   }
 
   pub fn role_at(&self, path: &str) -> Result<Option<&str>, Never> {
-    Ok(
-      self
-        .devices
-        .iter()
-        .reject(|(_, device)| device.path != path)
-        .find(|(_, device)| device.plugged)
-        .map(|(role, _)| role.as_str()),
-    )
+    Ok(self.devices.iter().find_map(|(role, device)| {
+      let Ok(visible) = device.visible_path();
+      let Ok(selected) =
+        Identity::SCHEMA.when_equivalent(&visible, &Some(path), || role.as_str());
+      selected
+    }))
+  }
+
+  fn events_for<'a>(
+    &'a self,
+    role: &'a str,
+  ) -> Result<impl Iterator<Item = Written> + 'a, Never> {
+    Ok(self.log.iter().flat_map(move |(said, event)| {
+      let Ok(selected) = Identity::SCHEMA.when_equivalent(&said.as_str(), &role, || *event);
+      selected
+    }))
   }
 
   pub fn writes_by(&self, role: &str) -> Result<Vec<Written>, Never> {
-    Ok(
-      self
-        .log
-        .iter()
-        .reject(|(said, _)| said != role)
-        .map(|(_, what)| *what)
-        .collect(),
-    )
+    let Ok(events) = self.events_for(role);
+    Ok(events.collect())
   }
 
   pub fn of_kind(
@@ -116,13 +137,14 @@ impl World {
     kind: EventType,
     code: Option<u16>,
   ) -> Result<Vec<Written>, Never> {
-    let written = self.writes_by(role)?;
-
+    let Ok(events) = self.events_for(role);
     Ok(
-      written
-        .into_iter()
-        .reject(|what| what.kind != kind)
-        .reject(|what| !code.is_none_or(|wanted| what.code == wanted))
+      events
+        .flat_map(|event| {
+          let key = (event.kind, code.map(|_| event.code));
+          let Ok(selected) = Identity::SCHEMA.when_equivalent(&key, &(kind, code), || event);
+          selected
+        })
         .collect(),
     )
   }
@@ -140,7 +162,7 @@ impl Sink for World {
   }
 
   fn has(&self, role: &str) -> Has {
-    Has::from(self.devices.contains_key(role))
+    Has::from(self.devices.get(role))
   }
 
   fn write(&mut self, role: &str, kind: EventType, code: u16, value: i32) {
@@ -232,11 +254,22 @@ mod tests {
       .devices
       .get_mut("pad")
       .ok_or(GamepadError::NotFound("pad"))?;
+    assert_eq!(pad.connection(), Ok(Connection::Plugged));
+    pad.waiting.push(InputEvent::REPORT);
     let Ok(()) = pad.unplug();
+    assert_eq!(pad.connection(), Ok(Connection::Unplugged));
+    assert_eq!(pad.drain(), Ok(Vec::new()));
     let Ok(plugged) = world.plugged();
 
     assert_eq!(world.role_at(&path), Ok(None));
     assert!(!plugged.contains(&path));
+
+    let disconnected = world
+      .devices
+      .get_mut("pad")
+      .ok_or(GamepadError::NotFound("pad"))?;
+    let Ok(()) = disconnected.plug();
+    assert_eq!(world.role_at(&path), Ok(Some("pad")));
 
     Ok(())
   }

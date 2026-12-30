@@ -106,13 +106,14 @@
 //! line drawn on top of it.
 
 use console_core_arithmetic::{Percent, Portion, WithinLimitsAdd};
-use console_core_computer_concepts::Equality;
+mod monitor;
+use console_core_state_machine::SingleEffectMachine;
 use console_core_time::Duration;
-use console_core_time::ElapsedTime;
+use monitor::{Event, Monitor, Output, Run, Source};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::thread::{Builder, ScopedJoinHandle};
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_concurrency::Effect;
 use console_core_never::Never;
@@ -223,95 +224,35 @@ pub enum Ended {
   No,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Watching {
   bar: Bar,
-  ahead: Option<Ahead>,
-  doing: String,
-  started: Instant,
-  said: u16,
-  ended: Ended,
+  run: Run,
 }
 
 impl Watching {
-  pub fn of(many: u32, now: Instant) -> Result<Self, Never> {
-    let Ok(bar) = Bar::of(many);
-
-    Ok(Watching {
-      bar,
-      ahead: None,
-      doing: String::new(),
-      started: now,
-      said: 0,
-      ended: Ended::No,
-    })
+  pub fn of(many: u32, _now: Instant) -> Result<Self, Never> {
+    let Ok(watched) = console_terminal_progress::detect_terminal();
+    let Ok(initial) = Monitor::initialize(&(watched, many), None);
+    Ok(initial.state)
   }
 
   pub fn on(&mut self, ahead: &Ahead, doing: &str, now: Instant) -> Result<(), Never> {
-    let Ok(at) = ahead.far();
-
-    self.ahead = Some(ahead.clone());
-    self.started = now;
-    self.said = at;
-    self.doing = doing.to_string();
-
-    let Ok(along) = ahead.along(Duration::ZERO);
-    let Ok(into) = percent_of(along);
-
-    self.bar.onto(doing, into)
-  }
-
-  pub fn ended(&self) -> Result<Ended, Never> {
-    Ok(self.ended)
+    let Ok(_) = self.dispatch(Event::Begin {
+      ahead: ahead.clone(),
+      label: doing.to_owned(),
+      now,
+    });
+    Ok(())
   }
 
   fn redraw(&mut self, now: Instant) -> Result<(), Never> {
-    match self.ended {
-      Ended::Yes => return Ok(()),
-      Ended::No => {}
-    }
-
-    let ahead = match &self.ahead {
-      Some(ahead) => ahead,
-      None => return Ok(()),
-    };
-
-    let elapsed = now.time_since_or_zero(self.started);
-    let Ok(along) = ahead.along(elapsed);
-    let Ok(expecting) = ahead.expecting();
-    let Ok(late) = late(elapsed, expecting);
-    let Ok(into) = percent_of(along);
-
-    self.bar.set_progress(into, &late)
+    let Ok(_) = self.dispatch(Event::Tick(Source::Timer, now));
+    Ok(())
   }
 
   pub fn tick(&mut self, now: Instant) -> Result<Option<Progress>, Never> {
-    let Ok(()) = self.redraw(now);
-
-    match self.ended {
-      Ended::Yes => Ok(None),
-      Ended::No => self.progress(now),
-    }
-  }
-
-  fn progress(&mut self, now: Instant) -> Result<Option<Progress>, Never> {
-    let ahead = match &self.ahead {
-      Some(ahead) => ahead,
-      None => return Ok(None),
-    };
-    let Ok(far) = ahead.along(now.time_since_or_zero(self.started));
-
-    match Equality::from(far == self.said) {
-      Equality::Equal => Ok(None),
-      Equality::Unequal => {
-        self.said = far;
-
-        Ok(Some(Progress {
-          permille: far,
-          label: self.doing.clone(),
-        }))
-      }
-    }
+    self.dispatch(Event::Tick(Source::Device, now))
   }
 
   pub fn quiet(&mut self) -> Result<(), Never> {
@@ -319,9 +260,24 @@ impl Watching {
   }
 
   pub fn ending(&mut self) -> Result<(), Never> {
-    self.ended = Ended::Yes;
+    let Ok(_) = self.dispatch(Event::End);
+    Ok(())
+  }
 
-    self.bar.wiped()
+  fn dispatch(&mut self, event: Event) -> Result<Option<Progress>, Never> {
+    let Ok(output) = Monitor::apply_to(self, event);
+
+    match output {
+      Some(Output::Update { ending, report }) => {
+        let Ok(()) = self.bar.present(ending);
+        Ok(report)
+      }
+      Some(Output::Wipe) => {
+        let Ok(()) = self.bar.wiped();
+        Ok(None)
+      }
+      None => Ok(None),
+    }
   }
 }
 
@@ -386,12 +342,14 @@ pub fn ending(watching: &Mutex<Watching>) -> Result<(), Never> {
 
 struct Drawing<'watch, 'scope> {
   watching: &'watch Mutex<Watching>,
-  stop: Option<SyncSender<()>>,
   worker: DrawingWorker<'scope>,
 }
 
 enum DrawingWorker<'scope> {
-  Running(ScopedJoinHandle<'scope, ()>),
+  Running {
+    stop: SyncSender<()>,
+    handle: ScopedJoinHandle<'scope, ()>,
+  },
   StartFailed(std::io::Error),
   Stopped,
 }
@@ -399,11 +357,12 @@ enum DrawingWorker<'scope> {
 impl Drawing<'_, '_> {
   fn stop(&mut self) -> Result<Option<DrawingFault>, Never> {
     let worker = std::mem::replace(&mut self.worker, DrawingWorker::Stopped);
-    drop(self.stop.take());
 
     let issue = match worker {
-      DrawingWorker::Running(running) => {
-        match console_program_lifetime::threads::join_scoped(running) {
+      DrawingWorker::Running { stop, handle } => {
+        drop(stop);
+
+        match console_program_lifetime::threads::join_scoped(handle) {
           Ok(()) => None,
           Err(fault) => Some(DrawingFault::Panic(fault)),
         }
@@ -453,9 +412,8 @@ pub fn while_drawing<Context, Value>(
         });
       let mut drawing = Drawing {
         watching,
-        stop: Some(stop),
         worker: match worker {
-          Ok(started) => DrawingWorker::Running(started),
+          Ok(handle) => DrawingWorker::Running { stop, handle },
           Err(fault) => DrawingWorker::StartFailed(fault),
         },
       };
@@ -701,40 +659,128 @@ mod tests {
     );
   }
 
+  fn two_checks() -> Result<Ahead, Never> {
+    let Ok(carried) = crate::lasting::reading("010-one 1000\n020-two 1000\n");
+    Ahead::from(&crate::lasting::Lengths::default(), &carried, &[&ONE, &TWO])
+  }
+
+  #[derive(Debug)]
+  struct ClockOverflow;
+
+  fn half_second_later(now: Instant) -> Result<Instant, ClockOverflow> {
+    now
+      .checked_add(Duration::from_millis(500))
+      .ok_or(ClockOverflow)
+  }
+
   #[test]
-  fn a_tick_hands_over_the_progress_for_the_current_check() {
+  fn a_new_check_resets_reporting_and_ending_stops_both_readers() -> Result<(), ClockOverflow> {
+    use console_terminal_progress::{Ending, Watched};
+
+    let Ok(now) = SystemMonotonicClock::run(monotonic_time());
+    let later = half_second_later(now)?;
+    let Ok(mut ahead) = two_checks();
+    let Ok(initial) = Monitor::initialize(&(Watched::Screen, 2), None);
+    let mut watching = initial.state;
+    let begin = |estimate: &Ahead, label: &str| Event::Begin {
+      ahead: estimate.clone(),
+      label: label.to_owned(),
+      now,
+    };
+    let redraw = || {
+      Ok(Some(Output::Update {
+        ending: Some(Ending::Again),
+        report: None,
+      }))
+    };
+    assert_eq!(
+      Monitor::apply_to(&mut watching, Event::Tick(Source::Device, now)),
+      Ok(None)
+    );
+    assert_eq!(
+      Monitor::apply_to(&mut watching, begin(&ahead, ONE.name)),
+      redraw()
+    );
+    let Ok(()) = ahead.finished(Duration::from_secs(1));
+    assert_eq!(
+      Monitor::apply_to(&mut watching, begin(&ahead, TWO.name)),
+      redraw()
+    );
+    assert_eq!(
+      Monitor::apply_to(&mut watching, Event::Tick(Source::Device, now)),
+      redraw()
+    );
+    assert_eq!(
+      Monitor::apply_to(&mut watching, Event::Tick(Source::Timer, later)),
+      redraw()
+    );
+    let Ok(permille) = ahead.along(Duration::from_millis(500));
+    let update = Output::Update {
+      ending: Some(Ending::Again),
+      report: Some(Progress {
+        permille,
+        label: TWO.name.to_owned(),
+      }),
+    };
+    assert_eq!(
+      Monitor::apply_to(&mut watching, Event::Tick(Source::Device, later)),
+      Ok(Some(update))
+    );
+    assert_eq!(
+      Monitor::apply_to(&mut watching, Event::End),
+      Ok(Some(Output::Wipe))
+    );
+
+    for event in [
+      Event::End,
+      begin(&ahead, ONE.name),
+      Event::Tick(Source::Timer, later),
+      Event::Tick(Source::Device, later),
+    ] {
+      assert_eq!(Monitor::apply_to(&mut watching, event), Ok(None));
+    }
+
+    assert_eq!(watching.ended(), Ok(Ended::Yes));
+    Ok(())
+  }
+
+  #[test]
+  fn a_tick_hands_over_the_progress_for_the_current_check() -> Result<(), ClockOverflow> {
     let Ok(now) = SystemMonotonicClock::run(monotonic_time());
     let Ok(mut watching) = Watching::of(2, now);
-    let Ok(carried) = crate::lasting::reading("010-one 1000\n020-two 1000\n");
-    let Ok(ahead) = Ahead::from(&crate::lasting::Lengths::default(), &carried, &[&ONE, &TWO]);
+    let Ok(ahead) = two_checks();
     let Ok(()) = watching.on(&ahead, ONE.name, now);
-    watching.said = u16::MAX;
+    let later = half_second_later(now)?;
 
-    let Ok(said) = watching.tick(now);
+    assert_eq!(watching.tick(now), Ok(None));
+    let Ok(()) = watching.redraw(later);
+    let Ok(said) = watching.tick(later);
 
     assert_eq!(
       said.as_ref().map(|progress| progress.label.as_str()),
       Some(ONE.name)
     );
+    assert_eq!(watching.tick(later), Ok(None));
+    Ok(())
   }
 
   #[test]
-  fn a_command_sent_after_the_run_has_ended_does_not_draw_the_strip_back() {
+  fn a_command_after_shutdown_cannot_restore_the_strip() -> Result<(), ClockOverflow> {
     let Ok(now) = SystemMonotonicClock::run(monotonic_time());
     let Ok(mut watching) = Watching::of(2, now);
-    let Ok(carried) = crate::lasting::reading("010-one 1000\n020-two 1000\n");
-    let Ok(ahead) = Ahead::from(&crate::lasting::Lengths::default(), &carried, &[&ONE, &TWO]);
+    let Ok(ahead) = two_checks();
     let Ok(()) = watching.on(&ahead, ONE.name, now);
-    watching.said = u16::MAX;
+    let later = half_second_later(now)?;
     let Ok(()) = watching.ending();
 
-    let Ok(said) = watching.tick(now);
+    let Ok(said) = watching.tick(later);
 
     assert_eq!(
       said, None,
       "the run had ended and its strip been taken off the device, and the next command \
              written after that put it back"
     );
+    Ok(())
   }
 
   #[test]

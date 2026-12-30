@@ -1,0 +1,27 @@
+warning: review `Pending` for an implicit operation lifecycle (generation, pending)
+  --> $DIR/candidates.rs:3:8
+   |
+LL | struct Pending { generation: u64, pending: Option<String> }
+   |        ^^^^^^^
+   |
+   = help: consider a state enum or a generation-checked slot with explicit start, completion, cancellation and recovery transitions
+   = note: `#[warn(explicit122_implicit_state_machine)]` on by default
+
+warning: review `Worker` for an implicit operation lifecycle (reply)
+  --> $DIR/candidates.rs:4:8
+   |
+LL | struct Worker { reply: Option<std::sync::mpsc::Receiver<u32>> }
+   |        ^^^^^^
+   |
+   = help: consider a state enum or a generation-checked slot with explicit start, completion, cancellation and recovery transitions
+
+warning: review `Flags` for an implicit operation lifecycle (running, cancelled)
+  --> $DIR/candidates.rs:5:8
+   |
+LL | struct Flags { running: bool, cancelled: bool }
+   |        ^^^^^
+   |
+   = help: consider a state enum or a generation-checked slot with explicit start, completion, cancellation and recovery transitions
+
+warning: 3 warnings emitted
+

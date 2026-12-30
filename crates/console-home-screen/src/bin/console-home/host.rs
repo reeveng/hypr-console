@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::Path;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_applications::found::{DiscoveryServices, LocalDiscovery};
 use console_compositor::LocalCompositor;

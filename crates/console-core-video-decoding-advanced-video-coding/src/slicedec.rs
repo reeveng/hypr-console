@@ -3306,13 +3306,14 @@ impl<'a> SliceDecoder<'a> {
         SliceType::P | SliceType::Sp | SliceType::B => {
           let next = self.read_skip_run(reader, address..total)?;
 
-          match Equality::from(next == address) {
-            Equality::Unequal
-              if matches!(reader.more_rbsp_data(), Ok(Remaining::TrailingBits)) =>
-            {
-              return Ok(());
-            }
-            Equality::Equal | Equality::Unequal => {}
+          let Ok(after_skip) = match Equality::from(next == address) {
+            Equality::Equal => Ok(Remaining::Payload),
+            Equality::Unequal => reader.more_rbsp_data(),
+          };
+
+          match after_skip {
+            Remaining::TrailingBits => return Ok(()),
+            Remaining::Payload => {}
           }
 
           address = next;

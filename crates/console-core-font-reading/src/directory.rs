@@ -2,8 +2,8 @@
 
 use crate::font::TableOrder;
 use crate::table_ref::MinByteRange;
-use crate::{FontData, FontRead, Presence, ReadError};
-use console_core_arithmetic::WithinLimitsAdd;
+use crate::{FontData, FontRead, ReadError};
+use console_core_arithmetic::{OutsideRange, WithinLimitsAdd, checked_in};
 use console_core_font_types::{BigEndian, Compatibility, Compatible, FixedSize, MajorMinor, Tag};
 use console_core_never::Never;
 use core::ops::Range;
@@ -32,12 +32,12 @@ pub struct TableRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<TableRecord>() == 16);
-  assert!(core::mem::align_of::<TableRecord>() == 1);
-  assert!(core::mem::offset_of!(TableRecord, tag) == 0);
-  assert!(core::mem::offset_of!(TableRecord, checksum) == 4);
-  assert!(core::mem::offset_of!(TableRecord, offset) == 8);
-  assert!(core::mem::offset_of!(TableRecord, length) == 12);
+  let _: [(); 16] = [(); core::mem::size_of::<TableRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<TableRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(TableRecord, tag)];
+  let _: [(); 4] = [(); core::mem::offset_of!(TableRecord, checksum)];
+  let _: [(); 8] = [(); core::mem::offset_of!(TableRecord, offset)];
+  let _: [(); 12] = [(); core::mem::offset_of!(TableRecord, length)];
 };
 
 impl FixedSize for TableRecord {
@@ -134,21 +134,17 @@ impl<'a> TableDirectory<'a> {
   }
 
   pub(crate) fn order(&self) -> Result<TableOrder, Never> {
-    let out_of_order = self.records.windows(2).find(|pair| match pair {
-      [left, right] => {
-        let Ok(left_2) = left.tag();
-        let Ok(right_2) = right.tag();
+    for [left, right] in self.records.array_windows() {
+      let Ok(previous) = left.tag();
+      let Ok(next) = right.tag();
 
-        left_2 >= right_2
+      match checked_in(previous, ..next) {
+        Ok(_in_order) => {}
+        Err(OutsideRange(_)) => return Ok(TableOrder::Unsorted),
       }
-      _incomplete => false,
-    });
+    }
 
-    Ok(
-      out_of_order
-        .as_ref()
-        .map_or(TableOrder::Sorted, |_| TableOrder::Unsorted),
-    )
+    Ok(TableOrder::Sorted)
   }
 
   pub fn sfnt_version_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -321,13 +317,11 @@ impl<'a> TTCHeader<'a> {
   }
 
   fn signature_byte_range(&self, field_offset: u64) -> Result<Range<u64>, Never> {
-    Ok(match Presence::from(self.signature.is_some()) {
-      Presence::Present => {
-        let start = self.offsets_end.within_limits_add(field_offset);
-        start..start.within_limits_add(4)
-      }
-      Presence::Absent => self.offsets_end..self.offsets_end,
-    })
+    let absent = self.offsets_end..self.offsets_end;
+    Ok(self.signature.as_ref().map_or(absent, |_signature| {
+      let start = self.offsets_end.within_limits_add(field_offset);
+      start..start.within_limits_add(4)
+    }))
   }
 }
 

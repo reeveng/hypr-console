@@ -36,33 +36,51 @@ impl<Key: PartialEq> CachedFrame<Key> {
         Ok(Some(size)) => size,
         Ok(None) => return Ok(()),
       };
-      let Ok(scale) = surface.scale();
-      let Ok(device) = scale.device(logical);
-      let matching = cache.as_ref().reject(|saved| {
-        (&saved.logical, &saved.key, saved.pixels.size()) != (&logical, &key, Ok(device))
-      });
-      let saved = match matching {
-        Some(saved) => saved,
-        None => {
-          *cache = None;
-          let pixels =
-            standing::PreparedFrame::paint(device, |target| paint(target, device, logical))
-              .map_err(SurfaceError::Memory)?;
-          cache.insert(Self {
-            key,
-            logical,
-            pixels,
-          })
-        }
-      };
-      let shown = surface.perform(Surface::present_prepared(&saved.pixels))?;
+      Self::draw_at(cache, key, surface, logical, paint)
+    }
+  }
 
-      match shown {
-        Visible::Yes => Ok(()),
-        Visible::NotYet => surface.perform(Surface::redraw(|target, size, _scale| {
-          paint(target, size, logical)
-        })),
+  fn draw_at(
+    cache: &mut Option<Self>,
+    key: Key,
+    surface: &mut Surface,
+    logical: Size<u32>,
+    paint: impl Fn(&mut [u8], Size<u32>, Size<u32>) -> Result<(), Never>,
+  ) -> Result<(), SurfaceError> {
+    let Ok(scale) = surface.scale();
+    let Ok(device) = scale.device(logical);
+    let matching = cache.as_ref().reject(|saved| {
+      (&saved.logical, &saved.key, saved.pixels.size()) != (&logical, &key, Ok(device))
+    });
+    let saved = match matching {
+      Some(saved) => saved,
+      None => {
+        *cache = None;
+        let pixels =
+          standing::PreparedFrame::paint(device, |target| paint(target, device, logical))
+            .map_err(SurfaceError::Memory)?;
+        cache.insert(Self {
+          key,
+          logical,
+          pixels,
+        })
       }
+    };
+    saved.present(surface, paint)
+  }
+
+  fn present(
+    &self,
+    surface: &mut Surface,
+    paint: impl Fn(&mut [u8], Size<u32>, Size<u32>) -> Result<(), Never>,
+  ) -> Result<(), SurfaceError> {
+    let shown = surface.perform(Surface::present_prepared(&self.pixels))?;
+
+    match shown {
+      Visible::Yes => Ok(()),
+      Visible::NotYet => surface.perform(Surface::redraw(|target, size, _scale| {
+        paint(target, size, self.logical)
+      })),
     }
   }
 }

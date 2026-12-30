@@ -648,7 +648,7 @@ pub mod keys {
   key!(CALCMYK, b"CalCMYK");
   key!(CAP, b"Cap");
   key!(CAP_HEIGHT, b"CapHeight");
-  key!(CATALOG, b"Catalog");
+  key!(CATALOGUE, b"Catalog");
   key!(CCITTFAX_DECODE, b"CCITTFaxDecode");
   key!(CCITTFAX_DECODE_ABBREVIATION, b"CCF");
   key!(CENTER_WINDOW, b"CenterWindow");

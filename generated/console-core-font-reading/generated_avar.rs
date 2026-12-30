@@ -97,9 +97,7 @@ impl<'a> Avar<'a> {
 
     pub fn _reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.version_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u16>(previous.end)
     }
 
     pub fn axis_count_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -148,7 +146,7 @@ impl<'a> Avar<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Avar::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Avar::MIN_SIZE;
 
 impl Default for Avar<'_> {
     fn default() -> Self {
@@ -256,10 +254,10 @@ pub struct AxisValueMap {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<AxisValueMap>() == 4);
-  assert!(core::mem::align_of::<AxisValueMap>() == 1);
-  assert!(core::mem::offset_of!(AxisValueMap, from_coordinate) == 0);
-  assert!(core::mem::offset_of!(AxisValueMap, to_coordinate) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<AxisValueMap>()];
+  let _: [(); 1] = [(); core::mem::align_of::<AxisValueMap>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(AxisValueMap, from_coordinate)];
+  let _: [(); 2] = [(); core::mem::offset_of!(AxisValueMap, to_coordinate)];
 };
 
 impl AxisValueMap {

@@ -127,7 +127,7 @@ impl<'a> Base<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Base::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Base::MIN_SIZE;
 
 impl Default for Base<'_> {
     fn default() -> Self {
@@ -253,7 +253,7 @@ impl<'a> Axis<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Axis::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Axis::MIN_SIZE;
 
 impl Default for Axis<'_> {
     fn default() -> Self {
@@ -357,7 +357,7 @@ impl<'a> BaseTagList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(BaseTagList::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - BaseTagList::MIN_SIZE;
 
 impl Default for BaseTagList<'_> {
     fn default() -> Self {
@@ -462,7 +462,7 @@ impl<'a> BaseScriptList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(BaseScriptList::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - BaseScriptList::MIN_SIZE;
 
 impl Default for BaseScriptList<'_> {
     fn default() -> Self {
@@ -512,10 +512,10 @@ pub struct BaseScriptRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<BaseScriptRecord>() == 6);
-  assert!(core::mem::align_of::<BaseScriptRecord>() == 1);
-  assert!(core::mem::offset_of!(BaseScriptRecord, base_script_tag) == 0);
-  assert!(core::mem::offset_of!(BaseScriptRecord, base_script_offset) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<BaseScriptRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<BaseScriptRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(BaseScriptRecord, base_script_tag)];
+  let _: [(); 4] = [(); core::mem::offset_of!(BaseScriptRecord, base_script_offset)];
 };
 
 impl BaseScriptRecord {
@@ -665,7 +665,7 @@ impl<'a> BaseScript<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(BaseScript::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - BaseScript::MIN_SIZE;
 
 impl Default for BaseScript<'_> {
     fn default() -> Self {
@@ -717,10 +717,10 @@ pub struct BaseLangSysRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<BaseLangSysRecord>() == 6);
-  assert!(core::mem::align_of::<BaseLangSysRecord>() == 1);
-  assert!(core::mem::offset_of!(BaseLangSysRecord, base_lang_sys_tag) == 0);
-  assert!(core::mem::offset_of!(BaseLangSysRecord, min_max_offset) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<BaseLangSysRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<BaseLangSysRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(BaseLangSysRecord, base_lang_sys_tag)];
+  let _: [(); 4] = [(); core::mem::offset_of!(BaseLangSysRecord, min_max_offset)];
 };
 
 impl BaseLangSysRecord {
@@ -848,7 +848,7 @@ impl<'a> BaseValues<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(BaseValues::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - BaseValues::MIN_SIZE;
 
 impl Default for BaseValues<'_> {
     fn default() -> Self {
@@ -995,7 +995,7 @@ impl<'a> MinMax<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(MinMax::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MinMax::MIN_SIZE;
 
 impl Default for MinMax<'_> {
     fn default() -> Self {
@@ -1048,11 +1048,11 @@ pub struct FeatMinMaxRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<FeatMinMaxRecord>() == 8);
-  assert!(core::mem::align_of::<FeatMinMaxRecord>() == 1);
-  assert!(core::mem::offset_of!(FeatMinMaxRecord, feature_table_tag) == 0);
-  assert!(core::mem::offset_of!(FeatMinMaxRecord, min_coord_offset) == 4);
-  assert!(core::mem::offset_of!(FeatMinMaxRecord, max_coord_offset) == 6);
+  let _: [(); 8] = [(); core::mem::size_of::<FeatMinMaxRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<FeatMinMaxRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(FeatMinMaxRecord, feature_table_tag)];
+  let _: [(); 4] = [(); core::mem::offset_of!(FeatMinMaxRecord, min_coord_offset)];
+  let _: [(); 6] = [(); core::mem::offset_of!(FeatMinMaxRecord, max_coord_offset)];
 };
 
 impl FeatMinMaxRecord {
@@ -1287,9 +1287,7 @@ impl<'a> BaseCoordFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    BaseCoordFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - BaseCoordFormat1::MIN_SIZE;
 
 impl Default for BaseCoordFormat1<'_> {
     fn default() -> Self {

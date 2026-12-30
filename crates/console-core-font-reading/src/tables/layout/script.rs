@@ -1,13 +1,20 @@
 //! Additional support for working with OpenType scripts and language systems.
 
 use super::{FeatureList, LangSys, ReadError, Script, ScriptList, Tag, TaggedElement};
+use console_core_schema::{Identity, Schema};
 use core::ops::Deref;
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum ScriptSource {
+  Requested,
+  Fallback,
+}
 
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub struct SelectedScript {
   pub tag: Tag,
   pub index: u16,
-  pub is_fallback: bool,
+  pub source: ScriptSource,
 }
 
 impl<'a> ScriptList<'a> {
@@ -74,7 +81,7 @@ impl<'a> ScriptList<'a> {
           return Some(SelectedScript {
             tag,
             index,
-            is_fallback: false,
+            source: ScriptSource::Requested,
           });
         }
         None => {}
@@ -95,7 +102,7 @@ impl<'a> ScriptList<'a> {
           return Some(SelectedScript {
             tag: value_3,
             index,
-            is_fallback: true,
+            source: ScriptSource::Fallback,
           });
         }
         None => {}
@@ -169,25 +176,15 @@ impl LangSys<'_> {
     let Ok(records) = list.feature_records();
     let Ok(feature_indices) = self.feature_indices();
 
-    feature_indices
-      .iter()
-      .map(|ix| {
-        let Ok(value_20) = ix.get();
-
-        value_20
-      })
-      .find(|&feature_ix| {
-        let Ok(value_15) = console_core_number_conversion::index({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(feature_ix);
-          migrated_value
-        });
-
-        records.get(value_15).map(|rec| {
-          let Ok(feature_tag) = rec.feature_tag();
-
-          feature_tag
-        }) == Some(tag)
-      })
+    feature_indices.iter().find_map(|ix| {
+      let Ok(feature_index) = ix.get();
+      let Ok(position) = console_core_number_conversion::index(feature_index);
+      let record = records.get(position)?;
+      let Ok(feature_tag) = record.feature_tag();
+      let Ok(found) =
+        Identity::<Tag>::SCHEMA.when_equivalent(&feature_tag, &tag, || feature_index);
+      found
+    })
   }
 }
 
@@ -528,7 +525,7 @@ mod tests {
           explicit_value
         }),
         index: 0,
-        is_fallback: true,
+        source: ScriptSource::Fallback,
       }
     );
     ::core::result::Result::Ok(())
@@ -553,7 +550,7 @@ mod tests {
           explicit_value
         }),
         index: 3,
-        is_fallback: false,
+        source: ScriptSource::Requested,
       }
     );
 

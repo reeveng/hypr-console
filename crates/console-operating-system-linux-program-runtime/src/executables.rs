@@ -1,13 +1,12 @@
 //! Each Linux process adapter retains successful executable lookups for one minute.
 
-use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
 use console_operating_system_linux_files::require_effective_executable;
+use console_waiting::clock::Instant;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Program, path_entries, provide_with};
@@ -26,9 +25,12 @@ impl Search {
     let relative = configured
       .into_iter()
       .flatten()
-      .find(|directory| directory.is_relative());
+      .find_map(|directory| directory.is_relative().then_some(Self::Relative));
 
-    Ok(relative.map_or(Self::Absolute, |_directory| Self::Relative))
+    Ok(match relative {
+      Some(search) => search,
+      None => Self::Absolute,
+    })
   }
 }
 
@@ -92,11 +94,9 @@ impl Cache {
     now: Instant,
     resolve: impl FnOnce() -> io::Result<PathBuf>,
   ) -> io::Result<PathBuf> {
-    let cached = self
-      .entries
-      .get(name)
-      .reject(|resolved| now.time_since_or_zero(resolved.checked_at) >= FRESH_FOR)
-      .map(|resolved| resolved.path.clone());
+    let cached = self.entries.get(name).and_then(|resolved| {
+      (now.time_since_or_zero(resolved.checked_at) < FRESH_FOR).then(|| resolved.path.clone())
+    });
 
     match cached {
       Some(path) => return Ok(path),
@@ -116,7 +116,18 @@ impl Cache {
   }
 
   fn forget(&mut self, path: &Path) -> Result<(), Never> {
-    self.entries.retain(|_, resolved| resolved.path != path);
+    let mut stale = Vec::new();
+
+    for (name, resolved) in &self.entries {
+      match resolved.path.as_path().cmp(path) {
+        std::cmp::Ordering::Equal => stale.push(*name),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
+      }
+    }
+
+    for name in stale {
+      let _removed = self.entries.remove(name);
+    }
 
     Ok(())
   }
@@ -152,6 +163,34 @@ mod tests {
     );
     assert_eq!(replaced, latest);
 
+    Ok(())
+  }
+
+  #[test]
+  fn a_failed_launch_invalidates_every_alias_and_keeps_other_programs() -> io::Result<()> {
+    let mut cache = Cache::default();
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    let executable = Path::new("/installed/program");
+
+    for name in ["program", "alias"] {
+      let _cached = cache.provide(name, now, || Ok(executable.to_owned()))?;
+    }
+
+    let unrelated = cache.provide("other", now, || Ok(PathBuf::from("/installed/other")))?;
+    let failed = cache.launched::<()>(executable, Err(io::ErrorKind::PermissionDenied.into()));
+    assert_eq!(
+      failed.map_err(|error| error.kind()),
+      Err(io::ErrorKind::PermissionDenied)
+    );
+
+    for name in ["program", "alias"] {
+      let replacement = cache.provide(name, now, || Ok(PathBuf::from("/new/program")))?;
+      assert_eq!(replacement, Path::new("/new/program"));
+    }
+
+    let retained = cache.provide("other", now, || Err(io::ErrorKind::NotFound.into()))?;
+    assert_eq!(retained, unrelated);
     Ok(())
   }
 

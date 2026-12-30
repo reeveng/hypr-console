@@ -32,42 +32,12 @@
 //! the rest. That is the same half a name test always leaves behind, and it is
 //! the reason the crate rule is a walk rather than a lint.
 
-use console_core_iteration::reject::*;
-
 mod reading;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use console_core_never::Never;
-use reading::{Failure, Section, read, root, section};
-
-enum TomlLine {
-  Section,
-  Other,
-}
-
-impl From<bool> for TomlLine {
-  fn from(section: bool) -> Self {
-    match section {
-      true => Self::Section,
-      false => Self::Other,
-    }
-  }
-}
-
-enum ProgramWords {
-  WithFamily,
-  WithoutFamily,
-}
-
-impl From<bool> for ProgramWords {
-  fn from(with_family: bool) -> Self {
-    match with_family {
-      true => Self::WithFamily,
-      false => Self::WithoutFamily,
-    }
-  }
-}
+use reading::{Failure, Section, cargo_manifests, names, read, section};
 
 const THE_ENGINE: &str = "console";
 
@@ -84,82 +54,119 @@ const FAMILIES: [&str; 6] = [
 ];
 
 fn built_by() -> Result<BTreeMap<String, String>, Failure> {
-  let Ok(root) = root();
   let mut held = BTreeMap::new();
+  let crates = cargo_manifests()?;
 
-  let entries = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(root.join("crates")),
-  )?;
+  for (at, cargo) in crates {
+    let named = at
+      .file_name()
+      .and_then(|name| name.to_str())
+      .ok_or("a UTF-8 crate name")?;
 
-  for entry in entries {
-    let entry_2 = entry?;
-    let at = entry_2.path();
-    let named = match at.file_name().and_then(|named| named.to_str()) {
-      Some(named) => named.to_string(),
-      None => continue,
-    };
-
-    let said = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(at.join("Cargo.toml")),
-    ) {
-      Ok(said) => said,
-      Err(_nothing_there) => continue,
-    };
-
-    let mut inside = false;
-
-    'lines: for line in said.lines().map(str::trim) {
-      match TomlLine::from(line.starts_with('[')) {
-        TomlLine::Section => {
-          inside = line == "[[bin]]";
-          continue 'lines;
-        }
-        TomlLine::Other => {}
-      }
-
-      let binary = match inside.then(|| line.strip_prefix("name")).flatten() {
-        Some(rest) => rest.trim_start_matches([' ', '=']).trim_matches('"'),
-        None => continue 'lines,
-      };
-
-      match binary {
-        "" => {}
-        name => {
-          held.insert(name.to_string(), named.clone());
-        }
-      }
+    for binary in cargo.bin.into_iter().flatten() {
+      let _ = held.insert(binary.name, named.to_owned());
     }
   }
 
   Ok(held)
 }
 
-fn subject(crate_: &str) -> Result<BTreeSet<String>, Never> {
+fn subject(crate_: &str) -> Result<BTreeSet<&str>, Never> {
   let said = crate_.strip_prefix("console-").map_or(crate_, |rest| rest);
   let words: Vec<&str> = said.split('-').collect();
 
-  let kept = match words.split_first() {
-    Some((first, rest)) => {
-      match ProgramWords::from(matches!((FAMILIES.contains(first), rest), (true, [_, ..]))) {
-        ProgramWords::WithFamily => rest.to_vec(),
-        ProgramWords::WithoutFamily => words,
-      }
-    }
-    None => words,
+  let subject = match words.as_slice() {
+    [] | [_] => words.as_slice(),
+    [first, rest @ ..] => match FAMILIES.contains(first) {
+      true => rest,
+      false => words.as_slice(),
+    },
   };
 
-  Ok(kept.into_iter().map(str::to_string).collect())
+  Ok(subject.iter().copied().collect())
+}
+
+fn misnamed((binary, package): (&str, &str)) -> Result<Option<String>, Never> {
+  match (binary, package) {
+    (THE_ENGINE, _) | NOTIFICATION_PANEL => return Ok(None),
+    _ => {}
+  }
+
+  match binary.strip_prefix("console-") {
+    Some(_) => return Ok(None),
+    None => {}
+  }
+
+  let opening = binary
+    .split_once('-')
+    .map_or(binary, |(opening, _)| opening);
+  let Ok(words) = subject(package);
+
+  Ok(match words.get(opening) {
+    Some(_) => None,
+    None => Some(format!("{binary}, out of {package}")),
+  })
+}
+
+#[test]
+fn cargo_targets_follow_their_own_tables_and_must_stay_inside_the_crate() -> Result<(), Failure> {
+  let directory = std::path::Path::new("example");
+  let text = r#"
+[package]
+name = "console-example"
+[[bin]]
+name = "example-ui" # an explicit entry
+path = "src/main.rs"
+[[bin]]
+name = "example-worker"
+[package.metadata.console]
+name = "unrelated"
+"#;
+  let cargo = reading::Cargo::read(directory, text)?;
+  let binaries = cargo.bin.ok_or("missing binary targets")?;
+  let targets: Vec<_> = binaries
+    .into_iter()
+    .map(|binary| (binary.name, binary.source))
+    .collect();
+  assert_eq!(
+    targets,
+    [
+      (
+        String::from("example-ui"),
+        Some(directory.join("src/main.rs"))
+      ),
+      (String::from("example-worker"), None),
+    ]
+  );
+
+  for invalid in [
+    "[[bin]]\nname = 'bad/name'",
+    "[[bin]]\nname = 'bad'\npath = '../other/src/main.rs'",
+    "[[bin]]\nname = 'bad'\npath = '/other/src/main.rs'",
+  ] {
+    match reading::Cargo::read(directory, invalid) {
+      Ok(_) => {
+        return Err(Failure::from(format!(
+          "accepted an invalid target {invalid}"
+        )));
+      }
+      Err(fault) => assert!(
+        fault.is::<console_manifest_engine::unapplied::Unapplied>(),
+        "expected the manifest to reject {invalid}, got {fault}"
+      ),
+    }
+  }
+
+  Ok(())
 }
 
 #[test]
 fn every_program_the_manifest_builds_is_one_a_crate_here_declares() -> Result<(), Failure> {
   let built = built_by()?;
   let held = read("desktop.conf")?;
-  let named = section(&held, Section::Build)?;
-  let strange: Vec<String> = named
-    .into_iter()
-    .reject(|named_2| built.contains_key(named_2))
-    .collect();
+  let named = names(&held, Section::Build)?;
+  let programs = built.into_keys().collect();
+  let strange: Vec<_> = named.difference(&programs).collect();
 
   assert!(
     strange.is_empty(),
@@ -176,24 +183,12 @@ fn a_part_is_named_for_the_crate_it_came_out_of() -> Result<(), Failure> {
   let named = section(&held, Section::Build)?;
 
   let strange: Vec<String> = named
-    .into_iter()
-    .reject(|named_2| named_2 == THE_ENGINE)
-    .reject(|named_2| named_2.starts_with("console-"))
-    .flat_map(|named_3| {
-      built
-        .get(&named_3)
-        .map(|crate_| (named_3.clone(), crate_.clone()))
+    .iter()
+    .flat_map(|binary| {
+      let package = built.get(binary)?;
+      let Ok(problem) = misnamed((binary, package));
+      problem
     })
-    .reject(|(named_4, crate_)| {
-      let opening = named_4
-        .split_once('-')
-        .map_or(named_4.as_str(), |(opening, _)| opening);
-      let Ok(subject) = subject(crate_);
-
-      subject.contains(opening)
-    })
-    .reject(|(binary, package)| (binary.as_str(), package.as_str()) == NOTIFICATION_PANEL)
-    .map(|(named_5, crate_)| format!("{named}, out of {crate_}", named = named_5))
     .collect();
 
   assert!(

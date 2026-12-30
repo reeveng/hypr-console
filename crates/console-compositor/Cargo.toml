@@ -21,6 +21,7 @@ path = "src/bin/console-compositor.rs"
 toplevel-mapping = ["console-operating-system/wayland-thumbnails"]
 
 [dependencies]
+console-defaults.workspace = true
 console-core-arithmetic.workspace = true
 console-compositor-commands.workspace = true
 console-compositor-events.workspace = true
@@ -38,6 +39,7 @@ console-operating-system-palette.workspace = true
 console-palette.workspace = true
 console-core-effect = { workspace = true, features = ["host"] }
 console-core-external-programs.workspace = true
+console-core-internal-programs.workspace = true
 console-core-geometry.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
@@ -50,8 +52,7 @@ console-core-state-machine.workspace = true
 console-core-time.workspace = true
 console-core-text-encodings.workspace = true
 console-core-words.workspace = true
-console-input-alphabets.workspace = true
-console-operating-system.workspace = true
+console-operating-system = { workspace = true, features = ["keyboard"] }
 console-waiting.workspace = true
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }

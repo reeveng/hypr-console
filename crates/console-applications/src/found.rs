@@ -159,76 +159,107 @@ fn icons_changed_at(
   let files = services.files();
 
   for root in roots {
-    let about = match filesystem::metadata(&root).run(files) {
-      Ok(about) => about,
-      Err(_unreadable) => continue,
-    };
-
-    newest = newest.max(match about.modified() {
-      Ok(when) => when,
-      Err(_no_modified_time) => std::time::UNIX_EPOCH,
-    });
-
-    let reading = match filesystem::read_directory(&root).run(files) {
-      Ok(reading) => reading,
-      Err(_unreadable) => continue,
-    };
-
-    'over_child_2: for child in reading.flat_map(Result::ok) {
-      match filesystem::link_metadata(&child.path()).run(files) {
-        Ok(about_2) => {
-          newest = newest.max(match about_2.modified() {
-            Ok(when) => when,
-            Err(_no_modified_time) => std::time::UNIX_EPOCH,
-          });
-        }
-        Err(_the_child_went_away) => continue 'over_child_2,
-      }
-    }
+    let Ok(updated) = root_change(&root, files);
+    newest = newest.max(updated);
   }
 
   Ok(newest)
 }
 
-fn index(services: &mut impl DiscoveryServices) -> Result<BTreeMap<String, String>, Never> {
-  let Ok(at) = index_at(services.places());
-
-  let Ok(changed) = icons_changed_at(services);
-
-  let kept = match at.as_ref() {
-    Some(at_2) => match filesystem::metadata(at_2)
-      .run(services.files())
-      .and_then(|about| about.modified())
-    {
-      Ok(written) => written >= changed,
-      Err(_index_timestamp_unavailable) => false,
-    },
-    None => false,
+fn root_change(root: &Path, files: &mut impl FileSystem) -> Result<std::time::SystemTime, Never> {
+  let about = match filesystem::metadata(root).run(files) {
+    Ok(directory) => directory,
+    Err(_unreadable) => return Ok(std::time::UNIX_EPOCH),
+  };
+  let Ok(mut newest) = modified(about);
+  let reading = match filesystem::read_directory(root).run(files) {
+    Ok(children) => children,
+    Err(_unreadable) => return Ok(newest),
   };
 
-  match (kept.then_some(()), at.as_ref()) {
-    (Some(()), Some(path)) => match filesystem::read_text(path).run(services.files()) {
-      Ok(said) => return icons::read(&said),
-      Err(fault) => {
-        console_core_logging::debug!("rebuilding the unreadable icon index: {fault}");
-      }
-    },
-    (None, _) | (Some(()), None) => {}
+  for child in reading.flatten() {
+    let Ok(when) = child_change(&child.path(), files);
+    newest = newest.max(when);
+  }
+
+  Ok(newest)
+}
+
+fn child_change(
+  path: &Path,
+  files: &mut impl FileSystem,
+) -> Result<std::time::SystemTime, Never> {
+  match filesystem::link_metadata(path).run(files) {
+    Ok(about) => modified(about),
+    Err(_child_disappeared) => Ok(std::time::UNIX_EPOCH),
+  }
+}
+
+fn modified(about: std::fs::Metadata) -> Result<std::time::SystemTime, Never> {
+  Ok(match about.modified() {
+    Ok(when) => when,
+    Err(_no_modified_time) => std::time::UNIX_EPOCH,
+  })
+}
+
+fn index(services: &mut impl DiscoveryServices) -> Result<BTreeMap<String, String>, Never> {
+  let Ok(at) = index_at(services.places());
+  let Ok(changed) = icons_changed_at(services);
+  let Ok(cached) = cached_index(at.as_deref(), changed, services.files());
+
+  match cached {
+    Some(icons) => return Ok(icons),
+    None => {}
   }
 
   let Ok(roots) = icon_roots(services.places());
-
   let Ok(built) = icons::built(&roots).run(services.entries());
 
   match at {
-    Some(at_3) => {
+    Some(path) => {
       let Ok(said) = icons::serialize(&built);
-      let Ok(()) = remember(&at_3, &said, services.files());
+      let Ok(()) = remember(&path, &said, services.files());
     }
     None => {}
   }
 
   Ok(built)
+}
+
+fn cached_index(
+  at: Option<&Path>,
+  changed: std::time::SystemTime,
+  files: &mut (impl FileSystem + Reader),
+) -> Result<Option<BTreeMap<String, String>>, Never> {
+  let path = match at {
+    Some(file) => file,
+    None => return Ok(None),
+  };
+  let written = filesystem::metadata(path)
+    .run(files)
+    .and_then(|about| about.modified());
+
+  match written.map(|time| time.cmp(&changed)) {
+    Ok(Ordering::Equal | Ordering::Greater) => read_index(path, files),
+    Ok(Ordering::Less) => Ok(None),
+    Err(_index_timestamp_unavailable) => Ok(None),
+  }
+}
+
+fn read_index(
+  path: &Path,
+  files: &mut impl FileSystem,
+) -> Result<Option<BTreeMap<String, String>>, Never> {
+  Ok(match filesystem::read_text(path).run(files) {
+    Ok(said) => {
+      let Ok(entries) = icons::read(&said);
+      Some(entries)
+    }
+    Err(fault) => {
+      console_core_logging::debug!("rebuilding the unreadable icon index: {fault}");
+      None
+    }
+  })
 }
 
 fn steam_icon(
@@ -243,56 +274,11 @@ fn steam_icon(
   for root in roots {
     let cache = root.join("appcache/librarycache").join(&appid);
 
-    let reading = match filesystem::read_directory(&cache).run(files) {
-      Ok(reading) => reading,
-      Err(_unreadable) => continue,
-    };
+    let Ok(square) = library_picture(&cache, files, &mut fallbacks);
 
-    let mut paths: Vec<PathBuf> = reading
-      .flat_map(Result::ok)
-      .map(|entry| entry.path())
-      .collect();
-    paths.sort();
-
-    'over_pictures: for path in paths {
-      let suffix = path
-        .extension()
-        .and_then(OsStr::to_str)
-        .map(str::to_lowercase);
-
-      match suffix.as_deref() {
-        Some("jpg" | "png") => {}
-        Some(_) | None => continue 'over_pictures,
-      }
-
-      let written = match path.to_str() {
-        Some(written) => written,
-        None => continue 'over_pictures,
-      };
-
-      let head = match read_head(&path, files) {
-        Ok(head) => head,
-        Err(_unreadable) => continue 'over_pictures,
-      };
-
-      let size = match console_core_picture_sizes::size(&head) {
-        Ok(size) => size,
-        Err(_unmeasured) => continue 'over_pictures,
-      };
-
-      match size.width.cmp(&size.height) {
-        Ordering::Equal => return Ok(Some(written.to_owned())),
-        Ordering::Less | Ordering::Greater => {}
-      }
-
-      let name = match path.file_name().and_then(OsStr::to_str) {
-        Some(name) => name,
-        None => continue 'over_pictures,
-      };
-
-      fallbacks
-        .entry(name.to_owned())
-        .or_insert_with(|| written.to_owned());
+    match square {
+      Some(path) => return Ok(Some(path)),
+      None => {}
     }
   }
 
@@ -301,6 +287,88 @@ fn steam_icon(
       .iter()
       .find_map(|wanted| fallbacks.get(*wanted).cloned()),
   )
+}
+
+fn library_picture(
+  cache: &Path,
+  files: &mut (impl FileSystem + Reader),
+  fallbacks: &mut BTreeMap<String, String>,
+) -> Result<Option<String>, Never> {
+  let reading = match filesystem::read_directory(cache).run(files) {
+    Ok(entries) => entries,
+    Err(_unreadable) => return Ok(None),
+  };
+  let mut paths: Vec<PathBuf> = reading.flatten().map(|entry| entry.path()).collect();
+  paths.sort();
+
+  for path in paths {
+    let Ok(square) = picture_candidate(&path, files, fallbacks);
+
+    match square {
+      Some(found) => return Ok(Some(found)),
+      None => {}
+    }
+  }
+
+  Ok(None)
+}
+
+fn picture_candidate(
+  path: &Path,
+  files: &mut (impl FileSystem + Reader),
+  fallbacks: &mut BTreeMap<String, String>,
+) -> Result<Option<String>, Never> {
+  let suffix = path
+    .extension()
+    .and_then(OsStr::to_str)
+    .map(str::to_lowercase);
+  let written = match (suffix.as_deref(), path.to_str()) {
+    (Some("jpg" | "png"), Some(text)) => text,
+    _ => return Ok(None),
+  };
+  let Ok(shape) = proportions(path, files);
+
+  match shape {
+    Some(Ordering::Equal) => return Ok(Some(written.to_owned())),
+    Some(Ordering::Less | Ordering::Greater) => {
+      let Ok(()) = keep_fallback(path, written, fallbacks);
+    }
+    None => {}
+  }
+
+  Ok(None)
+}
+
+fn proportions(
+  path: &Path,
+  files: &mut (impl FileSystem + Reader),
+) -> Result<Option<Ordering>, Never> {
+  let head = match read_head(path, files) {
+    Ok(bytes) => bytes,
+    Err(_unreadable) => return Ok(None),
+  };
+
+  Ok(match console_core_picture_sizes::size(&head) {
+    Ok(size) => Some(size.width.cmp(&size.height)),
+    Err(_unmeasured) => None,
+  })
+}
+
+fn keep_fallback(
+  path: &Path,
+  written: &str,
+  fallbacks: &mut BTreeMap<String, String>,
+) -> Result<(), Never> {
+  match path.file_name().and_then(OsStr::to_str) {
+    Some(name) => {
+      fallbacks
+        .entry(name.to_owned())
+        .or_insert_with(|| written.to_owned());
+    }
+    None => {}
+  }
+
+  Ok(())
 }
 
 fn read_head(path: &Path, files: &mut (impl FileSystem + Reader)) -> std::io::Result<Vec<u8>> {
@@ -316,28 +384,34 @@ fn icon_at(
 ) -> Result<Option<String>, Never> {
   match name.as_bytes() {
     [] => return Ok(None),
-    [b'/', ..] => {
-      return Ok(match filesystem::metadata(name).run(services.files()) {
-        Ok(about) => about.is_file().then(|| name.to_owned()),
-        Err(_icon_unavailable) => None,
-      });
-    }
+    [b'/', ..] => return absolute_icon(name, services.files()),
     _ => {}
   }
 
   match index.get(name) {
-    Some(found) => return Ok(Some(found.clone())),
-    None => {}
+    Some(found) => Ok(Some(found.clone())),
+    None => {
+      let Ok(appid) = SteamAppId::from_icon(name);
+      application_icon(appid, services)
+    }
   }
+}
 
-  let Ok(appid) = SteamAppId::from_icon(name);
+fn absolute_icon(name: &str, files: &mut impl FileSystem) -> Result<Option<String>, Never> {
+  Ok(match filesystem::metadata(name).run(files) {
+    Ok(about) => about.is_file().then(|| name.to_owned()),
+    Err(_icon_unavailable) => None,
+  })
+}
 
-  let appid_3 = match appid {
-    Some(appid_2) => appid_2,
-    None => return Ok(None),
-  };
-
-  steam_icon(appid_3, services)
+fn application_icon(
+  appid: Option<SteamAppId<'_>>,
+  services: &mut impl DiscoveryServices,
+) -> Result<Option<String>, Never> {
+  match appid {
+    Some(id) => steam_icon(id, services),
+    None => Ok(None),
+  }
 }
 
 fn icon_or_default(
@@ -476,15 +550,23 @@ fn keep(
 
   let Ok(said) = cache::serialize(applications, icon);
 
-  match filesystem::read_text(&at).run(services.files()) {
-    Ok(before) => match before.cmp(&said) {
+  refresh_cache(&at, &said, services.files())
+}
+
+fn refresh_cache(
+  at: &Path,
+  said: &str,
+  files: &mut (impl FileSystem + Writer),
+) -> Result<(), Never> {
+  match filesystem::read_text(at).run(files) {
+    Ok(before) => match before.as_str().cmp(said) {
       core::cmp::Ordering::Equal => return Ok(()),
       core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
     },
     Err(fault) => console_core_logging::debug!("refreshing the saved application list: {fault}"),
   }
 
-  remember(&at, &said, services.files())
+  remember(at, said, files)
 }
 
 fn remember(at: &Path, said: &str, files: &mut impl Writer) -> Result<(), Never> {

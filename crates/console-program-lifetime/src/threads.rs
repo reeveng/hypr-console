@@ -26,7 +26,7 @@
 mod scope;
 
 pub use crate::{Cause, Defect, Exit, Resource, acquire_release};
-pub use scope::{Fiber, FiberId, Scope, ScopeStatus, join_scoped};
+pub use scope::{Fiber, FiberId, Scope, ScopeStatus, join_scoped, join_scoped_within};
 
 use console_core_never::Never;
 use std::io;

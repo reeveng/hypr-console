@@ -31,7 +31,6 @@ use crate::xkb::keymap::ModsLockAction;
 use crate::xkb::keymap::ModsSetAction;
 use crate::xkb::keymap::OverlayBehavior;
 use crate::xkb::keymap::RadioGroupBehavior;
-use crate::xkb::keymap::RadioSelection;
 use crate::xkb::keymap::VirtualModifier;
 use crate::xkb::keymap::actions::Affect;
 use crate::xkb::keymap::actions::ClearLocks;
@@ -57,11 +56,12 @@ use crate::xkb::resolved::ResolvedKeyTypeWithName;
 use crate::xkb::resolved::SymbolsKeyBehavior;
 use crate::xkb::resolved::SymbolsKeyGroup;
 use crate::xkb::resolved::SymbolsKeyWithKey;
+use crate::xkb::resolved::{Locking, RepeatSetting};
+use crate::xkb::resolved::{level_contents, without_trailing};
 use crate::xkb::span::Despan;
 use crate::xkb::span::Spanned;
-use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
-use console_core_iteration::{Reject, RejectSome};
+use console_core_iteration::Emptiness;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use hashbrown::DefaultHashBuilder;
@@ -249,14 +249,12 @@ impl Building<'_> {
       let Ok(()) = self.indicators_for_named(&mut indicators, named);
     }
 
-    let missing = resolved.keycodes.indicators.iter().reject(|declared| {
-      resolved
-        .compat
-        .indicator_maps
-        .contains_key(&declared.name.val)
-    });
+    for declared in &resolved.keycodes.indicators {
+      match resolved.compat.indicator_maps.get(&declared.name.val) {
+        Some(_) => continue,
+        None => {}
+      }
 
-    for declared in missing {
       let Ok(name) = self.string(declared.name.val);
 
       indicators.push(Indicator {
@@ -451,17 +449,14 @@ impl Building<'_> {
       ModMapField::Keycode(keycode) => Some((keycode, None)),
     };
 
-    Ok(
-      target
-        .reject(|(code, _)| !resolved.symbols.keys.contains_key(code))
-        .and_then(|(code, symbol)| {
-          resolved
-            .keycodes
-            .keycode_to_name
-            .get(&code)
-            .map(|name| (*name, symbol))
-        }),
-    )
+    Ok(target.and_then(|(code, symbol)| {
+      resolved.symbols.keys.get(&code)?;
+      resolved
+        .keycodes
+        .keycode_to_name
+        .get(&code)
+        .map(|name| (*name, symbol))
+    }))
   }
 
   fn group_names(&mut self, resolved: &Resolved) -> Result<Vec<(GroupIdx, String)>, Never> {
@@ -499,7 +494,10 @@ impl Building<'_> {
       groups.push(made);
     }
 
-    let Ok(()) = without_trailing(&mut groups, Option::is_none);
+    let Ok(()) = without_trailing(&mut groups, |group| match group {
+      Some(_) => Emptiness::NonEmpty,
+      None => Emptiness::Empty,
+    });
     self.used_key_names.insert(key.name.val);
     let Ok(redirect) = redirect_from(key.key.groups_redirect, &groups);
 
@@ -526,8 +524,8 @@ impl Building<'_> {
 
   fn behavior(&mut self, behavior: &SymbolsKeyBehavior) -> Result<Option<KeyBehavior>, Never> {
     Ok(match behavior {
-      SymbolsKeyBehavior::Locks(true) => Some(KeyBehavior::Lock),
-      SymbolsKeyBehavior::Locks(false) => None,
+      SymbolsKeyBehavior::Locks(Locking::Enabled) => Some(KeyBehavior::Lock),
+      SymbolsKeyBehavior::Locks(Locking::Disabled) => None,
       SymbolsKeyBehavior::Overlay((overlay, name, keycode)) => {
         self.used_key_names.insert(*name);
         let Ok(key_name) = self.string(*name);
@@ -538,9 +536,9 @@ impl Building<'_> {
           keycode: *keycode,
         }))
       }
-      SymbolsKeyBehavior::RadioGroup(allow_none, group) => {
+      SymbolsKeyBehavior::RadioGroup(selection, group) => {
         Some(KeyBehavior::RadioGroup(RadioGroupBehavior {
-          selection: RadioSelection::from(*allow_none),
+          selection: *selection,
           radio_group: *group,
         }))
       }
@@ -609,7 +607,8 @@ impl Building<'_> {
     }
 
     let Ok(()) = without_trailing(&mut levels, |level| {
-      matches!((level.symbols.len(), level.actions.len()), (0, 0))
+      let Ok(contents) = level_contents(&level.symbols, &level.actions);
+      contents
     });
     Ok(levels)
   }
@@ -753,7 +752,7 @@ fn pack_types(
 
   for (previous, ty) in ordered
     .into_iter()
-    .reject(|(previous, _)| !used.contains(previous))
+    .flat_map(|(previous, ty)| used.get(&previous).map(|_| (previous, ty)))
   {
     let Ok(position) = fitted::<_, u32>(kept.len());
     remapped.insert(previous, TypeId(position));
@@ -770,15 +769,6 @@ fn pack_types(
   }
 
   Ok(kept)
-}
-
-fn without_trailing<T>(list: &mut Vec<T>, empty: impl Fn(&T) -> bool) -> Result<(), Never> {
-  list.truncate(match list.iter().rposition(|item| !empty(item)) {
-    Some(last) => last.within_limits_add(1),
-    None => 0,
-  });
-
-  Ok(())
 }
 
 fn redirect_from(
@@ -803,24 +793,26 @@ fn redirect_from(
   })
 }
 
-fn repeat_from(asked: Option<Spanned<Option<bool>>>) -> Result<KeyRepeat, Never> {
-  Ok(match asked.despan().flatten() {
-    Some(true) => KeyRepeat::Repeats,
-    Some(false) | None => KeyRepeat::DoesNotRepeat,
+fn repeat_from(asked: Option<Spanned<RepeatSetting>>) -> Result<KeyRepeat, Never> {
+  Ok(match asked.despan() {
+    Some(RepeatSetting::Enabled) => KeyRepeat::Repeats,
+    Some(RepeatSetting::Disabled | RepeatSetting::LayoutDefault) | None => {
+      KeyRepeat::DoesNotRepeat
+    }
   })
 }
 
-fn clear_locks_from(asked: Option<Spanned<bool>>) -> Result<ClearLocks, Never> {
+fn clear_locks_from(asked: Option<Spanned<ClearLocks>>) -> Result<ClearLocks, Never> {
   Ok(match asked.despan() {
-    Some(true) => ClearLocks::Cleared,
-    Some(false) | None => ClearLocks::Retained,
+    Some(setting) => setting,
+    None => ClearLocks::Retained,
   })
 }
 
-fn latch_to_lock_from(asked: Option<Spanned<bool>>) -> Result<SecondLatch, Never> {
+fn latch_to_lock_from(asked: Option<Spanned<SecondLatch>>) -> Result<SecondLatch, Never> {
   Ok(match asked.despan() {
-    Some(true) => SecondLatch::Locks,
-    Some(false) | None => SecondLatch::Latches,
+    Some(setting) => setting,
+    None => SecondLatch::Latches,
   })
 }
 
@@ -1241,7 +1233,12 @@ fn virtual_modifier(
   modifiers: &[VirtualModifier],
   name: &str,
 ) -> Result<Option<ModifierMask>, Never> {
-  let values = match modifiers.iter().find(|m| m.name == name) {
+  let values = match modifiers
+    .iter()
+    .find_map(|m| match Equality::from(m.name == name) {
+      Equality::Equal => Some(m),
+      Equality::Unequal => None,
+    }) {
     Some(found) => found.values,
     None => NONE,
   };
@@ -1312,13 +1309,13 @@ fn built_in_type_level_names(table: &BuiltIn) -> Result<Vec<(Level, String)>, Ne
 }
 
 struct Referred {
-  built_in: ByVariant<BuiltInKeytype, bool>,
+  built_in: ByVariant<BuiltInKeytype, BuiltInUse>,
   named: HashSet<Interned>,
 }
 
 impl Referred {
   fn by(resolved: &Resolved) -> Result<Self, Never> {
-    let Ok(none_yet) = ByVariant::from_fn(|_: BuiltInKeytype| false);
+    let Ok(none_yet) = ByVariant::from_fn(|_: BuiltInKeytype| BuiltInUse::Unused);
 
     let mut referred = Self {
       built_in: none_yet,
@@ -1346,7 +1343,7 @@ impl Referred {
     let Ok(found) = self.built_in.get_mut(kind);
 
     match found {
-      Some(slot) => *slot = true,
+      Some(slot) => *slot = BuiltInUse::Referenced,
       None => {}
     }
 
@@ -1360,18 +1357,10 @@ enum Acquired {
   Absent,
 }
 
+#[derive(Copy, Clone)]
 enum BuiltInUse {
   Referenced,
   Unused,
-}
-
-impl From<bool> for BuiltInUse {
-  fn from(referenced: bool) -> Self {
-    match referenced {
-      true => Self::Referenced,
-      false => Self::Unused,
-    }
-  }
 }
 
 struct Chosen {
@@ -1393,19 +1382,18 @@ impl Query<'_> {
 
     let Ok(found) = self.choose_interned(interned);
 
-    let named = interned.is_some_and(|name| self.referred.named.contains(&name));
+    let named = interned.and_then(|name| self.referred.named.get(&name));
 
     let Ok(marked) = self.referred.built_in.get(kind);
-    let referred = matches!(marked, Some(true));
 
     let held = match found {
       Some(existing) => Acquired::Found(*existing),
-      None => match (BuiltInUse::from(referred), BuiltInUse::from(named)) {
-        (BuiltInUse::Referenced, _) | (_, BuiltInUse::Referenced) => {
+      None => match (marked, named) {
+        (Some(BuiltInUse::Referenced), _) | (_, Some(_)) => {
           let Ok(made) = built_in_type(kind, &self.present);
           Acquired::Made(made)
         }
-        (BuiltInUse::Unused, BuiltInUse::Unused) => Acquired::Absent,
+        (Some(BuiltInUse::Unused) | None, None) => Acquired::Absent,
       },
     };
 

@@ -14,11 +14,11 @@ use std::process::ExitCode;
 use console_application_settings_books::Books;
 use console_application_settings_controls::Linux;
 use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError};
-use console_core_color::{Hue, Oklch};
 use console_core_never::Never;
+use console_core_schema::Codec;
 use console_core_words::Words;
 use console_panel_user_interface::reading::appearance::{
-  self, ColorRole, Paint, TextSize, Typeface,
+  self, ColorRole, InvalidPaint, Paint, PaintSchema, TextSize, Typeface,
 };
 
 const COMMAND: console_core_arguments::Command = console_core_arguments::Command {
@@ -60,7 +60,7 @@ impl Subcommand for Asked {
 enum Request {
   Get,
   Typeface(Typeface),
-  Size(u32),
+  Size(TextSize),
   Color(ColorRole, Paint),
 }
 
@@ -114,8 +114,7 @@ fn carry(request: Request) -> Result<Vec<String>, Never> {
 
       show()
     }
-    Request::Size(points) => {
-      let size = TextSize(points.clamp(TextSize::SMALLEST.0, TextSize::LARGEST.0));
+    Request::Size(size) => {
       let Ok(()) = size.choose();
 
       show()
@@ -180,58 +179,74 @@ fn desktop_color(words: ColorWords<'_>) -> Result<Request, Reason> {
   let role = role_word(words.role)?;
 
   match words.color {
-    "desktop" => Ok(Request::Color(role, Paint::Desktop)),
+    appearance::DESKTOP => Ok(Request::Color(role, Paint::Desktop)),
     _other => Operand("COLOR").invalid(words.color),
   }
 }
 
 fn chosen_color(words: ChosenWords<'_>) -> Result<Request, Reason> {
   let role = role_word(words.role)?;
-  let lightness = number(words.lightness, Operand("LIGHTNESS"))?;
-  let chroma = number(words.chroma, Operand("CHROMA"))?;
-  let hue = number(words.hue, Operand("HUE"))?;
+  let paint = words.paint()?;
+  Ok(Request::Color(role, paint))
+}
 
-  Ok(Request::Color(
-    role,
-    Paint::Chosen(Oklch {
-      lightness,
-      chroma,
-      hue: Hue(hue),
-    }),
-  ))
+impl ChosenWords<'_> {
+  fn paint(&self) -> Result<Paint, Reason> {
+    let components = [self.lightness, self.chroma, self.hue];
+
+    match PaintSchema::components(components) {
+      Ok(paint) => Ok(paint),
+      Err(InvalidPaint::Lightness) => Operand("LIGHTNESS").invalid(self.lightness),
+      Err(InvalidPaint::Chroma) => Operand("CHROMA").invalid(self.chroma),
+      Err(InvalidPaint::Hue) => Operand("HUE").invalid(self.hue),
+      Err(InvalidPaint::Components) => Operand("COLOR").invalid(&components.join(" ")),
+    }
+  }
 }
 
 fn face(said: &str) -> Result<Typeface, Reason> {
-  let Ok(found) = Typeface::from_word(said);
-
-  found.map_or_else(|| Operand("FACE").invalid(said), Ok)
+  match Typeface::SCHEMA.decode(said) {
+    Ok(face) => Ok(face),
+    Err(_unknown) => Operand("FACE").invalid(said),
+  }
 }
 
 fn role_word(said: &str) -> Result<ColorRole, Reason> {
-  match said {
-    "background" => Ok(ColorRole::Background),
-    "text" => Ok(ColorRole::Text),
-    _unknown => Operand("ROLE").invalid(said),
+  match ColorRole::SCHEMA.decode(said) {
+    Ok(role) => Ok(role),
+    Err(_unknown) => Operand("ROLE").invalid(said),
   }
 }
 
-fn points(said: &str) -> Result<u32, Reason> {
-  match said.parse() {
-    Ok(points) => Ok(points),
-    Err(_not_a_number) => Operand("POINTS").invalid(said),
-  }
-}
-
-fn number(said: &str, named: Operand) -> Result<f64, Reason> {
-  match said.parse() {
-    Ok(number) => Ok(number),
-    Err(_not_a_number) => named.invalid(said),
+fn points(said: &str) -> Result<TextSize, Reason> {
+  match appearance::SIZE.schema.decode(said) {
+    Ok(size) => Ok(size),
+    Err(_invalid) => Operand("POINTS").invalid(said),
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn command_enforces_the_reader_size_and_color_rules() {
+    assert!(matches!(points("999"), Ok(TextSize::LARGEST)));
+    assert!(matches!(points("1"), Ok(TextSize::SMALLEST)));
+
+    for invalid in ["NaN", "inf", "-inf"] {
+      let request = chosen_color(ChosenWords {
+        role: "text",
+        lightness: "0.5",
+        chroma: invalid,
+        hue: "0",
+      });
+      assert!(matches!(
+        request,
+        Err(Reason::InvalidValue { of: "CHROMA", .. })
+      ));
+    }
+  }
 
   #[test]
   fn a_face_and_a_desktop_colour_parse() -> Result<(), ValidationError> {

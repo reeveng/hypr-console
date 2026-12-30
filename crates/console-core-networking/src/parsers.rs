@@ -1,3 +1,4 @@
+use console_core_number_conversion::FromBytes;
 use core::net::{IpAddr, SocketAddr};
 use core::result;
 use core::str::FromStr;
@@ -39,10 +40,9 @@ impl FromStr for EthernetAddress {
       let part = parts.next().ok_or(())?;
 
       match part.as_bytes() {
-        [b'+', ..] => return Err(()),
-        [_] | [_, _] => {
-          let decoded = u8::from_str_radix(part, 16).map_err(|_invalid| ())?;
-          *octet = decoded;
+        digits @ ([_] | [_, _]) => {
+          let number = u32::from_bytes_hex(digits).ok_or(())?;
+          *octet = u8::try_from(number).map_err(|_out_of_range| ())?;
         }
         _bad_width => return Err(()),
       }
@@ -161,6 +161,11 @@ mod test {
   #[test]
   fn test_mac() {
     assert_eq!(EthernetAddress::from_str(""), Err(()));
+    assert_eq!(EthernetAddress::from_str("+F:00:00:00:00:00"), Err(()));
+    assert_eq!(
+      EthernetAddress::from_str("a:1:0:2B:ff:0"),
+      Ok(EthernetAddress([10, 1, 0, 0x2b, 0xff, 0]))
+    );
     assert_eq!(
       EthernetAddress::from_str("02:00:00:00:00:00"),
       Ok(EthernetAddress([0x02, 0x00, 0x00, 0x00, 0x00, 0x00]))

@@ -19,6 +19,7 @@ use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationEr
 use console_core_atomic_writes::LocalFiles;
 use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
+use console_core_schema::Codec;
 use console_core_words::Words;
 use console_lock_screen::idle::{self, Action, Delay};
 use console_lock_screen::{LocalPreferences, LockScreen};
@@ -196,14 +197,10 @@ fn suspend_request(operands: &[String]) -> Result<Requested, Reason> {
 fn adaptive_request(operands: &[String]) -> Result<Requested, Reason> {
   match operands {
     [] => Ok(Requested::Read(Query::AdaptiveSleep)),
-    [word] => {
-      let Ok(delay) = adaptive_sleep::Delay::from_instance(word);
-
-      delay
-        .map(Change::AdaptiveSleep)
-        .map(Requested::Set)
-        .map_or_else(|| Operand("DELAY").invalid(word), Ok)
-    }
+    [word] => match adaptive_sleep::Delay::SCHEMA.decode(word) {
+      Ok(delay) => Ok(Requested::Set(Change::AdaptiveSleep(delay))),
+      Err(_unknown) => Operand("DELAY").invalid(word),
+    },
     [_, extra, ..] => Err(Reason::ExtraArgument(extra.clone())),
   }
 }
@@ -312,9 +309,9 @@ fn background_interval() -> Result<Vec<String>, PowerFault> {
 
 fn refresh_profile(power: Result<String, PowerFault>) -> Result<Profile, Never> {
   match power {
-    Ok(name) => match Profile::from_written(name.trim()) {
-      Ok(Some(selected)) => Ok(selected),
-      Ok(None) => Ok(Profile::Balanced),
+    Ok(name) => match Profile::SCHEMA.decode(name.trim()) {
+      Ok(selected) => Ok(selected),
+      Err(_unknown) => Ok(Profile::Balanced),
     },
     Err(_unavailable) => Ok(Profile::Balanced),
   }
@@ -339,16 +336,17 @@ fn set_mode(profile: Profile) -> Result<Vec<String>, PowerFault> {
 fn show_idle() -> Result<Vec<String>, PowerFault> {
   let mut lines = Vec::new();
 
-  for profile in idle::Profile::ALL {
-    for action in Action::ALL {
-      let Ok(delay) = LocalPreferences::run(action.delay(profile));
-      let Ok(seconds) = delay.seconds();
-      let said = match seconds {
-        Some(present) => present.to_string(),
-        None => "never".to_string(),
-      };
-      let Ok(profile_label) = profile_name(profile);
-      let Ok(action_label) = action_name(action);
+  let Ok(snapshot) = LocalPreferences::run(console_defaults::snapshot());
+
+  for &profile in idle::Profile::VARIANTS {
+    let Ok(profile_label) = profile.word();
+
+    for &action in Action::VARIANTS {
+      let Ok(delay) = action.resolve(profile, &snapshot);
+      let said = Delay::SCHEMA
+        .encode(&delay)
+        .map_err(|_| PowerFault::Io(std::io::Error::from(std::io::ErrorKind::InvalidData)))?;
+      let Ok(action_label) = action.word();
       lines.push(format!("{profile_label}\t{action_label}\t{said}"));
     }
   }
@@ -368,7 +366,7 @@ fn set_idle(
 
 fn show_suspend() -> Result<Vec<String>, PowerFault> {
   let Ok(chosen) = LocalPreferences::run(idle::on_suspend());
-  let Ok(name) = lock_name(chosen);
+  let Ok(name) = chosen.key();
 
   Ok(vec![name.to_string()])
 }
@@ -427,75 +425,38 @@ fn capture<Dependency: Programs>(
 }
 
 fn profile(said: &str) -> Result<Profile, Reason> {
-  Profile::ALL
-    .into_iter()
-    .find(|profile| {
-      let Ok(name) = profile.written();
-
-      name == said
-    })
-    .map_or_else(|| Operand("MODE").invalid(said), Ok)
+  match Profile::SCHEMA.decode(said) {
+    Ok(profile) => Ok(profile),
+    Err(_unknown) => Operand("MODE").invalid(said),
+  }
 }
 
 fn action_word(said: &str) -> Result<Action, Reason> {
-  match said {
-    "dim" => Ok(Action::Dim),
-    "blank" => Ok(Action::Blank),
-    "lock" => Ok(Action::Lock),
-    "suspend" => Ok(Action::Suspend),
-    _unknown => Operand("ACTION").invalid(said),
+  match Action::SCHEMA.decode(said) {
+    Ok(action) => Ok(action),
+    Err(_unknown) => Operand("ACTION").invalid(said),
   }
 }
 
 fn delay_word(said: &str) -> Result<Delay, Reason> {
-  match Delay::custom(said) {
+  match Delay::SCHEMA.decode(said).or_else(|_| Delay::custom(said)) {
     Ok(delay) => Ok(delay),
-    Err(_invalid) => match said {
-      "never" => Ok(Delay::NEVER),
-      _unknown => Operand("DELAY").invalid(said),
-    },
+    Err(idle::InvalidDelay) => Operand("DELAY").invalid(said),
   }
 }
 
 fn profile_word(said: &str) -> Result<idle::Profile, Reason> {
-  match said {
-    "general" => Ok(idle::Profile::General),
-    "on-battery" => Ok(idle::Profile::OnBattery),
-    "plugged-in" => Ok(idle::Profile::PluggedIn),
-    _unknown => Operand("PROFILE").invalid(said),
+  match idle::Profile::SCHEMA.decode(said) {
+    Ok(profile) => Ok(profile),
+    Err(_unknown) => Operand("PROFILE").invalid(said),
   }
 }
 
 fn lock_word(said: &str) -> Result<LockScreen, Reason> {
-  match said {
-    "on" => Ok(LockScreen::On),
-    "off" => Ok(LockScreen::Off),
-    _unknown => Operand("on or off").invalid(said),
+  match LockScreen::SCHEMA.decode(said) {
+    Ok(choice) => Ok(choice),
+    Err(_unknown) => Operand("on or off").invalid(said),
   }
-}
-
-fn profile_name(profile: idle::Profile) -> Result<&'static str, Never> {
-  Ok(match profile {
-    idle::Profile::General => "general",
-    idle::Profile::OnBattery => "on-battery",
-    idle::Profile::PluggedIn => "plugged-in",
-  })
-}
-
-fn action_name(action: Action) -> Result<&'static str, Never> {
-  Ok(match action {
-    Action::Dim => "dim",
-    Action::Blank => "blank",
-    Action::Lock => "lock",
-    Action::Suspend => "suspend",
-  })
-}
-
-fn lock_name(chosen: LockScreen) -> Result<&'static str, Never> {
-  Ok(match chosen {
-    LockScreen::On => "on",
-    LockScreen::Off => "off",
-  })
 }
 
 #[cfg(test)]

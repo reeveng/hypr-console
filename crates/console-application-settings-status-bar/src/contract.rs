@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 pub trait StatusBar: 'static {
   fn location() -> Result<Option<PathBuf>, Never>;
 
-  fn catalog() -> Result<Vec<applets::Applet>, Never>;
+  fn catalogue() -> Result<Vec<applets::Applet>, Never>;
 
   fn preferences(at: &Path) -> std::io::Result<Preferences>;
 

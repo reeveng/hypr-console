@@ -81,15 +81,15 @@
 <polygon fill="black" stroke="black" points="1946.29,-15453.77 1955.46,-15448.47 1944.98,-15446.89 1946.29,-15453.77"/>
 <text xml:space="preserve" text-anchor="middle" x="1864.89" y="-15468.99" font-family="sans-serif" font-size="9.00">starts</text>
 </g>
-<!-- internal:BooksCatalog -->
+<!-- internal:BooksCatalogue -->
 <g id="node121" class="node">
-<title>internal:BooksCatalog</title>
+<title>internal:BooksCatalogue</title>
 <path fill="none" stroke="black" d="M2011.77,-16036.5C2011.77,-16036.5 1956.77,-16036.5 1956.77,-16036.5 1950.77,-16036.5 1944.77,-16030.5 1944.77,-16024.5 1944.77,-16024.5 1944.77,-16012.5 1944.77,-16012.5 1944.77,-16006.5 1950.77,-16000.5 1956.77,-16000.5 1956.77,-16000.5 2011.77,-16000.5 2011.77,-16000.5 2017.77,-16000.5 2023.77,-16006.5 2023.77,-16012.5 2023.77,-16012.5 2023.77,-16024.5 2023.77,-16024.5 2023.77,-16030.5 2017.77,-16036.5 2011.77,-16036.5"/>
-<text xml:space="preserve" text-anchor="middle" x="1984.27" y="-16016.12" font-family="sans-serif" font-size="10.00">BooksCatalog</text>
+<text xml:space="preserve" text-anchor="middle" x="1984.27" y="-16016.12" font-family="sans-serif" font-size="10.00">BooksCatalogue</text>
 </g>
-<!-- crate:console&#45;application&#45;books&#45;&gt;internal:BooksCatalog -->
+<!-- crate:console&#45;application&#45;books&#45;&gt;internal:BooksCatalogue -->
 <g id="edge2" class="edge">
-<title>crate:console&#45;application&#45;books&#45;&gt;internal:BooksCatalog</title>
+<title>crate:console&#45;application&#45;books&#45;&gt;internal:BooksCatalogue</title>
 <path fill="none" stroke="black" d="M1709.31,-15384.79C1745.13,-15385.05 1785.49,-15392.67 1810.14,-15420.5 1852.45,-15468.27 1785.86,-15946.71 1828.14,-15994.5 1841.74,-16009.87 1893.04,-16015.46 1932.97,-16017.46"/>
 <polygon fill="black" stroke="black" points="1932.76,-16020.96 1942.9,-16017.89 1933.06,-16013.96 1932.76,-16020.96"/>
 <text xml:space="preserve" text-anchor="middle" x="1864.89" y="-16019.36" font-family="sans-serif" font-size="9.00">starts</text>

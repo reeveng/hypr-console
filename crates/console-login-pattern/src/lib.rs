@@ -43,7 +43,6 @@
 use console_core_arithmetic::{
   SignedValue, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-use console_core_iteration::reject::*;
 extern crate alloc;
 
 #[cfg(test)]
@@ -52,10 +51,11 @@ extern crate std;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use alloc::collections::BTreeSet;
+use console_core_arithmetic::checked_in;
+use core::cmp::Ordering;
 use core::fmt;
 
-use console_core_geometry::{Point, Size};
+use console_core_geometry::{LineSegment, Point, Size};
 use console_core_highlight::Activation;
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -222,29 +222,33 @@ impl Pattern {
   }
 
   pub fn touch(&self, touch: Touch) -> Result<Clicked, Never> {
-    let Ok(lifted) = self.lifted();
-
     match (touch, self.finger) {
-      (Touch::Down(at), _) => self.touch_for_down(at),
+      (Touch::Down(at), None | Some(_)) => self.touch_for_down(at),
       (Touch::Moved(to), Some(from)) => {
         let Ok(drawn) = self.cross(from, to);
 
         Ok(Clicked::Traced(drawn))
       }
-      (Touch::Up, Some(_)) => match self.path.len() {
-        0 => Ok(Clicked::Traced(lifted)),
-        1.. => {
-          let Ok(secret) = secret_from(&self.path);
-
-          Ok(Clicked::Submitted(secret))
-        }
-      },
+      (Touch::Up, Some(_)) => self.finish_trace(),
       (Touch::Cancelled, Some(_)) => {
         let Ok(cleared) = self.cleared();
 
         Ok(Clicked::Traced(cleared))
       }
-      (Touch::Moved(_) | Touch::Up | Touch::Cancelled, None) => Ok(Clicked::Traced(lifted)),
+      (Touch::Moved(_) | Touch::Up | Touch::Cancelled, None) => Ok(Clicked::Traced(self.clone())),
+    }
+  }
+
+  fn finish_trace(&self) -> Result<Clicked, Never> {
+    match self.path.as_slice() {
+      [] => {
+        let Ok(lifted) = self.lifted();
+        Ok(Clicked::Traced(lifted))
+      }
+      path => {
+        let Ok(secret) = secret_from(path);
+        Ok(Clicked::Submitted(secret))
+      }
     }
   }
 
@@ -300,7 +304,7 @@ impl Pattern {
 
         Clicked::Submitted(secret)
       }
-      (Target::Dot(on), _) => {
+      (Target::Dot(on), None | Some(_)) => {
         let Ok(drawn) = join_dot(self, on);
 
         Clicked::Traced(drawn)
@@ -328,10 +332,23 @@ impl Pattern {
   }
 }
 
+fn unvisited(path: &[u32], on: u32) -> Result<Option<u32>, Never> {
+  for previous in path {
+    match previous.cmp(&on) {
+      Ordering::Equal => return Ok(None),
+      Ordering::Less => {}
+      Ordering::Greater => {}
+    }
+  }
+
+  Ok(Some(on))
+}
+
 fn join_dot(pattern: &Pattern, on: u32) -> Result<Pattern, Never> {
   let mut path = pattern.path.clone();
 
-  path.extend((!pattern.path.contains(&on)).then_some(on));
+  let Ok(next) = unvisited(&pattern.path, on);
+  path.extend(next);
 
   Ok(Pattern {
     at: pattern.at,
@@ -350,49 +367,28 @@ fn on_login(at: Point<i32>) -> Result<Option<Target>, Never> {
   let half_wide = i64::from(LOGIN_SIZE.width.within_limits_divide(2));
   let half_tall = i64::from(LOGIN_SIZE.height.within_limits_divide(2));
 
-  Ok(match (across <= half_wide, down <= half_tall) {
-    (true, true) => Some(Target::Login),
-    (true, false) | (false, _) => None,
-  })
+  Ok(
+    checked_in(across, ..=half_wide)
+      .and_then(|_| checked_in(down, ..=half_tall))
+      .ok()
+      .map(|_| Target::Login),
+  )
 }
 
 fn passed_over(path: &[u32], from: Point<i32>, to: Point<i32>) -> Result<Vec<u32>, Never> {
-  let start = Point {
-    x: f64::from(from.x),
-    y: f64::from(from.y),
-  };
-  let run = Point {
-    x: f64::from(to.x) - start.x,
-    y: f64::from(to.y) - start.y,
-  };
-  let long = run.x * run.x + run.y * run.y;
-  let joined: BTreeSet<u32> = path.iter().copied().collect();
-  let mut met: Vec<(f64, u32)> = (0_u32..)
+  let Ok(start) = from.map(f64::from);
+  let Ok(end) = to.map(f64::from);
+  let stroke = LineSegment { start, end };
+  let mut met: Vec<_> = (0_u32..)
     .zip(DOTS)
-    .reject(|(at, _)| joined.contains(at))
     .flat_map(|(at, dot)| {
-      let there = Point {
-        x: f64::from(dot.centre.x) - start.x,
-        y: f64::from(dot.centre.y) - start.y,
-      };
-      let along = match ::core::cmp::PartialOrd::partial_cmp(&(long), &(0.0)) {
-        Some(::core::cmp::Ordering::Greater) => {
-          ((there.x * run.x + there.y * run.y) / long).clamp(0.0, 1.0)
-        }
-        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => 0.0,
-      };
-      let off = Point {
-        x: there.x - along * run.x,
-        y: there.y - along * run.y,
-      };
+      let Ok(next) = unvisited(path, at);
+      let number = next?;
+      let Ok(centre) = dot.centre.map(f64::from);
+      let Ok(nearest) = stroke.nearest(centre);
+      checked_in(nearest.distance_squared, ..=REACH * REACH).ok()?;
 
-      match ::core::cmp::PartialOrd::partial_cmp(
-        &(off.x * off.x + off.y * off.y),
-        &(REACH * REACH),
-      ) {
-        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Some((along, at)),
-        Some(::core::cmp::Ordering::Greater) | None => None,
-      }
+      Some((nearest.fraction, number))
     })
     .collect();
 
@@ -439,7 +435,6 @@ pub fn toward(from: Target, direction: Direction) -> Result<Target, Never> {
     .map(|(at, _dot)| Target::Dot(at))
     .chain([Target::Login]);
   let best = every
-    .reject(|target| *target == from)
     .flat_map(|target| {
       let Ok(there) = centre(target);
       let cost = match there {
@@ -468,11 +463,12 @@ fn toward_with_best(from: Target, best: Option<(i64, Target)>) -> Result<Target,
 fn cost(here: Point<i32>, there: Point<i32>, direction: Direction) -> Result<Option<i64>, Never> {
   let Ok((along, off)) = cost_along(here, there, direction);
 
-  Ok(match ::core::cmp::PartialOrd::partial_cmp(&(along), &(0)) {
-    Some(::core::cmp::Ordering::Greater) => {
+  // A move must advance in the chosen direction, excluding the current dot.
+  Ok(match along {
+    1.. => {
       Some(along.within_limits_add(off.within_limits_absolute_value().within_limits_multiply(2)))
     }
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => None,
+    ..=0 => None,
   })
 }
 
@@ -498,7 +494,6 @@ mod tests {
   use alloc::string::ToString;
   use alloc::vec;
   use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
-  use console_core_iteration::reject::*;
 
   use super::*;
   use console_core_number_conversion::toward_zero_i32;
@@ -510,10 +505,15 @@ mod tests {
   const WOBBLE: f64 = 10.0;
 
   fn at(key: char) -> Result<Target, Failure> {
-    match (0..).zip(DOTS).find(|(_, dot)| dot.key == key) {
-      Some((at, _)) => Ok(Target::Dot(at)),
-      None => Err(Box::from(format!("no dot for {key}"))),
+    for (number, dot) in (0..).zip(DOTS) {
+      match dot.key.cmp(&key) {
+        Ordering::Equal => return Ok(Target::Dot(number)),
+        Ordering::Less => {}
+        Ordering::Greater => {}
+      }
     }
+
+    Err(Box::from(format!("no dot for {key}")))
   }
 
   fn number(key: char) -> Result<u32, Failure> {
@@ -613,20 +613,39 @@ mod tests {
 
   #[test]
   fn every_dot_sits_inside_the_room() {
-    let inside = |across: i32, down: i32| {
-      matches!((across, down), (0.., 0..))
-        && across.unsigned_abs() <= ROOM.width
-        && down.unsigned_abs() <= ROOM.height
-    };
+    for at in DOTS.map(|dot| dot.centre).into_iter().chain([LOGIN]) {
+      let x = i64::from(at.x);
+      let y = i64::from(at.y);
+      assert_eq!(checked_in(x, 0..=i64::from(ROOM.width)), Ok(x));
+      assert_eq!(checked_in(y, 0..=i64::from(ROOM.height)), Ok(y));
+    }
+  }
 
-    assert!(DOTS.iter().all(|dot| inside(dot.centre.x, dot.centre.y)));
-    assert!(inside(LOGIN.x, LOGIN.y));
+  #[test]
+  fn touch_targets_include_their_edges() {
+    assert_eq!(on_login(Point { x: 317, y: 415 }), Ok(Some(Target::Login)));
+    assert_eq!(on_login(Point { x: 318, y: 415 }), Ok(None));
+    assert_eq!(on_login(Point { x: 317, y: 416 }), Ok(None));
+
+    let edge = Point { x: 220, y: 0 };
+    let beyond = Point { x: 220, y: -1 };
+    assert_eq!(passed_over(&[], edge, edge), Ok(vec![FIRST]));
+    assert_eq!(passed_over(&[], beyond, beyond), Ok(vec![]));
+  }
+
+  fn others(one: u32) -> Result<impl Iterator<Item = (u32, Dot)>, Never> {
+    Ok((0_u32..).zip(DOTS).flat_map(move |(number, dot)| {
+      let Ok(next) = unvisited(&[one], number);
+      next.map(|other| (other, dot))
+    }))
   }
 
   #[test]
   fn a_line_from_any_dot_to_any_other_crosses_no_third() {
     for (one, from) in (0_u32..).zip(DOTS) {
-      for (other, to) in (0_u32..).zip(DOTS).reject(|(other, _)| *other == one) {
+      let Ok(remaining) = others(one);
+
+      for (other, to) in remaining {
         let Ok(met) = passed_over(&[one], from.centre, to.centre);
 
         assert_eq!(
@@ -643,7 +662,9 @@ mod tests {
   #[test]
   fn a_hand_that_wanders_off_the_line_still_crosses_no_third() {
     for (one, from) in (0_u32..).zip(DOTS) {
-      for (other, to) in (0_u32..).zip(DOTS).reject(|(other, _)| *other == one) {
+      let Ok(remaining) = others(one);
+
+      for (other, to) in remaining {
         let run = (
           f64::from(to.centre.x.within_limits_subtract(from.centre.x)),
           f64::from(to.centre.y.within_limits_subtract(from.centre.y)),
@@ -666,8 +687,9 @@ mod tests {
             aside(to.centre, side),
           );
 
-          assert!(
-            met.is_empty(),
+          assert_eq!(
+            met,
+            [],
             "{} to {} drawn {WOBBLE} aside meets another dot",
             from.key,
             to.key
@@ -870,7 +892,7 @@ mod tests {
 
     match clicked {
       Clicked::Traced(pattern) => {
-        assert!(pattern.path.is_empty());
+        assert_eq!(pattern.path, []);
         assert_eq!(pattern.finger, None);
         Ok(())
       }
@@ -944,7 +966,7 @@ mod tests {
 
     match clicked {
       Clicked::Traced(pattern) => {
-        assert!(pattern.path.is_empty());
+        assert_eq!(pattern.path, []);
         assert_eq!(pattern.finger, None);
       }
       Clicked::Submitted(_) => return Err(Box::from("an empty touch submitted")),

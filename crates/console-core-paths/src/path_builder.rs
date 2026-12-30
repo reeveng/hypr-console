@@ -7,7 +7,7 @@ use console_core_number_conversion::{fixed_index, index};
 
 use crate::{FloatRectangle, Path, Point};
 
-use crate::path::PathVerb;
+use crate::path::{PathSegment, PathVerb};
 use crate::path_geometry;
 use crate::scalar::{SCALAR_ROOT_2_OVER_2, Scalar};
 
@@ -267,17 +267,23 @@ impl PathBuilder {
         return self.line_to_pt(end);
       }
       (true, true, true) => return self.quad_to_pt(control, end),
-      (true, true, false) => {}
+      (true, true, false) => self.approximate_conic(control, end, ConicWeight(weight)),
     }
+  }
 
+  fn approximate_conic(
+    &mut self,
+    control: Point,
+    end: Point,
+    weight: ConicWeight,
+  ) -> Result<(), Never> {
     let Ok(()) = self.inject_move_to_if_needed();
     let Ok(previous) = self.last_point();
     let start = match previous {
       Some(point) => point,
       None => return self.line_to_pt(end),
     };
-    let Ok(quads) =
-      path_geometry::AutoConicToQuads::compute([start, control, end], ConicWeight(weight));
+    let Ok(quads) = path_geometry::AutoConicToQuads::compute([start, control, end], weight);
     let quads_3 = match quads {
       Some(quads_2) => quads_2,
       None => return Ok(()),
@@ -518,32 +524,32 @@ impl PathBuilder {
 
     let mut points = other.points.iter().copied().rev().skip(1);
 
-    for verb in other.verbs.iter().rev() {
-      match verb {
-        PathVerb::Move => break,
-        PathVerb::Line => match points.next() {
-          Some(end) => {
-            let Ok(()) = self.line_to_pt(end);
-          }
-          None => return Ok(()),
-        },
-        PathVerb::Quad => match (points.next(), points.next()) {
-          (Some(control), Some(end)) => {
-            let Ok(()) = self.quad_to_pt(control, end);
-          }
-          (None, _) | (_, None) => return Ok(()),
-        },
-        PathVerb::Cubic => match (points.next(), points.next(), points.next()) {
-          (Some(first), Some(second), Some(end)) => {
-            let Ok(()) = self.cubic_to_pt(first, second, end);
-          }
-          (None, _, _) | (_, None, _) | (_, _, None) => return Ok(()),
-        },
-        PathVerb::Close => {}
+    for verb in other
+      .verbs
+      .iter()
+      .rev()
+      .take_while(|verb| **verb != PathVerb::Move)
+    {
+      let Ok(segment) = verb.read_segment(&mut points);
+
+      match segment {
+        Some(edge) => {
+          let Ok(()) = self.append_edge(edge);
+        }
+        None => break,
       }
     }
 
     Ok(())
+  }
+
+  fn append_edge(&mut self, segment: PathSegment) -> Result<(), Never> {
+    match segment {
+      PathSegment::MoveTo(_) | PathSegment::Close => Ok(()),
+      PathSegment::LineTo(end) => self.line_to_pt(end),
+      PathSegment::QuadTo(control, end) => self.quad_to_pt(control, end),
+      PathSegment::CubicTo(first, second, end) => self.cubic_to_pt(first, second, end),
+    }
   }
 
   pub(crate) fn reusing(verbs: Vec<PathVerb>, points: Vec<Point>) -> Result<Self, Never> {

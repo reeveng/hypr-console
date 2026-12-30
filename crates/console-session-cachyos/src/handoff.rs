@@ -91,6 +91,19 @@ impl fmt::Display for HandoffError {
 impl std::error::Error for HandoffError {}
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = the session handoff owns the selected desktop"]
+#[doc = "Lifetime = 1 turn per handoff response"]
+#[doc = "Cost = 1 operation per turn"]
+#[doc = "Failure = restore desktop selection on failed logout"]
+#[doc = "Recovery = report rollback failure with the original error"]
+#[doc = "Late events = ignore replies outside the expected phase"]
+#[doc = "Authorize Initialize by session manager -> SettleSteam"]
+#[doc = "Authorize DesktopLeft by session driver -> SelectDesktop, ClearEnvironment"]
+#[doc = "Authorize DesktopSelected by session selector -> none"]
+#[doc = "Authorize EnvironmentCleared by environment driver -> StopDesktop"]
+#[doc = "Authorize GameSelected by session selector -> SaveAndLeave"]
+#[doc = "Authorize SteamSettled by Steam monitor -> SelectGame"]
+#[doc = "Authorize StopFailed by desktop supervisor -> none"]
 impl SingleEffectMachine for Handoff {
   type Input = ();
   type State = State;

@@ -29,6 +29,9 @@
 //! writing meets that, and whether it is a fault or a thing to walk past is
 //! the caller's to say.
 
+mod queue;
+pub use queue::FolderQueue;
+
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;

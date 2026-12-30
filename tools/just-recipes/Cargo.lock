@@ -25,6 +25,7 @@ dependencies = [
  "console-core-parallel-execution",
  "console-core-randomness",
  "console-core-state-machine",
+ "console-core-synchronization",
  "console-core-time",
 ]
 
@@ -101,6 +102,7 @@ version = "0.1.0"
 name = "console-core-directory-listing"
 version = "0.1.0"
 dependencies = [
+ "console-core-arithmetic",
  "console-core-iteration",
  "console-core-never",
  "console-core-state-machine",
@@ -179,6 +181,7 @@ name = "console-core-schedules"
 version = "0.1.0"
 dependencies = [
  "console-core-never",
+ "console-core-state-machine",
  "console-core-time",
 ]
 
@@ -372,6 +375,7 @@ dependencies = [
 name = "console-operating-system-randomness"
 version = "0.1.0"
 dependencies = [
+ "console-core-never",
  "getrandom",
  "rustix",
 ]
@@ -406,7 +410,49 @@ dependencies = [
  "console-core-processes",
  "console-core-state-machine",
  "console-core-time",
+ "console-program-lifetime-layer",
+ "console-program-lifetime-resource",
  "console-waiting",
+]
+
+[[package]]
+name = "console-program-lifetime-cause"
+version = "0.1.0"
+dependencies = [
+ "console-core-iteration",
+ "console-core-never",
+]
+
+[[package]]
+name = "console-program-lifetime-context"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+]
+
+[[package]]
+name = "console-program-lifetime-exit"
+version = "0.1.0"
+dependencies = [
+ "console-program-lifetime-cause",
+]
+
+[[package]]
+name = "console-program-lifetime-layer"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-program-lifetime-context",
+ "console-program-lifetime-resource",
+]
+
+[[package]]
+name = "console-program-lifetime-resource"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-state-machine",
+ "console-program-lifetime-exit",
 ]
 
 [[package]]

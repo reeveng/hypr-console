@@ -2,7 +2,6 @@
 //! unavailable before it lets other tasks run between slices. Each work item
 //! covers one record or link. Newly discovered cleanup must also be counted.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use core::num::NonZeroU8;
 
 use console_core_never::Never;
@@ -55,16 +54,16 @@ impl Pending {
       Work::DrainMessage,
       Work::ReapJob,
     ];
-    let (remaining, work) = match self
+    let ((remaining, left), work) = match self
       .0
       .iter_mut()
       .zip(priorities)
-      .find(|(count, _)| **count != 0)
+      .find_map(|(count, work)| count.checked_sub(1).map(|left| ((count, left), work)))
     {
       Some(next) => next,
       None => return Ok(None),
     };
-    *remaining = remaining.within_limits_subtract(1);
+    *remaining = left;
 
     Ok(Some(work))
   }

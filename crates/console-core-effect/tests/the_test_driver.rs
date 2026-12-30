@@ -14,7 +14,7 @@ const SECOND: Duration = Duration::from_secs(1);
 fn a_single_advance_visits_every_retry_and_records_each_attempt()
 -> Result<(), Box<dyn std::error::Error>> {
   let (record, receiver) = mpsc::sync_channel(16);
-  let runtime = Runtime::default().with_recorder(move |observation| {
+  let Ok(runtime) = Runtime::default().with_recorder(move |observation| {
     assert_eq!(record.try_send(observation), Ok(()));
   });
   let count = AtomicU32::new(0);
@@ -31,7 +31,7 @@ fn a_single_advance_visits_every_retry_and_records_each_attempt()
     .with_span("request");
   let Ok(mut driver) = runtime.test_driver(request, count, 64);
   driver.advance_by(Duration::from_secs(5))?;
-  assert!(matches!(driver.exit(), Some(Exit::Success(()))));
+  assert!(matches!(driver.exit(), Ok(Some(Exit::Success(())))));
   let events = receiver.try_iter().collect::<Vec<_>>();
   let [root, children @ .., done] = <&[_; 12]>::try_from(events.as_slice())?;
   assert_eq!(root.span.parent, None);
@@ -61,7 +61,7 @@ fn a_single_advance_visits_every_retry_and_records_each_attempt()
         ("attempt", 2)
       ])
   );
-  assert_eq!(driver.elapsed(), Duration::from_secs(5));
+  assert_eq!(driver.elapsed(), Ok(Duration::from_secs(5)));
   Ok(())
 }
 
@@ -69,7 +69,7 @@ fn a_single_advance_visits_every_retry_and_records_each_attempt()
 fn interrupted_sleep_is_removed_and_the_finalizer_keeps_its_parent()
 -> Result<(), Box<dyn std::error::Error>> {
   let (send, received) = mpsc::sync_channel(8);
-  let runtime = Runtime::default().with_recorder(move |event| {
+  let Ok(runtime) = Runtime::default().with_recorder(move |event| {
     assert_eq!(send.try_send(event), Ok(()));
   });
   let program = Effect::<(), ()>::sleep(Duration::from_secs(60))
@@ -84,7 +84,7 @@ fn interrupted_sleep_is_removed_and_the_finalizer_keeps_its_parent()
   assert_eq!(after_cleanup, None);
   assert!(matches!(
     driver.exit(),
-    Some(Exit::Failure(Cause::Interrupt))
+    Ok(Some(Exit::Failure(Cause::Interrupt)))
   ));
   let recorded = received.try_iter().collect::<Vec<_>>();
   let [outer, inner, released, ended] = <&[_; 4]>::try_from(recorded.as_slice())?;
@@ -106,7 +106,7 @@ fn a_runaway_schedule_exhausts_one_budget_across_deadlines() -> Result<(), Drive
   driver.interrupt()?;
   assert!(matches!(
     driver.exit(),
-    Some(Exit::Failure(Cause::Interrupt))
+    Ok(Some(Exit::Failure(Cause::Interrupt)))
   ));
   Ok(())
 }

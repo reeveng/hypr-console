@@ -19,18 +19,21 @@ use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, whole_i32};
 use console_core_shapes::{Clip, Shape};
-use console_draw_surface::{Keysym, PhysicalKeyPress};
+#[cfg(test)]
+use console_draw_surface::Keysym;
+use console_draw_surface::PhysicalKeyPress;
 
 use console_panel_user_interface_canvas::canvas::{
   Align, Area, AreaLayout, Canvas, Face, FocusDirection, Interaction, ROW_RADIUS, RowTone, Style,
+  TextPaint,
 };
 use console_panel_user_interface_icons::marks;
 use console_panel_user_interface_list::list::{self, Label};
 use console_panel_user_interface_strip::{keys, strip};
 
 pub use data::{
-  Action, BrowserHistory, Coverage, Day, Kind, Lane, LaneView, Page, Period, Refresh, Scope,
-  Source, View, VisitedPage, duration,
+  Action, BrowserHistory, Command, Coverage, Day, Kind, Lane, LaneView, Navigation, Page, Period,
+  Refresh, Scope, Source, Timeline, View, VisitedPage, WindowCommand, duration,
 };
 pub use theme::Theme;
 
@@ -76,52 +79,185 @@ pub enum KeyAction {
   Ignore,
 }
 
+use console_core_state_machine::portable::Effect;
+use keys::bindings::{Chord, Focus, Input, Job, Shortcuts};
+use keys::panel;
+
+#[derive(Clone, Copy)]
+enum Shortcut {
+  Open(Action),
+  Tab(keys::TabMotion),
+}
+
+pub struct Keyboard(Shortcuts<Shortcut>);
+
+impl Keyboard {
+  pub fn for_application(name: &str) -> Result<Self, Never> {
+    keys::with_registry(name, Self::configured())
+  }
+
+  const COMMANDS: [(Job, &'static str, Shortcut); 9] = [
+    (
+      Job {
+        slug: "activity-close",
+        defaults: &[(Input::Keyboard, &[], "q")],
+      },
+      "Close activity",
+      Shortcut::Open(Action::Close),
+    ),
+    (
+      Job {
+        slug: "activity-overview",
+        defaults: &[(Input::Keyboard, &[], "o")],
+      },
+      "Show overview",
+      Shortcut::Open(Action::Page(Page::Overview)),
+    ),
+    (
+      Job {
+        slug: "activity-timeline",
+        defaults: &[(Input::Keyboard, &[], "t")],
+      },
+      "Show timeline",
+      Shortcut::Open(Action::Page(Page::Timeline)),
+    ),
+    (
+      Job {
+        slug: "activity-history",
+        defaults: &[(Input::Keyboard, &[], "b")],
+      },
+      "Show browser history",
+      Shortcut::Open(Action::Page(Page::BrowserHistory)),
+    ),
+    (
+      Job {
+        slug: "activity-today",
+        defaults: &[(Input::Keyboard, &[], "1")],
+      },
+      "Show today",
+      Shortcut::Open(Action::Scope(Scope::Today)),
+    ),
+    (
+      Job {
+        slug: "activity-week",
+        defaults: &[(Input::Keyboard, &[], "7")],
+      },
+      "Show past week",
+      Shortcut::Open(Action::Scope(Scope::Week)),
+    ),
+    (
+      Job {
+        slug: "activity-month",
+        defaults: &[(Input::Keyboard, &[], "3")],
+      },
+      "Show past month",
+      Shortcut::Open(Action::Scope(Scope::Month)),
+    ),
+    (
+      panel::PREVIOUS_TAB,
+      "Previous tab",
+      Shortcut::Tab(keys::TabMotion::Previous(1)),
+    ),
+    (
+      panel::NEXT_TAB,
+      "Next tab",
+      Shortcut::Tab(keys::TabMotion::Next),
+    ),
+  ];
+
+  #[must_use = "this effect does nothing until it is run"]
+  fn configured() -> impl Effect<Self, Never, keys::application::Registry> {
+    keys::application::register(Self::COMMANDS).map(Self)
+  }
+
+  pub fn press(
+    &self,
+    press: PhysicalKeyPress,
+    page: Page,
+    focus: Option<Action>,
+  ) -> Result<KeyAction, Never> {
+    use KeyAction::{Activate, Ignore};
+    let Ok(command) = self.0.action(
+      Chord {
+        code: press.code,
+        depressed: press.depressed_modifiers,
+      },
+      Focus::Navigation,
+    );
+
+    match command {
+      Some(Shortcut::Open(action)) => return Ok(Activate(action)),
+      Some(Shortcut::Tab(motion)) => {
+        let Ok(selected) = page.tab();
+        let Ok(many) = fitted(TABS.len());
+        let Ok(next) = strip::switched(many, strip::Stop::Tab(selected), motion);
+        return Ok(next.map_or(Ignore, |index| {
+          let Ok(destination) = Page::at_tab(index);
+          Activate(Action::Page(destination))
+        }));
+      }
+      None => {}
+    }
+
+    let Ok(navigation) = panel::symbol(press.translated.key);
+    let Ok(traversal) = panel::search(press.translated);
+    Self::navigate(navigation, page, traversal, focus)
+  }
+
+  fn navigate(
+    command: panel::Command,
+    page: Page,
+    traversal: panel::Search,
+    focus: Option<Action>,
+  ) -> Result<KeyAction, Never> {
+    match (command, page) {
+      (panel::Command::Left, Page::Timeline) => Ok(KeyAction::Activate(Action::Step(-1))),
+      (panel::Command::Right, Page::Timeline) => Ok(KeyAction::Activate(Action::Step(1))),
+      (panel::Command::Activate, _) => Ok(focus.map_or(KeyAction::Ignore, KeyAction::Activate)),
+      _ => Self::move_focus(traversal, command),
+    }
+  }
+
+  fn move_focus(traversal: panel::Search, command: panel::Command) -> Result<KeyAction, Never> {
+    match traversal {
+      panel::Search::Next => Ok(KeyAction::Focus(FocusDirection::Next)),
+      panel::Search::Previous => Ok(KeyAction::Focus(FocusDirection::Previous)),
+      panel::Search::Start
+      | panel::Search::Find
+      | panel::Search::Clear
+      | panel::Search::Other => Self::scroll(command),
+    }
+  }
+
+  fn scroll(command: panel::Command) -> Result<KeyAction, Never> {
+    use panel::Command::*;
+    Ok(match command {
+      Down => KeyAction::Scroll(45),
+      Up => KeyAction::Scroll(-45),
+      PageDown => KeyAction::Scroll(270),
+      PageUp => KeyAction::Scroll(-270),
+      Cancel | Back | Activate | More | Left | Right | PreviousTab | NextTab | Prefix
+      | Forward | Backward | Shift | Count(_) | Other => KeyAction::Ignore,
+    })
+  }
+}
+
 pub fn keyboard(
   press: PhysicalKeyPress,
   page: Page,
   focus: Option<Action>,
-) -> std::result::Result<KeyAction, Never> {
-  use KeyAction::{Activate, Focus, Ignore, Scroll};
-
-  let Ok(shortcut) = keys::tab_shortcut(press);
-
-  match shortcut {
-    Some(motion) => {
-      let Ok(selected) = page.tab();
-      let Ok(many) = fitted(TABS.len());
-      let Ok(next) = strip::switched(many, strip::Stop::Tab(selected), motion);
-      return Ok(next.map_or(Ignore, |index| {
-        let Ok(destination) = Page::at_tab(index);
-        Activate(Action::Page(destination))
-      }));
-    }
-    None => {}
-  }
-
-  Ok(match (press.translated.key, page) {
-    (Keysym::q, _) => Activate(Action::Close),
-    (Keysym::o, _) => Activate(Action::Page(Page::Overview)),
-    (Keysym::t, _) => Activate(Action::Page(Page::Timeline)),
-    (Keysym::b, _) => Activate(Action::Page(Page::BrowserHistory)),
-    (Keysym::_1, _) => Activate(Action::Scope(Scope::Today)),
-    (Keysym::_7, _) => Activate(Action::Scope(Scope::Week)),
-    (Keysym::_3, _) => Activate(Action::Scope(Scope::Month)),
-    (Keysym::Left, Page::Timeline) => Activate(Action::Step(-1)),
-    (Keysym::Right, Page::Timeline) => Activate(Action::Step(1)),
-    (Keysym::Return | Keysym::KP_Enter | Keysym::space, _) => {
-      focus.map_or(Ignore, |action| Activate(action))
-    }
-    (Keysym::Tab, _) => Focus(FocusDirection::Next),
-    (Keysym::ISO_Left_Tab, _) => Focus(FocusDirection::Previous),
-    (Keysym::Down, _) => Scroll(45),
-    (Keysym::Up, _) => Scroll(-45),
-    (Keysym::Page_Down, _) => Scroll(270),
-    (Keysym::Page_Up, _) => Scroll(-270),
-    _ => Ignore,
-  })
+) -> Result<KeyAction, Never> {
+  let Ok(keys) = Keyboard::configured().run(&mut keys::application::Registry::default());
+  keys.press(press, page, focus)
 }
 
 pub type Frame = console_panel_user_interface_canvas::canvas::Frame<Action>;
+
+struct Lettering {
+  style: TextStyle,
+  ink: Oklch,
+  align: Align,
+}
 
 struct Scene<'a> {
   canvas: Canvas<Action>,
@@ -151,9 +287,7 @@ impl<'a> Scene<'a> {
     &mut self,
     area: Area,
     text: &str,
-    style: TextStyle,
-    ink: Oklch,
-    align: Align,
+    Lettering { style, ink, align }: Lettering,
   ) -> Result<(), Never> {
     let Ok(height) = style.height();
     let face = match style {
@@ -163,7 +297,9 @@ impl<'a> Scene<'a> {
       }
     };
 
-    self.canvas.text(area, text, height, face, ink, align)
+    self
+      .canvas
+      .text(area, text, TextPaint { height, face, ink }, align)
   }
 
   fn rows_on_screen(
@@ -218,9 +354,11 @@ pub fn draw(
       let Ok(()) = scene.text(
         below_header,
         "Enlarge the window to see activity",
-        TextStyle::Callout,
-        colors.quiet,
-        Align::Center,
+        Lettering {
+          style: TextStyle::Callout,
+          ink: colors.quiet,
+          align: Align::Center,
+        },
       );
       return Ok(scene.canvas.frame);
     }
@@ -228,10 +366,7 @@ pub fn draw(
   }
 
   let padding = strip::WINDOW_INSET;
-  let problem = match app.page {
-    Page::Overview | Page::Timeline => app.problem,
-    Page::BrowserHistory => None,
-  };
+  let problem = app.problem.reject(|_| app.page == Page::BrowserHistory);
   let problem_height = problem.map_or(0, |_| PROBLEM_HEIGHT);
   let content = i32::wrapping_sub(width, i32::wrapping_mul(2, padding)).min(1070);
   let x = i32::wrapping_div(i32::wrapping_sub(width, content), 2);
@@ -281,9 +416,11 @@ pub fn draw(
           },
         },
         message,
-        TextStyle::Caption,
-        colors.quiet,
-        Align::Right,
+        Lettering {
+          style: TextStyle::Caption,
+          ink: colors.quiet,
+          align: Align::Right,
+        },
       );
     }
     None => {}
@@ -453,17 +590,7 @@ fn bars(
       .flat_map(|day_number| {
         let Ok(available) = app.source.day(day_number);
         let day = available?;
-        let label = match app.scope {
-          Scope::Week => day.weekday.to_owned(),
-          Scope::Month => match day_number.wrapping_sub(start).wrapping_rem(7) {
-            0 => {
-              let Ok(label) = day.short();
-              label
-            }
-            _ => String::new(),
-          },
-          Scope::Today => String::new(),
-        };
+        let Ok(label) = day_label(&day, app.scope, day_number.wrapping_sub(start));
         let Ok(seconds) = app.source.total(day.period);
         Some(Bar {
           day: day_number,
@@ -474,6 +601,14 @@ fn bars(
       })
       .collect(),
   )
+}
+
+fn day_label(day: &Day<'_>, scope: Scope, offset: u32) -> Result<String, Never> {
+  match (scope, offset.wrapping_rem(7)) {
+    (Scope::Week, _) => Ok(day.weekday.to_owned()),
+    (Scope::Month, 0) => day.short(),
+    (Scope::Month, _) | (Scope::Today, _) => Ok(String::new()),
+  }
 }
 
 fn bars_for_today(
@@ -625,9 +760,11 @@ fn overview_heading(
       ..column
     },
     &title,
-    TextStyle::Headline,
-    scene.palette.ink,
-    Align::Left,
+    Lettering {
+      style: TextStyle::Headline,
+      ink: scene.palette.ink,
+      align: Align::Left,
+    },
   );
   let Ok(first) = days.first.short();
   let Ok(last) = days.last.short();
@@ -647,9 +784,11 @@ fn overview_heading(
       },
     },
     &range,
-    TextStyle::Footnote,
-    scene.palette.quiet,
-    Align::Left,
+    Lettering {
+      style: TextStyle::Footnote,
+      ink: scene.palette.quiet,
+      align: Align::Left,
+    },
   );
 
   Ok(
@@ -750,9 +889,11 @@ fn rank_heading(scene: &mut Scene<'_>, area: Area) -> Result<i32, Never> {
       ..area
     },
     title,
-    TextStyle::Headline,
-    scene.palette.ink,
-    Align::Left,
+    Lettering {
+      style: TextStyle::Headline,
+      ink: scene.palette.ink,
+      align: Align::Left,
+    },
   );
   let Ok(()) = kind_buttons(
     scene,
@@ -843,12 +984,22 @@ fn ranked_lane(
     maximum: high,
   };
   let Ok(()) = rank_bar(scene, track, proportion);
-  let Ok(time_spent) = duration(lane.total);
-  let Ok(()) = scene.text(
+  rank_duration(scene, strip, right, lane.total, row_colors.quiet)
+}
+
+fn rank_duration(
+  scene: &mut Scene<'_>,
+  strip: Area,
+  right: i32,
+  seconds: u64,
+  ink: Oklch,
+) -> Result<(), Never> {
+  let Ok(time_spent) = duration(seconds);
+  scene.text(
     Area {
       origin: Point {
         x: i32::wrapping_sub(right, 69),
-        y,
+        y: strip.origin.y,
       },
       size: Size {
         width: 69,
@@ -856,11 +1007,12 @@ fn ranked_lane(
       },
     },
     &time_spent,
-    TextStyle::Footnote,
-    row_colors.quiet,
-    Align::Right,
-  );
-  Ok(())
+    Lettering {
+      style: TextStyle::Footnote,
+      ink,
+      align: Align::Right,
+    },
+  )
 }
 
 fn rank_bar(
@@ -924,9 +1076,11 @@ fn trend(
       let Ok(()) = scene.text(
         area,
         "Daily activity will appear as you use your apps",
-        TextStyle::Footnote,
-        colors.quiet,
-        Align::Center,
+        Lettering {
+          style: TextStyle::Footnote,
+          ink: colors.quiet,
+          align: Align::Center,
+        },
       );
     }
     1.. => {}
@@ -965,6 +1119,25 @@ struct TrendChart {
   plateau: u64,
 }
 
+fn trend_ink(scene: &Scene<'_>, bar: &Bar, action: Action) -> Result<Oklch, Never> {
+  let app = scene.app;
+  let today = (bar.day == app.current_day, app.scope);
+  Ok(
+    match (
+      bar.seconds,
+      app.hover == Some(action),
+      app.focus == Some(action),
+      today,
+    ) {
+      (0, _, _, _) => scene.palette.rule,
+      (_, true, _, _) | (_, _, true, _) | (_, _, _, (true, Scope::Week | Scope::Month)) => {
+        scene.palette.accent
+      }
+      _ => scene.palette.bars,
+    },
+  )
+}
+
 fn trend_bar(
   scene: &mut Scene<'_>,
   chart: &TrendChart,
@@ -985,13 +1158,6 @@ fn trend_bar(
   };
   let hover = scene.app.hover == Some(action);
   let focus = Equality::from(scene.app.focus == Some(action));
-  let is_today = matches!(
-    (
-      bar.day == scene.app.current_day,
-      scene.app.scope != Scope::Today
-    ),
-    (true, true)
-  );
   let ratio = Proportion {
     value: bar.seconds,
     maximum: plateau,
@@ -1004,17 +1170,7 @@ fn trend_bar(
     hit.origin.x,
     i32::wrapping_div(i32::wrapping_sub(space, bar_width), 2),
   );
-  let ink = match (
-    bar.seconds,
-    matches!(
-      (hover, focus, is_today),
-      (true, _, _) | (_, Equality::Equal, _) | (_, _, true)
-    ),
-  ) {
-    (0, _) => colors.rule,
-    (_, true) => colors.accent,
-    _ => colors.bars,
-  };
+  let Ok(ink) = trend_ink(scene, bar, action);
   let Ok(bottom) = area.bottom();
   let Ok(()) = scene.canvas.panel(
     Area {
@@ -1070,9 +1226,11 @@ fn trend_bar(
           size: Size { width, height: 22 },
         },
         &detail,
-        TextStyle::Caption,
-        colors.ink,
-        Align::Right,
+        Lettering {
+          style: TextStyle::Caption,
+          ink: colors.ink,
+          align: Align::Right,
+        },
       );
     }
     (_, _, _) => {}
@@ -1136,9 +1294,11 @@ fn trend_bar_label(
       },
     },
     label,
-    TextStyle::Caption,
-    scene.palette.quiet,
-    align,
+    Lettering {
+      style: TextStyle::Caption,
+      ink: scene.palette.quiet,
+      align,
+    },
   )
 }
 
@@ -1168,9 +1328,11 @@ fn empty(
       },
     },
     title,
-    TextStyle::Callout,
-    scene.palette.ink,
-    Align::Left,
+    Lettering {
+      style: TextStyle::Callout,
+      ink: scene.palette.ink,
+      align: Align::Left,
+    },
   );
 
   empty_kind(scene, area, kind)
@@ -1191,9 +1353,11 @@ fn empty_kind(scene: &mut Scene<'_>, area: Area, kind: Kind) -> std::result::Res
           },
         },
         "Website time requires the browser companion.",
-        TextStyle::Caption,
-        scene.palette.quiet,
-        Align::Left,
+        Lettering {
+          style: TextStyle::Caption,
+          ink: scene.palette.quiet,
+          align: Align::Left,
+        },
       );
     }
     Kind::Apps => {}
@@ -1261,7 +1425,15 @@ fn timeline_heading(
       height: heading.size.height,
     },
   };
-  let Ok(()) = scene.text(area, day.title, TextStyle::Title, colors.ink, Align::Left);
+  let Ok(()) = scene.text(
+    area,
+    day.title,
+    Lettering {
+      style: TextStyle::Title,
+      ink: colors.ink,
+      align: Align::Left,
+    },
+  );
   let Ok(seconds) = app.source.total(range);
   let Ok(time_spent) = duration(seconds);
   let total = format!("{time_spent} in focus");
@@ -1278,9 +1450,11 @@ fn timeline_heading(
       },
     },
     &total,
-    TextStyle::Footnote,
-    colors.quiet,
-    Align::Left,
+    Lettering {
+      style: TextStyle::Footnote,
+      ink: colors.quiet,
+      align: Align::Left,
+    },
   );
   let Ok(()) = timeline_day_buttons(scene, heading, arrow_y);
 
@@ -1391,22 +1565,32 @@ fn timeline_panel(
 
   let Ok(()) = timeline_tracks(
     scene,
-    rows,
-    row_height,
+    Tracks {
+      rows,
+      row_height,
+      density: ChartDensity::from(column.size.width < 540),
+    },
     range,
     &lanes,
-    ChartDensity::from(column.size.width < 540),
   );
   Ok(end)
 }
 
-fn timeline_tracks(
-  scene: &mut Scene<'_>,
+struct Tracks {
   rows: Area,
   row_height: i32,
+  density: ChartDensity,
+}
+
+fn timeline_tracks(
+  scene: &mut Scene<'_>,
+  Tracks {
+    rows,
+    row_height,
+    density,
+  }: Tracks,
   range: Period,
   lanes: &[Lane<'_>],
-  density: ChartDensity,
 ) -> std::result::Result<(), Never> {
   let left = rows.origin.x;
   let row_top = rows.origin.y;
@@ -1489,9 +1673,11 @@ fn timeline_footer(
       },
     },
     hint,
-    TextStyle::Caption,
-    ink,
-    Align::Left,
+    Lettering {
+      style: TextStyle::Caption,
+      ink,
+      align: Align::Left,
+    },
   )
 }
 
@@ -1545,9 +1731,11 @@ fn timeline_ticks(
         },
       },
       label,
-      TextStyle::Caption,
-      colors.quiet,
-      Align::Left,
+      Lettering {
+        style: TextStyle::Caption,
+        ink: colors.quiet,
+        align: Align::Left,
+      },
     );
 
     match ::core::cmp::PartialOrd::partial_cmp(&(index), &(0)) {
@@ -1699,9 +1887,11 @@ fn timeline_lane_heading(
       size: Size { width, ..row.size },
     },
     label,
-    TextStyle::Footnote,
-    scene.palette.ink,
-    Align::Left,
+    Lettering {
+      style: TextStyle::Footnote,
+      ink: scene.palette.ink,
+      align: Align::Left,
+    },
   )
 }
 

@@ -199,8 +199,10 @@ fn seen(completion: &Path, wanted: Progress, word: &str) -> io::Result<Option<()
 
     progress
   });
-  let observed =
-    progress.find(|mark| *mark == wanted || matches!(mark, Progress::Failed | Progress::Gone));
+  let observed = progress.find(|mark| match mark {
+    Progress::Failed | Progress::Gone => true,
+    Progress::Accepted | Progress::Visible => *mark == wanted,
+  });
 
   reported(observed, wanted, word)
 }

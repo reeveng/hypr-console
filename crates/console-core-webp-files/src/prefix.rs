@@ -46,11 +46,7 @@ pub(crate) fn read(bits: &mut Bits<'_>, alphabet: u32) -> Result<Code, WebpError
   Ok(code)
 }
 
-fn read_kind(
-  bits: &mut Bits<'_>,
-  alphabet: u32,
-  lengths: &mut std::vec::Vec<u8>,
-) -> Result<(), WebpError> {
+fn read_kind(bits: &mut Bits<'_>, alphabet: u32, lengths: &mut [u8]) -> Result<(), WebpError> {
   let kind = bits.take(1)?;
 
   match kind {

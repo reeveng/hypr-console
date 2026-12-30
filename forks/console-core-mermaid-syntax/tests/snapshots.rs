@@ -31,9 +31,9 @@ fn fixtures_root() -> PathBuf {
 }
 
 fn fixture_render_contexts() -> &'static RenderContextCatalog {
-    static CATALOG: OnceLock<RenderContextCatalog> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        RenderContextCatalog::load(fixtures_root()).expect("valid fixture render context catalog")
+    static CATALOGUE: OnceLock<RenderContextCatalog> = OnceLock::new();
+    CATALOGUE.get_or_init(|| {
+        RenderContextCatalog::load(fixtures_root()).expect("valid fixture render context catalogue")
     })
 }
 
@@ -57,7 +57,7 @@ fn engine_for_fixture(base: &MermaidEngine, path: &Path) -> MermaidEngine {
 }
 
 #[test]
-fn newly_cataloged_host_options_change_effective_security_policy() {
+fn newly_catalogued_host_options_change_effective_security_policy() {
     const FIXTURES: &[&str] = &[
         "flowchart/local_flowchart_elk_hardening_cluster_boundary_styles_004.mmd",
         "flowchart/local_flowchart_elk_hardening_compound_parent_child_edges_001.mmd",
@@ -87,7 +87,7 @@ fn newly_cataloged_host_options_change_effective_security_policy() {
                 .effective_config
                 .get_str("securityLevel"),
             Some("loose"),
-            "cataloged upstream host option must reach effective config for {relative}"
+            "catalogued upstream host option must reach effective config for {relative}"
         );
     }
 }

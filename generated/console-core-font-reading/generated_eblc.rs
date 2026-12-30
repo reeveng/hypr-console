@@ -101,7 +101,7 @@ impl<'a> Eblc<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Eblc::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Eblc::MIN_SIZE;
 
 impl Default for Eblc<'_> {
     fn default() -> Self {

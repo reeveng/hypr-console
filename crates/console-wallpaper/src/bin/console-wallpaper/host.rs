@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_compositor::LocalCompositor;
 use console_compositor::socket::Connection;

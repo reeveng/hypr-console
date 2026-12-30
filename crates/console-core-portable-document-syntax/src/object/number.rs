@@ -381,7 +381,7 @@ pub(crate) enum InternalNumber {
   )
 )]
 macro_rules! int_num {
-  ($i:ident) => {
+  ($i:ident, $convert:path) => {
     impl Skippable for $i {
       fn skip(r: &mut Reader<'_>, _: ObjectReadMode) -> Option<()> {
         let Ok(_optional_sign) = r.forward_if(|b| b == b'+' || b == b'-');
@@ -420,7 +420,7 @@ macro_rules! int_num {
               value
             })
           })
-          .and_then(|number| match number.try_into() {
+          .and_then(|number| match $convert(number) {
             Ok(value) => Some(value),
             Err(_integer_out_of_range) => None,
           })
@@ -434,7 +434,7 @@ macro_rules! int_num {
         match value {
           Object::Number(number) => {
             let Ok(integer) = number.as_i64();
-            match integer.try_into() {
+            match $convert(integer) {
               Ok(value) => Ok(value),
               Err(_integer_out_of_range) => Err(()),
             }
@@ -454,13 +454,13 @@ macro_rules! int_num {
   };
 }
 
-int_num!(i32);
-int_num!(i64);
-int_num!(u32);
-int_num!(u16);
-int_num!(usize);
-int_num!(u64);
-int_num!(u8);
+int_num!(i32, i32::try_from);
+int_num!(i64, i64::try_from);
+int_num!(u32, u32::try_from);
+int_num!(u16, u16::try_from);
+int_num!(usize, console_core_number_conversion::checked_index);
+int_num!(u64, u64::try_from);
+int_num!(u8, u8::try_from);
 
 impl Skippable for f32 {
   fn skip(r: &mut Reader<'_>, mode: ObjectReadMode) -> Option<()> {
@@ -575,6 +575,17 @@ mod tests {
       let Ok(whole) = number.as_i64();
       whole
     }))
+  }
+
+  #[test]
+  fn positions_reject_negative_integers() {
+    assert_eq!(read::<usize>(b"12"), Ok(Some(12)));
+    assert_eq!(read::<usize>(b"-1"), Ok(None));
+    let Ok(number) = Number::from_i32(-1);
+    assert_eq!(
+      usize::try_from(crate::object::Object::Number(number)),
+      Err(())
+    );
   }
 
   #[test]

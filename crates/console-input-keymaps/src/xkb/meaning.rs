@@ -27,8 +27,10 @@ impl<T: Copy> Keywords<T> {
       self
         .words
         .iter()
-        .find(|(word, _)| *word == meaning)
-        .map(|(_, value)| *value),
+        .find_map(|(word, value)| match Equality::from(*word == meaning) {
+          Equality::Equal => Some(*value),
+          Equality::Unequal => None,
+        }),
     )
   }
 }

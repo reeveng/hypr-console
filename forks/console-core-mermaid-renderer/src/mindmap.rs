@@ -972,7 +972,7 @@ mod tests {
                 &crate::svg::SvgDebugOptions::default(),
             )
             .expect("render independent Mindmap without a compatibility JSON projection");
-        let document = roxmltree::Document::parse(rendered.svg()).expect("valid Mindmap SVG");
+        let document = crate::xml_dom::Document::parse(rendered.svg()).expect("valid Mindmap SVG");
         let labels = document
             .descendants()
             .reject(|node| !node.is_text() || node.text() != Some("Repeated"))

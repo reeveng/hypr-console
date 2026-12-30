@@ -2,19 +2,24 @@
 //! The block grant exposes only the two record sectors, one per request.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+#[cfg(feature = "installed-generation")]
+mod publication;
 mod queue;
-mod record;
 use queue::{Port, Queue};
 
 use console_core_computer_concepts::Equality;
 use console_core_state_machine::{Never, portable::Effect};
-use console_kernel::document_store::{Commit, Document, OperationIdentifier, publish};
 use console_kernel::paravirtual_devices::block::Slot;
 use console_kernel::paravirtual_devices::block::split_queue::{
   AVAILABLE, AVAILABLE_INDEX, DmaBase, PAGE_BYTES, QUEUE_SIZE, SectorData, SlotLayout, Transfer,
   USED_INDEX,
 };
-use console_program_contract::services::storage::{Block, BlockDevice};
+use console_operating_system_consoleos::interprocess_communication::document_store::{
+  Commit, Document, OperationIdentifier, publish,
+};
+use console_program_contract::services::storage::{
+  Block, BlockReading, BlockSynchronization, BlockWriting,
+};
 use core::sync::atomic::{Ordering, fence};
 
 use super::{Completion, Device, Error, Media, READ_POLLS, Register, dma_base, select_device};
@@ -44,18 +49,18 @@ pub(crate) fn check<Storage: super::BlockStorage>()
 }
 
 pub(super) fn check_local() -> Result<Outcome, Error> {
-  let disk = open(FIXTURE)?;
-  let mut volume = record::Volume(disk);
   let Ok(identifier) = OperationIdentifier::from_wire(9001);
   let operation = identifier.ok_or(Error::Media(super::MediaError::Record))?;
   let request = Document {
     operation,
     bytes: INPUT,
   };
-  let result = publish(request).run(&mut volume)?;
-  volume.close()?;
-
-  check_disk(result)
+  let disk = open(FIXTURE)?;
+  let mut volume = console_operating_system_consoleos::publication::Volume(disk);
+  let result = publish(request).run(&mut volume);
+  volume.0.close()?;
+  let commit = result?;
+  check_disk(commit)
 }
 
 fn check_disk(result: Commit) -> Result<Outcome, Error> {
@@ -66,16 +71,17 @@ fn check_disk(result: Commit) -> Result<Outcome, Error> {
   }
 }
 
-pub(crate) type Volume = record::Volume<Disk>;
+#[cfg(feature = "native-session")]
+pub(crate) type Volume = console_operating_system_consoleos::publication::Volume<Disk>;
 
-impl Volume {
+impl Disk {
   pub(crate) fn close(&mut self) -> Result<(), Error> {
-    self.0.device.close()
+    self.device.close()
   }
 }
 
-impl From<record::Damaged> for Error {
-  fn from(_: record::Damaged) -> Self {
+impl From<console_operating_system_consoleos::publication::Damaged> for Error {
+  fn from(_: console_operating_system_consoleos::publication::Damaged) -> Self {
     Self::Media(super::MediaError::Record)
   }
 }
@@ -96,7 +102,7 @@ impl Pair<'_> {
   }
 }
 
-impl BlockDevice for Pair<'_> {
+impl BlockReading for Pair<'_> {
   type Error = Error;
 
   fn read_blocks(&mut self, start: Block, into: &mut [u8]) -> Result<(), Error> {
@@ -107,6 +113,10 @@ impl BlockDevice for Pair<'_> {
     *target = payload;
     Ok(())
   }
+}
+
+impl BlockWriting for Pair<'_> {
+  type Error = Error;
 
   fn write_blocks(&mut self, start: Block, bytes: &[u8]) -> Result<(), Error> {
     let number = self.sector(start)?;
@@ -115,6 +125,10 @@ impl BlockDevice for Pair<'_> {
     let _written = self.disk.transfer(Transfer::Write(number), payload)?;
     Ok(())
   }
+}
+
+impl BlockSynchronization for Pair<'_> {
+  type Error = Error;
 
   fn flush(&mut self) -> Result<(), Error> {
     let _flushed = self.disk.transfer(Transfer::Flush, [0; 512])?;
@@ -132,18 +146,26 @@ impl Disk {
   }
 }
 
-impl BlockDevice for Disk {
+impl BlockReading for Disk {
   type Error = Error;
 
   fn read_blocks(&mut self, start: Block, into: &mut [u8]) -> Result<(), Error> {
     let Ok(mut pair) = self.primary();
     pair.read_blocks(start, into)
   }
+}
+
+impl BlockWriting for Disk {
+  type Error = Error;
 
   fn write_blocks(&mut self, start: Block, bytes: &[u8]) -> Result<(), Error> {
     let Ok(mut pair) = self.primary();
     pair.write_blocks(start, bytes)
   }
+}
+
+impl BlockSynchronization for Disk {
+  type Error = Error;
 
   fn flush(&mut self) -> Result<(), Error> {
     let Ok(mut pair) = self.primary();
@@ -151,7 +173,7 @@ impl BlockDevice for Disk {
   }
 }
 
-#[cfg(feature = "consoleos")]
+#[cfg(feature = "installed-generation")]
 pub(crate) mod files;
 
 fn open(signature: [u8; 8]) -> Result<Disk, Error> {
@@ -207,9 +229,7 @@ impl Disk {
       layout,
       ring_slot: 0,
     };
-    self
-      .queue
-      .transfer(request, data, READ_POLLS)
+    queue::transfer(&mut self.queue, request, data, READ_POLLS)
       .run(&mut port)
       .map_err(Error::Read)
   }
@@ -283,108 +303,21 @@ impl Port for LocalPort<'_> {
 pub(crate) mod hibernation;
 
 #[cfg(feature = "native-session")]
+pub(crate) mod command;
+#[cfg(feature = "native-session")]
 pub(crate) mod installation;
 
-#[cfg(any(feature = "native-session", feature = "consoleos"))]
+#[cfg(any(feature = "native-session", feature = "installed-generation"))]
 use alloc::vec::Vec;
-#[cfg(any(feature = "native-session", feature = "consoleos"))]
+#[cfg(any(feature = "native-session", feature = "installed-generation"))]
 const FIRST_SECTOR: u64 = 16;
-#[cfg(any(feature = "native-session", feature = "consoleos"))]
+#[cfg(any(feature = "native-session", feature = "installed-generation"))]
 const EMPTY: SectorData = [0; 512];
 
-#[cfg(feature = "consoleos")]
-#[doc = "The disposable preparation image has no user data. Wait for a new session header before admission."]
-fn session_header(disk: &mut Disk, header: SectorData) -> Result<SectorData, Error> {
-  match header.first_chunk::<8>() {
-    Some(b"CONSWARM") => wait_for_session(disk),
-    Some(_) | None => Ok(header),
-  }
-}
+#[cfg(feature = "installed-generation")]
+pub(crate) mod session;
 
-#[cfg(feature = "consoleos")]
-fn wait_for_session(disk: &mut Disk) -> Result<SectorData, Error> {
-  let Ok(()) = crate::input::line(format_args!("ConsoleOS waiting for session disk"));
-
-  for _ in 0..32_768 {
-    let current = poll_header(disk)?;
-
-    match current.first_chunk::<8>() {
-      Some(b"CONSWARM") => {}
-      Some(_) | None => return Ok(current),
-    }
-  }
-
-  Err(Error::Media(super::MediaError::Record))
-}
-
-#[cfg(feature = "consoleos")]
-fn poll_header(disk: &mut Disk) -> Result<SectorData, Error> {
-  for _ in 0..4096 {
-    core::hint::spin_loop();
-  }
-
-  disk.transfer(Transfer::Read(0), EMPTY)
-}
-
-#[cfg(feature = "consoleos")]
-fn session_disk(approved: &[u8]) -> Result<Disk, Error> {
-  console_operating_system_consoleos::login::validate_image(approved)
-    .map_err(|_| Error::Media(super::MediaError::UnapprovedImage))?;
-  let (mut disk, initial) = open_disk()?;
-  let header = session_header(&mut disk, initial)?;
-  console_operating_system_consoleos::mounts::validate(&header)
-    .map_err(|_| Error::Media(super::MediaError::Record))?;
-  directories(&mut disk)?;
-  Ok(disk)
-}
-
-#[cfg(feature = "consoleos")]
-fn directories(disk: &mut Disk) -> Result<(), Error> {
-  let sector = disk.transfer(Transfer::Read(2), EMPTY)?;
-  let name = signature(&sector)?;
-  (name == *b"APPS0004")
-    .then_some(())
-    .ok_or(Error::Media(super::MediaError::Record))
-}
-
-#[cfg(feature = "consoleos")]
-impl From<console_operating_system_consoleos::login::Refused> for Error {
-  fn from(reason: console_operating_system_consoleos::login::Refused) -> Self {
-    use console_operating_system_consoleos::login::Refused;
-
-    match reason {
-      Refused::Program => Error::Media(super::MediaError::UnapprovedImage),
-      Refused::Settings(_) => Error::Media(super::MediaError::Record),
-    }
-  }
-}
-
-#[cfg(feature = "consoleos")]
-#[must_use = "provide the boot disk to validate and open the active home"]
-pub(crate) fn mount_consoleos(
-  approved: &[u8],
-) -> impl Effect<
-  (
-    Vec<u8>,
-    files::Home,
-    console_operating_system_consoleos::login::Admission,
-  ),
-  Error,
-  super::LocalBlockStorage,
-> {
-  move |_: &mut super::LocalBlockStorage| {
-    let mut disk = session_disk(approved)?;
-    let installed = read_program(&mut disk, approved)?;
-    let sector = disk.transfer(Transfer::Read(1), EMPTY)?;
-    let (admission, settings) =
-      console_operating_system_consoleos::login::admit(approved, &installed, || {
-        files::Home::mount(disk, &sector)
-      })?;
-    Ok((installed, settings, admission))
-  }
-}
-
-#[cfg(any(feature = "native-session", feature = "consoleos"))]
+#[cfg(any(feature = "native-session", feature = "installed-generation"))]
 #[cfg_attr(
   dylint_lib = "explicit066_no_heap_after_init",
   expect(
@@ -407,4 +340,44 @@ fn read_program(disk: &mut Disk, approved: &[u8]) -> Result<Vec<u8>, Error> {
   }
 
   Ok(program)
+}
+
+#[cfg(feature = "installed-generation")]
+impl Disk {
+  fn start_write(
+    &mut self,
+    sector: u64,
+    data: SectorData,
+  ) -> Result<publication::Pending, Error> {
+    let Ok(layout) = SlotLayout::for_slot(Slot::First);
+    let mut port = LocalPort {
+      device: &mut self.device,
+      layout,
+      ring_slot: 0,
+    };
+    publication::Pending::begin(&mut self.queue, &mut port, sector, data, READ_POLLS)
+      .map_err(Error::Read)
+  }
+}
+
+#[cfg(feature = "installed-generation")]
+impl Disk {
+  fn advance(
+    &mut self,
+    pending: &mut publication::Pending,
+    expected: &SectorData,
+    previous: &SectorData,
+  ) -> Result<Option<publication::Outcome>, Error> {
+    let Ok(layout) = SlotLayout::for_slot(Slot::First);
+    let ring_slot = u64::from(pending.index.wrapping_sub(1)).rem_euclid(u64::from(QUEUE_SIZE));
+    let mut port = LocalPort {
+      device: &mut self.device,
+      layout,
+      ring_slot,
+    };
+    pending
+      .advance(&mut self.queue, expected, previous)
+      .run(&mut port)
+      .map_err(Error::Read)
+  }
 }

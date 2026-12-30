@@ -1,5 +1,4 @@
 use console_core_iteration::reject::*;
-use base64::Engine as _;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -47,8 +46,9 @@ fn svg_points(svg: &str, id: &str) -> Vec<LayoutPoint> {
         })
         .collect();
     let path = paths.into_iter().next().expect("painted edge");
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(path.attribute("data-points").expect("points"))
+    let bytes = console_core_bytes::base64::decode_canonical(
+        path.attribute("data-points").expect("points").as_bytes(),
+    )
         .expect("base64");
     serde_json::from_slice(&bytes).expect("point JSON")
 }

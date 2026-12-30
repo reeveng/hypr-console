@@ -566,22 +566,40 @@ fn system_store_access(diagnostic: &str) -> Result<SearchAccess, Never> {
     let denied = ["Permission denied", "Operation not permitted"]
       .into_iter()
       .any(|needle| line.contains(needle));
-    let store_lock = line.contains("opening lock file")
-      && ["\"/nix/store/", "'/nix/store/"]
-        .into_iter()
-        .any(|needle| line.contains(needle))
-      && [".lock\"", ".lock'"]
-        .into_iter()
-        .any(|needle| line.contains(needle));
-    let local = (line.contains("/nix/var/nix/db/") || store_lock)
-      && (denied || line.contains("Read-only file system"));
+    let store_path = ["\"/nix/store/", "'/nix/store/"]
+      .into_iter()
+      .any(|prefix| line.contains(prefix));
+    let lock_suffix = [".lock\"", ".lock'"]
+      .into_iter()
+      .any(|suffix| line.contains(suffix));
+    let store_lock = matches!(
+      (line.contains("opening lock file"), store_path, lock_suffix),
+      (true, true, true)
+    );
+    let local = matches!(
+      (line.contains("/nix/var/nix/db/"), store_lock),
+      (true, _) | (_, true)
+    );
     let daemon = ["connect to socket", "daemon-socket/socket"]
       .into_iter()
-      .all(|needle| line.contains(needle))
-      && (denied
-        || line.contains("No such file or directory")
-        || line.contains("Connection refused"));
-    local || daemon
+      .all(|needle| line.contains(needle));
+    let disconnected = ["No such file or directory", "Connection refused"]
+      .into_iter()
+      .any(|message| line.contains(message));
+
+    matches!(
+      (
+        local,
+        daemon,
+        denied,
+        line.contains("Read-only file system"),
+        disconnected
+      ),
+      (true, _, true, _, _)
+        | (true, _, _, true, _)
+        | (_, true, true, _, _)
+        | (_, true, _, _, true)
+    )
   });
   Ok(SearchAccess::from(unavailable))
 }
@@ -611,9 +629,12 @@ fn search_command(
 }
 
 fn search_response(response: Output) -> io::Result<Vec<SearchMatch>> {
-  let empty = (!response.status.success()
-    && std::str::from_utf8(&response.stderr)
-      .is_ok_and(|stderr| stderr.contains("no results for the given search term")))
+  let empty = ((!response.status.success())
+    .then_some(&response.stderr)
+    .is_some_and(|bytes| {
+      std::str::from_utf8(bytes)
+        .is_ok_and(|stderr| stderr.contains("no results for the given search term"))
+    }))
   .then(Vec::new);
 
   match empty {

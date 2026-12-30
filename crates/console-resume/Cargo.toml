@@ -29,6 +29,7 @@ console-core-logging = { workspace = true, features = ["std"] }
 console-core-words.workspace = true
 console-core-arguments.workspace = true
 console-core-external-programs.workspace = true
+console-core-internal-programs.workspace = true
 console-core-iteration.workspace = true
 console-core-state-machine.workspace = true
 console-core-time.workspace = true

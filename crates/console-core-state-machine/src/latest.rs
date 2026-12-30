@@ -51,6 +51,17 @@ pub struct Latest<Id, Work, Reply>(PhantomData<(Id, Work, Reply)>);
 
 type Turn<Id, Work, Reply> = SingleTransition<State<Id, Work>, Effect<Id, Work, Reply>>;
 
+#[doc = "Owner = The dispatcher owns one active identity and the newest pending replacement."]
+#[doc = "Lifetime = 1 worker session ending at stop or teardown"]
+#[doc = "Cost = 1 start or ready notification per transition"]
+#[doc = "Failure = Submission rejection frees the matching slot and permits the queued replacement."]
+#[doc = "Recovery = Start idle with fresh identities on a new session."]
+#[doc = "Late events = Ignore other identities and suppress the old result when a replacement is waiting."]
+#[doc = "Authorize Initialize by dispatcher -> none"]
+#[doc = "Authorize Submit by producer -> Start"]
+#[doc = "Authorize Completed by active worker -> Start, Ready"]
+#[doc = "Authorize Rejected by work queue -> Start"]
+#[doc = "Authorize Stop by dispatcher -> none"]
 impl<Id: Copy + Eq, Work: EffectDependencies, Reply> SingleEffectMachine
   for Latest<Id, Work, Reply>
 {

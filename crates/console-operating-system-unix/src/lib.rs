@@ -8,7 +8,7 @@ use std::io;
 use std::path::Path;
 
 use console_core_filesystem_contract::{Effect, LinkResolution, NonblockingFiles};
-use rustix::fs::{Mode, OFlags, open};
+use console_operating_system_unix_files::transactions;
 
 pub mod file_paths;
 mod regular_files;
@@ -28,14 +28,13 @@ impl LocalFileDescriptors {
 
 impl NonblockingFiles for LocalFileDescriptors {
   fn open_nonblocking_read(&mut self, at: &Path, links: LinkResolution) -> io::Result<File> {
-    let read = OFlags::RDONLY | OFlags::NONBLOCK;
-    let flags = match links {
-      LinkResolution::Follow => read,
-      LinkResolution::RefuseFinalLink => read | OFlags::NOFOLLOW,
+    let file = match links {
+      LinkResolution::Follow => transactions::open_nonblocking_read(at),
+      LinkResolution::RefuseFinalLink => {
+        transactions::open_nonblocking_read_at(rustix::fs::CWD, at)
+      }
     };
-    let descriptor = open(at, flags | OFlags::CLOEXEC, Mode::empty())?;
-
-    Ok(File::from(descriptor))
+    file.map_err(Into::into)
   }
 }
 

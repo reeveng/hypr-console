@@ -7,8 +7,10 @@ license.workspace = true
 
 [features]
 hosted-compute = ["dep:console-operating-system"]
+soundtrack = ["dep:console-core-audio-decoding"]
 
 [dependencies]
+console-core-audio-decoding = { workspace = true, optional = true }
 console-core-arithmetic.workspace = true
 console-core-parallel-execution.workspace = true
 console-operating-system-files-local.workspace = true

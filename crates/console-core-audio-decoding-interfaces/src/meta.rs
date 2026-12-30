@@ -71,7 +71,7 @@ pub enum StandardTagKey {
   Genre,
   IdentAsin,
   IdentBarcode,
-  IdentCatalogNumber,
+  IdentCatalogueNumber,
   IdentEanUpn,
   IdentIsrc,
   IdentPn,

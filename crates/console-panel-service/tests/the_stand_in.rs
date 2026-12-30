@@ -79,7 +79,7 @@ fn a_host(named: &str, answer: &'static [u8]) -> Result<Host, Box<dyn Error>> {
   Ok(Host { at: socket, heard })
 }
 
-fn answer_one(mut listening: UnixListener, answer: &[u8]) -> io::Result<Request> {
+fn accept_one(mut listening: UnixListener) -> io::Result<std::os::unix::net::UnixStream> {
   let Ok(mut clock) = LiveClock::started();
   let Ok(schedule) = Schedule::of(PATIENCE);
   let accepted = console_waiting::Effect::run(
@@ -97,7 +97,11 @@ fn answer_one(mut listening: UnixListener, answer: &[u8]) -> io::Result<Request>
     }),
     &mut clock,
   )?;
-  let mut stream = accepted.ok_or(io::ErrorKind::TimedOut)?;
+  accepted.ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))
+}
+
+fn answer_one(listening: UnixListener, answer: &[u8]) -> io::Result<Request> {
+  let mut stream = accept_one(listening)?;
   let reader = answer_one_reader(&stream)?;
   let mut reading = BufReader::new(reader);
   answer_one_with_reading(answer, &mut stream, &mut reading)

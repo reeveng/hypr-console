@@ -160,7 +160,7 @@ impl Report {
 
     match piece.last() {
       Some(b'\n') => {
-        self.complete()?;
+        self.parse_pending_line()?;
         self.line.clear();
         Ok(())
       }
@@ -168,14 +168,17 @@ impl Report {
     }
   }
 
-  fn complete(&mut self) -> io::Result<()> {
-    let line = self.line.clone();
-    let text = std::str::from_utf8(&line).map_err(io::Error::other)?;
-
-    self.complete_line(text)
+  fn parse_pending_line(&mut self) -> io::Result<()> {
+    let line = std::mem::take(&mut self.line);
+    let parsed = match std::str::from_utf8(&line) {
+      Ok(text) => self.parse_fields(text),
+      Err(fault) => Err(io::Error::other(fault)),
+    };
+    self.line = line;
+    parsed
   }
 
-  fn complete_line(&mut self, line: &str) -> io::Result<()> {
+  fn parse_fields(&mut self, line: &str) -> io::Result<()> {
     let mut fields = line.trim_end().split('|');
     let section = match fields.next() {
       Some(section) => section,

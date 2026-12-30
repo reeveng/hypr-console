@@ -4,7 +4,7 @@
 use super::{
   Address, Effect, Error, RestrictedExecution, Task, TaskTrap, Vector, classify, timer,
 };
-#[cfg(feature = "consoleos")]
+#[cfg(feature = "desktop-clients")]
 use super::{Boot, BootstrapProcessor, Budget, SchedulingTimer};
 use core::task::Poll;
 
@@ -13,21 +13,21 @@ pub(super) enum Stop {
   Fault,
 }
 
-#[cfg(feature = "consoleos")]
+#[cfg(feature = "desktop-clients")]
 pub(super) fn usage(system: &mut Boot) -> Result<(Budget, u64), Error> {
   let budget = system.kernel.budget(system.root, system.root_job)?;
   let objects = system.kernel.object_count()?;
   Ok((budget, objects))
 }
 
-#[cfg(feature = "consoleos")]
+#[cfg(feature = "desktop-clients")]
 pub(super) fn verify_usage(system: &mut Boot, baseline: (Budget, u64)) -> Result<(), Error> {
   let after = usage(system)?;
   (after == baseline).then_some(()).ok_or(Error::Accounting)
 }
 
 impl Task {
-  #[cfg(feature = "consoleos")]
+  #[cfg(feature = "desktop-clients")]
   pub(super) fn foreground(&mut self, stack: Address, limit: u32) -> Result<Stop, Error> {
     let Ok(mut controls) = BootstrapProcessor::run(RestrictedExecution::acquire());
     let _timer =

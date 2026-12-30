@@ -30,8 +30,9 @@ pub mod preview;
 pub mod synthesis;
 
 use console_core_time::Duration;
+use console_core_words::Words;
 pub use console_defaults::LocalDefaults;
-use console_defaults::Store;
+use console_defaults::{Preference, Store, Toggle};
 use std::fmt;
 use std::io;
 use std::num::NonZeroU32;
@@ -79,43 +80,43 @@ pub struct Cue {
   pub notes: &'static [Note],
 }
 
-const SETTING: &str = "sound-effects";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
+#[schema(key)]
 pub enum SoundEffects {
+  #[words(key = "on")]
   On,
+  #[words(key = "off")]
   Off,
 }
 
 impl SoundEffects {
-  #[must_use = "this effect does nothing until it is run"]
+  pub const SWITCH: Toggle<Self> = Toggle {
+    key: "sound-effects",
+    label: "Sound Effects",
+    variants: Self::SCHEMA_VARIANTS,
+  };
+
+  fn preference() -> Result<Preference<Toggle<Self>>, Never> {
+    Self::SWITCH.preference(Self::Off)
+  }
+
+  #[must_use = "read the sound effects switch"]
   pub fn current<SettingsStore: Store>() -> impl Effect<SoundEffects, Never, SettingsStore> {
     |settings: &mut SettingsStore| {
-      let told = console_defaults::setting(SETTING).run(settings)?;
-
-      SoundEffects::read(told.as_deref())
+      let Ok(preference) = Self::preference();
+      preference.current().run(settings)
     }
   }
 
   #[must_use]
   pub fn read(told: Option<&str>) -> Result<SoundEffects, Never> {
-    match told {
-      Some("on") => Ok(SoundEffects::On),
-      Some(_) | None => Ok(SoundEffects::Off),
-    }
+    let Ok(preference) = Self::preference();
+    preference.read(told)
   }
 
-  #[must_use = "this effect does nothing until it is run"]
+  #[must_use = "save the sound effects switch"]
   pub fn choose<SettingsStore: Store>(self) -> impl Effect<(), Never, SettingsStore> {
-    let value = match self {
-      SoundEffects::On => "on",
-      SoundEffects::Off => "off",
-    };
-
-    console_defaults::set(console_defaults::Setting {
-      key: SETTING,
-      value,
-    })
+    Self::SWITCH.choose(self)
   }
 
   #[must_use]
@@ -188,6 +189,18 @@ mod tests {
     assert_eq!(Degree::degree_at(9), Ok(Degree(9)));
     assert_eq!(Degree::degree_at(10), Ok(Degree(0)));
     assert_eq!(Degree::degree_at(23), Ok(Degree(3)));
+  }
+
+  #[test]
+  fn both_positions_round_trip_and_flip_back() {
+    for &value in SoundEffects::VARIANTS {
+      assert_eq!(
+        console_core_schema::laws::round_trip(&SoundEffects::SWITCH, &value),
+        Ok(())
+      );
+      let Ok(other) = value.flipped();
+      assert_eq!(other.flipped(), Ok(value));
+    }
   }
 
   #[test]

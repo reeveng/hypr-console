@@ -24,8 +24,14 @@ fn a_batch_retires_once_after_every_submitted_controller_completes() {
   let Ok(before_any_completion) = flips.finish_batch();
   assert_eq!(before_any_completion, None);
 
-  let Ok(()) = flips.complete(first, first_time, 1);
-  let Ok(()) = flips.complete(first, Duration::MAX, 2);
+  assert_eq!(
+    flips.complete(first, first_time, 1),
+    Ok(Completion::Accepted)
+  );
+  assert_eq!(
+    flips.complete(first, Duration::MAX, 2),
+    Ok(Completion::Ignored)
+  );
   let Ok(first_writable) = flips.writable(first);
   assert_eq!(first_writable, Some(Slot::First));
   let Ok(second_writable) = flips.writable(second);
@@ -33,7 +39,10 @@ fn a_batch_retires_once_after_every_submitted_controller_completes() {
   let Ok(before_all_complete) = flips.finish_batch();
   assert_eq!(before_all_complete, None);
 
-  let Ok(()) = flips.complete(second, second_time, 3);
+  assert_eq!(
+    flips.complete(second, second_time, 3),
+    Ok(Completion::Accepted)
+  );
   let Ok(second_writable) = flips.writable(second);
   assert_eq!(second_writable, Some(Slot::First));
   let Ok(completed) = flips.finish_batch();
@@ -69,7 +78,10 @@ fn retiring_an_old_scanout_does_not_make_the_reopened_scanout_writable() {
   let mut reopened = Presentations::default();
   let Ok(()) = reopened.add(controller);
   let Ok(()) = reopened.queued(controller, Slot::Second);
-  let Ok(()) = old.complete(controller, Duration::ZERO, 1);
+  assert_eq!(
+    old.complete(controller, Duration::ZERO, 1),
+    Ok(Completion::Accepted)
+  );
   let Ok(old_completed) = old.finish_batch();
   assert_eq!(
     old_completed,

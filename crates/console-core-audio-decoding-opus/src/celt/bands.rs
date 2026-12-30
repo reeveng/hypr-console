@@ -698,6 +698,33 @@ struct Budget {
   fill: u32,
 }
 
+#[doc = "Use signed eighths of a bit. A decoded angle can leave a deficit for the side band."]
+fn divide_bits(
+  crate::quantities::BitBudget(bits): crate::quantities::BitBudget,
+  delta: i32,
+) -> Result<(i32, i32), Never> {
+  let adjusted = i64::from(bits).within_limits_subtract(i64::from(delta));
+  let half = match adjusted.checked_div(2) {
+    Some(value) => value,
+    None => 0,
+  };
+  let mid = i64::from(bits).min(half).max(0);
+  let side = i64::from(bits).within_limits_subtract(mid);
+  let Ok(mid_bits) = fitted(mid);
+  let Ok(side_bits) = fitted(side);
+
+  Ok((mid_bits, side_bits))
+}
+
+#[test]
+fn a_band_split_preserves_deficits_and_widens_before_subtraction() {
+  use crate::quantities::BitBudget;
+
+  assert_eq!(divide_bits(BitBudget(-3), 5), Ok((0, -3)));
+  assert_eq!(divide_bits(BitBudget(9), -2), Ok((5, 4)));
+  assert_eq!(divide_bits(BitBudget(9), i32::MIN), Ok((9, 0)));
+}
+
 #[derive(Clone, Copy)]
 enum Resolution {
   HalfBlock,
@@ -917,7 +944,10 @@ impl BandCtx<'_, '_, '_> {
     let Ok(spent) = self.dec.tell_frac();
     let qalloc = spent.wrapping_sub(told).cast_signed();
 
-    budget.bits = budget.bits.wrapping_sub(qalloc);
+    let offered = i64::from(budget.bits);
+    let Ok(left) = fitted(offered.within_limits_subtract(i64::from(qalloc)));
+
+    budget.bits = left;
 
     let mask = 1u32.wrapping_shl(shape.blocks).wrapping_sub(1);
 
@@ -1111,9 +1141,7 @@ impl BandCtx<'_, '_, '_> {
       crate::quantities::BandWidth(sized),
       crate::quantities::BlockExponent(lm),
     );
-    let Ok(half) = halved(budget.bits.wrapping_sub(delta));
-    let mid_bits = budget.bits.min(half).max(0);
-    let side_bits = budget.bits.wrapping_sub(mid_bits);
+    let Ok((mid_bits, side_bits)) = divide_bits(crate::quantities::BitBudget(budget.bits), delta);
     let Ok((MidGain(mid_gain), SideGain(side_gain))) = split.gains();
 
     self.remaining_bits = self.remaining_bits.wrapping_sub(split.qalloc);
@@ -1136,7 +1164,10 @@ impl BandCtx<'_, '_, '_> {
       lowband: part.lowband.map(|start| start.wrapping_add(size)),
       resolution,
       gain: BandGain(part.gain.0 * side_gain),
-      fill: budget.fill.wrapping_shr(blocks),
+      fill: match budget.fill.checked_shr(blocks) {
+        Some(upper) => upper,
+        None => 0,
+      },
     };
     let first = match mid_bits.cmp(&side_bits) {
       Ordering::Equal | Ordering::Greater => First::Mid,
@@ -1854,9 +1885,8 @@ impl BandCtx<'_, '_, '_> {
     split: Split,
     SideGain(side): SideGain,
   ) -> Result<u32, Never> {
-    let Ok(half) = halved(band.bits.wrapping_sub(split.delta));
-    let mut mid_bits = band.bits.min(half).max(0);
-    let mut side_bits = band.bits.wrapping_sub(mid_bits);
+    let Ok((mut mid_bits, mut side_bits)) =
+      divide_bits(crate::quantities::BitBudget(band.bits), split.delta);
 
     self.remaining_bits = self.remaining_bits.wrapping_sub(split.qalloc);
 
@@ -2068,7 +2098,7 @@ struct Folding {
   norm_offset: u32,
   lowband_offset: u32,
   update_lowband: Bit,
-  balance: i32,
+  carry: crate::quantities::BitBalance,
   dual_stereo: Bit,
 }
 
@@ -2235,27 +2265,24 @@ fn lowband_out(
   })
 }
 
-fn band_budget(
+fn band_allocation(
   frame: &AllBands<'_>,
-  crate::quantities::BitBalance(balance): crate::quantities::BitBalance,
+  crate::quantities::BitBalance(carried): crate::quantities::BitBalance,
   band: u32,
   crate::quantities::RemainingBits(remaining): crate::quantities::RemainingBits,
 ) -> Result<i32, Never> {
   match band.cmp(&frame.coded_bands) {
     Ordering::Less => {
-      let Ok(left) = fitted::<u32, i32>(frame.coded_bands.wrapping_sub(band));
-      let current = match balance.checked_div(left.min(3)) {
+      let left = frame.coded_bands.within_limits_subtract(band);
+      let current = match carried.checked_div(i64::from(left.min(3))) {
         Some(current) => current,
         None => 0,
       };
       let Ok(pulses) = of(frame.pulses, band);
 
-      Ok(
-        remaining
-          .wrapping_add(1)
-          .min(pulses.wrapping_add(current))
-          .clamp(0, 16383),
-      )
+      let available = i64::from(remaining).within_limits_add(1);
+      let wanted = i64::from(pulses).within_limits_add(current);
+      fitted(available.min(wanted).clamp(0, 16383))
     }
     Ordering::Equal | Ordering::Greater => Ok(0),
   }
@@ -2516,7 +2543,7 @@ fn code_band(
 fn place(
   ctx: &mut BandCtx<'_, '_, '_>,
   frame: &AllBands<'_>,
-  balance: &mut i32,
+  carry: &mut crate::quantities::BitBalance,
   band: u32,
 ) -> Result<(Placement, i32), Never> {
   let lm = frame.lm;
@@ -2535,7 +2562,9 @@ fn place(
 
   match band.cmp(&layout.start) {
     Ordering::Equal => {}
-    Ordering::Less | Ordering::Greater => *balance = balance.wrapping_sub(tell),
+    Ordering::Less | Ordering::Greater => {
+      carry.0 = carry.0.within_limits_subtract(i64::from(tell));
+    }
   }
 
   let remaining = frame.total_bits.wrapping_sub(tell).wrapping_sub(1);
@@ -2543,9 +2572,9 @@ fn place(
   ctx.band = band;
   ctx.remaining_bits = remaining;
 
-  let Ok(bits) = band_budget(
+  let Ok(bits) = band_allocation(
     frame,
-    crate::quantities::BitBalance(*balance),
+    *carry,
     band,
     crate::quantities::RemainingBits(remaining),
   );
@@ -2586,7 +2615,7 @@ fn one_band(
 ) -> Result<(), Never> {
   let Ok(layout) = spectra.channels();
   let Ok(channels) = layout.count();
-  let Ok((placement, tell)) = place(ctx, frame, &mut folding.balance, band);
+  let Ok((placement, tell)) = place(ctx, frame, &mut folding.carry, band);
   let Ok(masks) = lowband_choice(folding, frame, collapse_masks, placement, channels);
   let Ok(tf_change) = of(frame.tf_res, band);
 
@@ -2615,7 +2644,9 @@ fn one_band(
 
   let Ok(pulses) = of(frame.pulses, band);
 
-  folding.balance = folding.balance.wrapping_add(pulses).wrapping_add(tell);
+  let allocated = i64::from(pulses).within_limits_add(i64::from(tell));
+  folding.carry.0 = folding.carry.0.within_limits_add(allocated);
+
   check_placement(folding, placement)
 }
 
@@ -2693,7 +2724,7 @@ pub(crate) fn quant_all_bands(
     norm_offset,
     lowband_offset: 0,
     update_lowband: Bit::One,
-    balance: frame.balance,
+    carry: crate::quantities::BitBalance(i64::from(frame.balance)),
     dual_stereo: frame.dual_stereo,
   };
   let mut ctx = BandCtx {

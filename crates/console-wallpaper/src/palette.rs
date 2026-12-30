@@ -14,29 +14,40 @@ use console_core_never::Never;
 use crate::Unpainted;
 
 fn row(line: &str) -> Result<Option<(String, String)>, Never> {
-  Ok(line.strip_prefix("| ").and_then(|row| {
-    let mut fields = row.split(" | ");
-    let (name, written) = match (fields.next(), fields.next()) {
-      (Some(name), Some(code)) => (name.trim_matches('`'), code.trim_matches('`')),
-      _ => return None,
-    };
-    let code = written.strip_prefix('#')?;
+  let (name, written) = match line
+    .strip_prefix("| ")
+    .and_then(|row| row.split_once(" | "))
+  {
+    Some((name, rest)) => (name.trim_matches('`'), rest),
+    None => return Ok(None),
+  };
+  let color = written
+    .split_once(" | ")
+    .map_or(written, |(first, _)| first);
+  let code = match color.trim_matches('`').strip_prefix('#') {
+    Some(code) => code,
+    None => return Ok(None),
+  };
 
-    match (name, code.len()) {
-      ("", _) => return None,
-      (_, 6) => {}
-      (_, _) => return None,
-    }
+  color_entry(name, code)
+}
 
-    name
-      .bytes()
-      .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_'))
-      .then_some(())?;
-    code
-      .bytes()
-      .all(|digit| digit.is_ascii_hexdigit())
-      .then(|| (name.to_string(), code.to_string()))
-  }))
+fn color_entry(name: &str, code: &str) -> Result<Option<(String, String)>, Never> {
+  match (name, code.len()) {
+    ("", _) => return Ok(None),
+    (_, 6) => {}
+    (_, _) => return Ok(None),
+  }
+
+  let named = name
+    .bytes()
+    .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_'));
+  let hexadecimal = code.bytes().all(|digit| digit.is_ascii_hexdigit());
+
+  Ok(match (named, hexadecimal) {
+    (true, true) => Some((name.to_owned(), code.to_owned())),
+    _ => None,
+  })
 }
 
 pub fn read(report: &str) -> Result<BTreeMap<String, String>, Unpainted> {

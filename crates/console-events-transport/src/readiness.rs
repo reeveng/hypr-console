@@ -75,7 +75,7 @@ impl Readiness {
       .then_some(interest.next)
       .ok_or(io::ErrorKind::WouldBlock)?;
     let ticket = next.checked_add(1).ok_or(io::ErrorKind::Other)?;
-    let (wake, ready) = deferred();
+    let Ok((wake, ready)) = deferred();
     self.events.subscribe(socket, ticket, direction)?;
     interest.next = ticket;
     let previous = interest.parked.replace((ticket, wake));
@@ -97,47 +97,46 @@ impl Readiness {
   pub(super) fn wait(&self, stop: &OwnedFd, done: &OwnedFd) -> io::Result<Ended> {
     self.events.subscribe(done, FINISHED, Direction::Read)?;
     let ended = iterate((), |()| {
-      let readable = match latch::LocalWakeups::run(latch::wait(
-        stop.as_fd(),
-        Some(self.events.as_fd()),
-        None,
-      )) {
-        Ok(readable) => readable,
-        Err(fault) => return Ok(Step::Halt(Err(fault))),
-      };
-
-      match readable {
-        Ready::Stopped => return Ok(Step::Halt(Ok(Ended::Stopped))),
-        Ready::Elapsed | Ready::Readable => {}
+      match latch::LocalWakeups::run(latch::wait(stop.as_fd(), Some(self.events.as_fd()), None)) {
+        Ok(Ready::Stopped) => Ok(Step::Halt(Ok(Ended::Stopped))),
+        Ok(Ready::Elapsed | Ready::Readable) => self.dispatch_pending(),
+        Err(fault) => Ok(Step::Halt(Err(fault))),
       }
+    });
 
-      let received = match classify_io(self.events.pending()) {
-        Ok(tickets) => tickets,
-        Err((IoCondition::Interrupted, _interrupted)) => return Ok(Step::Again(())),
-        Err((_condition, fault)) => return Ok(Step::Halt(Err(fault))),
-      };
+    let outcome = ended.map_err(io::Error::other)?;
+    outcome
+  }
 
-      for ticket in received {
-        match ticket {
-          FINISHED => return Ok(Step::Halt(Ok(Ended::Finished))),
-          pending => {
-            let Ok(waiter) = self.take(pending);
+  fn dispatch_pending(&self) -> Result<Step<(), io::Result<Ended>>, Never> {
+    match classify_io(self.events.pending()) {
+      Ok(tickets) => self.dispatch(tickets),
+      Err((IoCondition::Interrupted, _interrupted)) => Ok(Step::Again(())),
+      Err((_condition, fault)) => Ok(Step::Halt(Err(fault))),
+    }
+  }
 
-            match waiter {
-              Some(wake) => wake.complete(()),
-              None => {}
+  fn dispatch(
+    &self,
+    tickets: impl Iterator<Item = u64>,
+  ) -> Result<Step<(), io::Result<Ended>>, Never> {
+    for ticket in tickets {
+      match ticket {
+        FINISHED => return Ok(Step::Halt(Ok(Ended::Finished))),
+        pending => {
+          let Ok(waiter) = self.take(pending);
+
+          match waiter {
+            Some(wake) => {
+              let Ok(()) = wake.send(());
             }
+            None => {}
           }
         }
       }
-
-      Ok(Step::Again(()))
-    });
-
-    match ended {
-      Ok(outcome) => outcome,
-      Err(fault) => Err(io::Error::other(fault)),
     }
+
+    Ok(Step::Again(()))
   }
 
   fn take(&self, ticket: u64) -> Result<Option<Completer<()>>, Never> {
@@ -145,7 +144,7 @@ impl Readiness {
     let retired = self.retired.load(Ordering::SeqCst);
     let completed = interest
       .parked
-      .take_if(|(pending, _)| *pending == ticket && ticket != retired);
+      .take_if(|(pending, _)| (*pending, ticket != retired) == (ticket, true));
 
     Ok(completed.map(|(_, wake)| wake))
   }
@@ -161,8 +160,9 @@ impl Readiness {
         .parked
         .as_ref()
         .map(|(ticket, _)| *ticket)
-        .reject(|ticket| {
-          Some(*ticket) <= previous || *ticket == self.retired.load(Ordering::SeqCst)
+        .reject(|ticket| match Some(*ticket).cmp(&previous) {
+          std::cmp::Ordering::Less | std::cmp::Ordering::Equal => true,
+          std::cmp::Ordering::Greater => *ticket == self.retired.load(Ordering::SeqCst),
         })
     };
     let waiting = self

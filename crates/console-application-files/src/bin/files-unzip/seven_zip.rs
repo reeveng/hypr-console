@@ -63,7 +63,7 @@ fn write_member(
 
   match member {
     Member::Directory => {
-      let _created = LocalFiles::run(filesystem::create_folders(&destination))?;
+      LocalFiles::run(filesystem::create_folders(&destination))?;
 
       Ok(())
     }
@@ -79,7 +79,7 @@ fn write_file(
   programs: &mut impl Programs,
 ) -> io::Result<()> {
   let bytes = read_member(snapshot, name, expected, programs)?;
-  let _written = LocalFiles::run(whole_in_new_file_with_folders(destination, &bytes))
+  LocalFiles::run(whole_in_new_file_with_folders(destination, &bytes))
     .map_err(io::Error::other)?;
 
   Ok(())
@@ -101,7 +101,7 @@ fn open_archive(from: &Path) -> io::Result<std::fs::File> {
 }
 
 fn regular(metadata: &std::fs::Metadata) -> io::Result<()> {
-  let _file = metadata
+  metadata
     .is_file()
     .then_some(())
     .ok_or_else(|| io::Error::new(INVALID, "the archive must be a regular file"))?;

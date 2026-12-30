@@ -10,6 +10,7 @@ use console_core_computer_concepts::Equality;
 use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
+use console_waiting::clock::Instant;
 use std::fs::File;
 use std::io;
 #[cfg(test)]
@@ -17,7 +18,6 @@ use std::io::Write;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
-use std::time::Instant;
 
 use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::Program;
@@ -562,99 +562,130 @@ pub fn work<
     }
 
     let Ok(configuration) = rules(files);
-    let (configured, limit) = match configuration {
-      PasswordConfiguration::Configured {
-        service: backend,
-        limit,
-      } => (backend, limit),
-      PasswordConfiguration::Unavailable => return Ok(ExitCode::FAILURE),
-    };
-    let Ok(service_name) = configured.name();
+    let Ok(requested) = configuration.requested(service, login_name);
 
-    match Equality::from(service == service_name) {
-      Equality::Unequal => {
-        return Ok(ExitCode::FAILURE);
-      }
+    match requested {
+      Some(check) => check.read_and_verify(input, clock, pipes, pam),
+      None => Ok(ExitCode::FAILURE),
+    }
+  }
+}
+
+struct LoginCheck<'a> {
+  request: Request<'a>,
+  limit: u32,
+}
+
+impl PasswordConfiguration {
+  fn requested<'a>(
+    self,
+    requested: &str,
+    login_name: Option<&'a str>,
+  ) -> Result<Option<LoginCheck<'a>>, Never> {
+    let (backend, limit) = match self {
+      Self::Configured { service, limit } => (service, limit),
+      Self::Unavailable => return Ok(None),
+    };
+    let Ok(service) = backend.name();
+
+    match Equality::from(requested == service) {
+      Equality::Unequal => return Ok(None),
       Equality::Equal => {}
     }
 
-    let person = {
-      let Ok(optional_person) = session_account(login_name);
+    let Ok(account) = session_account(login_name);
 
-      match optional_person {
-        Some(matched_person) => matched_person,
-        ::core::option::Option::None => return Ok(ExitCode::FAILURE),
-      }
+    Ok(account.map(|person| LoginCheck {
+      request: Request {
+        service,
+        person,
+        rules: Rules::Directory(Path::new(PAM_DIRECTORY)),
+      },
+      limit,
+    }))
+  }
+}
+
+impl LoginCheck<'_> {
+  fn read_and_verify(
+    self,
+    input: OwnedFd,
+    clock: &impl MonotonicClock<Instant = Instant>,
+    pipes: &mut impl PipeService,
+    pam: &mut impl console_login_session::Authentication,
+  ) -> Result<ExitCode, Never> {
+    let Ok(entry) = read_entry(input, clock, pipes, self.limit);
+    let password = match entry {
+      Some(password) => password,
+      None => return Ok(ExitCode::FAILURE),
     };
 
-    let mut password = Password {
-      bytes: vec![
-        0;
-        const {
-          match const_u16_index(MAX_READ) {
-            Ok(capacity) => capacity,
-          }
-        }
-      ],
-      overflow: 0,
-    };
-
-    let received = read_password(input, &mut password.bytes, clock, pipes);
-    let entered = match received {
-      Ok(bytes) => bytes,
-      Err(fault) => {
-        console_core_logging::debug!("could not read password input: {fault}");
-        return Ok(ExitCode::FAILURE);
-      }
-    };
-    let Ok(cutoff) = index(entered);
-    password.bytes.truncate(cutoff);
-
-    match Length::from((1..=limit).contains(&entered)) {
-      Length::OutsideLimit => {
-        return Ok(ExitCode::FAILURE);
-      }
-      Length::Accepted => {}
-    }
-
-    let null = match crate::system::LocalLoginResources::run(crate::system::null_input()) {
-      Ok(null) => null,
+    match detach_input() {
+      Ok(()) => {}
       Err(fault) => {
         console_core_logging::debug!("could not detach password input: {fault}");
         return Ok(ExitCode::FAILURE);
       }
-    };
-
-    match crate::system::replace_input(null) {
-      Ok(()) => {}
-      Err(fault) => {
-        console_core_logging::debug!("could not replace password input: {fault}");
-        return Ok(ExitCode::FAILURE);
-      }
     }
 
-    let secret = {
-      let outcome_secret = std::str::from_utf8(&password.bytes);
-
-      match outcome_secret {
-        Ok(matched_secret) => matched_secret,
-        Err(_invalid_password_encoding) => return Ok(ExitCode::FAILURE),
-      }
-    };
-
-    let request = Request {
-      service: service_name,
-      person,
-      rules: Rules::Directory(Path::new(PAM_DIRECTORY)),
-    };
-
-    Ok(
-      match authenticate(request, BorrowedSecret(secret)).run(pam) {
-        Ok(_) => ExitCode::SUCCESS,
-        Err(_authentication_refused) => ExitCode::FAILURE,
-      },
-    )
+    self.verify(&password, pam)
   }
+
+  fn verify(
+    self,
+    password: &Password,
+    pam: &mut impl console_login_session::Authentication,
+  ) -> Result<ExitCode, Never> {
+    let secret = match std::str::from_utf8(&password.bytes) {
+      Ok(secret) => BorrowedSecret(secret),
+      Err(_invalid_password_encoding) => return Ok(ExitCode::FAILURE),
+    };
+
+    Ok(match authenticate(self.request, secret).run(pam) {
+      Ok(_) => ExitCode::SUCCESS,
+      Err(_authentication_refused) => ExitCode::FAILURE,
+    })
+  }
+}
+
+fn detach_input() -> io::Result<()> {
+  let null = crate::system::LocalLoginResources::run(crate::system::null_input())?;
+  crate::system::replace_input(null)
+}
+
+fn read_entry(
+  input: OwnedFd,
+  clock: &impl MonotonicClock<Instant = Instant>,
+  pipes: &mut impl PipeService,
+  limit: u32,
+) -> Result<Option<Password>, Never> {
+  let mut password = Password {
+    bytes: vec![
+      0;
+      const {
+        match const_u16_index(MAX_READ) {
+          Ok(capacity) => capacity,
+        }
+      }
+    ],
+    overflow: 0,
+  };
+
+  let received = read_password(input, &mut password.bytes, clock, pipes);
+  let entered = match received {
+    Ok(bytes) => bytes,
+    Err(fault) => {
+      console_core_logging::debug!("could not read password input: {fault}");
+      return Ok(None);
+    }
+  };
+  let Ok(cutoff) = index(entered);
+  password.bytes.truncate(cutoff);
+
+  Ok(match Length::from((1..=limit).contains(&entered)) {
+    Length::OutsideLimit => None,
+    Length::Accepted => Some(password),
+  })
 }
 
 fn read_password(

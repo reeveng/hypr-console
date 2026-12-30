@@ -20,27 +20,18 @@ use console_panel_user_interface::settings::SettingsTab;
 #[serde(rename_all = "kebab-case")]
 pub enum Placement {
   #[default]
-  #[words(word = "top")]
+  #[words(word = "top", name = "Top")]
   Top,
-  #[words(word = "bottom")]
+  #[words(word = "bottom", name = "Bottom")]
   Bottom,
-  #[words(word = "left")]
+  #[words(word = "left", name = "Left")]
   Left,
-  #[words(word = "right")]
+  #[words(word = "right", name = "Right")]
   Right,
 }
 
 impl Placement {
   pub const EVERY: [Self; 4] = [Self::Top, Self::Bottom, Self::Left, Self::Right];
-
-  pub const fn name(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Top => "Top",
-      Self::Bottom => "Bottom",
-      Self::Left => "Left",
-      Self::Right => "Right",
-    })
-  }
 
   pub const fn icon(self) -> Result<Icon, Never> {
     Ok(match self {
@@ -52,33 +43,20 @@ impl Placement {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Words)]
-#[serde(rename_all = "kebab-case")]
-pub enum Item {
-  #[words(word = "launcher")]
-  Launcher,
-  #[words(word = "keyboard")]
-  Keyboard,
-  #[words(word = "clipboard")]
-  Clipboard,
-  #[words(word = "workspaces")]
-  Workspaces,
-  #[words(word = "clock")]
-  Clock,
-  #[words(word = "music")]
-  Music,
-  #[words(word = "sound")]
-  Sound,
-  #[words(word = "bluetooth")]
-  Bluetooth,
-  #[words(word = "network")]
-  Network,
-  #[words(word = "battery")]
-  Battery,
-  #[words(word = "notifications")]
-  Notifications,
-  #[words(word = "update-progress")]
-  UpdateProgress,
+console_panel_user_interface::panel_items! {
+  Item, name,
+  Launcher => ("launcher", "Launcher", Launcher),
+  Keyboard => ("keyboard", "On-screen Keyboard", Keyboard),
+  Clipboard => ("clipboard", "Clipboard History", Clipboard),
+  Workspaces => ("workspaces", "Workspaces", Workspaces),
+  Clock => ("clock", "Clock", Clock),
+  Music => ("music", "Music", Music),
+  Sound => ("sound", "Sound", Sound),
+  Bluetooth => ("bluetooth", "Bluetooth", Bluetooth),
+  Network => ("network", "Wi-Fi", Wifi),
+  Battery => ("battery", "Battery", Battery),
+  Notifications => ("notifications", "Notification Center", NotificationCenter),
+  UpdateProgress => ("update-progress", "Update Progress", Updates),
 }
 
 impl Item {
@@ -92,55 +70,6 @@ impl Item {
     Self::Notifications,
     Self::UpdateProgress,
   ];
-
-  pub const EVERY: [Self; 12] = [
-    Self::Launcher,
-    Self::Keyboard,
-    Self::Clipboard,
-    Self::Workspaces,
-    Self::Clock,
-    Self::Music,
-    Self::Sound,
-    Self::Bluetooth,
-    Self::Network,
-    Self::Battery,
-    Self::Notifications,
-    Self::UpdateProgress,
-  ];
-
-  pub const fn name(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Launcher => "Launcher",
-      Self::Keyboard => "On-screen Keyboard",
-      Self::Clipboard => "Clipboard History",
-      Self::Workspaces => "Workspaces",
-      Self::Clock => "Clock",
-      Self::Music => "Music",
-      Self::Sound => "Sound",
-      Self::Bluetooth => "Bluetooth",
-      Self::Network => "Wi-Fi",
-      Self::Battery => "Battery",
-      Self::Notifications => "Notification Center",
-      Self::UpdateProgress => "Update Progress",
-    })
-  }
-
-  pub const fn icon(self) -> Result<Icon, Never> {
-    Ok(match self {
-      Self::Launcher => Icon::Launcher,
-      Self::Keyboard => Icon::Keyboard,
-      Self::Clipboard => Icon::Clipboard,
-      Self::Workspaces => Icon::Workspaces,
-      Self::Clock => Icon::Clock,
-      Self::Music => Icon::Music,
-      Self::Sound => Icon::Sound,
-      Self::Bluetooth => Icon::Bluetooth,
-      Self::Network => Icon::Wifi,
-      Self::Battery => Icon::Battery,
-      Self::Notifications => Icon::NotificationCenter,
-      Self::UpdateProgress => Icon::Updates,
-    })
-  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
@@ -163,75 +92,50 @@ impl From<bool> for Visibility {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Words)]
 #[serde(rename_all = "kebab-case")]
 pub enum Thickness {
-  #[words(word = "compact")]
+  #[words(word = "compact", name = "Compact")]
   Compact,
   #[default]
-  #[words(word = "standard")]
+  #[words(word = "standard", name = "Standard")]
   Standard,
-  #[words(word = "large")]
+  #[words(word = "large", name = "Large")]
   Large,
 }
 
 impl Thickness {
   pub const EVERY: [Self; 3] = [Self::Compact, Self::Standard, Self::Large];
-
-  pub const fn name(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Compact => "Compact",
-      Self::Standard => "Standard",
-      Self::Large => "Large",
-    })
-  }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Words)]
 #[serde(rename_all = "kebab-case")]
 pub enum BatteryDisplay {
   #[default]
-  #[words(word = "automatic")]
+  #[words(word = "automatic", name = "Automatic")]
   Automatic,
-  #[words(word = "percentage")]
+  #[words(word = "percentage", name = "Percentage")]
   Percentage,
-  #[words(word = "icon")]
+  #[words(word = "icon", name = "Icon")]
   Icon,
 }
 
 impl BatteryDisplay {
   pub const EVERY: [Self; 3] = [Self::Automatic, Self::Percentage, Self::Icon];
-
-  pub const fn name(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Automatic => "Automatic",
-      Self::Percentage => "Percentage",
-      Self::Icon => "Icon",
-    })
-  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Words)]
 #[serde(rename_all = "kebab-case")]
 pub enum Resource {
-  #[words(word = "cpu")]
+  #[words(word = "cpu", name = "CPU")]
   Processor,
-  #[words(word = "memory")]
+  #[words(word = "memory", name = "RAM")]
   Memory,
-  #[words(word = "graphics")]
+  #[words(word = "graphics", name = "GPU")]
   Graphics,
-  #[words(word = "swap")]
+  #[words(word = "swap", name = "Swap")]
   Swap,
 }
 
 impl Resource {
   pub const EVERY: [Self; 4] = [Self::Processor, Self::Memory, Self::Graphics, Self::Swap];
-
-  pub const fn name(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Processor => "CPU",
-      Self::Memory => "RAM",
-      Self::Graphics => "GPU",
-      Self::Swap => "Swap",
-    })
-  }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]

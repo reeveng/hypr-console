@@ -36,7 +36,6 @@
 //! yet good, which is the same answer a machine that has not rebooted since
 //! gives.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::LocalFiles;
 use std::path::Path;
 
@@ -149,7 +148,7 @@ pub fn next(
   kept: &[Generation],
   commit: Commit<'_>,
   before: Option<SnapshotNumber>,
-) -> Result<Generation, Never> {
+) -> Result<Generation, Unapplied> {
   let highest = match kept.iter().map(|one| one.number).max() {
     Some(highest) => highest,
     None => 0,
@@ -160,8 +159,10 @@ pub fn next(
     [_, ..] => commit.0.trim(),
   };
 
+  let number = highest.checked_add(1).ok_or(Unapplied::GenerationExhausted)?;
+
   Ok(Generation {
-    number: highest.within_limits_add(1),
+    number,
     commit: named.to_string(),
     state: State::Started,
     before,
@@ -310,9 +311,10 @@ mod tests {
 
   #[test]
   fn a_machine_that_has_never_applied_gets_the_first_generation() {
-    let Ok(next) = next(&[], Commit("a1b2c3d"), None);
+    let next = next(&[], Commit("a1b2c3d"), None);
 
-    assert_eq!(Ok(next), started(1, "a1b2c3d"));
+    let Ok(first) = started(1, "a1b2c3d");
+    assert!(matches!(next, Ok(record) if record == first));
   }
 
   #[test]
@@ -320,16 +322,25 @@ mod tests {
     let Ok(seventh) = started(7, "a1b2c3d");
     let Ok(second) = started(2, "0ff0ff0");
     let kept = vec![seventh, second];
-    let Ok(next) = next(&kept, Commit("beefbee"), None);
+    let next = next(&kept, Commit("beefbee"), None);
 
-    assert_eq!(next.number, 8);
+    assert!(matches!(next, Ok(record) if record.number == 8));
   }
 
   #[test]
   fn a_tree_that_would_not_say_which_commit_is_still_a_generation() {
-    let Ok(next) = next(&[], Commit("  "), None);
+    let next = next(&[], Commit("  "), None);
 
-    assert_eq!(next.commit, UNSAID);
+    assert!(matches!(next, Ok(record) if record.commit == UNSAID));
+  }
+
+  #[test]
+  fn exhaustion_never_overwrites_the_latest_generation() {
+    let Ok(last) = started(u32::MAX, "prior");
+    assert!(matches!(
+      next(&[last], Commit("new"), None),
+      Err(Unapplied::GenerationExhausted)
+    ));
   }
 
   #[test]

@@ -79,6 +79,7 @@ const BCD_UNDERFLOW: Fixed = Fixed::ZERO;
 const BCD_NUMBER_LIMIT: i32 = 0xCCCCCCC;
 
 const BCD_INTEGER_LIMIT: i32 = 0x7FFF;
+const LARGE_INTEGER: i32 = BCD_INTEGER_LIMIT + 1;
 
 pub(crate) const BCD_POWER_TENS: [i32; 10] = [
   1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000,
@@ -110,19 +111,12 @@ enum BcdRead {
 }
 
 #[derive(Clone, Copy)]
-enum BcdValueScale {
+pub enum BcdValueScale {
   BlueScale,
   Plain,
 }
 
-impl From<bool> for BcdValueScale {
-  fn from(scale_by_1000: bool) -> Self {
-    match scale_by_1000 {
-      true => Self::BlueScale,
-      false => Self::Plain,
-    }
-  }
-}
+struct DecimalDivisor(i32);
 
 impl BcdComponents {
   pub(crate) fn parse(cursor: &mut Cursor) -> Result<Self, Error> {
@@ -188,15 +182,12 @@ impl BcdComponents {
   }
 
   fn append_integer_digit(&mut self, digit: u8) -> Result<(), console_core_never::Never> {
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(self.number),
-      &::core::convert::identity(BCD_NUMBER_LIMIT),
-    ) {
-      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+    match self.number {
+      BCD_NUMBER_LIMIT.. => {
         self.exponent_add = self.exponent_add.wrapping_add(1);
         return Ok(());
       }
-      ::core::cmp::Ordering::Less => {}
+      ..BCD_NUMBER_LIMIT => {}
     }
 
     match (digit, self.number) {
@@ -240,15 +231,15 @@ impl BcdComponents {
     digit: u8,
     phase: BcdPhase,
   ) -> Result<Option<Self>, console_core_never::Never> {
-    Ok(match self.exponent.cmp(&1000) {
-      core::cmp::Ordering::Greater => {
+    Ok(match self.exponent {
+      1001.. => {
         let limit = match phase {
           BcdPhase::NegativeExponent => BCD_UNDERFLOW,
           BcdPhase::Integer | BcdPhase::Fraction | BcdPhase::PositiveExponent => BCD_OVERFLOW,
         };
         Some(Self::from(limit))
       }
-      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {
+      ..=1000 => {
         self.exponent = self
           .exponent
           .wrapping_mul(10)
@@ -259,93 +250,29 @@ impl BcdComponents {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit008_no_bool_param",
-    expect(
-      explicit008_no_bool_param,
-      reason = "CFF DICT Token::Operand exposes BcdComponents and this existing Boolean selects the BlueScale conversion"
-    )
-  )]
-  pub fn value(
-    &self,
-    scale_by_1000: bool,
-  ) -> core::result::Result<Fixed, console_core_never::Never> {
-    let scale = BcdValueScale::from(scale_by_1000);
-
+  pub fn value(&self, scale: BcdValueScale) -> Result<Fixed, console_core_never::Never> {
     match self.error {
-      Some(error) => {
-        return Ok(error);
-      }
+      Some(error) => return Ok(error),
       None => {}
     }
 
-    let mut number = self.number;
-
-    match number {
-      0 => {
-        return Ok(Fixed::ZERO);
-      }
-      _ => {}
-    }
-
+    let mut number = match self.number {
+      0 => return Ok(Fixed::ZERO),
+      nonzero => nonzero,
+    };
     let Ok(scale_exponent) = Self::value_scale_exponent(scale);
     let exponent = self
       .exponent
       .wrapping_add(self.exponent_add.wrapping_add(scale_exponent));
-    let mut integer_len = self.integer_len;
-    let mut fraction_len = self.fraction_len;
+    let integer_len = self.integer_len.wrapping_add(exponent);
+    let mut fraction_len = self.fraction_len.wrapping_sub(exponent);
 
-    {
-      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (exponent, &mut integer_len);
-      *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-        *explicit_arithmetic_place,
-        explicit_arithmetic_amount,
-      )
-    };
-
-    {
-      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (exponent, &mut fraction_len);
-      *explicit_arithmetic_place = ::core::primitive::i32::wrapping_sub(
-        *explicit_arithmetic_place,
-        explicit_arithmetic_amount,
-      )
-    };
-
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(integer_len),
-      &::core::convert::identity(5),
-    ) {
-      ::core::cmp::Ordering::Greater => {
-        return Ok(BCD_OVERFLOW);
-      }
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
-    }
-
-    const MIN_INTEGER_LENGTH: i32 = -5;
-
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(integer_len),
-      &::core::convert::identity(MIN_INTEGER_LENGTH),
-    ) {
-      ::core::cmp::Ordering::Less => {
-        return Ok(BCD_UNDERFLOW);
-      }
-      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
-    }
-
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(integer_len),
-      &::core::convert::identity(0),
-    ) {
-      ::core::cmp::Ordering::Less => {
-        let Ok(value_20) = console_core_number_conversion::index({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-            ::core::primitive::i32::wrapping_neg(integer_len),
-          );
-          migrated_value
-        });
-
-        let divisor = match BCD_POWER_TENS.get(value_20).copied() {
+    match integer_len {
+      6.. => return Ok(BCD_OVERFLOW),
+      ..=-6 => return Ok(BCD_UNDERFLOW),
+      -5..=-1 => {
+        let Ok(position) = console_core_number_conversion::index(integer_len.unsigned_abs());
+        let divisor = match BCD_POWER_TENS.get(position).copied() {
           Some(divisor) => divisor,
           None => return Ok(BCD_UNDERFLOW),
         };
@@ -353,92 +280,50 @@ impl BcdComponents {
           Some(quotient) => quotient,
           None => return Ok(BCD_UNDERFLOW),
         };
-
-        {
-          let (explicit_arithmetic_amount, explicit_arithmetic_place) =
-            (integer_len, &mut fraction_len);
-          *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        };
+        fraction_len = fraction_len.wrapping_add(integer_len);
       }
-      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
+      0..=5 => {}
     }
 
     match fraction_len {
       10 => {
-        number = ::core::primitive::i32::wrapping_div(number, 10);
-        fraction_len = ::core::primitive::i32::wrapping_sub(fraction_len, 1);
+        number = number.wrapping_div(10);
+        fraction_len = 9;
       }
-      _ => {}
+      _other_length => {}
     }
 
-    let mut result = match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(fraction_len),
-      &::core::convert::identity(0),
-    ) {
-      ::core::cmp::Ordering::Greater => {
-        let Ok(value_21) = console_core_number_conversion::index({
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, u64>(fraction_len);
-          migrated_value
-        });
-
-        let b = match BCD_POWER_TENS.get(value_21).copied() {
-          Some(divisor) => divisor,
-          None => return Ok(BCD_UNDERFLOW),
-        };
-
-        let leading_digits = match number.checked_div(b) {
-          Some(quotient) => quotient,
-          None => return Ok(BCD_UNDERFLOW),
-        };
-
-        match ::core::cmp::Ord::cmp(
-          &::core::convert::identity(leading_digits),
-          &::core::convert::identity(BCD_INTEGER_LIMIT),
-        ) {
-          ::core::cmp::Ordering::Greater => 0,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
-            let Ok(value_1) = Fixed::from_bits(number);
-            let Ok(value_2) = Fixed::from_bits(b);
-
-            let Ok(value_17) = (value_1 / value_2).to_bits();
-
-            value_17
-          }
-        }
+    let Ok(position) = console_core_number_conversion::index(fraction_len.unsigned_abs());
+    let power = BCD_POWER_TENS.get(position).copied();
+    let mut result = match (fraction_len, power) {
+      (1.., None) => return Ok(BCD_UNDERFLOW),
+      (..=0, None) => return Ok(BCD_OVERFLOW),
+      (1.., Some(divisor)) => {
+        let Ok(bits) = Self::fraction_bits(number, DecimalDivisor(divisor));
+        bits
       }
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
-        let Ok(value_22) = console_core_number_conversion::index({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-            ::core::primitive::i32::wrapping_neg(fraction_len),
-          );
-          migrated_value
-        });
-
-        let factor = match BCD_POWER_TENS.get(value_22).copied() {
-          Some(factor) => factor,
-          None => return Ok(BCD_OVERFLOW),
-        };
-        number = number.wrapping_mul(factor);
-
-        match ::core::cmp::Ord::cmp(
-          &::core::convert::identity(number),
-          &::core::convert::identity(BCD_INTEGER_LIMIT),
-        ) {
-          ::core::cmp::Ordering::Greater => {
-            return Ok(BCD_OVERFLOW);
-          }
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
-            ::core::primitive::i32::wrapping_shl(number, 16_u32)
-          }
-        }
-      }
+      (..=0, Some(factor)) => match number.wrapping_mul(factor) {
+        digits @ ..=BCD_INTEGER_LIMIT => digits.wrapping_shl(16),
+        _overflow => return Ok(BCD_OVERFLOW),
+      },
     };
 
     self.value_with_scale(scale, &mut result)
+  }
+
+  fn fraction_bits(
+    number: i32,
+    DecimalDivisor(divisor): DecimalDivisor,
+  ) -> Result<i32, console_core_never::Never> {
+    match number.checked_div(divisor) {
+      Some(..=BCD_INTEGER_LIMIT) => {
+        let Ok(numerator) = Fixed::from_bits(number);
+        let Ok(denominator) = Fixed::from_bits(divisor);
+
+        (numerator / denominator).to_bits()
+      }
+      Some(_) | None => Ok(0),
+    }
   }
 
   fn value_scale_exponent(
@@ -496,12 +381,9 @@ impl BcdComponents {
         .wrapping_add(self.integer_len),
       fraction_len: self.fraction_len.wrapping_add(self.integer_len),
     };
-    let Ok(outcome) = match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(magnitude.fraction_len),
-      &::core::convert::identity(5),
-    ) {
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => magnitude.scale_short(),
-      ::core::cmp::Ordering::Greater => magnitude.scale_long(),
+    let Ok(outcome) = match magnitude.fraction_len {
+      ..=5 => magnitude.scale_short(),
+      6.. => magnitude.scale_long(),
     };
     let (unsigned, scaling) = match outcome {
       BcdScaled::Value {
@@ -538,8 +420,8 @@ impl BcdMagnitude {
       fraction_len,
     } = self;
 
-    match digits.cmp(&BCD_INTEGER_LIMIT) {
-      core::cmp::Ordering::Greater => {
+    match digits {
+      LARGE_INTEGER.. => {
         let Ok(magnitude) = Fixed::from_bits(digits);
         let Ok(ten) = Fixed::from_bits(10);
         return Ok(BcdScaled::Value {
@@ -547,7 +429,7 @@ impl BcdMagnitude {
           scaling: exponent.wrapping_sub(fraction_len).wrapping_add(1),
         });
       }
-      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {}
+      ..=BCD_INTEGER_LIMIT => {}
     }
 
     let target_digits = exponent.min(5);
@@ -564,12 +446,12 @@ impl BcdMagnitude {
         scaling = exponent.wrapping_sub(target_digits);
         digits = digits.wrapping_mul(factor);
 
-        match digits.cmp(&BCD_INTEGER_LIMIT) {
-          core::cmp::Ordering::Greater => {
+        match digits {
+          LARGE_INTEGER.. => {
             digits = digits.wrapping_div(10);
             scaling = scaling.wrapping_add(1);
           }
-          core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {}
+          ..=BCD_INTEGER_LIMIT => {}
         }
       }
       (..=0, _) | (1.., ..=0) => {}
@@ -590,8 +472,8 @@ impl BcdMagnitude {
       Some(quotient) => quotient,
       None => return Ok(BcdScaled::Underflow),
     };
-    let (divisor_2, fraction_digits) = match leading_digits.cmp(&BCD_INTEGER_LIMIT) {
-      core::cmp::Ordering::Greater => {
+    let (divisor_2, fraction_digits) = match leading_digits {
+      LARGE_INTEGER.. => {
         let Ok(next_index) = console_core_number_conversion::index(position.wrapping_add(1));
 
         match BCD_POWER_TENS.get(next_index) {
@@ -599,7 +481,7 @@ impl BcdMagnitude {
           None => return Ok(BcdScaled::Underflow),
         }
       }
-      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => (divisor, 5),
+      ..=BCD_INTEGER_LIMIT => (divisor, 5),
     };
 
     let Ok(numerator) = Fixed::from_bits(self.digits);
@@ -634,17 +516,14 @@ pub(crate) fn parse_fixed_dynamic(cursor: &mut Cursor) -> Result<(Fixed, i32), E
     28 | 29 | 32..=254 => {
       let num = parse_int(cursor, b0)?;
 
-      match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(num),
-        &::core::convert::identity(BCD_INTEGER_LIMIT),
-      ) {
-        ::core::cmp::Ordering::Greater => {
+      match num {
+        LARGE_INTEGER.. => {
           const MIN_SCALE_DIGITS: u32 = 5;
           let digits = num.ilog10().within_limits_add(1).max(MIN_SCALE_DIGITS);
           let initial_exponent = digits.within_limits_subtract(MIN_SCALE_DIGITS);
           parse_initial_exponent(num, initial_exponent)
         }
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
+        ..=BCD_INTEGER_LIMIT => {
           let Ok(value_16) = Fixed::from_bits(::core::primitive::i32::wrapping_shl(num, 16_u32));
 
           Ok((value_16, 0))
@@ -661,9 +540,9 @@ fn parse_initial_exponent(num: i32, initial_exponent: u32) -> Result<(Fixed, i32
     .get(index)
     .copied()
     .ok_or(Error::InvalidNumber)?;
-  let exponent = match num.wrapping_sub(base_divisor).cmp(&BCD_INTEGER_LIMIT) {
-    core::cmp::Ordering::Greater => initial_exponent.within_limits_add(1),
-    core::cmp::Ordering::Equal | core::cmp::Ordering::Less => initial_exponent,
+  let exponent = match num.wrapping_sub(base_divisor) {
+    LARGE_INTEGER.. => initial_exponent.within_limits_add(1),
+    ..=BCD_INTEGER_LIMIT => initial_exponent,
   };
   let Ok(scale_index) = console_core_number_conversion::index(exponent);
   let divisor = BCD_POWER_TENS
@@ -763,7 +642,7 @@ mod tests {
             return ::core::result::Result::Err(read_error);
           }
         }
-        .value(false);
+        .value(BcdValueScale::Plain);
         explicit_value
       }),
       ({
@@ -785,7 +664,7 @@ mod tests {
             return ::core::result::Result::Err(read_error);
           }
         }
-        .value(false);
+        .value(BcdValueScale::Plain);
         explicit_value
       }),
       ({
@@ -808,7 +687,7 @@ mod tests {
             return ::core::result::Result::Err(read_error);
           }
         }
-        .value(false);
+        .value(BcdValueScale::Plain);
         explicit_value
       }),
       ({
@@ -836,7 +715,7 @@ mod tests {
             return ::core::result::Result::Err(read_error);
           }
         }
-        .value(true);
+        .value(BcdValueScale::BlueScale);
         explicit_value
       }),
       ({
@@ -859,7 +738,7 @@ mod tests {
             return ::core::result::Result::Err(read_error);
           }
         }
-        .value(true);
+        .value(BcdValueScale::BlueScale);
         explicit_value
       }),
       ({
@@ -962,7 +841,7 @@ mod tests {
             return ::core::result::Result::Err(read_error);
           }
         }
-        .value(true);
+        .value(BcdValueScale::BlueScale);
         explicit_value
       }),
       ({

@@ -68,7 +68,7 @@ fn wait_for_page(pipe: &mut Pipe, session: &str) -> io::Result<()> {
 
   for _ in 0..4096 {
     let message = LocalDebuggingTransport::run(pipe.read(until))?;
-    let finished = matches!(message, Message::Event(Some(owner), DevtoolsEvent::Page(PageEvent::Finished)) if owner == session);
+    let finished = matches!(message, Message::Event(Some(owner), DevtoolsEvent::Page(PageEvent::LoadEventFired)) if owner == session);
 
     match PageRoute::from(finished) {
       PageRoute::Known => return Ok(()),

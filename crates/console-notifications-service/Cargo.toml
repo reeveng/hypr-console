@@ -36,9 +36,11 @@ console-draw-surface.workspace = true
 console-core-places = { workspace = true }
 console-core-iteration.workspace = true
 console-core-time.workspace = true
+console-core-state-machine.workspace = true
 console-core-never.workspace = true
 console-waiting.workspace = true
 console-onscreen.workspace = true
+console-panel-user-interface = { path = "../console-panel-user-interface", default-features = false, features = ["layer-input"] }
 console-core-atomic-writes.workspace = true
 
 [lints]

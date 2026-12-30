@@ -12,7 +12,6 @@ use std::{
   collections::{HashMap, HashSet},
   ops::ControlFlow,
 };
-use super::bool_enum_conversion;
 
 pub(super) type Edits = Vec<(Span, String)>;
 
@@ -321,10 +320,7 @@ pub(super) fn plan(
   if explicit_return.is_some() {
     return None;
   }
-  let (enum_id, enum_span) = unit_enum(cx, module, outcomes)?;
-  if !bool_enum_conversion::has_outcomes(cx, enum_id, yes, no) {
-    return None;
-  }
+  let (_, enum_span) = unit_enum(cx, module, outcomes)?;
   let (module_node, outer_span, _) = cx.tcx.hir_get_module(module);
   let source = module_node.spans.inner_span;
   if outer_span.from_expansion()
@@ -337,11 +333,27 @@ pub(super) fn plan(
 
   let uses = uses.get_or_insert_with(|| Uses::collect(cx));
   let enum_path = format!("self::{name}");
-  let original = map.span_to_snippet(tail).ok()?;
-  let replacement = format!(
-    "<{enum_path} as ::core::convert::From<::core::primitive::bool>>::from({original})"
-  );
-  let mut edits = vec![(result.span, enum_path.clone()), (tail, replacement)];
+  let variant = |span: Span| {
+    let name = match map.span_to_snippet(span).ok()?.as_str() {
+      "true" => yes,
+      "false" => no,
+      _ => return None,
+    };
+    Some(format!("{enum_path}::{name}"))
+  };
+  let ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) = block.expr?.kind else {
+    return None;
+  };
+  if block.expr?.span.from_expansion() || arms.is_empty() {
+    return None;
+  }
+  let mut edits = vec![(result.span, enum_path.clone())];
+  for arm in arms {
+    if arm.body.span.from_expansion() || !matches!(arm.body.kind, ExprKind::Lit(_)) {
+      return None;
+    }
+    edits.push((arm.body.span, variant(arm.body.span)?));
+  }
   let mut mentions = HashSet::from([ident.span.lo()]);
   for &reference in uses.paths.get(&id).into_iter().flatten() {
     let Node::Expr(callee) = cx.tcx.hir_node(reference) else {
@@ -361,11 +373,23 @@ pub(super) fn plan(
       return None;
     }
     mentions.insert(callee.span.lo());
-    let call_text = map.span_to_snippet(call.span).ok()?;
-    edits.push((
-      call.span,
-      format!("::core::matches!({call_text}, {enum_path}::{yes})"),
-    ));
+    let Node::Expr(parent) = cx.tcx.parent_hir_node(call.hir_id) else {
+      return None;
+    };
+    let ExprKind::Match(input, [first, second], rustc_hir::MatchSource::Normal) = parent.kind else {
+      return None;
+    };
+    if input.hir_id != call.hir_id || parent.span.from_expansion()
+      || map.span_to_snippet(parent.span).ok()?.contains('#')
+    {
+      return None;
+    }
+    for arm in [first, second] {
+      if arm.guard.is_some() || arm.pat.span.from_expansion() {
+        return None;
+      }
+      edits.push((arm.pat.span, variant(arm.pat.span)?));
+    }
   }
   proven_source(
     cx,

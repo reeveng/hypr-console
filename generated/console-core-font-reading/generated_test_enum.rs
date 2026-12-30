@@ -130,10 +130,10 @@ pub struct MyRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<MyRecord>() == 4);
-  assert!(core::mem::align_of::<MyRecord>() == 1);
-  assert!(core::mem::offset_of!(MyRecord, my_enum1) == 0);
-  assert!(core::mem::offset_of!(MyRecord, my_enum2) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<MyRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<MyRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(MyRecord, my_enum1)];
+  let _: [(); 2] = [(); core::mem::offset_of!(MyRecord, my_enum2)];
 };
 
 impl MyRecord {

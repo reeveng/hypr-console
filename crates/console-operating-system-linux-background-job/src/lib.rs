@@ -25,7 +25,9 @@ use console_program_runtime::commands::{self, Invocation, Streams};
 use console_operating_system_linux_program_runtime::commands::{Linux, Timing};
 use records::{JobName, Records};
 
-pub use records::{ServiceExit, ServiceReport, parse_id, parse_key, record};
+pub use records::{ServiceExit, ServiceReport, parse_id, parse_key};
+
+pub use queue::record;
 
 const DIRECTORY_PREFIX: &str = "background-job-";
 
@@ -70,6 +72,7 @@ impl Platform for BackgroundJobs {
 enum Operation<'a> {
   Start(&'a Command, Option<Key>),
   Stop(Option<Id>),
+  StopKey(Key),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -111,7 +114,16 @@ impl Operation<'_> {
         let invocation = commands::resolve(command).run(platform)?;
         service(&invocation, WaitFor::Start(name, key)).map(Some)
       }
+      Self::StopKey(key) => {
+        let _writing = queue::lock_records()?;
+        let current = records.active_run()?;
+        match current.and_then(|run| (run.key == Some(key)).then_some(run.id)) {
+          Some(id) => StopPlan::Cancel(id).command(records, name),
+          None => Ok(None),
+        }
+      }
       Self::Stop(expected) => {
+        let _writing = queue::lock_records()?;
         let current = records.active_id()?;
         let Ok(plan) = StopPlan::requested(expected, current);
         plan.command(records, name)
@@ -126,7 +138,7 @@ impl Operation<'_> {
         let observed = records.status()?;
         let expected = match self {
           Self::Start(..) => Activity::Running,
-          Self::Stop(_) => Activity::Idle,
+          Self::Stop(_) | Self::StopKey(_) => Activity::Idle,
         };
 
         (Activity::from(observed) == expected)
@@ -270,7 +282,7 @@ fn service_properties(target: JobName<'_>, scheduled: Option<Key>) -> io::Result
   Ok([
     format!("--unit={name}.service"),
     format!("--property=RuntimeDirectory={APPLICATION}/{DIRECTORY_PREFIX}{name}"),
-    format!("--property=ExecStartPre=\"{quoted}\" start {name}"),
+    format!("--property=ExecStartPre=\"{quoted}\" start {name}{suffix}"),
     format!("--property=ExecStopPost=\"{quoted}\" finish {name}{suffix}"),
   ])
 }

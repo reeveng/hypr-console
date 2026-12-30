@@ -252,7 +252,9 @@ fn the_lines_it_says_are_readable_while_it_is_held() -> Result<(), Box<dyn Error
   let mut running = crate::Effect::run(alongside(), &mut command)?;
   let Ok(pipe) = running.take_stdout();
   let out = pipe.ok_or("no pipe from a piped command")?;
-  let said = std::io::read_to_string(out.take(32))?;
+  let mut reader = fixture_stdout(out)?;
+  let said =
+    console_core_bounded_reads::Effect::run(console_core_bounded_reads::text(32), &mut reader)?;
   let Ok(again) = running.take_stdout();
 
   assert_eq!(said, "one\ntwo\n");

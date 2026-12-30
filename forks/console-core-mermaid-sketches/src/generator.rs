@@ -1094,8 +1094,8 @@ mod tests {
             .expect("rectangle options")
     }
 
-    fn roughr_color() -> palette::Srgba {
-        palette::Srgba::new(0.0, 0.0, 0.0, 1.0)
+    fn roughr_color() -> crate::Srgba {
+        crate::Srgba::from([0.0, 0.0, 0.0, 1.0])
     }
 
     #[test]

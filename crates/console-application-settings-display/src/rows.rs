@@ -89,22 +89,8 @@ pub struct ScreenControls<'a> {
   pub home: Vec<Row>,
 }
 
-pub fn screen_rows(
-  brightness: Option<crate::Shown>,
-  dim: Level,
-  room: Option<Following>,
-  warm: NightShift,
-  scale: Option<ScreenScale<'_>>,
-  home: Vec<Row>,
-) -> Result<Vec<Row>, Never> {
-  screen_rows_with::<console_application_settings_controls::Linux>(ScreenControls {
-    brightness,
-    dim,
-    room,
-    warm,
-    scale,
-    home,
-  })
+pub fn screen_rows(controls: ScreenControls<'_>) -> Result<Vec<Row>, Never> {
+  screen_rows_with::<console_application_settings_controls::Linux>(controls)
 }
 
 pub fn screen_rows_with<P: crate::DisplaySettings>(
@@ -118,17 +104,9 @@ pub fn screen_rows_with<P: crate::DisplaySettings>(
     scale,
     home,
   } = controls;
-  let Ok(level) = screen_rows_with_level(&brightness);
-  let Ok(screen_brightness) = LocalLocale::run(text(&Word::Brightness));
-  let Ok(bright) = Row::text(&screen_brightness, Aside(&level));
-  let Ok(bright_2) = bright.with_level(dim);
-
-  let Ok(bright_3) = match brightness {
-    Some(shown) => bright_2.sliding(shown.standing),
-    None => Ok(bright_2),
-  };
+  let Ok(bright) = brightness_row(brightness, dim);
   let Ok(warmth) = warmth_with::<P>(warm);
-  let mut rows = vec![bright_3];
+  let mut rows = vec![bright];
 
   match room {
     Some(room_2) => {
@@ -152,6 +130,18 @@ pub fn screen_rows_with<P: crate::DisplaySettings>(
   rows.extend(home);
 
   Ok(rows)
+}
+
+fn brightness_row(brightness: Option<crate::Shown>, dim: Level) -> Result<Row, Never> {
+  let Ok(level) = screen_rows_with_level(&brightness);
+  let Ok(title) = LocalLocale::run(text(&Word::Brightness));
+  let Ok(row) = Row::text(&title, Aside(&level));
+  let Ok(control) = row.with_level(dim);
+
+  match brightness {
+    Some(shown) => control.sliding(shown.standing),
+    None => Ok(control),
+  }
 }
 
 fn screen_rows_with_level(

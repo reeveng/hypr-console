@@ -5,7 +5,7 @@ use merman_render::diagram_theme::{
 };
 
 #[test]
-fn theme_catalog_contains_only_visual_presets() {
+fn theme_catalogue_contains_only_visual_presets() {
     let ids = theme_preset_descriptors()
         .iter()
         .map(|descriptor| descriptor.id())
@@ -36,7 +36,7 @@ fn theme_catalog_contains_only_visual_presets() {
 }
 
 #[test]
-fn preset_catalog_ids_round_trip_through_enum_projections() {
+fn preset_catalogue_ids_round_trip_through_enum_projections() {
     const EDITOR_LIGHT_ID: &str = ThemePreset::EditorLight.id();
     const EDITOR_DARK_IS_DARK: bool = ThemePreset::EditorDark.is_dark();
 
@@ -65,7 +65,7 @@ fn preset_catalog_ids_round_trip_through_enum_projections() {
     );
 
     for descriptor in descriptors {
-        let parsed = ThemePreset::from_id(descriptor.id()).expect("catalog ID must parse");
+        let parsed = ThemePreset::from_id(descriptor.id()).expect("catalogue ID must parse");
         assert_eq!(parsed, descriptor.preset());
         assert_eq!(parsed.id(), descriptor.id());
         assert_eq!(descriptor.maturity(), "alpha");

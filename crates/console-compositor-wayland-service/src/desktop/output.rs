@@ -368,9 +368,9 @@ impl Desktop {
     Ok(())
   }
 
-  pub fn register_outputs(&mut self, wayland: &DisplayHandle) -> Result<(), Never> {
+  pub fn register_outputs(&mut self, wayland: &DisplayHandle) -> io::Result<()> {
     for output in &self.outputs {
-      let Ok(()) = self.output_events.publish_global(wayland, output.id);
+      self.output_events.publish_global(wayland, output.id)?;
     }
 
     Ok(())
@@ -554,7 +554,7 @@ impl Desktop {
       }
     }
 
-    let Ok(()) = self.register_outputs(wayland);
+    self.register_outputs(wayland)?;
     let Ok(displays) = self.displays();
     let Ok(()) = self.output_events.reconfigured(displays);
 
@@ -1175,14 +1175,15 @@ impl Announcements {
     Ok(())
   }
 
-  fn publish_global(&mut self, display: &DisplayHandle, id: OutputId) -> Result<(), Never> {
+  fn publish_global(&mut self, display: &DisplayHandle, id: OutputId) -> io::Result<()> {
     match self.globals.entry(id) {
       Entry::Vacant(slot) => {
-        self.generation = self.generation.wrapping_add(1);
-        let binding = OutputBinding {
-          id,
-          generation: self.generation,
-        };
+        let generation = self
+          .generation
+          .checked_add(1)
+          .ok_or_else(|| io::Error::other("exhausted Wayland output generations"))?;
+        self.generation = generation;
+        let binding = OutputBinding { id, generation };
         let global = display.create_global::<Desktop, WlOutput, OutputBinding>(4, binding);
         let _published = slot.insert(PublishedOutput { binding, global });
       }
@@ -1733,6 +1734,22 @@ mod tests {
   use super::*;
   use crate::desktop::OUTPUT;
   use console_compositor_core::input::{Input, Press};
+
+  #[test]
+  fn exhausted_output_generations_never_republish_an_old_binding() -> io::Result<()> {
+    let server = console_operating_system::wayland::server::Display::<Desktop>::new()
+      .map_err(io::Error::other)?;
+    let handle = server.handle();
+    let mut events = Announcements {
+      generation: u64::MAX,
+      ..Announcements::default()
+    };
+    let published = events.publish_global(&handle, OutputId::PRIMARY);
+    assert!(matches!(published, Err(fault) if fault.kind() == io::ErrorKind::Other));
+    assert!(events.globals.is_empty());
+    assert_eq!(events.generation, u64::MAX);
+    Ok(())
+  }
 
   #[test]
   fn duplicate_output_ids_preserve_the_current_displays_and_workspaces() -> io::Result<()> {

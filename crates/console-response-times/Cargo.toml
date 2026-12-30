@@ -19,6 +19,7 @@ path = "src/bin/console-response-times.rs"
 [dependencies]
 console-operating-system-wall-clock-local.workspace = true
 console-core-iteration.workspace = true
+console-core-finite-numbers.workspace = true
 console-core-arithmetic.workspace = true
 console-operating-system-wall-clock.workspace = true
 console-core-computer-concepts.workspace = true
@@ -28,6 +29,7 @@ console-core-arguments.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-external-programs.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
+console-core-schema.workspace = true
 console-core-words.workspace = true
 console-defaults.workspace = true
 console-core-never.workspace = true

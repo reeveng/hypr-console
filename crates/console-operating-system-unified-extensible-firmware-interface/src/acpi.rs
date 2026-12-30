@@ -38,7 +38,7 @@ pub(super) fn input_output_virtualization_table()
   |root: &mut Root| root.find(b"IVRS")
 }
 
-#[cfg(any(feature = "native-ipc-benchmark", feature = "consoleos"))]
+#[cfg(any(feature = "native-ipc-benchmark", feature = "installed-generation"))]
 #[must_use = "run against the firmware ACPI root"]
 pub(super) fn high_precision_event_timer_address() -> impl Effect<Option<u64>, Error, Root> {
   |root: &mut Root| {
@@ -58,7 +58,7 @@ pub(super) fn high_precision_event_timer_address() -> impl Effect<Option<u64>, E
   }
 }
 
-#[cfg(any(feature = "native-ipc-benchmark", feature = "consoleos"))]
+#[cfg(any(feature = "native-ipc-benchmark", feature = "installed-generation"))]
 fn checked_timer_address(space: u8, address: u64) -> Result<Option<u64>, Error> {
   match (space, address, address.is_multiple_of(4096)) {
     (0, 1.., true) => Ok(Some(address)),
@@ -253,6 +253,7 @@ fn bytes_at(address: u64, length: u32) -> Result<&'static [u8], Error> {
   let count = decoded_length?;
 
   // SAFETY: the validated firmware table serves immutable bytes, identity mapped and kept reserved for the kernel's lifetime.
+  // SAFETY REVIEW: owner=firmware ACPI reservation | bounds=validated table length from the mapped base | lifetime=kernel lifetime | synchronization=read-only table held outside the heap
   Ok(unsafe { slice::from_raw_parts(core::ptr::with_exposed_provenance(base), count) })
 }
 
@@ -264,7 +265,7 @@ fn checksum(bytes: &[u8]) -> Result<(), Error> {
 }
 
 #[doc = "Recognize only the Q35 fixed power button and its known PM1 status port."]
-#[cfg(feature = "consoleos")]
+#[cfg(feature = "installed-generation")]
 pub(super) fn q35_power_button(root: Root) -> Result<Option<()>, Error> {
   let table = {
     let optional_table = root.find(b"FACP")?;

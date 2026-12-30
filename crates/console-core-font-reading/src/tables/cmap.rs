@@ -1,7 +1,6 @@
 //! The [cmap](https://docs.microsoft.com/en-us/typography/opentype/spec/cmap) table
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_iteration::reject::*;
 include!("../../../../generated/console-core-font-reading/generated_cmap.rs");
 
 #[cfg(feature = "std")]
@@ -1582,25 +1581,18 @@ impl<'a> Cmap14<'a> {
     {
       Some(non_default_uvs) => {
         let Ok(uvs_mapping) = non_default_uvs.uvs_mapping();
-        glyph_set.extend(
-          uvs_mapping
-            .iter()
-            .reject(|m| {
-              let Ok(unicode_value) = m.unicode_value();
-              let Ok(value_22) = unicode_value.to_u32();
+        glyph_set.extend(uvs_mapping.iter().flat_map(|mapping| {
+          let Ok(unicode) = mapping.unicode_value();
+          let Ok(point) = unicode.to_u32();
 
-              let Ok(value_25) = code_points.contains(value_22);
-
-              value_25 != console_core_integer_sets::Presence::Present
-            })
-            .map(|m| {
-              let Ok(glyph_id) = m.glyph_id();
-
-              <::console_core_font_types::GlyphId as ::core::convert::From<
-                ::core::primitive::u16,
-              >>::from(glyph_id)
-            }),
-        );
+          match code_points.contains(point) {
+            Ok(console_core_integer_sets::Presence::Absent) => None,
+            Ok(console_core_integer_sets::Presence::Present) => {
+              let Ok(glyph) = mapping.glyph_id();
+              Some(GlyphId::from(glyph))
+            }
+          }
+        }));
       }
       None => {}
     }

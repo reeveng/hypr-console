@@ -10,7 +10,6 @@
 //! file that happens to match today.
 
 use console_core_atomic_writes::LocalFiles;
-use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
@@ -21,34 +20,6 @@ use crate::unapplied::Unapplied;
 use crate::up_to_date::UpToDate;
 
 pub use console_manifest_migrations::USER;
-
-enum OwnerText {
-  Found,
-  Absent,
-}
-
-impl From<bool> for OwnerText {
-  fn from(found: bool) -> Self {
-    match found {
-      true => Self::Found,
-      false => Self::Absent,
-    }
-  }
-}
-
-enum FileOwner {
-  User,
-  Root,
-}
-
-impl From<bool> for FileOwner {
-  fn from(user: bool) -> Self {
-    match user {
-      true => Self::User,
-      false => Self::Root,
-    }
-  }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct User<'a>(pub &'a str);
@@ -63,7 +34,7 @@ pub fn on_machine(live: &str, user: User<'_>) -> Result<String, Never> {
 
   moved(
     live,
-    Homes {
+    Substitution {
       from: &marked,
       to: &theirs,
     },
@@ -76,19 +47,19 @@ pub fn as_declared(live: &str, user: User<'_>) -> Result<String, Never> {
 
   moved(
     live,
-    Homes {
+    Substitution {
       from: &theirs,
       to: &marked,
     },
   )
 }
 
-struct Homes<'a> {
+struct Substitution<'a> {
   from: &'a str,
   to: &'a str,
 }
 
-fn moved(live: &str, homes: Homes<'_>) -> Result<String, Never> {
+fn moved(live: &str, homes: Substitution<'_>) -> Result<String, Never> {
   Ok(match live.strip_prefix(homes.from) {
     Some(rest) => format!("{}{rest}", homes.to),
     None => live.to_string(),
@@ -143,26 +114,29 @@ fn worn_content(live: &str, user: User<'_>, tree: &[u8]) -> Result<Vec<u8>, Neve
   )
 }
 
-pub fn content_on_machine(held: &[u8], user: User<'_>) -> Result<Vec<u8>, Never> {
-  let text = match std::str::from_utf8(held) {
-    Ok(text) => text,
-    Err(_not_text) => return Ok(held.to_vec()),
-  };
+impl Substitution<'_> {
+  fn content(self, held: &[u8]) -> Result<Vec<u8>, Never> {
+    Ok(match std::str::from_utf8(held) {
+      Ok(text) => text.replace(self.from, self.to).into_bytes(),
+      Err(_not_text) => held.to_vec(),
+    })
+  }
+}
 
-  Ok(match OwnerText::from(text.contains(USER)) {
-    OwnerText::Found => text.replace(USER, user.0).into_bytes(),
-    OwnerText::Absent => held.to_vec(),
-  })
+pub fn content_on_machine(held: &[u8], user: User<'_>) -> Result<Vec<u8>, Never> {
+  Substitution {
+    from: USER,
+    to: user.0,
+  }
+  .content(held)
 }
 
 pub fn content_as_declared(held: &[u8], user: User<'_>) -> Result<Vec<u8>, Never> {
-  Ok(match std::str::from_utf8(held) {
-    Ok(text) => match OwnerText::from(text.contains(user.0)) {
-      OwnerText::Found => text.replace(user.0, USER).into_bytes(),
-      OwnerText::Absent => held.to_vec(),
-    },
-    Err(_not_text) => held.to_vec(),
-  })
+  Substitution {
+    from: user.0,
+    to: USER,
+  }
+  .content(held)
 }
 
 pub fn state(
@@ -210,21 +184,7 @@ pub fn state(
 }
 
 pub fn owner_of(live: impl AsRef<Path>, user: User<'_>) -> Result<String, Never> {
-  let Ok(marked) = home_of(User(USER));
-  let Ok(theirs) = home_of(user);
-  let under = |home: &str| {
-    live
-      .as_ref()
-      .strip_prefix(home)
-      .is_ok_and(|inside| !inside.as_os_str().is_empty())
-  };
-
-  Ok(
-    match FileOwner::from([marked.as_str(), theirs.as_str()].into_iter().any(under)) {
-      FileOwner::User => user.0.to_string(),
-      FileOwner::Root => "root".to_string(),
-    },
-  )
+  crate::modes::owner_of(live, user.0)
 }
 
 pub fn parent_directories(live: &str) -> Result<Vec<PathBuf>, Never> {
@@ -232,9 +192,7 @@ pub fn parent_directories(live: &str) -> Result<Vec<PathBuf>, Never> {
     .parent()
     .into_iter()
     .flat_map(Path::ancestors)
-    .reject(|directory| directory.as_os_str().is_empty())
-    .reject(|directory| *directory == Path::new("/"))
-    .map(Path::to_path_buf)
+    .flat_map(|directory| directory.parent().map(|_| directory.to_path_buf()))
     .collect();
   directories.reverse();
 

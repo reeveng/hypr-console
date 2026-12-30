@@ -4,6 +4,7 @@ use crate::ps::string::Sid;
 use crate::{FontData, FontRead, GlyphId, ReadError};
 
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_schema::{Effect, Identity, Schema};
 
 pub use super::v1::CustomCharset;
 
@@ -163,15 +164,13 @@ impl Format0<'_> {
 
     let Ok(glyph) = self.glyph();
 
-    glyph
-      .iter()
-      .position(|n| {
-        let Ok(value_15) = n.get();
-
-        let Ok(value_21) = string_id.to_u16();
-
-        value_15 == value_21
+    let Ok(position) = Identity::<u16>::SCHEMA
+      .position_by_key(glyph, &value_20, |n| {
+        let Ok(id) = n.get();
+        id
       })
+      .run(&mut ());
+    position
       .map(|n| {
         GlyphId::from(
           ({
@@ -596,9 +595,10 @@ fn iso_adobe_glyph_id(sid: u16) -> Result<GlyphId, ReadError> {
 }
 
 fn predefined_glyph_id(table: &[u16], sid: u16) -> Result<GlyphId, ReadError> {
-  table
-    .iter()
-    .position(|n| *n == sid)
+  let Ok(position) = Identity::<u16>::SCHEMA
+    .position_by_key(table, &sid, |id| id)
+    .run(&mut ());
+  position
     .map(|pos| {
       let Ok(value_17) = GlyphId::new({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(pos);

@@ -37,7 +37,7 @@ pub(crate) fn rows_with<P: crate::StatusBar>() -> Result<Vec<Row>, Never> {
     }
   };
 
-  let Ok(applets) = P::catalog();
+  let Ok(applets) = P::catalogue();
   controls::<P>(&path, &applets)
 }
 
@@ -71,18 +71,22 @@ fn controls<P: crate::StatusBar>(
 
   let Ok(size) = choice_row::<P, _>(
     at,
-    "Thickness",
-    preferences.thickness,
-    &Thickness::EVERY,
-    Thickness::name,
+    Choice {
+      title: "Thickness",
+      selected: preferences.thickness,
+      values: &Thickness::EVERY,
+      name: Thickness::name,
+    },
     |saved, thickness| saved.thickness = thickness,
   );
   let Ok(battery) = choice_row::<P, _>(
     at,
-    "Battery display",
-    preferences.battery_display,
-    &BatteryDisplay::EVERY,
-    BatteryDisplay::name,
+    Choice {
+      title: "Battery display",
+      selected: preferences.battery_display,
+      values: &BatteryDisplay::EVERY,
+      name: BatteryDisplay::name,
+    },
     |saved, display| saved.battery_display = display,
   );
   rows.extend([size, battery]);
@@ -97,12 +101,21 @@ fn controls<P: crate::StatusBar>(
   Ok(rows)
 }
 
-fn choice_row<P: crate::StatusBar, T: Copy + Eq + Send + Sync + 'static>(
-  at: &Path,
-  title: &str,
+struct Choice<T: 'static> {
+  title: &'static str,
   selected: T,
   values: &'static [T],
-  name: impl Fn(T) -> Result<&'static str, Never>,
+  name: fn(T) -> Result<&'static str, Never>,
+}
+
+fn choice_row<P: crate::StatusBar, T: Copy + Eq + Send + Sync + 'static>(
+  at: &Path,
+  Choice {
+    title,
+    selected,
+    values,
+    name,
+  }: Choice<T>,
   change: impl Fn(&mut Preferences, T) + Send + Sync + 'static,
 ) -> Result<Row, Never> {
   let path = at.to_path_buf();
@@ -316,7 +329,7 @@ fn arrangement_row<P: crate::StatusBar>(
   let Ok(handler) = Handler::and_stay(move |showing| {
     let requested_path = path.clone();
     let requested_widget = widget.clone();
-    let catalog = available.clone();
+    let catalogue = available.clone();
     let offered = movements.clone();
     showing.sure(
       "Move status bar item",
@@ -328,7 +341,7 @@ fn arrangement_row<P: crate::StatusBar>(
         match offered.get(offset) {
           Some(movement) => {
             let Ok(()) = save::<P>(&requested_path, confirmed, |preferences| {
-              let Ok(()) = preferences.move_widget(&requested_widget, *movement, &catalog);
+              let Ok(()) = preferences.move_widget(&requested_widget, *movement, &catalogue);
             });
           }
           None => {}
@@ -452,18 +465,25 @@ mod tests {
   -> Result<(), Box<dyn std::error::Error>> {
     let (folder, at) = settings_fixture()?;
     let Ok(rows) = rows_at(&at, std::slice::from_ref(&folder), &[]);
-    let row = |name: &str| {
-      rows
-        .iter()
-        .find(|row| row.says == name)
-        .ok_or("missing setting")
-    };
-    let top = row("Top")?;
-    let bottom = row("Bottom")?;
+    check_switches(&rows)?;
+    check_placements(&rows, &at)?;
+    check_display(&at, &rows)
+  }
+
+  fn setting<'a>(rows: &'a [Row], name: &str) -> Result<&'a Row, Box<dyn std::error::Error>> {
+    rows
+      .iter()
+      .find(|row| row.says == name)
+      .ok_or_else(|| Box::from("missing setting"))
+  }
+
+  fn check_switches(rows: &[Row]) -> Result<(), Box<dyn std::error::Error>> {
+    let top = setting(rows, "Top")?;
+    let bottom = setting(rows, "Bottom")?;
     assert_eq!(top.aside, NOW);
     assert_eq!(bottom.aside, "");
-    let clock = row("Clock")?;
-    let applet = row("Example applet")?;
+    let clock = setting(rows, "Clock")?;
+    let applet = setting(rows, "Example applet")?;
     assert_eq!(clock.control, Some(Control::Switch(Switch::On)));
     assert_eq!(applet.control, Some(Control::Switch(Switch::Off)));
     assert_eq!(applet.picture, Picture::Named(Icon::Applet));
@@ -473,13 +493,21 @@ mod tests {
       (None, _) | (_, Picture::Named(_))
     )));
 
+    check_tabs(rows)
+  }
+
+  fn check_tabs(rows: &[Row]) -> Result<(), Box<dyn std::error::Error>> {
     for tab in SettingsTab::EVERY {
       let Ok(title) = tab.title();
       let Ok(expected) = check_tab(tab);
-      let setting = row(&title)?;
-      assert_eq!(setting.control, Some(Control::Switch(expected)), "{tab:?}");
+      let control = setting(rows, &title)?;
+      assert_eq!(control.control, Some(Control::Switch(expected)), "{tab:?}");
     }
 
+    Ok(())
+  }
+
+  fn check_placements(rows: &[Row], at: &Path) -> Result<(), Box<dyn std::error::Error>> {
     for edge in [
       Placement::Left,
       Placement::Right,
@@ -487,15 +515,13 @@ mod tests {
       Placement::Bottom,
     ] {
       let Ok(name) = edge.name();
-      let option = row(name)?;
+      let option = setting(rows, name)?;
       choose(option)?;
-      let load = Preferences::load(&at)?;
+      let load = Preferences::load(at)?;
       assert_eq!(load.placement, edge);
     }
 
-    let display = row("Display")?;
-
-    check_display(&at, clock, applet, display)
+    Ok(())
   }
 
   #[cfg(test)]
@@ -508,13 +534,9 @@ mod tests {
   }
 
   #[cfg(test)]
-  fn check_display(
-    at: &PathBuf,
-    clock: &Row,
-    applet: &Row,
-    display: &Row,
-  ) -> Result<(), Box<dyn std::error::Error>> {
-    for switch in [clock, applet, display] {
+  fn check_display(at: &Path, rows: &[Row]) -> Result<(), Box<dyn std::error::Error>> {
+    for name in ["Clock", "Example applet", "Display"] {
+      let switch = setting(rows, name)?;
       choose(switch)?;
     }
 

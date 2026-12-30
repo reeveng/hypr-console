@@ -2,6 +2,7 @@
 use super::*;
 use console_core_external_programs::{Program, command_for};
 use console_core_number_conversion::{checked_index, fixed_index, index};
+use console_repository::distribution::{CONSOLE_OS, FIRMWARE};
 
 const SECOND_FAT: u32 = 65 * 512;
 const ESP: u32 = 2048 * 512;
@@ -11,8 +12,7 @@ const CLUSTER: u32 = 2048;
 const BOOT: u32 = DATA + CLUSTER;
 const KERNEL: u32 = BOOT + CLUSTER;
 const FILE_LENGTH: u32 = BOOT + 64 + 28;
-const TARGET: &str = "x86_64-unknown-uefi";
-const PACKAGE: &str = "console-operating-system-unified-extensible-firmware-interface";
+const TARGET: &str = CONSOLE_OS.target;
 
 #[cfg_attr(
   dylint_lib = "explicit026_env_read_once",
@@ -133,7 +133,8 @@ fn disk_header(image: &mut [u8]) -> Result<()> {
   put(image, 510, b"\x55\xaa")?;
   let seat = disk::public()?;
   put(image, 512, &seat)?;
-  put(image, 1024, disk::LAYOUT)
+  put(image, 1024, disk::LAYOUT)?;
+  disk::seed_volumes(image)
 }
 
 pub(super) fn disk_image(kernel: &[u8], program: &[u8]) -> Result<Vec<u8>> {
@@ -383,7 +384,11 @@ pub(super) fn verify_pe(kernel: &[u8]) -> Result<()> {
 
 pub(super) fn audit(path: &Path) -> Result<()> {
   let image = disk::template(path)?;
-  let kernel = executable(&image)?;
+  audit_bytes(&image)
+}
+
+pub(super) fn audit_bytes(image: &[u8]) -> Result<()> {
+  let kernel = executable(image)?;
   verify_pe(kernel)?;
   let Ok(kernel_id) = digest(kernel);
   println!("Verified FAT layout and EFI executable SHA-256 {kernel_id}");
@@ -420,7 +425,7 @@ pub(super) fn compile(system: &Path, features: &str, target: &Path) -> Result<Ve
         operation,
         "--locked",
         "-p",
-        PACKAGE,
+        FIRMWARE,
         "--target",
         TARGET,
         "--features",

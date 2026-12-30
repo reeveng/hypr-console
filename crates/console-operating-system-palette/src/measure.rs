@@ -4,10 +4,8 @@ use console_core_color::Short;
 use console_core_color::{Ansi, Ground};
 use console_core_never::Never;
 
-use console_operating_system_palette::configuration::{
-  Configuration, LightnessContrast, Pair, Ratio,
-};
-use console_operating_system_palette::palette::Palette;
+use crate::configuration::{Configuration, LightnessContrast, Pair, Ratio};
+use crate::palette::Palette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Contrast {

@@ -66,7 +66,7 @@ fn layers() -> Result<BTreeSet<String>, Failure> {
 fn the_keyboard_knows_thai() -> Result<(), Failure> {
   let layers = layers()?;
   assert!(
-    layers.iter().any(|layer| layer == "thai"),
+    layers.contains("thai"),
     "the keyboard has no thai layer, only {layers:?}. It is the only keyboard on this device \
          and she writes Thai."
   );

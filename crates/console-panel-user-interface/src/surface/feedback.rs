@@ -53,6 +53,190 @@ impl Place {
   }
 }
 
+struct Layers<'a> {
+  start: u32,
+  base: &'a [Shape],
+  marker: &'a [Shape],
+  covered: Option<Area>,
+  previous: Option<Background>,
+}
+
+impl Scene {
+  fn rendered(
+    start: u32,
+    frame: Frame,
+    place: Place,
+    covered: Option<Area>,
+    saved: Option<Background>,
+  ) -> Result<Self, Never> {
+    Ok(match saved {
+      Some(under) => Scene::Rendered {
+        marker: start,
+        frame,
+        place,
+        covered,
+        under,
+      },
+      None => Scene::Uncached,
+    })
+  }
+
+  fn layers(
+    self,
+    frame: Frame,
+    place: Place,
+    shapes: &[Shape],
+  ) -> Result<Option<Layers<'_>>, Never> {
+    let (start, previous) = match self {
+      Scene::Uncached => return Ok(None),
+      Scene::Pending(marker) => (marker, None),
+      Scene::Rendered {
+        marker,
+        frame: old,
+        place: at,
+        under,
+        ..
+      } => (marker, ((&old, &at) == (&frame, &place)).then_some(under)),
+    };
+    Layers::split((frame, place), shapes, start, previous)
+  }
+}
+
+impl<'a> Layers<'a> {
+  fn restore(&self, output: &mut [u8]) -> Result<Same, Never> {
+    match &self.previous {
+      Some(Background::Panel(pixels)) => Background::restore(output, pixels),
+      Some(Background::Indicator(_)) | None => Ok(Same::Yes),
+    }
+  }
+
+  fn paint(self, output: &mut [u8], frame: Frame, place: Place) -> Result<Scene, Cannot> {
+    let Self {
+      start,
+      base,
+      marker,
+      covered,
+      previous,
+    } = self;
+    let Ok(origin) = place.origin();
+    let saved = Background::paint(previous, output, frame, (origin, base), covered)?;
+    Backdrop::paint_marker(output, frame, origin, marker)?;
+    let Ok(scene) = Scene::rendered(start, frame, place, covered, saved);
+    Ok(scene)
+  }
+
+  fn split(
+    (frame, place): (Frame, Place),
+    shapes: &'a [Shape],
+    start: u32,
+    previous: Option<Background>,
+  ) -> Result<Option<Self>, Never> {
+    let Ok(offset) = index(start);
+    let (base, marker) = match shapes.split_at_checked(offset) {
+      Some(parts) => parts,
+      None => return Ok(None),
+    };
+    let covered = match Backdrop::bounds(frame, place, marker) {
+      Ok(area) => area,
+      Err(UnboundedMarker) => return Ok(None),
+    };
+    Ok(Some(Self {
+      start,
+      base,
+      marker,
+      covered,
+      previous,
+    }))
+  }
+}
+
+impl Background {
+  fn paint(
+    previous: Option<Self>,
+    output: &mut [u8],
+    frame: Frame,
+    (origin, base): (Point<i32>, &[Shape]),
+    covered: Option<Area>,
+  ) -> Result<Option<Self>, Cannot> {
+    let Ok(saved) = match previous {
+      Some(panel @ Self::Panel(_)) => Ok(Some(panel)),
+      Some(Self::Indicator(_)) => {
+        onto_region(output, frame, base, origin)?;
+        Self::panel(output)
+      }
+      None => {
+        onto_region(output, frame, base, origin)?;
+        Self::indicator(frame, output, covered)
+      }
+    };
+    Ok(saved)
+  }
+
+  fn restore(output: &mut [u8], pixels: &[u8]) -> Result<Same, Never> {
+    match Same::from(output.len() == pixels.len()) {
+      Same::No => return Ok(Same::No),
+      Same::Yes => {}
+    }
+
+    #[cfg_attr(
+      dylint_lib = "explicit056_no_hidden_panic_api",
+      expect(
+        explicit056_no_hidden_panic_api,
+        reason = "both frame lengths were checked"
+      )
+    )]
+    output.copy_from_slice(pixels);
+    Ok(Same::Yes)
+  }
+
+  fn panel(output: &[u8]) -> Result<Option<Self>, Never> {
+    let mut pixels = Vec::new();
+
+    Ok(match pixels.try_reserve_exact(output.len()) {
+      Ok(()) => {
+        pixels.extend_from_slice(output);
+        Some(Self::Panel(pixels))
+      }
+      Err(_cache_unavailable) => None,
+    })
+  }
+
+  fn indicator(
+    frame: Frame,
+    output: &[u8],
+    covered: Option<Area>,
+  ) -> Result<Option<Self>, Never> {
+    Ok(
+      match covered
+        .map(|at| Patch::extract(frame.device, output, at))
+        .transpose()
+      {
+        Ok(saved) => Some(Self::Indicator(saved)),
+        Err(_cache_unavailable) => None,
+      },
+    )
+  }
+}
+
+struct Damage {
+  place: Place,
+  area: Area,
+  next: Option<Area>,
+}
+
+impl Damage {
+  fn changed(old: Option<Area>, next: Option<Area>) -> Result<Option<Area>, Never> {
+    Ok(match (old, next) {
+      (Some(before), Some(after)) => {
+        let Ok(union) = before.union(after);
+        Some(union)
+      }
+      (Some(one), None) | (None, Some(one)) => Some(one),
+      (None, None) => None,
+    })
+  }
+}
+
 impl Backdrop {
   #[doc = "A skipped submission preserves pixels only while the marker boundary"]
   #[doc = "is unchanged. Never manufacture a background for an unpainted scene."]
@@ -97,85 +281,23 @@ impl Backdrop {
     shapes: &[Shape],
   ) -> Result<(), Cannot> {
     let Ok(origin) = place.origin();
-    let (start, previous) = match std::mem::take(&mut self.scene) {
-      Scene::Uncached => return onto_region(output, frame, shapes, origin),
-      Scene::Pending(marker) => (marker, None),
-      Scene::Rendered {
-        marker,
-        frame: old,
-        place: at,
-        under,
-        ..
-      } => (marker, ((&old, &at) == (&frame, &place)).then_some(under)),
-    };
-    let Ok(offset) = index(start);
-    let (base, marker) = match shapes.split_at_checked(offset) {
-      Some(parts) => parts,
+    let scene = std::mem::take(&mut self.scene);
+    let Ok(layers) = scene.layers(frame, place, shapes);
+
+    let ready = match layers {
+      Some(ready) => ready,
       None => return onto_region(output, frame, shapes, origin),
     };
-    let covered = match Self::bounds(frame, place, marker) {
-      Ok(area) => area,
-      Err(UnboundedMarker) => return onto_region(output, frame, shapes, origin),
-    };
-    let saved = match previous {
-      Some(Background::Panel(pixels)) => {
-        match Same::from(pixels.len() == output.len()) {
-          Same::No => return onto_region(output, frame, shapes, origin),
-          Same::Yes => {
-            #[cfg_attr(
-              dylint_lib = "explicit056_no_hidden_panic_api",
-              expect(
-                explicit056_no_hidden_panic_api,
-                reason = "both frame lengths were checked"
-              )
-            )]
-            output.copy_from_slice(&pixels);
-          }
-        }
+    let Ok(restored) = ready.restore(output);
 
-        Some(Background::Panel(pixels))
+    match restored {
+      Same::No => onto_region(output, frame, shapes, origin),
+      Same::Yes => {
+        let rendered = ready.paint(output, frame, place)?;
+        self.scene = rendered;
+        Ok(())
       }
-      Some(Background::Indicator(_)) => {
-        onto_region(output, frame, base, origin)?;
-        let mut pixels = Vec::new();
-
-        match pixels.try_reserve_exact(output.len()) {
-          Ok(()) => {
-            pixels.extend_from_slice(output);
-            Some(Background::Panel(pixels))
-          }
-          Err(_cache_unavailable) => None,
-        }
-      }
-      None => {
-        onto_region(output, frame, base, origin)?;
-
-        match covered
-          .map(|at| Patch::extract(frame.device, output, at))
-          .transpose()
-        {
-          Ok(saved) => Some(Background::Indicator(saved)),
-          Err(_cache_unavailable) => None,
-        }
-      }
-    };
-
-    Self::paint_marker(output, frame, origin, marker)?;
-
-    match saved {
-      Some(under) => {
-        self.scene = Scene::Rendered {
-          marker: start,
-          frame,
-          place,
-          covered,
-          under,
-        }
-      }
-      None => self.scene = Scene::Uncached,
     }
-
-    Ok(())
   }
 
   fn paint_marker(
@@ -276,65 +398,77 @@ impl Backdrop {
     surface: &mut Surface,
     marker: &[Shape],
   ) -> Result<Visible, SurfaceError> {
-    let (frame, place, old_area) = match self.scene {
+    let Ok(pending) = self.damage(marker);
+
+    let (frame, damage) = match pending {
+      Some(ready) => ready,
+      None => return Ok(Visible::NotYet),
+    };
+    let Ok(scale) = surface.scale();
+    let Ok(device) = scale.device(frame.points);
+
+    match Same::from(device == frame.device) {
+      Same::Yes => self.draw_damage(surface, marker, damage),
+      Same::No => Ok(Visible::NotYet),
+    }
+  }
+
+  fn damage(&self, marker: &[Shape]) -> Result<Option<(Frame, Damage)>, Never> {
+    let (frame, place, old) = match self.scene {
       Scene::Rendered {
         frame,
         place,
         covered,
         ..
       } => (frame, place, covered),
-      Scene::Uncached | Scene::Pending(_) => return Ok(Visible::NotYet),
+      Scene::Uncached | Scene::Pending(_) => return Ok(None),
     };
-    let new_area = match self.marker_area(marker) {
+    let next = match self.marker_area(marker) {
       Ok(area) => area,
-      Err(UnboundedMarker) => return Ok(Visible::NotYet),
+      Err(UnboundedMarker) => return Ok(None),
     };
-    let area = match (old_area, new_area) {
-      (Some(old), Some(new)) => {
-        let Ok(union) = old.union(new);
-        union
-      }
-      (Some(one), None) | (None, Some(one)) => one,
-      (None, None) => return Ok(Visible::NotYet),
-    };
-    let Ok(scale) = surface.scale();
-    let Ok(device) = scale.device(frame.points);
+    let Ok(changed) = Damage::changed(old, next);
+    Ok(changed.map(|area| (frame, Damage { place, area, next })))
+  }
 
-    match Same::from(device == frame.device) {
-      Same::Yes => {}
-      Same::No => return Ok(Visible::NotYet),
-    }
-
-    let paint = |state: &mut (&mut Self, Option<io::Error>), pixels: &mut [u8]| {
-      state.1 = match state.0.paint_damage(pixels, new_area, marker) {
-        Ok(()) => None,
-        Err(failed) => Some(failed),
-      };
+  fn draw_damage(
+    &mut self,
+    surface: &mut Surface,
+    marker: &[Shape],
+    damage: Damage,
+  ) -> Result<Visible, SurfaceError> {
+    let Damage {
+      place,
+      area,
+      next: new_area,
+    } = damage;
+    let paint = |state: &mut (&mut Self, io::Result<()>), pixels: &mut [u8]| {
+      state.1 = state.0.paint_damage(pixels, new_area, marker);
 
       Ok(())
     };
-    let mut state = (self, None);
-    let visible = match place {
+    let mut state = (self, Ok(()));
+    let drawing = match place {
       Place::Window => {
         let draw = Surface::draw_retained_with(
-          |retained, _device, pending: &mut (&mut Self, Option<io::Error>)| {
+          |retained, _device, pending: &mut (&mut Self, io::Result<()>)| {
             retained.paint_with(area, pending, |pixels, context| paint(context, pixels))
           },
         );
 
-        console_draw_surface::Effect::run(draw, &mut (surface, &mut state))?
+        console_draw_surface::Effect::run(draw, &mut (surface, &mut state))
       }
       Place::Layer(part) => {
         let draw = Surface::draw_layer_over_with(part, area, paint);
 
-        console_draw_surface::Effect::run(draw, &mut (surface, &mut state))?
+        console_draw_surface::Effect::run(draw, &mut (surface, &mut state))
       }
     };
 
-    match state.1 {
-      Some(failed) => Err(SurfaceError::Memory(failed)),
-      None => Ok(visible),
-    }
+    let visible = drawing?;
+
+    state.1.map_err(SurfaceError::Memory)?;
+    Ok(visible)
   }
 
   pub(super) fn paint_damage(
@@ -357,32 +491,72 @@ impl Backdrop {
     };
     let Ok(origin) = place.origin();
 
-    match under {
-      Background::Panel(pixels) => match *covered {
-        Some(old) => old.copy_from(frame.device, pixels, output)?,
-        None => {}
-      },
-      Background::Indicator(saved) => {
-        Self::paint_indicator(output, frame, saved)?;
+    let retention = under.move_marker(output, frame, *covered, next)?;
 
-        let moved = next.reject(|&area| Some(area) == *covered);
-
-        match (next, moved) {
-          (None, _) => *saved = None,
-          (Some(_), None) => {}
-          (Some(_), Some(at)) => match Patch::extract(frame.device, output, at) {
-            Ok(patch) => *saved = Some(patch),
-            Err(_cache_unavailable) => {
-              self.scene = Scene::Uncached;
-              return over_region(output, frame, marker, origin).map_err(io::Error::other);
-            }
-          },
-        }
-      }
+    match retention {
+      Retention::Keep => *covered = next,
+      Retention::Discard => self.scene = Scene::Uncached,
     }
 
-    *covered = next;
     over_region(output, frame, marker, origin).map_err(io::Error::other)
+  }
+}
+
+enum Retention {
+  Keep,
+  Discard,
+}
+
+impl Background {
+  fn move_marker(
+    &mut self,
+    output: &mut [u8],
+    frame: Frame,
+    old: Option<Area>,
+    next: Option<Area>,
+  ) -> io::Result<Retention> {
+    match self {
+      Self::Panel(pixels) => Self::restore_area(old, frame, pixels, output),
+      Self::Indicator(saved) => {
+        Self::paint_indicator(output, frame, saved)?;
+        let Ok(retention) = Self::move_patch(saved, output, frame, (old, next));
+        Ok(retention)
+      }
+    }
+  }
+
+  fn restore_area(
+    old: Option<Area>,
+    frame: Frame,
+    pixels: &[u8],
+    output: &mut [u8],
+  ) -> io::Result<Retention> {
+    match old {
+      Some(area) => area.copy_from(frame.device, pixels, output)?,
+      None => {}
+    }
+
+    Ok(Retention::Keep)
+  }
+
+  fn move_patch(
+    saved: &mut Option<Patch>,
+    output: &[u8],
+    frame: Frame,
+    (old, next): (Option<Area>, Option<Area>),
+  ) -> Result<Retention, Never> {
+    let moved = next.reject(|&area| Some(area) == old);
+
+    match (next, moved) {
+      (None, _) => *saved = None,
+      (Some(_), None) => {}
+      (Some(_), Some(at)) => match Patch::extract(frame.device, output, at) {
+        Ok(patch) => *saved = Some(patch),
+        Err(_cache_unavailable) => return Ok(Retention::Discard),
+      },
+    }
+
+    Ok(Retention::Keep)
   }
 
   fn paint_indicator(
@@ -405,6 +579,84 @@ mod tests {
   use console_core_color::Oklch;
   use console_core_geometry::Size;
   use console_core_shapes::{Edge, Panel, Round, hover_indicator};
+
+  struct Comparison {
+    cached: Backdrop,
+    observed: [u8; 53 * 43 * 4],
+    reference: [u8; 53 * 43 * 4],
+    shapes: Vec<Shape>,
+    frame: Frame,
+    place: Place,
+  }
+
+  impl Comparison {
+    fn move_to(&mut self, at: Point<i32>) -> Result<(), Box<dyn std::error::Error>> {
+      let size = Size {
+        width: 10,
+        height: 8,
+      };
+      let Ok(marker) = hover_indicator(at, size, (Oklch::WHITE, Oklch::BLACK));
+      self.shapes.truncate(1);
+      self.shapes.extend(marker.clone());
+      let Ok(origin) = self.place.origin();
+      onto_region(&mut self.reference, self.frame, &self.shapes, origin)?;
+      let area = self
+        .cached
+        .marker_area(&marker)
+        .map_err(|_| "feedback stroke has no bounds")?;
+      let affected = area.ok_or("the marker must touch the backdrop")?;
+      self
+        .cached
+        .paint_damage(&mut self.observed, Some(affected), &marker)?;
+      assert_eq!(self.observed, self.reference);
+      Ok(())
+    }
+
+    fn repaint(&mut self) -> Result<(), Cannot> {
+      self.observed.fill(0x55);
+      self
+        .cached
+        .paint(&mut self.observed, self.frame, self.place, &self.shapes)?;
+      assert_eq!(self.observed, self.reference);
+      Ok(())
+    }
+
+    fn clear(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+      let Ok(origin) = self.place.origin();
+      self.shapes.truncate(1);
+      onto_region(&mut self.reference, self.frame, &self.shapes, origin)?;
+      self.cached.paint_damage(&mut self.observed, None, &[])?;
+      assert_eq!(self.observed, self.reference);
+      Ok(())
+    }
+
+    fn replace(&mut self, back: Panel) -> Result<(), Cannot> {
+      let Ok(origin) = self.place.origin();
+      let Ok(()) = self.cached.prepare(None, Some(2));
+      assert_eq!(self.cached.reusable_marker(), Ok(None));
+      let paint = crate::frame_target::Paint(crate::frame_target::Target::EXAMPLE);
+      let Ok(()) = self.cached.prepare(Some(&paint), Some(1));
+      let changed = [Shape::Panel(Panel {
+        fill: Oklch::WHITE,
+        ..back
+      })];
+      onto_region(&mut self.reference, self.frame, &changed, origin)?;
+      self
+        .cached
+        .paint(&mut self.observed, self.frame, self.place, &changed)?;
+      assert_eq!(self.observed, self.reference);
+      Ok(())
+    }
+
+    fn moves(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+      for (x, y) in [(7, 7), (15, 14), (3, 15)] {
+        self.move_to(Point { x, y })?;
+      }
+
+      self.repaint()?;
+      self.move_to(Point { x: 18, y: 19 })
+    }
+  }
 
   #[test]
   fn moving_and_clearing_feedback_matches_full_paints_at_fractional_scale()
@@ -435,57 +687,24 @@ mod tests {
     let mut cached = Backdrop::default();
     let Ok(()) = cached.scene(Some(1));
     let mut observed = [0; 53 * 43 * 4];
-    let mut reference = [0; 53 * 43 * 4];
-    let mut shapes = vec![Shape::Panel(back)];
+    let reference = [0; 53 * 43 * 4];
+    let shapes = vec![Shape::Panel(back)];
     cached.paint(&mut observed, frame, place, &shapes)?;
 
     let Ok(()) = cached.prepare(None, Some(1));
     assert_eq!(cached.reusable_marker(), Ok(Some(1)));
 
-    for (x, y) in [(7, 7), (15, 14), (3, 15), (18, 19)] {
-      let at = Point { x, y };
-      let size = Size {
-        width: 10,
-        height: 8,
-      };
-      let Ok(marker) = hover_indicator(at, size, (Oklch::WHITE, Oklch::BLACK));
-      shapes.truncate(1);
-      shapes.extend(marker.clone());
-      onto_region(&mut reference, frame, &shapes, origin)?;
-      let area = cached
-        .marker_area(&marker)
-        .map_err(|_| "feedback stroke has no bounds")?;
-      let affected = area.ok_or("the marker must touch the backdrop")?;
-      cached.paint_damage(&mut observed, Some(affected), &marker)?;
-      assert_eq!(observed, reference);
-
-      match Same::from(x == 3) {
-        Same::Yes => {
-          observed.fill(0x55);
-          cached.paint(&mut observed, frame, place, &shapes)?;
-          assert_eq!(observed, reference);
-        }
-        Same::No => {}
-      }
-    }
-
-    shapes.truncate(1);
-    onto_region(&mut reference, frame, &shapes, origin)?;
-    cached.paint_damage(&mut observed, None, &[])?;
-    assert_eq!(observed, reference);
-
-    let Ok(()) = cached.prepare(None, Some(2));
-    assert_eq!(cached.reusable_marker(), Ok(None));
-    let paint = crate::frame_target::Paint(crate::frame_target::Target::EXAMPLE);
-    let Ok(()) = cached.prepare(Some(&paint), Some(1));
-    let changed = [Shape::Panel(Panel {
-      fill: Oklch::WHITE,
-      ..back
-    })];
-    onto_region(&mut reference, frame, &changed, origin)?;
-    cached.paint(&mut observed, frame, place, &changed)?;
-    assert_eq!(observed, reference);
-
+    let mut comparison = Comparison {
+      cached,
+      observed,
+      reference,
+      shapes,
+      frame,
+      place,
+    };
+    comparison.moves()?;
+    comparison.clear()?;
+    comparison.replace(back)?;
     Ok(())
   }
 }

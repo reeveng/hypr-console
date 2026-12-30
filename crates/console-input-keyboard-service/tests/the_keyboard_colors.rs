@@ -197,13 +197,13 @@ fn no_color_is_written_as_anything_but_six_digits() -> Result<(), Failure> {
     let flag = format!("--{option}");
     let given = arguments
       .iter()
-      .skip_while(|word| **word != flag)
-      .nth(1)
+      .zip(arguments.iter().skip(1))
+      .find_map(|(name, value)| (name == &flag).then_some(value))
       .ok_or(format!("--{option} is never given a color"))?;
 
     assert_eq!(given.len(), 6, "--{option} is given {given}");
     assert!(
-      given.chars().all(|digit| digit.is_ascii_hexdigit()),
+      given.as_bytes().iter().all(u8::is_ascii_hexdigit),
       "--{option} is given {given}. A color here is six digits and nothing else: the \
              keyboard is read against the wallpaper, and anything after them is an alpha."
     );

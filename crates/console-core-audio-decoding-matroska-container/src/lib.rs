@@ -20,3 +20,4 @@ mod segment;
 mod tracks;
 
 pub use crate::demuxer::MkvReader;
+pub use crate::tracks::{AudioDescription, matroska_parameters};

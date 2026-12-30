@@ -34,9 +34,9 @@
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, filesystem};
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
+use console_waiting::clock::Instant;
 use std::io::{self, Write};
 use std::path::Path;
-use std::time::Instant;
 
 use console_core_never::Never;
 use console_core_time::{MonotonicClock, monotonic_time};
@@ -44,7 +44,7 @@ use console_operating_system::wall_clock::SystemWallClock;
 use console_operating_system_wall_clock::wall_time;
 use console_response_times::LocalTiming;
 use console_response_times::line::{self, Entry, LoadAverage, UptimeSeconds};
-use console_response_times::measuring::{self, Measuring};
+use console_response_times::measuring::{MEASURING, Measuring};
 
 pub const ASKED: &str = "CONSOLE_TIMINGS";
 
@@ -60,15 +60,6 @@ const COLUMN: u32 = 20;
 pub enum Confirmed {
   Yes,
   No,
-}
-
-impl From<bool> for Confirmed {
-  fn from(confirmed: bool) -> Self {
-    match confirmed {
-      true => Self::Yes,
-      false => Self::No,
-    }
-  }
 }
 
 pub trait ConfirmationServices: MonotonicClock<Instant = Instant> + Reader {
@@ -109,7 +100,10 @@ impl ConfirmationServices for LocalConfirmation {
   fn requested(&mut self) -> Result<Confirmed, Never> {
     let Ok(value) = console_response_times::TimingSources::environment(&mut LocalTiming, ASKED);
 
-    Ok(Confirmed::from(value.is_some()))
+    Ok(match value {
+      Some(_) => Confirmed::Yes,
+      None => Confirmed::No,
+    })
   }
 
   fn print_stage(&mut self, label: &str, took: Duration) -> Result<(), Never> {
@@ -252,28 +246,10 @@ fn chosen_in<Dependency: Reader>(owner_home: &Path) -> impl Effect<Measuring, Ne
 }
 
 fn chosen_in_with(owner_home: &Path, files: &mut impl Reader) -> Result<Measuring, Never> {
-  let Ok(at) = console_defaults::under(owner_home);
-  let Ok(held) = console_core_atomic_writes::read(&at).run(files);
+  let Ok(folder) = console_core_places::Base::Configuration.application_under(owner_home);
+  let Ok(profile) = console_defaults::Profile::available(&folder).run(files);
 
-  let said = match held {
-    console_core_atomic_writes::Stored::Text(said) => said,
-    console_core_atomic_writes::Stored::Absent => return measuring::read(None),
-    console_core_atomic_writes::Stored::Failed(fault) => {
-      eprintln!(
-        "console: {} will not be read ({fault}), so the apply is measured as though nobody chose",
-        at.display()
-      );
-
-      return measuring::read(None);
-    }
-  };
-  let Ok(settings) = console_defaults::read(&said);
-  let chosen = settings
-    .iter()
-    .find(|(key, _)| key == measuring::SETTING)
-    .map(|(_, value)| value.as_str());
-
-  measuring::read(chosen)
+  MEASURING.resolve(&profile)
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -387,8 +363,8 @@ mod tests {
   }
 
   #[test]
-  fn with_measuring_off_in_the_owners_home_nothing_is_kept()
-  -> Result<(), Box<dyn std::error::Error>> {
+  fn apply_inherits_measuring_until_the_owner_chooses() -> Result<(), Box<dyn std::error::Error>>
+  {
     let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("apply-measuring"),
     )?;
@@ -402,6 +378,17 @@ mod tests {
     assert_eq!(LocalFiles::run(chosen_in(&home)), Ok(Measuring::Off));
 
     LocalFiles::run(console_core_atomic_writes::whole(&at, b"search=ddg\n"))?;
+
+    assert_eq!(LocalFiles::run(chosen_in(&home)), Ok(Measuring::On));
+
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &at.with_file_name(console_defaults::FACTORY),
+      b"measuring=off\n",
+    ))?;
+
+    assert_eq!(LocalFiles::run(chosen_in(&home)), Ok(Measuring::Off));
+
+    LocalFiles::run(console_core_atomic_writes::whole(&at, b"measuring=on\n"))?;
 
     assert_eq!(LocalFiles::run(chosen_in(&home)), Ok(Measuring::On));
 

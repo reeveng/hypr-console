@@ -1,0 +1,14 @@
+[package]
+name = "console-core-effect-platform-logger"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-effect-filesystem = { path = "../console-core-effect-filesystem" }
+console-core-logging.workspace = true
+console-core-never.workspace = true
+
+[lints]
+workspace = true

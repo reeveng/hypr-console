@@ -147,25 +147,26 @@ enum Artwork {
   Unrecognized,
 }
 
-impl From<bool> for Artwork {
-  fn from(recognized: bool) -> Self {
-    match recognized {
-      true => Self::Image,
-      false => Self::Unrecognized,
-    }
-  }
-}
-
 fn is_cover(bytes: &[u8]) -> Result<Artwork, Never> {
-  Ok(match Artwork::from(bytes.starts_with(b"\xff\xd8\xff")) {
-    Artwork::Image => Artwork::Image,
-    Artwork::Unrecognized => match Artwork::from(bytes.starts_with(b"\x89PNG\r\n\x1a\n")) {
-      Artwork::Image => Artwork::Image,
-      Artwork::Unrecognized => match Artwork::from(bytes.starts_with(b"RIFF")) {
-        Artwork::Image => Artwork::from(bytes.get(8..12) == Some(b"WEBP")),
-        Artwork::Unrecognized => Artwork::Unrecognized,
-      },
-    },
+  Ok(match bytes {
+    [0xff, 0xd8, 0xff, ..]
+    | [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..]
+    | [
+      b'R',
+      b'I',
+      b'F',
+      b'F',
+      _,
+      _,
+      _,
+      _,
+      b'W',
+      b'E',
+      b'B',
+      b'P',
+      ..,
+    ] => Artwork::Image,
+    _ => Artwork::Unrecognized,
   })
 }
 
@@ -179,23 +180,30 @@ fn save(
   let Ok(size) = console_core_number_conversion::fitted::<_, u32>(bytes.len());
 
   match (valid, size <= MAX_ART) {
-    (Artwork::Image, true) => {
-      let parent = destination
-        .parent()
-        .ok_or_else(|| io::Error::other("album artwork has no cache directory"))?;
-      let image = thumbnails.thumbnail(parent, bytes)?;
-      let image_3 = match image {
-        Some(image_2) => image_2,
-        None => return Ok(Cover::Unavailable),
-      };
-      console_core_atomic_writes::whole_with_folders(destination, &image_3)
-        .run(files)
-        .map_err(io::Error::other)?;
-
-      Ok(Cover::Saved)
-    }
+    (Artwork::Image, true) => store_thumbnail(destination, bytes, files, thumbnails),
     (Artwork::Unrecognized, _) | (_, false) => Ok(Cover::Unavailable),
   }
+}
+
+fn store_thumbnail(
+  destination: &Path,
+  bytes: &[u8],
+  files: &mut impl Writer,
+  thumbnails: &mut impl CoverThumbnails,
+) -> io::Result<Cover> {
+  let parent = destination
+    .parent()
+    .ok_or_else(|| io::Error::other("album artwork has no cache directory"))?;
+  let image = thumbnails.thumbnail(parent, bytes)?;
+  let thumbnail = match image {
+    Some(image_2) => image_2,
+    None => return Ok(Cover::Unavailable),
+  };
+  console_core_atomic_writes::whole_with_folders(destination, &thumbnail)
+    .run(files)
+    .map_err(io::Error::other)?;
+
+  Ok(Cover::Saved)
 }
 
 pub trait CoverThumbnails {
@@ -319,26 +327,51 @@ fn local_album(
     impl CoverThumbnails,
   ),
 ) -> Result<(), Never> {
-  let Ok(location) = location(&album.key, places);
-  let destination = match location {
-    Some(destination) => match cached_cover(&destination, files) {
-      Ok(Some(())) => return Ok(()),
-      Ok(None) => destination,
-    },
+  let Ok(target) = missing_cover(&album.key, places, files);
+  let destination = match target {
+    Some(destination) => destination,
     None => return Ok(()),
   };
-
   let Ok(cover) = local_image(album, folders, files);
 
   match cover {
-    Some(bytes) => match save(&destination, &bytes, files, thumbnails) {
-      Ok(Cover::Saved | Cover::Unavailable) => {}
-      Err(fault) => console_core_logging::warn!("could not save local cover: {fault}"),
-    },
+    Some(bytes) => {
+      let Ok(()) = save_local(&destination, &bytes, files, thumbnails);
+    }
     None => {}
   }
 
   Ok(())
+}
+
+fn save_local(
+  path: &Path,
+  bytes: &[u8],
+  files: &mut impl Writer,
+  thumbnails: &mut impl CoverThumbnails,
+) -> Result<(), Never> {
+  match save(path, bytes, files, thumbnails) {
+    Ok(Cover::Saved | Cover::Unavailable) => {}
+    Err(fault) => console_core_logging::warn!("could not save local cover: {fault}"),
+  }
+
+  Ok(())
+}
+
+fn missing_cover(
+  key: &Key,
+  places: &mut impl Locations,
+  files: &mut impl Reader,
+) -> Result<Option<PathBuf>, Never> {
+  let Ok(path) = location(key, places);
+
+  match path {
+    Some(destination) => match cached_cover(&destination, files) {
+      Ok(Some(())) => Ok(None),
+      Ok(None) => Ok(Some(destination)),
+    },
+    None => Ok(None),
+  }
 }
 
 fn local_image(
@@ -355,6 +388,14 @@ fn local_image(
     }
   }
 
+  folder_image(album, folders, files)
+}
+
+fn folder_image(
+  album: &Album<'_>,
+  folders: &BTreeMap<&Path, Option<&Key>>,
+  files: &mut impl Reader,
+) -> Result<Option<Vec<u8>>, Never> {
   let album_folders = album
     .tracks
     .iter()
@@ -383,34 +424,45 @@ fn sidecar(parent: &Path, files: &mut impl Reader) -> Result<Option<Vec<u8>>, Ne
       )
     )]
     let candidate = parent.join(name);
-    let bytes =
-      match console_core_atomic_writes::read_prefix(&candidate, MAX_ART.within_limits_add(1))
-        .run(files)
-      {
-        Ok(bytes) => bytes,
-        Err(fault) => {
-          match fault.kind().cmp(&io::ErrorKind::NotFound) {
-            Ordering::Equal => {}
-            Ordering::Less | Ordering::Greater => {
-              console_core_logging::debug!(
-                "could not read cover {}: {fault}",
-                candidate.display()
-              )
-            }
-          }
+    let Ok(found) = read_sidecar(&candidate, files);
 
-          continue;
-        }
-      };
-    let Ok(valid) = is_cover(&bytes);
-
-    match valid {
-      Artwork::Image => return Ok(Some(bytes)),
-      Artwork::Unrecognized => {}
+    match found {
+      Some(bytes) => return Ok(Some(bytes)),
+      None => {}
     }
   }
 
   Ok(None)
+}
+
+fn read_sidecar(candidate: &Path, files: &mut impl Reader) -> Result<Option<Vec<u8>>, Never> {
+  let bytes =
+    match console_core_atomic_writes::read_prefix(candidate, MAX_ART.within_limits_add(1))
+      .run(files)
+    {
+      Ok(bytes) => bytes,
+      Err(fault) => {
+        match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          Ordering::Equal => {}
+          Ordering::Less | Ordering::Greater => {
+            console_core_logging::debug!("could not read cover {}: {fault}", candidate.display())
+          }
+        }
+
+        return Ok(None);
+      }
+    };
+
+  recognized_cover(bytes)
+}
+
+fn recognized_cover(bytes: Vec<u8>) -> Result<Option<Vec<u8>>, Never> {
+  let Ok(valid) = is_cover(&bytes);
+
+  Ok(match valid {
+    Artwork::Image => Some(bytes),
+    Artwork::Unrecognized => None,
+  })
 }
 
 #[derive(Deserialize)]
@@ -518,11 +570,20 @@ fn request_slot(
   observed: UnixTime,
   files: &mut (impl FileSystem + Writer),
 ) -> io::Result<RequestSlot> {
-  use std::fs::TryLockError;
-
   filesystem::create_folders(cache).run(files)?;
   let lock =
     console_core_atomic_writes::open_lock_file(&cache.join("musicbrainz-rate")).run(files)?;
+
+  claim_slot(lock, cache, observed, files)
+}
+
+fn claim_slot(
+  lock: std::fs::File,
+  cache: &Path,
+  observed: UnixTime,
+  files: &mut (impl FileSystem + Writer),
+) -> io::Result<RequestSlot> {
+  use std::fs::TryLockError;
 
   match run_shared(filesystem::try_lock(), &lock) {
     Ok(()) => {}
@@ -530,22 +591,23 @@ fn request_slot(
     Err(TryLockError::Error(fault)) => return Err(fault),
   }
 
+  reserve_slot(lock, cache, observed, files)
+}
+
+fn reserve_slot(
+  lock: std::fs::File,
+  cache: &Path,
+  observed: UnixTime,
+  files: &mut (impl FileSystem + Writer),
+) -> io::Result<RequestSlot> {
   let stamp = cache.join("musicbrainz-last-request");
   let previous = last_request(&lock, &stamp, files)?;
 
-  let elapsed = previous.and_then(|last| {
-    let Ok(then) = console_operating_system::wall_clock::from_system_time(last);
-    let Ok(age) = observed.elapsed_since(then);
+  let Ok(age) = request_age(previous, observed);
 
-    age
-  });
-
-  match elapsed {
-    Some(age) => match age.cmp(&Duration::from_secs(1)) {
-      Ordering::Less => return Ok(RequestSlot::CoolingDown),
-      Ordering::Equal | Ordering::Greater => {}
-    },
-    None => {}
+  match age {
+    Some(Ordering::Less) => return Ok(RequestSlot::CoolingDown),
+    Some(Ordering::Equal | Ordering::Greater) | None => {}
   }
 
   console_core_atomic_writes::publish(&stamp, b"1")
@@ -555,13 +617,33 @@ fn request_slot(
   Ok(RequestSlot::Granted(lock))
 }
 
+fn request_age(
+  previous: Option<SystemTime>,
+  observed: UnixTime,
+) -> Result<Option<Ordering>, Never> {
+  let elapsed = previous.and_then(|last| {
+    let Ok(then) = console_operating_system::wall_clock::from_system_time(last);
+    let Ok(age) = observed.elapsed_since(then);
+
+    age
+  });
+
+  Ok(elapsed.map(|age| age.cmp(&Duration::from_secs(1))))
+}
+
 fn last_request(
   lock: &std::fs::File,
   stamp: &Path,
   files: &mut impl FileSystem,
 ) -> io::Result<Option<SystemTime>> {
   let legacy_time = last_request_legacy_time(lock)?;
-  let stamp_time = match filesystem::metadata(stamp).run(files) {
+  let stamp_time = stamp_modified(stamp, files)?;
+
+  Ok(legacy_time.max(stamp_time))
+}
+
+fn stamp_modified(stamp: &Path, files: &mut impl FileSystem) -> io::Result<Option<SystemTime>> {
+  Ok(match filesystem::metadata(stamp).run(files) {
     Ok(info) => {
       let modified = info.modified()?;
 
@@ -571,9 +653,7 @@ fn last_request(
       Ordering::Equal => None,
       Ordering::Less | Ordering::Greater => return Err(fault),
     },
-  };
-
-  Ok(legacy_time.max(stamp_time))
+  })
 }
 
 fn last_request_legacy_time(lock: &std::fs::File) -> io::Result<Option<SystemTime>> {
@@ -686,64 +766,74 @@ fn route(
   files: &mut (impl FileSystem + Writer),
   processes: &mut impl ArtworkProcesses,
 ) -> io::Result<Option<String>> {
-  let (kind, id) = match key {
+  match key {
     Key::Release(id) => {
       let Ok(valid) = release_id(id);
-
-      match valid {
-        Some(release) => ("release", release.to_owned()),
-        None => return Ok(None),
-      }
+      Ok(valid.map(|release| format!("https://coverartarchive.org/release/{release}/")))
     }
     Key::Named { artist, title } => {
-      match artist.as_str() {
-        "" => return Ok(None),
-        _artist => {}
-      }
+      let wanted = NamedRelease { artist, title };
+      let group = release_group(wanted, cache, clock, files, processes)?;
+      Ok(group.map(|id| format!("https://coverartarchive.org/release-group/{id}/")))
+    }
+  }
+}
 
-      let Ok(observed) = run_shared(wall_time(), clock);
-      let slot = requests(cache, observed).run(files)?;
+fn release_group(
+  wanted: NamedRelease<'_>,
+  cache: &Path,
+  clock: &impl WallClock,
+  files: &mut (impl FileSystem + Writer),
+  processes: &mut impl ArtworkProcesses,
+) -> io::Result<Option<String>> {
+  match wanted.artist {
+    "" => return Ok(None),
+    _artist => {}
+  }
 
-      let _guard = match slot {
-        RequestSlot::Granted(lock) => lock,
-        RequestSlot::Busy | RequestSlot::CoolingDown => {
-          return Err(io::Error::new(
-            io::ErrorKind::WouldBlock,
-            "MusicBrainz is busy, try again in a moment",
-          ));
-        }
-      };
-      let quoted = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
-      let query = format!(
-        "query=releasegroup:\"{}\" AND artist:\"{}\"",
-        quoted(title),
-        quoted(artist)
-      );
-      let bytes = curl(&[
-        "--get",
-        "--data-urlencode",
-        &query,
-        "--data-urlencode",
-        "fmt=json",
-        "--data-urlencode",
-        "limit=25",
-        "https://musicbrainz.org/ws/2/release-group/",
-      ])
-      .run(processes)?;
-      let search = match bytes {
-        Some(bytes_2) => serde_json::from_slice(&bytes_2).map_err(io::Error::other)?,
-        None => return Ok(None),
-      };
-      let Ok(group) = match_group(search, NamedRelease { artist, title });
+  let Ok(observed) = run_shared(wall_time(), clock);
+  let slot = requests(cache, observed).run(files)?;
 
-      match group {
-        Some(id) => ("release-group", id),
-        None => return Ok(None),
-      }
+  let _guard = match slot {
+    RequestSlot::Granted(lock) => lock,
+    RequestSlot::Busy | RequestSlot::CoolingDown => {
+      return Err(io::Error::new(
+        io::ErrorKind::WouldBlock,
+        "MusicBrainz is busy, try again in a moment",
+      ));
     }
   };
+  search_group(wanted, processes)
+}
 
-  Ok(Some(format!("https://coverartarchive.org/{kind}/{id}/")))
+fn search_group(
+  wanted: NamedRelease<'_>,
+  processes: &mut impl ArtworkProcesses,
+) -> io::Result<Option<String>> {
+  let quoted = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
+  let query = format!(
+    "query=releasegroup:\"{}\" AND artist:\"{}\"",
+    quoted(wanted.title),
+    quoted(wanted.artist)
+  );
+  let bytes = curl(&[
+    "--get",
+    "--data-urlencode",
+    &query,
+    "--data-urlencode",
+    "fmt=json",
+    "--data-urlencode",
+    "limit=25",
+    "https://musicbrainz.org/ws/2/release-group/",
+  ])
+  .run(processes)?;
+  let search = match bytes {
+    Some(bytes_2) => serde_json::from_slice(&bytes_2).map_err(io::Error::other)?,
+    None => return Ok(None),
+  };
+  let Ok(group) = match_group(search, wanted);
+
+  Ok(group)
 }
 
 #[derive(Deserialize)]
@@ -855,14 +945,17 @@ fn official_cover(
     Some(route_2) => route_2,
     None => return Ok(None),
   };
-  let listing = curl(&[&route_3]).run(processes)?;
-  let listing_2 = match listing {
-    Some(bytes) => bytes,
-    None => return Ok(None),
-  };
-  let url = archive_cover(&listing_2)?;
+  archive_image(&route_3, processes)
+}
 
-  match url {
+fn archive_image(
+  route: &str,
+  processes: &mut impl ArtworkProcesses,
+) -> io::Result<Option<Vec<u8>>> {
+  let listing = curl(&[route]).run(processes)?;
+  let url = listing.as_deref().map(archive_cover).transpose()?;
+
+  match url.flatten() {
     Some(url_2) => curl(&[&url_2]).run(processes),
     None => Ok(None),
   }
@@ -930,6 +1023,22 @@ fn fallback_cover(
     (_artist, _title) => {}
   }
 
+  let video = search_video(lookup, processes)?;
+
+  match video {
+    Some(video_2) => curl(&[&format!(
+      "https://i.ytimg.com/vi/{}/hqdefault.jpg",
+      video_2.id
+    )])
+    .run(processes),
+    None => Ok(None),
+  }
+}
+
+fn search_video(
+  lookup: &Lookup,
+  processes: &mut impl ArtworkProcesses,
+) -> io::Result<Option<Video>> {
   let search = format!("ytsearch5:{} {} album", lookup.artist, lookup.title);
   let budget = CaptureBudget {
     time: Duration::from_secs(45),
@@ -960,14 +1069,7 @@ fn fallback_cover(
 
   let Ok(video) = fallback_cover_video(lookup, &output);
 
-  match video {
-    Some(video_2) => curl(&[&format!(
-      "https://i.ytimg.com/vi/{}/hqdefault.jpg",
-      video_2.id
-    )])
-    .run(processes),
-    None => Ok(None),
-  }
+  Ok(video)
 }
 
 fn fallback_cover_code(output: &Output) -> io::Result<()> {
@@ -1062,6 +1164,16 @@ struct Fetch;
 type FetchTurn = SingleTransition<FetchState, FetchEffect>;
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = Album artwork lookup"]
+#[doc = "Lifetime = 1 cover lookup"]
+#[doc = "Cost = 1 archive search, one fallback and at most two saves"]
+#[doc = "Failure = Archive misses fall back to a second source. A failed write ends the lookup."]
+#[doc = "Recovery = A subsequent lookup can retry an unavailable image."]
+#[doc = "Late events = Only process a reply in its expected phase, with one synchronous effect outstanding."]
+#[doc = "Authorize Initialize by artwork worker -> FindArchive"]
+#[doc = "Authorize Archive by archive client -> Save, FindFallback"]
+#[doc = "Authorize Fallback by fallback client -> Save"]
+#[doc = "Authorize Saved by thumbnail cache -> FindFallback"]
 impl SingleEffectMachine for Fetch {
   type Input = ();
   type State = FetchState;
@@ -1076,7 +1188,7 @@ impl SingleEffectMachine for Fetch {
   }
 
   fn handle(state: FetchState, request: FetchReply) -> Result<FetchTurn, Never> {
-    let (state_2, effect) = match (state, request) {
+    let (next, effect) = match (state, request) {
       (FetchState::CheckingArchive, FetchReply::Archive(Some(bytes))) => {
         (FetchState::SavingArchive, Some(FetchEffect::Save(bytes)))
       }
@@ -1085,14 +1197,8 @@ impl SingleEffectMachine for Fetch {
         FetchState::CheckingFallback,
         Some(FetchEffect::FindFallback),
       ),
-      (FetchState::CheckingFallback, FetchReply::Fallback(Ok(Some(bytes)))) => {
-        (FetchState::SavingFallback, Some(FetchEffect::Save(bytes)))
-      }
-      (FetchState::CheckingFallback, FetchReply::Fallback(Ok(None))) => {
-        (FetchState::Finished(Ok(Cover::Unavailable)), None)
-      }
-      (FetchState::CheckingFallback, FetchReply::Fallback(Err(fault))) => {
-        (FetchState::Finished(Err(fault)), None)
+      (FetchState::CheckingFallback, FetchReply::Fallback(result)) => {
+        return Self::fallback(result);
       }
       (FetchState::SavingArchive, FetchReply::Saved(result))
       | (FetchState::SavingFallback, FetchReply::Saved(result)) => {
@@ -1102,8 +1208,27 @@ impl SingleEffectMachine for Fetch {
     };
 
     Ok(FetchTurn {
-      state: state_2,
+      state: next,
       effect,
+    })
+  }
+}
+
+impl Fetch {
+  fn fallback(result: io::Result<Option<Vec<u8>>>) -> Result<FetchTurn, Never> {
+    Ok(match result {
+      Ok(Some(bytes)) => FetchTurn {
+        state: FetchState::SavingFallback,
+        effect: Some(FetchEffect::Save(bytes)),
+      },
+      Ok(None) => FetchTurn {
+        state: FetchState::Finished(Ok(Cover::Unavailable)),
+        effect: None,
+      },
+      Err(fault) => FetchTurn {
+        state: FetchState::Finished(Err(fault)),
+        effect: None,
+      },
     })
   }
 }
@@ -1149,7 +1274,29 @@ fn fetch_cover(
     .ok_or_else(|| io::Error::other("album art cache has no parent"))?;
 
   let Ok(start) = Fetch::initialize(&(), None);
-  let settled = Fetch::run_effects(start, 4, services, |dependencies, step| match step {
+  let settled = Fetch::run_effects(start, 4, services, |dependencies, step| {
+    let Ok(reply) = carry_fetch(lookup, cache, &destination_2, dependencies, step);
+
+    reply
+  });
+
+  fetch_cover_with_settled(settled)
+}
+
+fn carry_fetch(
+  lookup: &Lookup,
+  cache: &Path,
+  destination: &Path,
+  dependencies: &mut LookupServices<
+    impl Locations,
+    impl FileSystem + Writer,
+    impl ArtworkProcesses,
+    impl WallClock,
+    impl CoverThumbnails,
+  >,
+  step: FetchEffect,
+) -> Result<FetchReply, Never> {
+  Ok(match step {
     FetchEffect::FindArchive => {
       let bytes = match official_cover(
         &lookup.album,
@@ -1172,14 +1319,12 @@ fn fetch_cover(
       FetchReply::Fallback(fallback_cover(lookup, &mut dependencies.processes))
     }
     FetchEffect::Save(bytes) => FetchReply::Saved(save(
-      &destination_2,
+      destination,
       &bytes,
       &mut dependencies.files,
       &mut dependencies.thumbnails,
     )),
-  });
-
-  fetch_cover_with_settled(settled)
+  })
 }
 
 fn fetch_cover_with_settled(

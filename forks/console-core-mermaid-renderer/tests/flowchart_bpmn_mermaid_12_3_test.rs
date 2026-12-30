@@ -224,7 +224,6 @@ fn bpmn_captions_reserve_space_without_resizing_the_notation_and_annotation_wrap
 
 #[test]
 fn bpmn_edge_endpoints_intersect_the_notation_instead_of_the_caption_bounds() {
-    use base64::Engine as _;
     use merman_render::model::{LayoutNode, LayoutPoint};
 
     fn assert_endpoint(algorithm: &str, shape: &str, node: &LayoutNode, point: &LayoutPoint) {
@@ -277,8 +276,9 @@ fn bpmn_edge_endpoints_intersect_the_notation_instead_of_the_caption_bounds() {
                         && node.attribute("data-id") == Some(edge.id.as_str())
                 })
                 .unwrap();
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(path.attribute("data-points").unwrap())
+            let bytes = console_core_bytes::base64::decode_canonical(
+                path.attribute("data-points").unwrap().as_bytes(),
+            )
                 .unwrap();
             let points: Vec<LayoutPoint> = serde_json::from_slice(&bytes).unwrap();
             for (id, point) in [

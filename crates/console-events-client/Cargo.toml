@@ -10,6 +10,9 @@ host-services = []
 test-host-services = ["Network"]
 
 [dependencies]
+console-bus.workspace = true
+console-core-words.workspace = true
+console-core-schema.workspace = true
 console-core-failures.workspace = true
 console-events-transport.workspace = true
 console-compositor.workspace = true
@@ -21,7 +24,7 @@ console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-places.workspace = true
-console-core-reconnect.workspace = true
+console-core-state-machine.workspace = true
 console-core-synchronization.workspace = true
 console-core-time.workspace = true
 console-core-tracing = { workspace = true, features = ["logging"] }

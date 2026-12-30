@@ -43,8 +43,7 @@
 //! The program contract sends UTF-8 command arguments, so a comparison checks
 //! its directory once and preserves the spelling in each derived argument.
 
-use console_core_computer_concepts::Equality;
-use console_core_iteration::reject::*;
+use console_core_schema::{Equivalence, Identity, Schema, first_by_key};
 use std::path::{Path, PathBuf};
 
 use console_core_bytes::Bytes;
@@ -58,7 +57,9 @@ const NOTHING_GUESSED: &str = "none";
 use console_core_arguments::{
   CommandLine, Flag, NoSubcommand, Operands, Reason, Takes, ValidationError,
 };
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, Transition,
+};
 use console_program_contract::{
   Choice, Command, Effect, Event, Exit, ExitStatus, FilePath, FileWrite, Prompt,
 };
@@ -333,7 +334,8 @@ pub enum CompareEffect {
 impl EffectDependencies for CompareEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
-      Self::Look(_) | Self::Ran(_) => &[Service::Process],
+      Self::Look(_) => &[Service::FileSystem],
+      Self::Ran(_) => &[Service::Process],
       Self::Timed(_) => &[Service::Process, Service::Clock],
       Self::StartRecording(_) => &[Service::Audio, Service::Process, Service::FileSystem],
       Self::StopRecording => &[Service::Audio, Service::Process],
@@ -490,7 +492,23 @@ impl Task {
 
 pub struct Compare;
 
-impl Machine for Compare {
+#[doc = "Owner = the comparison run owns the active step and report"]
+#[doc = "Lifetime = 1 turn per comparison event"]
+#[doc = "Cost = 1 active recording per run"]
+#[doc = "Failure = report a failed command and stop the run"]
+#[doc = "Recovery = start a new comparison with the saved inputs"]
+#[doc = "Late events = dispatch responses only to the current step"]
+#[doc = "Authorize Initialize by runtime -> none"]
+#[doc = "Authorize Chosen by operator -> Custom"]
+#[doc = "Authorize Custom by comparison driver -> Custom, Print, Prompt, Stop, Write, Run, Stream"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Opened by runtime -> Run, Print, Custom"]
+#[doc = "Authorize Replied by command driver -> Run, Stream, Print, Custom, Prompt, Stop"]
+#[doc = "Authorize Stopping by runtime -> none"]
+#[doc = "Authorize Tick by runtime -> none"]
+#[doc = "Authorize Written by report writer -> Print, Stop"]
+#[doc = "Forbid Fork, Interrupt, Notify, Spawn, Subscribe, Unsubscribe"]
+impl MultiEffectMachine for Compare {
   type Input = Comparison;
   type State = Comparing;
   type Request = Event<CompareEvent>;
@@ -499,7 +517,7 @@ impl Machine for Compare {
   fn initialize(
     comparison: &Comparison,
     _previous: Option<Comparing>,
-    _effects: &mut Effects,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Comparing, Never> {
     Ok(Comparing {
       job: comparison.job,
@@ -513,7 +531,7 @@ impl Machine for Compare {
   fn handle(
     state: Comparing,
     event: Event<CompareEvent>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Comparing, Never> {
     let Ok(decided) = decide(&state, &event);
 
@@ -521,9 +539,24 @@ impl Machine for Compare {
   }
 }
 
-type Effects = Queue<Effect<CompareEffect>>;
-
 fn decide(
+  state: &Comparing,
+  event: &Event<CompareEvent>,
+) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
+  match &state.step {
+    Step::Initial | Step::Sizing | Step::Locating | Step::Looking => inspect(state, event),
+    Step::Fetching(_) | Step::Getting(_) | Step::Moving(_) => models(state, event),
+    Step::Clearing | Step::Cloning | Step::Setting | Step::Compiling => build(state, event),
+    Step::Copying | Step::Naming | Step::Sweeping | Step::Finished => install(state, event),
+    Step::PreparingRecording
+    | Step::Recording(_, _)
+    | Step::DetectingBackend
+    | Step::Working(_)
+    | Step::WritingReport { .. } => evaluate(state, event),
+  }
+}
+
+fn inspect(
   state: &Comparing,
   event: &Event<CompareEvent>,
 ) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
@@ -540,26 +573,51 @@ fn decide(
       fetching(&state_2, &left)
     }
 
+    (Step::Locating, Event::Custom(CompareEvent::Looked(seen))) => built(state, seen),
+    (Step::Looking, Event::Custom(CompareEvent::Looked(seen))) => looked(state, seen),
+    (_, _) => Transition::without_effects(state.clone()),
+  }
+}
+
+fn models(
+  state: &Comparing,
+  event: &Event<CompareEvent>,
+) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
+  match (&state.step, event) {
     (Step::Fetching(left), _) => fetching(state, left),
-
-    (Step::Getting(left), Event::Replied(answer)) => match answer.status {
-      ExitStatus::Success => {
-        let Ok(stepped) = with_step(state, Step::Moving(left.clone()));
-        let Ok(moved) = moved(left);
-
-        Transition::new(stepped, vec![Effect::Run(moved)])
-      }
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => {
-        badly(state, "a model would not come down")
-      }
-    },
-
+    (Step::Getting(left), Event::Replied(answer)) => downloaded(state, left, answer.status),
     (Step::Moving(left), Event::Replied(_)) => {
-      fetching(state, &left.iter().skip(1).cloned().collect::<Vec<_>>())
+      let mut remaining = left.iter();
+      let _completed = remaining.next();
+
+      fetching(state, remaining.as_slice())
     }
 
-    (Step::Locating, Event::Custom(CompareEvent::Looked(seen))) => built(state, seen),
+    (_, _) => Transition::without_effects(state.clone()),
+  }
+}
 
+fn downloaded(
+  state: &Comparing,
+  left: &[(String, CommandPath)],
+  status: ExitStatus,
+) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
+  match status {
+    ExitStatus::Success => {
+      let Ok(stepped) = with_step(state, Step::Moving(left.to_vec()));
+      let Ok(moved) = moved(left);
+
+      Transition::new(stepped, vec![Effect::Run(moved)])
+    }
+    ExitStatus::Failure(_) | ExitStatus::Interrupt => badly(state, "a model would not come down"),
+  }
+}
+
+fn build(
+  state: &Comparing,
+  event: &Event<CompareEvent>,
+) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
+  match (&state.step, event) {
     (Step::Clearing, Event::Replied(_)) => {
       let Ok(stepped) = with_step(state, Step::Cloning);
       let Ok(making) = making(&state.at);
@@ -579,47 +637,52 @@ fn decide(
       Transition::new(stepped, vec![Effect::Stream(cloning)])
     }
 
-    (Step::Setting, Event::Replied(answer)) => match answer.status {
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => {
-        badly(state, "llama.cpp would not come down")
-      }
-      ExitStatus::Success => {
-        let Ok(stepped) = with_step(state, Step::Compiling);
-        let Ok(configuring) = configuring(&state.at);
+    (Step::Setting, Event::Replied(answer)) => configure_engine(state, answer.status),
+    (Step::Compiling, Event::Replied(answer)) => compile_engine(state, answer.status),
+    (_, _) => Transition::without_effects(state.clone()),
+  }
+}
 
-        Transition::new(stepped, vec![Effect::Stream(configuring)])
-      }
-    },
+fn configure_engine(
+  state: &Comparing,
+  status: ExitStatus,
+) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
+  match status {
+    ExitStatus::Failure(_) | ExitStatus::Interrupt => {
+      badly(state, "llama.cpp would not come down")
+    }
+    ExitStatus::Success => {
+      let Ok(stepped) = with_step(state, Step::Compiling);
+      let Ok(configuring) = configuring(&state.at);
 
-    (Step::Compiling, Event::Replied(answer)) => match answer.status {
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => {
-        badly(state, "the second engine would not configure")
-      }
-      ExitStatus::Success => {
-        let Ok(stepped) = with_step(state, Step::Copying);
-        let Ok(compiling) = compiling(&state.at);
+      Transition::new(stepped, vec![Effect::Stream(configuring)])
+    }
+  }
+}
 
-        Transition::new(stepped, vec![Effect::Stream(compiling)])
-      }
-    },
+fn compile_engine(
+  state: &Comparing,
+  status: ExitStatus,
+) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
+  match status {
+    ExitStatus::Failure(_) | ExitStatus::Interrupt => {
+      badly(state, "the second engine would not configure")
+    }
+    ExitStatus::Success => {
+      let Ok(stepped) = with_step(state, Step::Copying);
+      let Ok(compiling) = compiling(&state.at);
 
-    (Step::Copying, Event::Replied(answer)) => match answer.status {
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => {
-        badly(state, "the second engine would not build")
-      }
-      ExitStatus::Success => {
-        let Ok(stepped) = with_step(state, Step::Naming);
-        let Ok(made) = llama_binary(&state.at);
-        let Ok(from) = shown(&made);
-        let Ok(llama) = state.at.llama();
-        let Ok(into) = coming(&llama);
-        let Ok(copying) =
-          Command::external(console_core_external_programs::Program::Cp, &[&from, &into]);
+      Transition::new(stepped, vec![Effect::Stream(compiling)])
+    }
+  }
+}
 
-        Transition::new(stepped, vec![Effect::Run(copying)])
-      }
-    },
-
+fn install(
+  state: &Comparing,
+  event: &Event<CompareEvent>,
+) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
+  match (&state.step, event) {
+    (Step::Copying, Event::Replied(answer)) => copy_engine(state, answer.status),
     (Step::Naming, Event::Replied(_)) => {
       let Ok(stepped) = with_step(state, Step::Sweeping);
       let Ok(llama) = state.at.llama();
@@ -648,6 +711,37 @@ fn decide(
 
     (Step::Finished, Event::Replied(_)) => after(state),
 
+    (_, _) => Transition::without_effects(state.clone()),
+  }
+}
+
+fn copy_engine(
+  state: &Comparing,
+  status: ExitStatus,
+) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
+  match status {
+    ExitStatus::Failure(_) | ExitStatus::Interrupt => {
+      badly(state, "the second engine would not build")
+    }
+    ExitStatus::Success => {
+      let Ok(stepped) = with_step(state, Step::Naming);
+      let Ok(made) = llama_binary(&state.at);
+      let Ok(from) = shown(&made);
+      let Ok(llama) = state.at.llama();
+      let Ok(into) = coming(&llama);
+      let Ok(copying) =
+        Command::external(console_core_external_programs::Program::Cp, &[&from, &into]);
+
+      Transition::new(stepped, vec![Effect::Run(copying)])
+    }
+  }
+}
+
+fn record_clip(
+  state: &Comparing,
+  event: &Event<CompareEvent>,
+) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
+  match (&state.step, event) {
     (Step::PreparingRecording, Event::Replied(answer)) => match answer.status {
       ExitStatus::Success => ready_to_record(state),
       ExitStatus::Failure(_) | ExitStatus::Interrupt => {
@@ -663,7 +757,16 @@ fn decide(
 
     (Step::Recording(left, ear), word) => recording(state, left, ear, word),
 
-    (Step::Looking, Event::Custom(CompareEvent::Looked(seen))) => looked(state, seen),
+    (_, _) => Transition::without_effects(state.clone()),
+  }
+}
+
+fn evaluate(
+  state: &Comparing,
+  event: &Event<CompareEvent>,
+) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
+  match (&state.step, event) {
+    (Step::PreparingRecording | Step::Recording(_, _), _) => record_clip(state, event),
 
     (Step::DetectingBackend, Event::Custom(CompareEvent::Output(said))) => {
       backend_detected(state, said)
@@ -671,31 +774,38 @@ fn decide(
 
     (Step::Working(left), word) => working(state, left, word),
 
-    (Step::WritingReport { at }, Event::Written(answer)) => {
-      match (&answer.path == at, &answer.result) {
-        (false, _) => Transition::without_effects(state.clone()),
-        (true, Err(fault)) => badly(
-          state,
-          &format!("could not write the report: {}", fault.detail),
-        ),
-        (true, Ok(())) => {
-          let Ok(report) = state.at.report();
-          let Ok(shown) = shown(&report);
-          let Ok(stepped) = with_step(state, Step::Finished);
-
-          Transition::new(
-            stepped,
-            vec![
-              Effect::Print(format!("\nWritten to {shown}")),
-              Effect::Print(CLOSING.to_string()),
-              Effect::Stop(Exit::Success),
-            ],
-          )
-        }
-      }
-    }
-
+    (Step::WritingReport { at }, Event::Written(answer)) => report_written(state, at, answer),
     (_, _) => Transition::without_effects(state.clone()),
+  }
+}
+
+fn report_written(
+  state: &Comparing,
+  at: &FilePath,
+  answer: &console_program_contract::WriteAnswer,
+) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
+  let Ok(destination) = Identity::<FilePath>::SCHEMA.equivalent(&answer.path, at);
+
+  match (destination, &answer.result) {
+    (Equivalence::Different, _) => Transition::without_effects(state.clone()),
+    (Equivalence::Equal, Err(fault)) => badly(
+      state,
+      &format!("could not write the report: {}", fault.detail),
+    ),
+    (Equivalence::Equal, Ok(())) => {
+      let Ok(report) = state.at.report();
+      let Ok(shown) = shown(&report);
+      let Ok(stepped) = with_step(state, Step::Finished);
+
+      Transition::new(
+        stepped,
+        vec![
+          Effect::Print(format!("\nWritten to {shown}")),
+          Effect::Print(CLOSING.to_string()),
+          Effect::Stop(Exit::Success),
+        ],
+      )
+    }
   }
 }
 
@@ -807,9 +917,11 @@ fn built(
   state: &Comparing,
   seen: &[Candidate],
 ) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
-  let is = seen.first().map(|seen_2| seen_2.is);
+  let Ok(engine) = state.at.llama();
+  let Ok(observed) = Candidate::at_path(seen, &engine);
 
-  match is {
+  match observed {
+    None => Transition::without_effects(state.clone()),
     Some(Found::Runnable) => {
       let Ok(stepped) = with_step(state, Step::Finished);
 
@@ -821,7 +933,7 @@ fn built(
         ],
       )
     }
-    Some(Found::Absent | Found::There) | None => {
+    Some(Found::Absent | Found::There) => {
       let Ok(stepped) = with_step(state, Step::Clearing);
       let Ok(making) = making(&state.at);
       let Ok(shown) = shown(&making);
@@ -971,7 +1083,7 @@ fn looked(
     ..state.clone()
   };
   let Ok(at) = state_2.at.whisper();
-  let Ok(whisper) = is(&state_2, &at);
+  let Ok(whisper) = state_2.presence(&at);
 
   match whisper {
     Found::Absent | Found::There => {
@@ -1025,15 +1137,15 @@ fn backend_detected(
     report: opening.clone(),
     ..state.clone()
   };
-  let Ok(stepped) = with_step(&state_2, Step::Working(left.clone()));
-  let Ok(going) = next_effects(&state_2, &left);
+  let Ok((step, next)) = next_work(&state_2, left.iter());
+  let Ok(stepped) = with_step(&state_2, step);
 
   Transition::new(
     stepped,
     opening
-      .iter()
-      .map(|line| Effect::Print(line.clone()))
-      .chain(going)
+      .into_iter()
+      .map(Effect::Print)
+      .chain([next])
       .collect(),
   )
 }
@@ -1043,44 +1155,17 @@ fn working(
   left: &[Work],
   event: &Event<CompareEvent>,
 ) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
-  let rest: Vec<Work> = left.iter().skip(1).cloned().collect();
-
   let Ok(line) = working_line(left, event);
+  let printed = match line {
+    Some(answer) => answer,
+    None => return Transition::without_effects(state.clone()),
+  };
+  let mut updated = state.clone();
+  updated.report.push(printed.clone());
+  let Ok((step, next)) = next_work(&updated, left.iter().skip(1));
+  let Ok(stepped) = with_step(&updated, step);
 
-  match line {
-    None => Transition::without_effects(state.clone()),
-    Some(line_2) => {
-      let mut report = state.report.clone();
-      report.push(line_2.clone());
-
-      let state_2 = Comparing {
-        report,
-        ..state.clone()
-      };
-      let (step, next) = match rest.len() {
-        1.. => {
-          let Ok(going) = next_effects(&state_2, &rest);
-
-          (Step::Working(rest), going)
-        }
-        0 => {
-          let Ok(written) = write_report(&state_2);
-          let step = Step::WritingReport {
-            at: written.path.clone(),
-          };
-
-          (step, vec![Effect::Write(written)])
-        }
-      };
-
-      let Ok(stepped) = with_step(&state_2, step);
-
-      Transition::new(
-        stepped,
-        std::iter::once(Effect::Print(line_2)).chain(next).collect(),
-      )
-    }
-  }
+  Transition::new(stepped, vec![Effect::Print(printed), next])
 }
 
 fn working_line(left: &[Work], event: &Event<CompareEvent>) -> Result<Option<String>, Never> {
@@ -1099,23 +1184,38 @@ fn working_line(left: &[Work], event: &Event<CompareEvent>) -> Result<Option<Str
   })
 }
 
-fn next_effects(state: &Comparing, left: &[Work]) -> Result<Vec<Effect<CompareEffect>>, Never> {
-  Ok(match left.first() {
-    Some(Work::Detect(clip)) => {
-      let Ok(detecting) = detecting(state, *clip);
-
-      vec![Effect::Custom(CompareEffect::Ran(detecting))]
-    }
-    Some(Work::Hear(hear)) => {
-      let Ok(hearing) = whisper_arguments(state, *hear);
-
-      match hearing {
-        Some(arguments) => vec![Effect::Custom(CompareEffect::Timed(arguments))],
-        None => Vec::new(),
+fn next_work<'a>(
+  state: &Comparing,
+  mut remaining: impl Iterator<Item = &'a Work>,
+) -> Result<(Step, Effect<CompareEffect>), Never> {
+  let next = remaining.find_map(|work| {
+    let effect = match work {
+      Work::Detect(clip) => {
+        let Ok(arguments) = detecting(state, *clip);
+        CompareEffect::Ran(arguments)
       }
+      Work::Hear(hear) => {
+        let Ok(available) = whisper_arguments(state, *hear);
+        let arguments = available?;
+        CompareEffect::Timed(arguments)
+      }
+    };
+    Some((work, effect))
+  });
+
+  match next {
+    Some((work, effect)) => {
+      let pending = std::iter::once(work).chain(remaining).cloned().collect();
+      Ok((Step::Working(pending), Effect::Custom(effect)))
     }
-    None => Vec::new(),
-  })
+    None => {
+      let Ok(written) = write_report(state);
+      let step = Step::WritingReport {
+        at: written.path.clone(),
+      };
+      Ok((step, Effect::Write(written)))
+    }
+  }
 }
 
 fn write_report(state: &Comparing) -> Result<FileWrite, Never> {
@@ -1165,19 +1265,18 @@ pub fn fetches(at: &Where) -> Result<Vec<(String, CommandPath)>, Never> {
 pub fn missing_downloads(state: &Comparing) -> Result<Vec<(String, CommandPath)>, Never> {
   let Ok(fetches) = fetches(&state.at);
 
-  Ok(
-    fetches
-      .into_iter()
-      .reject(|(_, into)| {
-        let Ok(is) = is(state, into);
+  let mut missing = Vec::new();
 
-        !match is {
-          Found::Absent => true,
-          Found::There | Found::Runnable => false,
-        }
-      })
-      .collect(),
-  )
+  for (from, into) in fetches {
+    let Ok(found) = state.presence(&into);
+
+    match found {
+      Found::Absent => missing.push((from, into)),
+      Found::There | Found::Runnable => {}
+    }
+  }
+
+  Ok(missing)
 }
 
 pub fn everything(at: &Where) -> Result<Vec<CommandPath>, Never> {
@@ -1230,7 +1329,7 @@ fn recorded(state: &Comparing) -> Result<Vec<u32>, Never> {
   for (at, clip) in CLIPS.iter().enumerate() {
     let Ok(at_2) = fitted(at);
     let Ok(clip_2) = state.at.clip(clip.name);
-    let Ok(is) = is(state, &clip_2);
+    let Ok(is) = state.presence(&clip_2);
 
     match is {
       Found::Absent => {}
@@ -1241,50 +1340,45 @@ fn recorded(state: &Comparing) -> Result<Vec<u32>, Never> {
   Ok(every)
 }
 
-fn is(state: &Comparing, at: &CommandPath) -> Result<Found, Never> {
-  let seen = state
-    .there
-    .iter()
-    .find(|seen| &seen.at == at)
-    .map(|seen| seen.is);
+impl Candidate {
+  fn at_path(seen: &[Self], path: &CommandPath) -> Result<Option<Found>, Never> {
+    let lookup = first_by_key(seen, path, |candidate| &candidate.at);
+    let Ok(found) = console_core_schema::Effect::run(lookup, &mut ());
+    Ok(found.map(|candidate| candidate.is))
+  }
+}
 
-  Ok(match seen {
-    Some(is) => is,
-    None => Found::Absent,
-  })
+impl Comparing {
+  fn presence(&self, path: &CommandPath) -> Result<Found, Never> {
+    let Ok(seen) = Candidate::at_path(&self.there, path);
+    Ok(match seen {
+      Some(found) => found,
+      None => Found::Absent,
+    })
+  }
 }
 
 pub fn graphics(said: &str) -> Result<Option<String>, Never> {
-  Ok(
-    said
-      .lines()
-      .find(|line| {
-        line.strip_prefix(CARD).is_some_and(|_| {
-          line.get(CARD.len()..).is_some_and(|rest| {
-            rest
-              .chars()
-              .next()
-              .is_some_and(|first| first.is_ascii_digit())
-          })
-        })
-      })
-      .map(str::to_string),
-  )
+  Ok(said.lines().find_map(|line| {
+    let device = line.strip_prefix(CARD)?;
+
+    match device.as_bytes().first() {
+      Some(b'0'..=b'9') => Some(line.to_owned()),
+      Some(_) | None => None,
+    }
+  }))
 }
 
 pub fn detected(said: &str) -> Result<Option<String>, Never> {
-  Ok(
-    said
-      .lines()
-      .flat_map(|line| line.split_once(DETECTING))
-      .map(|(_, rest)| {
-        rest
-          .chars()
-          .take_while(char::is_ascii_lowercase)
-          .collect::<String>()
-      })
-      .rfind(|word| !word.is_empty()),
-  )
+  Ok(said.lines().rev().find_map(|line| {
+    let (_, rest) = line.split_once(DETECTING)?;
+    let language: String = rest.chars().take_while(char::is_ascii_lowercase).collect();
+
+    match language.len() {
+      0 => None,
+      1.. => Some(language),
+    }
+  }))
 }
 
 pub fn plainly(said: &str) -> Result<String, Never> {
@@ -1299,9 +1393,10 @@ fn header(clip: u32, said: &str) -> Result<String, Never> {
   };
 
   let Ok(spoken) = language(clip);
-  let wrong = match Equality::from(guessed == spoken) {
-    Equality::Equal => "",
-    Equality::Unequal => "   <-- wrong",
+  let Ok(relation) = Identity::<&str>::SCHEMA.equivalent(&guessed.as_str(), &spoken);
+  let wrong = match relation {
+    Equivalence::Equal => "",
+    Equivalence::Different => "   <-- wrong",
   };
 
   let Ok(named) = name(clip);
@@ -1382,8 +1477,8 @@ pub fn whisper_arguments(state: &Comparing, hear: Hear) -> Result<Option<Vec<Str
     let Ok(language) = language(clip);
     let Ok(llama) = state.at.llama();
     let Ok(whisper) = state.at.whisper();
-    let Ok(has_file) = is(state, &file);
-    let Ok(has_llama) = is(state, &llama);
+    let Ok(has_file) = state.presence(&file);
+    let Ok(has_llama) = state.presence(&llama);
     let Ok(model_file) = shown(&file);
     let Ok(heard_2) = shown(&heard);
 
@@ -1591,12 +1686,27 @@ fn badly(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsMultiply;
-  use console_core_iteration::reject::*;
   use console_core_state_machine::run;
   use console_program_contract::Answer;
 
   use super::*;
+
+  #[test]
+  fn inspection_results_cannot_restart_a_build_or_replace_a_recording() {
+    let Ok(comparing) = holding(Vec::new());
+    let event = Event::Custom(CompareEvent::Looked(Vec::new()));
+
+    for step in [
+      Step::Setting,
+      Step::Recording(vec![0], RecordingPhase::Recording),
+      Step::Finished,
+    ] {
+      let Ok(waiting) = with_step(&comparing, step);
+      let Ok(ignored) = decide(&waiting, &event);
+      assert_eq!(ignored.state, waiting);
+      assert!(ignored.effects.is_empty());
+    }
+  }
 
   #[test]
   fn a_report_is_announced_only_after_the_write_succeeds() -> Result<(), Never> {
@@ -1812,15 +1922,12 @@ mod tests {
 
     let Ok(effects) = said.effects();
 
-    assert!(
-      effects
-        .iter()
-        .all(|effect| !matches!(effect, Effect::Custom(CompareEffect::Timed(_)))),
-      "it measured something with nothing recorded"
-    );
     assert!(matches!(
-      effects.last(),
-      Some(Effect::Stop(Exit::Failure(_)))
+      effects.as_slice(),
+      [
+        Effect::Custom(CompareEffect::Look(_)),
+        Effect::Stop(Exit::Failure(_))
+      ]
     ));
   }
 
@@ -1829,48 +1936,95 @@ mod tests {
     let Ok(everything_there) = everything_there();
     let Ok(state) = holding(everything_there);
     let Ok(left) = walking(&state);
-    assert_eq!(
-      left
-        .iter()
-        .reject(|work| !matches!(work, Work::Detect(_)))
-        .count(),
-      CLIPS.len()
-    );
-    assert_eq!(
-      left
-        .iter()
-        .reject(|work| !matches!(work, Work::Hear(_)))
-        .count(),
-      CLIPS.len().within_limits_multiply(MODELS.len())
-    );
+    let mut tasks = left.iter();
+
+    for (clip, _) in (0u32..).zip(&CLIPS) {
+      assert_eq!(tasks.next(), Some(&Work::Detect(clip)));
+
+      for (model, _) in (0u32..).zip(&MODELS) {
+        assert_eq!(tasks.next(), Some(&Work::Hear(Hear { clip, model })));
+      }
+    }
+
+    assert!(tasks.next().is_none());
+  }
+
+  fn without(path: &CommandPath) -> Result<Vec<Candidate>, Never> {
+    let Ok(every) = everything_there();
+    let mut present = Vec::new();
+
+    for candidate in every {
+      match Identity::<CommandPath>::SCHEMA.equivalent(&candidate.at, path) {
+        Ok(Equivalence::Equal) => {}
+        Ok(Equivalence::Different) => present.push(candidate),
+      }
+    }
+
+    Ok(present)
   }
 
   #[test]
   fn a_clip_that_was_never_recorded_is_skipped_rather_than_measured_as_silence() {
     let Ok(at) = place();
-    let Ok(mut there) = everything_there();
-
     let Ok(tones) = at.clip("th-tones");
 
-    there.retain(|seen| seen.at != tones);
+    let Ok(there) = without(&tones);
 
     let Ok(holding) = holding(there);
     let Ok(left) = walking(&holding);
 
     assert!(
-      left.iter().all(|work| !matches!(work, Work::Detect(6))),
+      !left.contains(&Work::Detect(6)),
       "a clip no one recorded was read anyway"
     );
   }
 
   #[test]
+  fn missing_models_cannot_strand_a_clip_or_its_report() {
+    let Ok(at) = place();
+    let Ok(turbo) = at.model(crate::MODEL);
+    let Ok(present) = all_of(&[turbo], Found::There);
+    let Ok(state) = holding(present);
+    let available = Work::Hear(Hear { clip: 0, model: 0 });
+    let missing = Work::Hear(Hear { clip: 0, model: 2 });
+    let pending = vec![
+      Work::Detect(0),
+      missing.clone(),
+      available.clone(),
+      missing.clone(),
+    ];
+    let Ok(waiting) = with_step(&state, Step::Working(pending));
+    let detected = Event::Custom(CompareEvent::Output(
+      "auto-detected language: en".to_owned(),
+    ));
+    let Ok(measuring) = Compare::transition(waiting, detected);
+    assert_eq!(
+      measuring.state.step,
+      Step::Working(vec![available, missing])
+    );
+    assert!(matches!(
+      measuring.effects.as_slice(),
+      [Effect::Print(_), Effect::Custom(CompareEffect::Timed(_))]
+    ));
+    let measured = Event::Custom(CompareEvent::Timed(Timing {
+      first: 20,
+      best: 10,
+      said: "Settings".to_owned(),
+    }));
+    let Ok(writing) = Compare::transition(measuring.state, measured);
+    assert!(matches!(writing.state.step, Step::WritingReport { .. }));
+    assert!(matches!(
+      writing.effects.as_slice(),
+      [Effect::Print(_), Effect::Write(_)]
+    ));
+  }
+
+  #[test]
   fn a_model_that_was_never_fetched_is_not_run() {
     let Ok(at) = place();
-    let Ok(mut there) = everything_there();
-
     let Ok(large) = at.model("ggml-large-v3.bin");
 
-    there.retain(|seen| seen.at != large);
+    let Ok(there) = without(&large);
 
     let Ok(state) = holding(there);
     let Ok(unheard) = whisper_arguments(&state, Hear { clip: 0, model: 2 });
@@ -1885,11 +2039,9 @@ mod tests {
   #[test]
   fn the_second_model_is_not_run_when_the_engine_for_it_was_never_built() {
     let Ok(at) = place();
-    let Ok(mut there) = everything_there();
-
     let Ok(llama) = at.llama();
 
-    there.retain(|seen| seen.at != llama);
+    let Ok(there) = without(&llama);
 
     let Ok(holding) = holding(there);
     let Ok(hearing) = whisper_arguments(&holding, Hear { clip: 0, model: 3 });
@@ -1905,15 +2057,13 @@ mod tests {
     let Ok(hearing) = whisper_arguments(&holding, Hear { clip: 2, model: 0 });
     let arguments = hearing.ok_or("whisper is not asked to hear the clip")?;
 
-    assert!(
-      arguments
-        .windows(2)
-        .any(|pair| pair == ["--language".to_string(), "th".to_string()])
-    );
-    assert!(
-      arguments
-        .windows(2)
-        .any(|pair| pair == ["--threads".to_string(), THREADS.to_string()])
+    assert_eq!(
+      arguments.get(5..9),
+      Some(
+        ["--language", "th", "--threads", THREADS]
+          .map(str::to_owned)
+          .as_slice()
+      )
     );
 
     Ok(())
@@ -1925,6 +2075,32 @@ mod tests {
 
     assert_eq!(detected(said), Ok(Some("nl".to_string())));
     assert_eq!(detected("nothing about it"), Ok(None));
+  }
+
+  #[test]
+  fn an_unrelated_file_observation_cannot_finish_the_engine_check() {
+    let Ok(build) = given(Task::Build);
+    let Ok(initial) = Compare::initial_transition(&build, None);
+    let Ok(opened) = Compare::transition(initial.state, Event::Opened);
+    let Ok(whisper) = build.at.whisper();
+    let stale = Event::Custom(CompareEvent::Looked(vec![Candidate {
+      at: whisper,
+      is: Found::Runnable,
+    }]));
+    let Ok(ignored) = Compare::transition(opened.state.clone(), stale);
+    assert_eq!(ignored.state, opened.state);
+    assert!(ignored.effects.is_empty());
+  }
+
+  #[test]
+  fn the_last_valid_language_and_first_numbered_device_are_selected() {
+    let lines = "auto-detected language: en\nauto-detected language: th (p = 0.9)\nauto-detected language: ?";
+    assert_eq!(detected(lines), Ok(Some("th".to_owned())));
+    let devices = "ggml_vulkan: none\nggml_vulkan: 1 = GPU\nggml_vulkan: 2 = GPU";
+    assert_eq!(
+      graphics(devices),
+      Ok(Some("ggml_vulkan: 1 = GPU".to_owned()))
+    );
   }
 
   #[test]
@@ -1950,10 +2126,8 @@ mod tests {
       assert!(into.as_ref().starts_with(&at.kept));
     }
 
-    assert!(
-      every.iter().any(|(from, _)| from.contains(QWEN_MMPROJ)),
-      "the second engine's projector was never fetched"
-    );
+    let Ok(projector) = at.model(QWEN_MMPROJ);
+    assert!(every.contains(&(format!("{QWEN_FROM}/{QWEN_MMPROJ}"), projector)));
   }
 
   #[test]
@@ -1979,25 +2153,21 @@ mod tests {
     );
 
     let Ok(effects) = said.effects();
-    let set_aside = effects
-      .iter()
-      .flat_map(|effect| match effect {
-        Effect::Stream(runs) | Effect::Run(runs) => runs.arguments.as_slice(),
-        Effect::Prompt(_)
-        | Effect::Fork(_)
-        | Effect::Interrupt(_)
-        | Effect::Spawn(_)
-        | Effect::Subscribe(_)
-        | Effect::Unsubscribe(_)
-        | Effect::Write(_)
-        | Effect::Notify(_)
-        | Effect::Print(_)
-        | Effect::Stop(_)
-        | Effect::Custom(_) => &[],
-      })
-      .any(|word| word.ends_with(".coming"));
-
-    assert!(set_aside, "a model was written straight onto its own name");
+    let Ok(destination) = at.model(crate::MODEL);
+    let temporary = format!("{}.coming", destination.0);
+    let url = format!("{WHISPER_FROM}/{}", crate::MODEL);
+    let Ok(download) = Command::external(
+      console_core_external_programs::Program::Curl,
+      &[
+        "--location",
+        "--fail",
+        "--progress-bar",
+        "--output",
+        &temporary,
+        &url,
+      ],
+    );
+    assert_eq!(effects.last(), Some(&Effect::Stream(download)));
   }
 
   #[test]
@@ -2024,12 +2194,15 @@ mod tests {
 
     let Ok(effects) = said.effects();
 
-    assert!(
-            effects.iter().all(|effect| !matches!(effect, Effect::Stream(runs)
-                if runs.program == console_program_contract::Executable::External(console_core_external_programs::Program::Curl))),
-            "it fetched a model it already had"
-        );
-    assert!(matches!(effects.last(), Some(Effect::Stop(Exit::Success))));
+    assert!(matches!(
+      effects.as_slice(),
+      [
+        Effect::Run(_),
+        Effect::Print(_),
+        Effect::Custom(CompareEffect::Look(_)),
+        Effect::Stop(Exit::Success)
+      ]
+    ));
   }
 
   #[test]
@@ -2052,12 +2225,15 @@ mod tests {
 
     let Ok(effects) = said.effects();
 
-    assert!(
-      effects
-        .iter()
-        .all(|effect| !matches!(effect, Effect::Stream(_))),
-      "it built an engine that was already there"
-    );
+    assert!(matches!(
+      effects.as_slice(),
+      [
+        Effect::Print(_),
+        Effect::Custom(CompareEffect::Look(_)),
+        Effect::Print(_),
+        Effect::Stop(Exit::Success)
+      ]
+    ));
   }
 
   #[test]
@@ -2067,10 +2243,9 @@ mod tests {
 
     let arguments = cloning.arguments;
 
-    assert!(
-      arguments
-        .windows(2)
-        .any(|pair| pair == ["--branch".to_string(), LLAMA_AT.to_string()])
+    assert_eq!(
+      arguments.get(4..6),
+      Some(["--branch", LLAMA_AT].map(str::to_owned).as_slice())
     );
     assert!(LLAMA_AT.starts_with('v'), "{LLAMA_AT} does not name a tag");
   }

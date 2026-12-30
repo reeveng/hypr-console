@@ -26,6 +26,7 @@ console-defaults.workspace = true
 console-core-time.workspace = true
 console-core-arguments.workspace = true
 console-core-never.workspace = true
+console-core-words.workspace = true
 console-core-number-conversion.workspace = true
 console-core-places.workspace = true
 console-location.workspace = true

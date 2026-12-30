@@ -222,19 +222,21 @@ impl<K> Batch<'_, K> {
     let shaders = u32::try_from(self.shaders.len()).map_err(|_| invalid())?;
     let passes = u32::try_from(self.passes.len()).map_err(|_| invalid())?;
 
-    let invalid_dimensions = self.arena_words == 0
-      || self.arena_words > MAX_WORDS
-      || inputs > self.arena_words
-      || self.output.start > self.output.end
-      || self.output.end > self.arena_words
-      || shaders == 0
-      || shaders > MAX_SHADERS
-      || passes == 0
-      || passes > MAX_PASSES
-      || self
-        .passes
-        .iter()
-        .any(|pass| pass.shader >= shaders || pass.groups.contains(&0));
+    let invalid_dimensions = match (
+      (1..=MAX_WORDS).contains(&self.arena_words),
+      inputs <= self.arena_words,
+      (self.output.start..=self.arena_words).contains(&self.output.end),
+      (1..=MAX_SHADERS).contains(&shaders),
+      (1..=MAX_PASSES).contains(&passes),
+    ) {
+      (true, true, true, true, true) => self.passes.iter().any(|pass| {
+        !matches!(
+          (pass.shader < shaders, pass.groups.contains(&0)),
+          (true, false)
+        )
+      }),
+      _ => true,
+    };
 
     (!invalid_dimensions)
       .then_some([

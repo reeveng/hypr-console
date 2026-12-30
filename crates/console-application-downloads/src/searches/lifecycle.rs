@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, btree_map::Entry};
 
 use console_actor::Actor;
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 
 use crate::looking::Looked;
 use crate::standing::{Downloads, SearchFailure, SearchId};
@@ -69,7 +71,7 @@ impl EffectDependencies for Effect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
       Self::Launch { .. } | Self::Interrupt(_) | Self::ReapAll => &[Service::Process],
-      Self::Publish { .. } => &[],
+      Self::Publish { .. } => &[Service::FileSystem, Service::Panels],
     })
   }
 }
@@ -137,40 +139,42 @@ impl Permission {
   pub(super) fn check(&self, state: &State, effect: &Effect) -> Result<(), Denied> {
     let required = match (state, effect) {
       (State::Closed, Effect::ReapAll) => Self::ReapAll,
-      (State::Open(pending), Effect::Launch { key, kind, .. }) => {
-        Self::check_launch(pending, key, kind)?;
-
-        Self::Launch(*key, *kind)
-      }
-      (State::Open(pending), Effect::Interrupt(key)) => {
-        let job = pending.get(key).ok_or(Denied)?;
-
-        match job.status {
-          Status::Cancelling => Self::Interrupt(*key),
-          Status::Running => return Err(Denied),
-        }
-      }
-      (
-        State::Open(pending),
-        Effect::Publish {
-          key, destination, ..
-        },
-      ) => {
-        pending.get(key).is_none().then_some(()).ok_or(Denied)?;
-
-        Self::Publish(*key, destination.kind)
-      }
-      (State::Closed, _) | (State::Open(_), Effect::ReapAll) => return Err(Denied),
+      (State::Open(pending), _) => Self::required(pending, effect)?,
+      (State::Closed, _) => return Err(Denied),
     };
 
     (self == &required).then_some(()).ok_or(Denied)
+  }
+
+  fn required(pending: &BTreeMap<Key, Pending>, effect: &Effect) -> Result<Self, Denied> {
+    match effect {
+      Effect::Launch { key, kind, .. } => Self::check_launch(pending, key, kind),
+      Effect::Interrupt(key) => Self::check_interrupt(pending, key),
+      Effect::Publish {
+        key, destination, ..
+      } => pending
+        .get(key)
+        .is_none()
+        .then_some(Self::Publish(*key, destination.kind))
+        .ok_or(Denied),
+      Effect::ReapAll => Err(Denied),
+    }
+  }
+
+  fn check_interrupt(pending: &BTreeMap<Key, Pending>, key: &Key) -> Result<Self, Denied> {
+    let job = pending.get(key).ok_or(Denied)?;
+
+    match job.status {
+      Status::Cancelling => Ok(Self::Interrupt(*key)),
+      Status::Running => Err(Denied),
+    }
   }
 
   fn check_launch(
     pending: &BTreeMap<Key, Pending>,
     key: &Key,
     kind: &Kind,
-  ) -> Result<(), Denied> {
+  ) -> Result<Self, Denied> {
     let job = pending.get(key).ok_or(Denied)?;
 
     match job.status {
@@ -180,7 +184,7 @@ impl Permission {
       Status::Cancelling => return Err(Denied),
     }
 
-    Ok(())
+    Ok(Self::Launch(*key, *kind))
   }
 }
 
@@ -189,7 +193,18 @@ pub(super) struct Denied;
 
 pub(super) struct Lifecycle;
 
-impl Machine for Lifecycle {
+#[doc = "Owner = Download search worker"]
+#[doc = "Lifetime = 1 search owner session"]
+#[doc = "Cost = 1 pending job per tab and search identifier"]
+#[doc = "Failure = Launch failures return through Finished."]
+#[doc = "Recovery = Cancel the active process or close and reap all children."]
+#[doc = "Late events = Only registered completions publish. Closed workers ignore later requests."]
+#[doc = "Authorize Initialize by search owner -> none"]
+#[doc = "Authorize Start by search coordinator -> Launch"]
+#[doc = "Authorize Cancel by search coordinator -> Interrupt"]
+#[doc = "Authorize Finished by process observer -> Publish"]
+#[doc = "Authorize Close by search owner -> ReapAll"]
+impl SingleEffectMachine for Lifecycle {
   type Input = ();
   type State = State;
   type Request = Request;
@@ -198,26 +213,27 @@ impl Machine for Lifecycle {
   fn initialize(
     _input: &(),
     _previous: Option<State>,
-    _effects: &mut Queue<Effect>,
-  ) -> Result<State, Never> {
-    Ok(State::Open(BTreeMap::new()))
+  ) -> Result<SingleTransition<State, Effect>, Never> {
+    Ok(SingleTransition {
+      state: State::Open(BTreeMap::new()),
+      effect: None,
+    })
   }
 
-  fn handle(state: State, request: Request, effects: &mut Queue<Effect>) -> Result<State, Never> {
-    match (state, request) {
-      (State::Closed, _) => Ok(State::Closed),
-      (State::Open(_), Request::Close) => {
-        let Ok(()) = effects.offer(Effect::ReapAll);
-
-        Ok(State::Closed)
-      }
+  fn handle(state: State, request: Request) -> Result<SingleTransition<State, Effect>, Never> {
+    let (next, effect) = match (state, request) {
+      (State::Closed, _) => (State::Closed, None),
+      (State::Open(_), Request::Close) => (State::Closed, Some(Effect::ReapAll)),
       (State::Open(mut pending), input) => {
-        let Ok(effect) = update(&mut pending, input);
-        let Ok(()) = effects.offer_all(effect);
-
-        Ok(State::Open(pending))
+        let Ok(work) = update(&mut pending, input);
+        (State::Open(pending), work)
       }
-    }
+    };
+
+    Ok(SingleTransition {
+      state: next,
+      effect,
+    })
   }
 }
 
@@ -230,18 +246,7 @@ fn update(
       key,
       destination,
       word,
-    } => match pending.entry(key) {
-      Entry::Occupied(_) => None,
-      Entry::Vacant(entry) => {
-        let kind = destination.kind;
-        entry.insert(Pending {
-          destination,
-          status: Status::Running,
-        });
-
-        Some(Effect::Launch { key, kind, word })
-      }
-    },
+    } => return start_pending(pending, key, destination, word),
     Request::Cancel(key) => {
       let Ok(selected_pending) = update_pending(pending, key);
       selected_pending
@@ -252,6 +257,25 @@ fn update(
       result,
     }),
     Request::Close => None,
+  })
+}
+
+fn start_pending(
+  pending: &mut BTreeMap<Key, Pending>,
+  key: Key,
+  destination: Destination,
+  word: String,
+) -> Result<Option<Effect>, Never> {
+  Ok(match pending.entry(key) {
+    Entry::Occupied(_) => None,
+    Entry::Vacant(entry) => {
+      let kind = destination.kind;
+      entry.insert(Pending {
+        destination,
+        status: Status::Running,
+      });
+      Some(Effect::Launch { key, kind, word })
+    }
   })
 }
 

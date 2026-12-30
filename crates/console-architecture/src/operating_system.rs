@@ -3,7 +3,7 @@
 use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cargo_metadata::{DependencyKind, Metadata, Package};
+use cargo_metadata::{Metadata, Package};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_state_machine::SingleEffectMachine;
@@ -17,12 +17,8 @@ const SHARED: &[&str] = &[
   "console-core-networking",
   "console-network-service",
   "console-kernel",
-  "console-kernel-files",
   "console-kernel-handles",
-  "console-kernel-programs",
-  "console-kernel-software",
   "console-kernel-paravirtual-devices",
-  "console-kernel-site-isolation",
   "console-real-time-communication",
   "console-program-contract",
   "console-program-lifetime",
@@ -31,6 +27,7 @@ const SHARED: &[&str] = &[
   "console-operating-system-calendar",
   "console-operating-system-compute",
   "console-operating-system-file-watching",
+  "console-operating-system-keyboard",
   "console-operating-system-processor-budget",
   "console-operating-system-resource-usage",
   "console-operating-system-wall-clock",
@@ -241,13 +238,8 @@ fn platform_packages<'workspace>(
 }
 
 fn normal_dependencies(package: &Package) -> Result<impl Iterator<Item = &str>, Never> {
-  Ok(
-    package
-      .dependencies
-      .iter()
-      .reject(|dependency| dependency.kind != DependencyKind::Normal)
-      .map(|dependency| dependency.name.as_str()),
-  )
+  let Ok(dependencies) = crate::facts::normal_dependencies(package);
+  Ok(dependencies.map(|dependency| dependency.name.as_str()))
 }
 
 fn ipc_transitions() -> Result<String, Never> {

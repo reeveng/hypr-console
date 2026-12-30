@@ -16,6 +16,7 @@
 //! `rows` is the screen and has never seen a machine. `mapping-panel` is the
 //! screen with one, and `console-input-binding-prompt` captures the shortcut.
 
+pub mod capture;
 pub mod card;
 pub mod rows;
 pub mod table;
@@ -27,6 +28,7 @@ console_core_failures::failure! {
   #[derive(Debug)]
   pub enum Unmapped {
     NoOnes => "can't identify this controller",
+    Defaults(fault: console_input_bindings::Unbound) => "encoding default shortcuts: {fault}",
     InvalidWorkspaceName =>
       "Enter a separate special workspace name. Quick Workspace has its own shortcut row.",
     Holding(at: std::path::PathBuf, fault: std::io::Error) => ("{}: {fault}", at.display()),
@@ -35,6 +37,8 @@ console_core_failures::failure! {
     Reading(at: std::path::PathBuf, said: String) => ("reading {}: {said}", at.display()),
     Decoding(at: std::path::PathBuf, said: console_input_bindings::Unbound) =>
       ("reading {}: {said}", at.display()),
+    Encoding(at: std::path::PathBuf, said: console_input_bindings::Unbound) =>
+      ("writing {}: {said}", at.display()),
     Writing(said: console_core_atomic_writes::Unwritten) => "{said}",
   }
 }

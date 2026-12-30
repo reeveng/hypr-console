@@ -31,7 +31,6 @@
 //! including what is still written by hand.
 
 use crate::up_to_date::UpToDate;
-use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -48,20 +47,6 @@ use crate::machine;
 use crate::machines;
 use crate::manifest::{Configuration, Manifest, Reading, Section, Written};
 use crate::unapplied::Unapplied;
-
-enum AtticContents {
-  Matches,
-  Differs,
-}
-
-impl From<bool> for AtticContents {
-  fn from(matches: bool) -> Self {
-    match matches {
-      true => Self::Matches,
-      false => Self::Differs,
-    }
-  }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Left {
@@ -123,17 +108,22 @@ pub fn leftovers(
     let Ok(held) = current_entries(&one.manifest);
 
     for (holds, placed) in held {
-      let once = placed
-        == Left::File {
-          declared: holds.clone(),
+      match placed {
+        Left::File {
           written: Written::Once,
-        };
-
-      match (ever.contains_key(&holds), once) {
-        (false, _) | (true, true) => {
+          ..
+        } => {
           ever.insert(holds, placed);
         }
-        (true, false) => {}
+        Left::File {
+          written: Written::Always,
+          ..
+        }
+        | Left::Program(_)
+        | Left::Enabled(_)
+        | Left::Masked(_) => {
+          ever.entry(holds).or_insert(placed);
+        }
       }
     }
   }
@@ -141,9 +131,12 @@ pub fn leftovers(
   Ok(
     ever
       .into_iter()
-      .reject(|(holds, _)| held_now.contains_key(holds))
-      .reject(|(holds, _)| answered.contains(holds))
-      .map(|(_, placed)| placed)
+      .flat_map(
+        |(holds, placed)| match (held_now.get(&holds), answered.get(&holds)) {
+          (None, None) => Some(placed),
+          (Some(_), _) | (_, Some(_)) => None,
+        },
+      )
       .collect(),
   )
 }
@@ -283,11 +276,16 @@ impl<'a> AtticEntry<'a> {
       )
     };
     let _name = relative.file_name().ok_or_else(invalid)?;
-    relative
-      .components()
-      .all(|part| matches!(part, Component::Normal(_)))
-      .then_some(())
-      .ok_or_else(invalid)?;
+
+    for part in relative.components() {
+      match part {
+        Component::Normal(_) => {}
+        Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => {
+          return Err(invalid());
+        }
+      }
+    }
+
     (!relative.as_os_str().as_encoded_bytes().contains(&0))
       .then_some(Self(relative))
       .ok_or_else(invalid)
@@ -526,9 +524,9 @@ fn versions(root: &Path, recorded: &[Recorded], declared: &str) -> Result<Vec<Ve
     'files: for entry in files {
       let Ok(same) = whoevers(entry);
 
-      match AtticContents::from(same == declared) {
-        AtticContents::Matches => {}
-        AtticContents::Differs => continue 'files,
+      match UpToDate::contents(same.as_bytes(), declared.as_bytes()) {
+        Ok(UpToDate::Yes) => {}
+        Ok(UpToDate::No) => continue 'files,
       }
 
       let source = format!("files/{}", entry.trim_start_matches('/'));
@@ -698,6 +696,25 @@ pub(crate) mod tests {
       vec![Left::File {
         declared: "/home/@user@/.config/wofi/config".to_string(),
         written: Written::Always
+      }]
+    );
+
+    Ok(())
+  }
+
+  #[test]
+  fn the_once_policy_survives_earlier_and_later_home_aliases() -> Result<(), Failure> {
+    let first = recorded("[files]\n/home/ada/.settings\n")?;
+    let once = recorded("[files]\n/home/@user@/.settings once\n")?;
+    let last = recorded("[files]\n/home/grace/.settings\n")?;
+    let now = manifest("")?;
+    let Ok(left) = leftovers(&[first, once, last], &now, &BTreeSet::new());
+
+    assert_eq!(
+      left,
+      [Left::File {
+        declared: "/home/@user@/.settings".to_owned(),
+        written: Written::Once,
       }]
     );
 

@@ -159,7 +159,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn builtin_and_full_detection_share_catalog_order_and_configuration_effects() {
+    fn builtin_and_full_detection_share_catalogue_order_and_configuration_effects() {
         let registry = DetectorRegistry::pinned_mermaid_baseline();
         assert_eq!(
             registry.detector_ids().collect::<Vec<_>>(),

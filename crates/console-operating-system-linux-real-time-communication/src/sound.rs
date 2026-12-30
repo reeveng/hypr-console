@@ -105,15 +105,12 @@ impl Microphone {
     let result = LocalPipes::run(self.pipe.read_some(room, Duration::ZERO));
 
     match result {
-      Err(error)
-        if matches!(
-          error.kind(),
-          io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-        ) =>
-      {
-        return Ok(None);
+      Err(error) => {
+        return PIPE_BUSY
+          .contains(&error.kind())
+          .then_some(None)
+          .ok_or(error);
       }
-      Err(error) => return Err(error),
       Ok(0) => return Err(io::Error::other("The microphone stopped.")),
       Ok(bytes) => self.filled = self.filled.within_limits_add(bytes),
     }
@@ -154,15 +151,10 @@ impl Output {
     match LocalPipes::run(self.pipe.write_some(&data, Duration::from_millis(2))) {
       Ok(3840) => Ok(()),
       Ok(_) => Err(io::Error::from(io::ErrorKind::WriteZero)),
-      Err(error)
-        if matches!(
-          error.kind(),
-          io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-        ) =>
-      {
-        Ok(())
-      }
-      Err(error) => Err(error),
+      Err(error) => PIPE_BUSY.contains(&error.kind()).then_some(()).ok_or(error),
     }
   }
 }
+
+pub(super) const PIPE_BUSY: [io::ErrorKind; 2] =
+  [io::ErrorKind::TimedOut, io::ErrorKind::WouldBlock];

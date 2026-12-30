@@ -53,6 +53,17 @@ pub(crate) enum Report<'a> {
 
 pub(crate) struct Startup<'a>(PhantomData<&'a ()>);
 
+#[doc = "Owner = the startup job owns its attempted services"]
+#[doc = "Lifetime = 1 turn per service report"]
+#[doc = "Cost = 1 operation per turn"]
+#[doc = "Failure = restore services after a failed health check"]
+#[doc = "Recovery = report restoration results to the manifest driver"]
+#[doc = "Late events = accept only the report for the current phase"]
+#[doc = "Authorize Initialize by manifest driver -> Reload"]
+#[doc = "Authorize Checked by health checker -> Restore"]
+#[doc = "Authorize ReloadAttempted by service manager -> Start"]
+#[doc = "Authorize Restored by restoration driver -> none"]
+#[doc = "Authorize Started by service manager -> Check"]
 impl<'a> SingleEffectMachine for Startup<'a> {
   type Input = ();
   type State = State;

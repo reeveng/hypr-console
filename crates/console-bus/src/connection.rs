@@ -49,13 +49,13 @@ use console_core_time::Duration;
 use console_core_time::ElapsedTime;
 use console_operating_system::unix_stream::LocalSocket;
 use console_operating_system_descriptors::{IoCondition, classify_io};
+use console_waiting::clock::Instant;
 use std::collections::VecDeque;
 use std::io;
 use std::net::Shutdown;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Instant;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -240,6 +240,27 @@ pub fn session_address<ConnectorService: Connector>()
   ConnectorService::session_address
 }
 
+impl LocalBus {
+  /// Authentication, match registration and idle reads share the worker's stop latch.
+  pub fn session_until(stop: &OwnedFd) -> impl Effect<Bus, ConnectionError, Self> {
+    move |local: &mut Self| local.open_session(Some(stop))
+  }
+
+  fn open_session(&mut self, stop: Option<&OwnedFd>) -> Result<Bus, ConnectionError> {
+    let Ok(address) = self.session_address();
+    let value = address.ok_or(ConnectionError::Nowhere)?;
+
+    Bus::at(
+      &value,
+      || {
+        let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+        clock_reading
+      },
+      stop,
+    )
+  }
+}
+
 impl Connector for LocalBus {
   #[cfg_attr(
     dylint_lib = "explicit026_env_read_once",
@@ -256,17 +277,7 @@ impl Connector for LocalBus {
   }
 
   fn session(&mut self) -> Result<Bus, ConnectionError> {
-    let Ok(address) = self.session_address();
-    let value = address.ok_or(ConnectionError::Nowhere)?;
-
-    Bus::at(
-      &value,
-      || {
-        let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
-        clock_reading
-      },
-      None,
-    )
+    self.open_session(None)
   }
 
   fn system(&mut self, stop: Option<&OwnedFd>) -> Result<Bus, ConnectionError> {
@@ -734,7 +745,10 @@ impl Receiver {
   }
 
   fn defer(&mut self, message: Message, bytes: u64) -> Result<(), ConnectionError> {
-    let total = self.inbox_bytes.within_limits_add(bytes);
+    let total = self
+      .inbox_bytes
+      .checked_add(bytes)
+      .ok_or(ConnectionError::InboxFull)?;
     let Ok(count) = fixed_index(self.inbox.len());
 
     use core::cmp::Ordering::{Equal, Greater, Less};
@@ -1295,7 +1309,7 @@ fn opened(value: &str) -> Result<UnixStream, ConnectionError> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn an_owned_shutdown_handle_stops_a_receiver_while_its_peer_is_open() -> io::Result<()> {
@@ -1378,13 +1392,18 @@ mod tests {
       serial: 2,
       ..Message::default()
     };
-    reader.defer(first.clone(), INBOX_BYTES.within_limits_subtract(1))?;
+    let first_charge = INBOX_BYTES
+      .checked_sub(1)
+      .ok_or(ConnectionError::InboxFull)?;
+    reader.defer(first.clone(), first_charge)?;
     reader.defer(second.clone(), 1)?;
     assert_eq!(Receiver::receive().run(&mut reader), Ok(first));
     assert_eq!(Receiver::receive().run(&mut reader), Ok(second));
     assert_eq!(reader.inbox_bytes, 0);
 
-    let too_large = INBOX_BYTES.within_limits_add(1);
+    let too_large = INBOX_BYTES
+      .checked_add(1)
+      .ok_or(ConnectionError::InboxFull)?;
     assert_eq!(
       reader.defer(Message::default(), too_large),
       Err(ConnectionError::InboxFull)

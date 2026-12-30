@@ -1,9 +1,9 @@
 //! Host services for the resident panel loop and its drawing workers.
 
+use console_waiting::clock::Instant;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::Instant;
 
 use console_concurrency::{HostWorkers, Workers};
 use console_core_never::Never;
@@ -35,13 +35,8 @@ pub struct DrawingLifetime {
   pub drawing: OwnedFd,
 }
 
+#[derive(Default)]
 pub struct LocalHost(HostWorkers);
-
-impl Default for LocalHost {
-  fn default() -> Self {
-    Self(HostWorkers::default())
-  }
-}
 
 impl MonotonicClock for LocalHost {
   type Instant = Instant;

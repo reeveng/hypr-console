@@ -59,7 +59,7 @@ sender and wakes the loop. There is no timer-based retry.
   fixed table of 256 logical layouts on each drawing thread. Normal runs
   up to 256 UTF-8 bytes qualify. A slot lookup checks the full text, font,
   weight and width. A collision causes a miss. Device scale belongs to
-  glyph rasterization. Installing another font catalog replaces the table.
+  glyph rasterization. Installing another font catalogue replaces the table.
 * [Pointer feedback](../../crates/console-panel-user-interface/src/surface/feedback.rs)
   needs a retained background with a valid marker boundary. Update the union
   of old and new damage. Fall back to a full paint when the device geometry,

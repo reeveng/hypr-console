@@ -707,7 +707,7 @@ pub(in crate::svg::parity) fn roughjs_prepare_paths_for_hand_drawn_solid_svg_pat
 ) -> Option<RoughPathPair> {
 
 
-    let geometry_paint = roughr::Srgba::new(0.0, 0.0, 0.0, 1.0);
+    let geometry_paint = roughr::Srgba::from([0.0, 0.0, 0.0, 1.0]);
     let reservation = admit_hand_drawn_path(
         target,
         svg_path_data,

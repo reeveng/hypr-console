@@ -12,7 +12,7 @@
 //! name where it does not. Asking every book for its title means opening every
 //! book, which is the library taking a second per hundred books to appear; so
 //! `books-catalog` asks once, outside the library, and writes the answers beside the
-//! covers it made, and the library reads that one file. A book the catalog has
+//! covers it made, and the library reads that one file. A book the catalogue has
 //! not reached yet is in the library under its file's name until it has.
 
 use console_core_iteration::reject::*;
@@ -23,8 +23,9 @@ use std::path::{Path, PathBuf};
 use console_core_atomic_writes::{Effect, Reader, Stored, filesystem};
 use console_core_never::Never;
 use console_core_places::Base;
+use console_core_search::{Catalogue, Match, Query, Term};
 
-pub const CATALOG: &str = "catalog";
+pub const CATALOGUE: &str = "catalog";
 
 pub struct FileName<'a>(Cow<'a, str>);
 
@@ -77,7 +78,7 @@ pub struct Book {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CatalogEntry {
+pub struct CatalogueEntry {
   pub title: String,
   pub cover: Option<PathBuf>,
 }
@@ -109,14 +110,14 @@ pub fn names<Files: filesystem::FileSystem>(
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn catalog<Files: Reader>(
+pub fn catalogue<Files: Reader>(
   at: &Path,
-) -> impl Effect<BTreeMap<String, CatalogEntry>, Never, Files> {
+) -> impl Effect<BTreeMap<String, CatalogueEntry>, Never, Files> {
   move |files: &mut Files| {
     let Ok(contents) = console_core_atomic_writes::read(at).run(files);
 
     match contents {
-      Stored::Text(text) => read_catalog(&text),
+      Stored::Text(text) => read_catalogue(&text),
       Stored::Absent | Stored::Failed(_) => Ok(BTreeMap::new()),
     }
   }
@@ -146,7 +147,7 @@ fn format_of_with_ending(ending: &String) -> Result<Option<Format>, Never> {
   })
 }
 
-pub fn read_catalog(text: &str) -> Result<BTreeMap<String, CatalogEntry>, Never> {
+pub fn read_catalogue(text: &str) -> Result<BTreeMap<String, CatalogueEntry>, Never> {
   let mut found = BTreeMap::new();
 
   for line in text.lines() {
@@ -160,7 +161,7 @@ pub fn read_catalog(text: &str) -> Result<BTreeMap<String, CatalogEntry>, Never>
 
         found.insert(
           name.to_string(),
-          CatalogEntry {
+          CatalogueEntry {
             title: title.to_string(),
             cover: cover_3,
           },
@@ -173,18 +174,18 @@ pub fn read_catalog(text: &str) -> Result<BTreeMap<String, CatalogEntry>, Never>
   Ok(found)
 }
 
-pub fn written_catalog(entries: &BTreeMap<String, CatalogEntry>) -> Result<String, Never> {
+pub fn written_catalogue(entries: &BTreeMap<String, CatalogueEntry>) -> Result<String, Never> {
   let mut text = String::new();
 
-  for (name, cataloged) in entries {
-    let cover = match &cataloged.cover {
+  for (name, catalogued) in entries {
+    let cover = match &catalogued.cover {
       Some(cover) => cover.display().to_string(),
       None => String::new(),
     };
 
     text.push_str(&format!(
       "{name}\t{}\t{cover}\n",
-      cataloged.title.replace(['\t', '\n'], " ")
+      catalogued.title.replace(['\t', '\n'], " ")
     ));
   }
 
@@ -194,7 +195,7 @@ pub fn written_catalog(entries: &BTreeMap<String, CatalogEntry>) -> Result<Strin
 pub fn books(
   folder: &Path,
   names: &[String],
-  catalog: &BTreeMap<String, CatalogEntry>,
+  catalogue: &BTreeMap<String, CatalogueEntry>,
 ) -> Result<Vec<Book>, Never> {
   let mut books = Vec::new();
 
@@ -210,7 +211,7 @@ pub fn books(
       None => continue,
     };
 
-    let Ok((title, cover)) = books_for_names(catalog, name);
+    let Ok((title, cover)) = books_for_names(catalogue, name);
 
     books.push(Book {
       path: folder.join(file_name),
@@ -221,17 +222,17 @@ pub fn books(
     });
   }
 
-  books.sort_by_key(|book| book.title.to_lowercase());
+  books.sort_by_cached_key(|book| book.title.to_lowercase());
 
   Ok(books)
 }
 
 fn books_for_names(
-  catalog: &BTreeMap<String, CatalogEntry>,
+  catalogue: &BTreeMap<String, CatalogueEntry>,
   name: &str,
 ) -> Result<(String, Option<PathBuf>), Never> {
-  Ok(match catalog.get(name) {
-    Some(cataloged) => (cataloged.title.clone(), cataloged.cover.clone()),
+  Ok(match catalogue.get(name) {
+    Some(catalogued) => (catalogued.title.clone(), catalogued.cover.clone()),
     None => {
       let Ok(title) = console_core_file_names::title(name);
 
@@ -240,13 +241,34 @@ fn books_for_names(
   })
 }
 
+#[derive(Default)]
+pub struct Shelf(Catalogue<Book>);
+
+impl Shelf {
+  pub fn new(books: Vec<Book>) -> Result<Self, Never> {
+    let mut titles = Catalogue::default();
+
+    for book in books {
+      let Ok(title) = Term::new(&book.title);
+      let Ok(()) = titles.add(book, [title]);
+    }
+
+    Ok(Self(titles))
+  }
+
+  pub fn search(&self, text: &str) -> Result<Vec<&Book>, Never> {
+    let Ok(query) = Query::new(text.trim());
+    self.0.matching(&query)
+  }
+}
+
 pub fn search<'a>(books: &'a [Book], search: &str) -> Result<Vec<&'a Book>, Never> {
-  let wanted = search.trim().to_lowercase();
+  let Ok(query) = Query::new(search.trim());
 
   Ok(
     books
       .iter()
-      .reject(|book| !book.title.to_lowercase().contains(&wanted))
+      .reject(|book| query.matches_text(&book.title) == Ok(Match::Absent))
       .collect(),
   )
 }
@@ -275,17 +297,17 @@ mod tests {
 
   #[test]
   fn the_library_is_the_books_in_the_folder_by_title_and_nothing_else() {
-    let mut catalog = BTreeMap::new();
-    catalog.insert(
+    let mut catalogue = BTreeMap::new();
+    catalogue.insert(
       "pg2701.epub".to_string(),
-      CatalogEntry {
+      CatalogueEntry {
         title: "Moby Dick".to_string(),
         cover: Some(PathBuf::from("/c/moby.jpg")),
       },
     );
 
     let Ok(names) = names(&["pg2701.epub", "notes.txt", "Akira_01.cbz", "manual.PDF"]);
-    let Ok(books) = books(Path::new("/b"), &names, &catalog);
+    let Ok(books) = books(Path::new("/b"), &names, &catalogue);
     let titles: Vec<(&str, Format)> = books
       .iter()
       .map(|book| (book.title.as_str(), book.format))
@@ -329,25 +351,39 @@ mod tests {
   }
 
   #[test]
-  fn the_catalog_is_read_back_as_it_was_written() {
+  fn searching_the_shelf_keeps_library_order_across_queries() {
+    let Ok(names) = names(&["A Cat.pdf", "Cat.epub", "Other.cbz"]);
+    let Ok(books) = books(Path::new("/b"), &names, &BTreeMap::new());
+    let Ok(shelf) = Shelf::new(books);
+    let Ok(found) = shelf.search(" CAT ");
+    let titles: Vec<_> = found.iter().map(|book| book.title.as_str()).collect();
+    assert_eq!(titles, ["A Cat", "Cat"]);
+    let Ok(all) = shelf.search("  ");
+    assert_eq!(all.len(), 3);
+    let Ok(none) = shelf.search("dog");
+    assert!(none.is_empty());
+  }
+
+  #[test]
+  fn the_catalogue_is_read_back_as_it_was_written() {
     let mut entries = BTreeMap::new();
     entries.insert(
       "a.epub".to_string(),
-      CatalogEntry {
+      CatalogueEntry {
         title: "A\ttitle".to_string(),
         cover: None,
       },
     );
     entries.insert(
       "b.pdf".to_string(),
-      CatalogEntry {
+      CatalogueEntry {
         title: "B".to_string(),
         cover: Some(PathBuf::from("/c/b.png")),
       },
     );
 
-    let Ok(text) = written_catalog(&entries);
-    let Ok(read) = read_catalog(&text);
+    let Ok(text) = written_catalogue(&entries);
+    let Ok(read) = read_catalogue(&text);
 
     assert_eq!(
       read.get("a.epub").map(|entry| entry.title.as_str()),

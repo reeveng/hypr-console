@@ -45,13 +45,12 @@ impl<'a> Stream<'a> {
 
   pub fn calc_char_pos_at(&self, byte_pos: u64) -> Result<u64, Never> {
     let Ok(wanted) = index(byte_pos);
-    let Ok(position) = fixed_index(
-      self
-        .text
-        .char_indices()
-        .take_while(|(offset, _)| *offset < wanted)
-        .count(),
-    );
+    let end = self.text.ceil_char_boundary(wanted);
+    let prefix = match self.text.get(..end) {
+      Some(prefix) => prefix,
+      None => self.text,
+    };
+    let Ok(position) = fixed_index(prefix.chars().count());
 
     Ok(position.within_limits_add(1))
   }
@@ -292,7 +291,17 @@ impl<'a> Stream<'a> {
       }
       PrefixMatch::Different => {
         let Ok(tail) = self.slice_tail();
-        let actual = tail.chars().take(wanted.len()).collect();
+        // This is a byte comparison. If the cut could split a grapheme,
+        // report the unmatched bytes in hex instead of rendering partial text.
+        let actual = match tail.as_bytes().split_at_checked(wanted.len()) {
+          None | Some((_, [])) => tail.to_owned(),
+          Some((prefix, [next, ..])) => match (prefix.is_ascii(), next) {
+            (true, 0..=9 | 11..=127) => core::str::from_utf8(prefix)
+              .map_err(|_not_utf8| Error::InvalidValue)?
+              .to_owned(),
+            _ => alloc::format!("{prefix:02x?}"),
+          },
+        };
         let expected = core::str::from_utf8(wanted).map_err(|_not_utf8| Error::InvalidValue)?;
         let Ok(position) = self.calc_char_pos();
 
@@ -409,5 +418,24 @@ impl<'a> Stream<'a> {
     }
 
     Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_prefix_error_does_not_display_part_of_a_grapheme() {
+    let mut stream = Stream::from("xxe\u{301}w");
+    assert_eq!(
+      stream.consume_string(b"new"),
+      Err(Error::InvalidString(
+        vec!["[78, 78, 65]".to_owned(), "new".to_owned()],
+        1,
+      ))
+    );
+    assert_eq!(stream.pos(), Ok(0));
+    assert_eq!(stream.calc_char_pos_at(4), Ok(5));
   }
 }

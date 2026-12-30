@@ -70,6 +70,15 @@ impl EffectDependencies for Effect {
   }
 }
 
+#[doc = "Owner = manifest privacy check"]
+#[doc = "Lifetime = 1 collection and scan"]
+#[doc = "Cost = 1 provider request per reply"]
+#[doc = "Failure = Preserve collection or scan errors"]
+#[doc = "Recovery = Collect identifiers again for a new export"]
+#[doc = "Late events = Only the active stage accepts results"]
+#[doc = "Authorize Initialize by publisher -> Collect"]
+#[doc = "Authorize Collected by identifier collector -> Scan"]
+#[doc = "Authorize Scanned by export scanner -> none"]
 impl SingleEffectMachine for Privacy {
   type Input = ();
   type State = State;

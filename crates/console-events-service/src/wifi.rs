@@ -62,7 +62,7 @@ fn scanned(message: &Message) -> Result<Worth, Never> {
     name_2 == Some(LAST_SCAN)
   });
 
-  Ok(Worth::from(changed.is_some() || needs_read))
+  Ok(Worth::from(!matches!((changed, needs_read), (None, false))))
 }
 
 #[must_use = "this effect does nothing until it is run"]

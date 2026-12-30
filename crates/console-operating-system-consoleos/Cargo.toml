@@ -5,7 +5,22 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = ["hypertext-transfer"]
+hypertext-transfer = ["dep:console-operating-system-consoleos-hypertext-transfer"]
+
 [dependencies]
+console-core-effect.workspace = true
+console-core-number-conversion.workspace = true
+console-kernel-handles.workspace = true
+console-program-contract = { path = "../console-program-contract", default-features = false }
+console-core-never.workspace = true
+console-core-checksums.workspace = true
+console-core-computer-concepts.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-operating-system-consoleos-file-versions.workspace = true
+console-operating-system-consoleos-programs.workspace = true
+console-operating-system-consoleos-software.workspace = true
 console-operating-system-consoleos-background-job = { path = "../console-operating-system-consoleos-background-job" }
 console-operating-system-consoleos-battery = { path = "../console-operating-system-consoleos-battery" }
 console-operating-system-consoleos-calendar = { path = "../console-operating-system-consoleos-calendar" }
@@ -17,8 +32,9 @@ console-operating-system-consoleos-document-handlers = { path = "../console-oper
 console-operating-system-consoleos-events = { path = "../console-operating-system-consoleos-events" }
 console-operating-system-consoleos-file-watching = { path = "../console-operating-system-consoleos-file-watching" }
 console-operating-system-consoleos-files = { path = "../console-operating-system-consoleos-files" }
-console-operating-system-consoleos-hypertext-transfer = { path = "../console-operating-system-consoleos-hypertext-transfer" }
+console-operating-system-consoleos-hypertext-transfer = { path = "../console-operating-system-consoleos-hypertext-transfer", optional = true }
 console-operating-system-consoleos-input = { path = "../console-operating-system-consoleos-input" }
+console-operating-system-consoleos-keyboard = { path = "../console-operating-system-consoleos-keyboard" }
 console-operating-system-consoleos-interprocess-communication = { path = "../console-operating-system-consoleos-interprocess-communication" }
 console-operating-system-consoleos-login = { path = "../console-operating-system-consoleos-login" }
 console-operating-system-consoleos-mounts = { path = "../console-operating-system-consoleos-mounts" }
@@ -40,9 +56,7 @@ workspace = true
 
 [dev-dependencies]
 console-kernel = { path = "../console-kernel" }
-console-program-contract = { path = "../console-program-contract", default-features = false }
 console-core-geometry.workspace = true
-console-core-never.workspace = true
 console-core-time.workspace = true
 console-hypertext-transfer-client = { path = "../console-hypertext-transfer-client" }
 console-operating-system-file-watching.workspace = true

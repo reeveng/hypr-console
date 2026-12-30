@@ -284,11 +284,12 @@ pub mod util {
       match (ts.cmp(&last_ts), byte_offset.cmp(&last_offset)) {
         (Ordering::Greater, Ordering::Equal | Ordering::Greater) => self.points.push(seek_point),
         (Ordering::Less, _) => {
-          let Ok(at) = fitted::<_, u32>(
-            self
-              .points
-              .partition_point(|p| ts > p.frame_ts && byte_offset >= p.byte_offset),
-          );
+          let Ok(at) = fitted::<_, u32>(self.points.partition_point(|p| {
+            matches!(
+              (ts > p.frame_ts, byte_offset >= p.byte_offset),
+              (true, true)
+            )
+          }));
 
           let Ok(()) = self.insert_at(at, seek_point);
         }

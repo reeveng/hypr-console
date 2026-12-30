@@ -22,26 +22,24 @@
 //! the shape of the call is a thing a test can hold rather than a string only
 //! the bus ever sees.
 //!
-//! **What the bar is woken by is a signal and not its own asking.** The player
-//! says `PropertiesChanged` for the pair anything acts on -- what is playing,
-//! and whether it is -- and `EventGroup::Player` is a bus monitor over the
-//! MPRIS path, which hears that signal and hears every `Get` this file makes to
-//! answer it. A watch that took the monitor's lines whole would ask because it
-//! had asked, which is the fault the bar's sound reading was, so what is worth
-//! asking after is said here where what the reading comes from is known.
-//!
-//! The card under a song asks after one thing more, which is the player saying
-//! a second has been played: the clock and the bar move on that, and nothing
-//! else does, since the bars have no clock to move.
+//! Each subscription retains the latest complete playback observation. A
+//! position tick moves the clock without invalidating the track. Initial reads,
+//! legacy signals and subscription gaps recover through the MPRIS properties.
 
 use crate::answers;
 use console_bus::cli;
+use console_bus::connection::{Bus, ConnectionError, LocalBus};
+use console_bus::messages::{self, Kind, Message, Whom};
+use console_bus::properties;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fixed_index, toward_zero_i64};
+use console_core_operation_slots::{InsertError, OperationSlot, SlotEntry};
+use console_core_synchronization::nonpoison::Mutex;
 use console_core_words::Words;
 use console_events_client::again::Worth;
-use console_events_client::bus;
+pub use console_events_client::bus::Sound;
+use console_events_client::bus::{self, PlayerUpdate};
 use console_program_contract::Command;
 use console_waiting::{Outcome, Ready, Schedule, until_handed};
 use std::cmp::Ordering;
@@ -71,31 +69,27 @@ const MAX_PROPERTY_BYTES: u64 = 1024 * 1024;
 pub use answers::NAME;
 use answers::{OBJECT, PLAYER};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Sound {
-  Playing,
-  Paused,
-  Stopped,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Playing {
   pub title: String,
   pub artist: String,
   pub album: String,
   pub art: Option<PathBuf>,
   pub sound: Sound,
+  pub length_micros: i64,
 }
 
-impl Default for Playing {
-  fn default() -> Self {
-    Playing {
-      title: String::new(),
-      artist: String::new(),
-      album: String::new(),
-      art: None,
-      sound: Sound::Stopped,
-    }
+impl Playing {
+  fn from_observation(track: bus::Playback) -> Result<Self, Never> {
+    let Ok(art) = local(&track.art_url);
+    Ok(Self {
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      art,
+      sound: track.sound,
+      length_micros: track.length_micros,
+    })
   }
 }
 
@@ -121,7 +115,41 @@ pub trait Playback {
   ) -> Result<Outcome, Never>;
 }
 
+pub trait PlaybackSource {
+  fn observe(&mut self) -> Result<Option<bus::Playback>, Never>;
+}
+
 pub struct LocalPlayer;
+
+impl PlaybackSource for LocalPlayer {
+  fn observe(&mut self) -> Result<Option<bus::Playback>, Never> {
+    let reply = match get_all() {
+      Ok(reply) => reply,
+      Err(_unavailable) => return Ok(None),
+    };
+    read(&reply)
+  }
+}
+
+fn get_all() -> Result<Message, ConnectionError> {
+  let Ok(request) = Message::call(&Whom {
+    to: NAME,
+    at: OBJECT,
+    on: properties::INTERFACE,
+    calling: properties::GET_ALL,
+  });
+  let Ok(interface) = messages::Value::word(PLAYER);
+  let Ok(message) = request.carrying("s", vec![interface]);
+  let mut session = Bus::session().run(&mut LocalBus)?;
+  Bus::call(&message).run(&mut session)
+}
+
+fn read(reply: &Message) -> Result<Option<bus::Playback>, Never> {
+  match (reply.kind, reply.shape.as_str(), reply.values.as_slice()) {
+    (Kind::Answer, "a{sv}", [properties]) => bus::Playback::from_properties(properties),
+    _ => Ok(None),
+  }
+}
 
 impl LocalPlayer {
   pub fn run<Value, Failure>(
@@ -163,49 +191,113 @@ pub fn about<Player: Playback>() -> impl Effect<About, Never, Player> {
 }
 
 pub fn worth_asking_after(line: &str) -> Result<Worth, Never> {
-  let Ok(said) = bus::message(line);
-
-  let said_3 = match said {
-    Some(said_2) => said_2,
-    None => return Ok(Worth::Ignoring),
-  };
-
-  Ok(match said_3.member {
-    "PropertiesChanged" => Worth::Querying,
-    _asking_what_is_playing_is_not_it_changing => Worth::Ignoring,
-  })
+  let Ok(update) = bus::player_update(line);
+  interest(&update, Worth::Ignoring)
 }
 
 pub fn worth_moving_the_clock(line: &str) -> Result<Worth, Never> {
-  let Ok(said) = bus::message(line);
-  let Ok(the_song_changed) = worth_asking_after(line);
+  let Ok(update) = bus::player_update(line);
+  interest(&update, Worth::Querying)
+}
 
-  Ok(match said.map(|said_2| (said_2.interface, said_2.member)) {
-    Some((answers::APPLICATION, answers::POSITION_CHANGED)) => Worth::Querying,
-    Some((_, _)) | None => the_song_changed,
+fn interest(update: &PlayerUpdate, position: Worth) -> Result<Worth, Never> {
+  Ok(match update {
+    PlayerUpdate::Playback(_) | PlayerUpdate::Refresh => Worth::Querying,
+    PlayerUpdate::Position => position,
+    PlayerUpdate::Ignore => Worth::Ignoring,
   })
 }
 
+type Snapshot = OperationSlot<(), Option<bus::Playback>>;
+
+/// One subscription callback and its row reader share one bounded slot.
+/// A newer signal or a gap supersedes a query that is still in flight.
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "one page owns the slot across its event callback and its separately scheduled row worker"
+  )
+)]
+#[derive(Clone)]
+pub struct Subscription {
+  state: std::sync::Arc<Mutex<Snapshot>>,
+}
+
+impl Default for Subscription {
+  fn default() -> Self {
+    Self {
+      state: Mutex::new(Snapshot::EMPTY).into(),
+    }
+  }
+}
+
+impl Subscription {
+  pub fn gap(&self) -> Result<(), Never> {
+    let Ok(()) = self.state.lock().clear(None);
+    Ok(())
+  }
+
+  pub fn receive(&self, line: &str, position: Worth) -> Result<Worth, Never> {
+    let Ok(update) = bus::player_update(line);
+    let Ok(worth) = interest(&update, position);
+    match update {
+      PlayerUpdate::Playback(track) => {
+        let Ok(()) = self.state.lock().clear(Some(track));
+      }
+      PlayerUpdate::Refresh => {
+        let Ok(()) = self.gap();
+      }
+      PlayerUpdate::Position | PlayerUpdate::Ignore => {}
+    }
+    Ok(worth)
+  }
+
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn current<Player: PlaybackSource>(&self) -> impl Effect<Option<Playing>, Never, Player> {
+    move |player: &mut Player| {
+      let Ok(track) = self.snapshot(player);
+      track.map(Playing::from_observation).transpose()
+    }
+  }
+
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn sound<Player: PlaybackSource>(&self) -> impl Effect<Option<Sound>, Never, Player> {
+    move |player: &mut Player| {
+      let Ok(track) = self.snapshot(player);
+      Ok(track.map(|song| song.sound))
+    }
+  }
+
+  fn snapshot(&self, player: &mut impl PlaybackSource) -> Result<Option<bus::Playback>, Never> {
+    let generation = {
+      let mut state = self.state.lock();
+      let Ok(entry) = state.entry();
+      match entry {
+        SlotEntry::Vacant(Some(track)) => return Ok(Some(track.clone())),
+        SlotEntry::Occupied(()) => return Ok(None),
+        SlotEntry::Vacant(None) => match state.insert_with(|_| ()) {
+          Ok(id) => id,
+          Err(InsertError::Occupied | InsertError::Exhausted) => return Ok(None),
+        },
+      }
+    };
+    let Ok(observed) = player.observe();
+    let mut state = self.state.lock();
+    let Ok(_) = state.remove(generation, observed);
+    let Ok(entry) = state.entry();
+    Ok(match entry {
+      SlotEntry::Vacant(track) => track.clone(),
+      SlotEntry::Occupied(()) => None,
+    })
+  }
+}
+
 #[must_use = "this effect does nothing until it is run"]
-pub fn playing<Player: Playback>() -> impl Effect<Option<Playing>, Never, Player> {
+pub fn playing<Player: PlaybackSource>() -> impl Effect<Option<Playing>, Never, Player> {
   move |player: &mut Player| {
-    let Ok(status) = property("PlaybackStatus", player);
-
-    let status_3 = match status {
-      Some(status_2) => status_2,
-      None => return Ok(None),
-    };
-
-    let Ok(metadata) = property("Metadata", player);
-
-    let metadata_3 = match metadata {
-      Some(metadata_2) => metadata_2,
-      None => return Ok(None),
-    };
-
-    let Ok(playing) = read(&status_3, &metadata_3);
-
-    Ok(Some(playing))
+    let Ok(track) = player.observe();
+    track.map(Playing::from_observation).transpose()
   }
 }
 
@@ -245,50 +337,6 @@ fn read_property(said: &str) -> Result<Option<Value>, Never> {
   Ok(match serde_json::from_str::<Property>(said) {
     Ok(held) => Some(held.data),
     Err(_not_json) => None,
-  })
-}
-
-pub fn read(status: &Value, metadata: &Value) -> Result<Playing, Never> {
-  let said = |key: &str| match metadata.get(key).and_then(|held| held.get("data")) {
-    Some(Value::String(one)) => one.clone(),
-    Some(Value::Array(many)) => match many.first().and_then(Value::as_str) {
-      Some(one) => one.to_string(),
-      None => String::new(),
-    },
-    Some(Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) | None => {
-      String::new()
-    }
-  };
-  let state = {
-    let Ok(selected) = read_nothing_said(status);
-    selected
-  };
-  let Ok(art) = local(&said("mpris:artUrl"));
-
-  Ok(Playing {
-    title: said("xesam:title"),
-    artist: said("xesam:artist"),
-    album: said("xesam:album"),
-    art,
-    sound: {
-      let Ok(selected) = read_paused(state);
-      selected
-    },
-  })
-}
-
-fn read_nothing_said(status: &Value) -> Result<&str, Never> {
-  Ok(match status.as_str() {
-    Some(state) => state,
-    None => NOTHING_SAID,
-  })
-}
-
-fn read_paused(state: &str) -> Result<Sound, Never> {
-  Ok(match state {
-    "Paused" => Sound::Paused,
-    "Stopped" | "" => Sound::Stopped,
-    _playing_or_something_this_player_made_up => Sound::Playing,
   })
 }
 
@@ -786,6 +834,88 @@ mod tests {
 
   use super::*;
 
+  #[derive(Default)]
+  struct Probe {
+    asked: Vec<()>,
+    during_query: Option<(Subscription, String)>,
+  }
+
+  impl PlaybackSource for Probe {
+    fn observe(&mut self) -> Result<Option<bus::Playback>, Never> {
+      self.asked.push(());
+      match self.during_query.take() {
+        Some((observer, line)) => {
+          let Ok(_) = observer.receive(&line, Worth::Ignoring);
+        }
+        None => {}
+      }
+      Ok(Some(bus::Playback {
+        sound: Sound::Paused,
+        length_micros: 2_500_000,
+        ..bus::Playback::default()
+      }))
+    }
+  }
+
+  #[test]
+  fn ordinary_updates_and_clock_ticks_reuse_the_published_track() {
+    let observer = Subscription::default();
+    let mut player = Probe::default();
+    let Ok(initial) = observer.current().run(&mut player);
+    assert_eq!(
+      initial.map(|song| (song.sound, song.length_micros)),
+      Some((Sound::Paused, 2_500_000))
+    );
+    assert_eq!(player.asked, [()]);
+    player.asked.clear();
+    let track = bus::Playback {
+      sound: Sound::Playing,
+      title: "Test track".to_owned(),
+      length_micros: 42_000_000,
+      ..bus::Playback::default()
+    };
+    let Ok(line) = track.encoded();
+    assert_eq!(
+      observer.receive(&line, Worth::Ignoring),
+      Ok(Worth::Querying)
+    );
+    for position in [Worth::Ignoring, Worth::Querying] {
+      assert_eq!(
+        observer.receive(bus::POSITION_CHANGED, position),
+        Ok(position)
+      );
+      let Ok(current) = observer.current().run(&mut player);
+      let Ok(expected) = Playing::from_observation(track.clone());
+      assert_eq!(current, Some(expected));
+    }
+    assert!(player.asked.is_empty());
+    let Ok(()) = observer.gap();
+    let Ok(_) = observer.current().run(&mut player);
+    assert_eq!(player.asked, [()]);
+  }
+
+  #[test]
+  fn an_in_flight_query_never_overwrites_a_newer_observation() {
+    let observer = Subscription::default();
+    let Ok(line) = bus::Playback {
+      sound: Sound::Playing,
+      ..bus::Playback::default()
+    }
+    .encoded();
+    let mut player = Probe {
+      during_query: Some((observer.clone(), line)),
+      ..Probe::default()
+    };
+    let Ok(current) = observer.current().run(&mut player);
+    assert_eq!(current.map(|track| track.sound), Some(Sound::Playing));
+    assert_eq!(
+      observer.receive("playback-v2 {}", Worth::Ignoring),
+      Ok(Worth::Querying)
+    );
+    let Ok(recovered) = observer.current().run(&mut player);
+    assert_eq!(recovered.map(|track| track.sound), Some(Sound::Paused));
+  }
+
   #[test]
   fn a_busctl_property_reply_carries_its_signature_and_value() {
     assert_eq!(
@@ -876,21 +1006,48 @@ mod tests {
   }
 
   #[test]
-  fn one_artist_is_taken_out_of_the_list_it_arrives_in() {
-    let Ok(metadata) = metadata();
-    let Ok(playing) = read(&Value::String(String::from("Playing")), &metadata);
-
+  fn one_get_all_reply_supplies_the_same_track_as_the_signal() -> Result<(), &'static str> {
+    use messages::Value::{Group, List, Signed64, Word};
+    let property = |name: &str, shape: &str, value| {
+      let Ok(inner) = messages::Value::variant(shape, value);
+      Group(vec![Word(name.to_owned()), inner])
+    };
+    let metadata = List(vec![
+      property("xesam:title", "s", Word("505".to_owned())),
+      property(
+        "xesam:artist",
+        "as",
+        List(vec![Word("Arctic Monkeys".to_owned())]),
+      ),
+      property("mpris:length", "x", Signed64(253_000_000)),
+    ]);
+    let data = List(vec![
+      property("PlaybackStatus", "s", Word("Playing".to_owned())),
+      property("Metadata", "a{sv}", metadata),
+    ]);
+    let reply = Message {
+      kind: Kind::Answer,
+      shape: "a{sv}".to_owned(),
+      values: vec![data],
+      ..Message::default()
+    };
+    let Ok(track) = read(&reply);
+    let playing = track.ok_or("incomplete GetAll")?;
     assert_eq!(playing.artist, "Arctic Monkeys");
     assert_eq!(playing.title, "505");
     assert_eq!(playing.sound, Sound::Playing);
+    assert_eq!(playing.length_micros, 253_000_000);
+    let Ok(line) = playing.encoded();
+    assert_eq!(
+      bus::player_update(&line),
+      Ok(PlayerUpdate::Playback(playing))
+    );
+    Ok(())
   }
 
   #[test]
-  fn a_player_that_says_nothing_is_stopped() {
-    let Ok(playing) = read(&Value::Null, &serde_json::json!({}));
-
-    assert_eq!(playing.sound, Sound::Stopped);
-    assert_eq!(playing.title, "");
+  fn a_missing_reply_cannot_be_a_current_track() {
+    assert_eq!(read(&Message::default()), Ok(None));
   }
 
   #[test]

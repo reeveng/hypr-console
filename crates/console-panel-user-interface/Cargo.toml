@@ -40,11 +40,22 @@ required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
+drawing = ["desktop", "dep:console-core-excalidraw"]
+layer-input = [
+    "dep:console-input-event-devices",
+    "dep:console-input-configuration",
+    "dep:console-core-places",
+    "dep:console-core-atomic-writes",
+    "dep:console-core-never",
+    "dep:console-draw-surface",
+]
 desktop = [
+    "layer-input",
     "dep:serde",
     "dep:console-core-localization",
     "dep:console-core-finite-numbers",
     "dep:console-defaults",
+    "dep:console-core-schema",
     "dep:console-panel-user-interface-activity",
     "dep:console-panel-user-interface-canvas",
     "dep:console-panel-user-interface-description",
@@ -71,7 +82,6 @@ desktop = [
     "dep:console-core-highlight",
     "dep:console-draw-painting",
     "dep:console-draw-surface",
-    "dep:console-input-event-devices",
     "dep:console-input-text",
     "dep:console-core-words",
     "dep:console-program-lifetime",
@@ -104,6 +114,7 @@ serde = { version = "1", features = ["derive"], optional = true }
 console-core-localization = { workspace = true, optional = true }
 console-core-finite-numbers = { workspace = true, optional = true }
 console-defaults = { workspace = true, optional = true }
+console-core-schema = { workspace = true, optional = true }
 console-core-arithmetic.workspace = true
 console-panel-user-interface-frame = { path = "../console-panel-user-interface-frame" }
 console-panel-user-interface-activity = { optional = true, path = "../console-panel-user-interface-activity" }
@@ -123,13 +134,15 @@ console-core-atomic-writes = { workspace = true, optional = true }
 console-core-bounded-reads = { workspace = true, optional = true }
 console-core-color = { workspace = true, optional = true }
 console-concurrency = { workspace = true, optional = true }
-console-core-effect = { optional = true, workspace = true, features = ["host"] }
+console-core-effect = { optional = true, workspace = true }
+console-core-excalidraw = { optional = true, path = "../console-core-excalidraw" }
 console-core-fonts = { workspace = true, optional = true }
 console-core-shapes = { workspace = true, optional = true }
 console-core-controls = { workspace = true, optional = true }
 console-core-highlight = { workspace = true, optional = true }
 console-draw-painting = { workspace = true, optional = true }
 console-draw-surface = { workspace = true, optional = true }
+console-input-configuration = { workspace = true, features = ["panel"], optional = true }
 console-input-event-devices = { workspace = true, optional = true }
 console-input-text = { workspace = true, optional = true }
 console-core-words = { workspace = true, optional = true }

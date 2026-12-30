@@ -17,6 +17,7 @@ use console_core_arithmetic::{
 use console_core_geometry::{Point, Size};
 use std::num::NonZeroU32;
 
+use console_core_iteration::RejectSome;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
@@ -121,20 +122,16 @@ pub fn step_selection(
     count: many,
   } = selection;
   let last = many.within_limits_subtract(1);
-  let columns_2 = columns.get();
+  let row_width = columns.get();
 
-  Ok(match direction {
-    Direction::Left => at.within_limits_subtract(1),
-    Direction::Right => at.within_limits_add(1).min(last),
-    Direction::Up => match at.checked_sub(columns_2) {
-      Some(above) => above,
-      None => at,
-    },
-    Direction::Down => match at.within_limits_add(columns_2).cmp(&last) {
-      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => at.within_limits_add(columns_2),
-      core::cmp::Ordering::Greater => at,
-    },
-  })
+  let next = match direction {
+    Direction::Left => return Ok(at.within_limits_subtract(1)),
+    Direction::Right => return Ok(at.within_limits_add(1).min(last)),
+    Direction::Up => at.checked_sub(row_width),
+    Direction::Down => Some(at.within_limits_add(row_width)).reject(|below| *below > last),
+  };
+
+  Ok(next.map_or(at, std::convert::identity))
 }
 
 pub fn scroll_offset(grid: Grid, at: u32, was: ScrollOffset) -> Result<ScrollOffset, Never> {

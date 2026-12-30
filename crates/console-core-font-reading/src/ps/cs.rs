@@ -515,7 +515,7 @@ where
       HStem | VStem | HStemHm | VStemHm => {
         let (first_operand, len) = self.stem_operands()?;
         let Ok(()) = self.record_width_command();
-        let axis = CurveAxis::from(matches!(operator, HStem | HStemHm));
+        let Ok(axis) = CurveAxis::first(operator);
         let mut u = Fixed::ZERO;
 
         for pair_index in (first_operand..self.stack.len()).step_by(2) {
@@ -619,7 +619,7 @@ where
       }
 
       HLineTo | VLineTo => {
-        let mut axis = CurveAxis::from(operator == HLineTo);
+        let Ok(mut axis) = CurveAxis::first(operator);
 
         for delta in self.stack.fixed_values() {
           axis = match axis {
@@ -645,7 +645,7 @@ where
       HvCurveTo | VhCurveTo => {
         let count1 = self.stack.len();
         let count = count1 & !2;
-        let mut axis = CurveAxis::from(operator == HvCurveTo);
+        let Ok(mut axis) = CurveAxis::first(operator);
         self.stack_ix = ::core::primitive::u64::wrapping_sub(count1, count);
 
         for _ in (self.stack_ix..count).step_by(4) {
@@ -654,15 +654,18 @@ where
             core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => break,
           }
 
-          let do_last_delta = ::core::primitive::u64::wrapping_sub(count, self.stack_ix) == 5;
+          let (horizontal_end, vertical_end) = match count.wrapping_sub(self.stack_ix) {
+            5 => (DyDx, DxDy),
+            _ordinary => (XDy, DxY),
+          };
 
           axis = match axis {
             CurveAxis::Horizontal => {
-              self.emit_curves([DxY, DxDy, MaybeDxDy(do_last_delta)])?;
+              self.emit_curves([DxY, DxDy, horizontal_end])?;
               CurveAxis::Vertical
             }
             CurveAxis::Vertical => {
-              self.emit_curves([XDy, DxDy, DxMaybeDy(do_last_delta)])?;
+              self.emit_curves([XDy, DxDy, vertical_end])?;
               CurveAxis::Horizontal
             }
           };
@@ -1303,17 +1306,17 @@ where
     use PointMode::*;
     let delta = self.stack.get_fixed(self.stack_ix)?;
     let operands = match mode {
-      DxDy | DxMaybeDy(true) => {
+      DxDy => {
         self.x += delta;
         let dy = self.stack.get_fixed(self.stack_ix.wrapping_add(1))?;
         self.y += dy;
         2
       }
-      XDy | MaybeDxDy(false) => {
+      XDy => {
         self.y += delta;
         1
       }
-      DxY | DxMaybeDy(false) => {
+      DxY => {
         self.x += delta;
         1
       }
@@ -1327,7 +1330,7 @@ where
 
         1
       }
-      MaybeDxDy(true) => {
+      DyDx => {
         self.y += delta;
         let dx = self.stack.get_fixed(self.stack_ix.wrapping_add(1))?;
         self.x += dx;
@@ -1377,12 +1380,22 @@ enum CurveAxis {
   Vertical,
 }
 
-impl From<bool> for CurveAxis {
-  fn from(horizontal: bool) -> Self {
-    match horizontal {
-      true => Self::Horizontal,
-      false => Self::Vertical,
-    }
+impl CurveAxis {
+  fn first(operator: Operator) -> Result<Self, console_core_never::Never> {
+    use console_core_schema::{Effect, Identity, Schema};
+    let horizontal = [
+      Operator::HStem,
+      Operator::HStemHm,
+      Operator::HLineTo,
+      Operator::HvCurveTo,
+    ];
+    Identity::<Operator>::SCHEMA
+      .first_by_key(&horizontal, &operator, |candidate| candidate)
+      .map(|found| match found {
+        Some(_) => Self::Horizontal,
+        None => Self::Vertical,
+      })
+      .run(&mut ())
   }
 }
 
@@ -1399,8 +1412,7 @@ enum PointMode {
   DxY,
   DxInitialY,
   DLargerCoordDist,
-  DxMaybeDy(bool),
-  MaybeDxDy(bool),
+  DyDx,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]

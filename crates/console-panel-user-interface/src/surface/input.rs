@@ -2,14 +2,16 @@
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_controls::Press;
-use console_core_geometry::{Containment, Point, Size};
+use console_core_geometry::{Containment, Point, Rectangle, Size};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_i32};
 use console_core_shapes::Covers;
 use console_core_state_machine::SingleEffectMachine;
 use console_core_time::monotonic_time;
-use console_draw_surface::{KeyboardFocus, PhysicalKeyPress, PointerEvent, Surface};
+use console_draw_surface::{
+  KeyPress, KeyPressKind, KeyboardFocus, Keysym, PhysicalKeyPress, PointerEvent, Surface,
+};
 use console_sound_effects::catalogue::Sound;
 use console_sound_effects::{Degree, SoundEffects};
 use console_waiting::clock::SystemMonotonicClock;
@@ -19,17 +21,17 @@ use crate::fitting;
 use crate::keys::{
   Driving, Meaning, NavigationEffect, NavigationInput, NavigationKeys, TabMotion,
 };
-use crate::page::{ActionOutcome, WakeOutcome};
+use crate::page::{ActionOutcome, KeyOutcome, WakeOutcome};
 use crate::scrolling::{self, LogicalPixels};
 use crate::strip;
 
 use super::{
-  Card, Dirty, Down, Dragged, Filled, Lands, Leaving, Panelled, Reported, Restored, SearchFocus,
-  Stale, State, Touch, Turning, Viewport, accessibility, apply_text_input, asked_at, asked_wide,
-  driving, finger_down, hit_test, in_the_line, keep_adjustment, line_area, measured_line,
-  outside, paint_animation, press_picker, pressed_here, restore_running, scroll_limit,
-  scrolled_to, search_line, slide, sliding_under, stepped_onto, stirred, stood_on, tapped,
-  text_input_state, wait_for_turn, zoomed_to,
+  Card, Dirty, Down, Dragged, Filled, Lands, Leaving, PanelKeys, Panelled, Reported, Restored,
+  SearchFocus, Stale, State, Touch, Turning, Viewport, accessibility, apply_text_input, asked_at,
+  asked_wide, driving, finger_down, hit_test, in_the_line, keep_adjustment, line_area,
+  measured_line, outside, paint_animation, press_picker, pressed_here, restore_running,
+  scroll_limit, scrolled_to, search_line, slide, sliding_under, stepped_onto, stirred, stood_on,
+  tapped, text_input_state, wait_for_turn, zoomed_to,
 };
 
 const DRAGGED: f64 = 12.0;
@@ -495,14 +497,32 @@ impl PanelInput<'_> {
       }
     }
 
-    let Ok(turn) = NavigationKeys::handle(
-      self.state.navigation,
-      NavigationInput::Press {
-        key: press,
-        driving,
-      },
-    );
-    self.state.navigation = turn.state;
+    let Ok(direct) = self.page_key(driving, press.translated);
+
+    match direct {
+      KeyOutcome::Handled => {
+        self.state.keys = PanelKeys::Typing;
+        *self.stale = Stale::Yes;
+        Ok(ActionOutcome::Stay)
+      }
+      KeyOutcome::Ignored => self.navigate(press, driving),
+    }
+  }
+
+  fn navigate(
+    &mut self,
+    press: PhysicalKeyPress,
+    driving: Driving,
+  ) -> Result<ActionOutcome, Never> {
+    let Ok(pending) = self.state.keys.navigation();
+    let Ok(input) = NavigationInput::for_surface(self.state.shortcuts.as_ref(), press, driving);
+    let Ok(turn) = NavigationKeys::handle(pending, input);
+    self.state.keys = match (self.state.keys, driving, turn.effect) {
+      (PanelKeys::Typing, Driving::Panel, Some(NavigationEffect::Apply(Meaning::None))) => {
+        PanelKeys::Typing
+      }
+      _ => PanelKeys::Navigating(turn.state),
+    };
     let meaning = match turn.effect {
       Some(NavigationEffect::Apply(meaning)) => meaning,
       Some(NavigationEffect::Tab(motion)) => return self.switch_tab(motion),
@@ -513,6 +533,27 @@ impl PanelInput<'_> {
     let Ok(outcome) = self.key_pressed_here(press, driving, meaning, before);
 
     self.key_with_meaning(meaning, before, outcome)
+  }
+
+  fn page_key(&self, driving: Driving, press: KeyPress) -> Result<KeyOutcome, Never> {
+    match (driving, press.modifiers & super::COMMAND_MODIFIERS) {
+      (Driving::Panel, 0) => {}
+      _ => return Ok(KeyOutcome::Ignored),
+    }
+
+    match (press.key, press.kind, self.state.keys) {
+      (Keysym::Return, KeyPressKind::Initial, PanelKeys::Typing) => {}
+      (Keysym::Return, _, _) | (Keysym::KP_Enter, KeyPressKind::Repeated, _) => {
+        return Ok(KeyOutcome::Ignored);
+      }
+      _ => {}
+    }
+
+    let Ok(current) = super::nth(&self.state.pages, self.state.here);
+
+    current
+      .and_then(|page| page.on_key.as_ref())
+      .map_or(Ok(KeyOutcome::Ignored), |handle| handle(press.key))
   }
 
   fn key_pressed_here(
@@ -554,14 +595,7 @@ impl PanelInput<'_> {
       ActionOutcome::Stay => {}
     }
 
-    let Ok(landed) = stepped_onto(meaning, before, self.state);
-
-    match landed {
-      Some(row) => {
-        let Ok(()) = (self.step_sound)(row);
-      }
-      None => {}
-    }
+    let Ok(()) = self.step_feedback(meaning, before);
 
     match meaning {
       Meaning::Step(_) | Meaning::Tab(_) => {}
@@ -574,6 +608,19 @@ impl PanelInput<'_> {
     }
 
     Ok(ActionOutcome::Stay)
+  }
+
+  fn step_feedback(&mut self, meaning: Meaning, before: Option<u32>) -> Result<(), Never> {
+    let Ok(landed) = stepped_onto(meaning, before, self.state);
+
+    match landed {
+      Some(row) => {
+        let Ok(()) = (self.step_sound)(row);
+      }
+      None => {}
+    }
+
+    Ok(())
   }
 
   fn switch_tab(&mut self, motion: TabMotion) -> Result<ActionOutcome, Never> {
@@ -600,6 +647,16 @@ impl PanelInput<'_> {
     match event {
       PointerEvent::Down { at } => return self.pointer_down(at),
       PointerEvent::Moved { at } => return self.pointer_move(at),
+      PointerEvent::Up => return self.pointer_up(),
+      PointerEvent::Cancelled | PointerEvent::Left => return self.cancel_pointer(),
+      motion @ (PointerEvent::Scrolled { .. } | PointerEvent::Pinched { .. }) => {
+        self.viewport_motion(motion)
+      }
+    }
+  }
+
+  fn viewport_motion(&mut self, event: PointerEvent) -> Result<ActionOutcome, Never> {
+    match event {
       PointerEvent::Scrolled { by } => {
         let Ok(()) = self.wheel(LogicalPixels(by * f64::from(fitting::ROW) / A_NOTCH));
       }
@@ -614,8 +671,11 @@ impl PanelInput<'_> {
         });
         *self.dirty = Dirty::Yes;
       }
-      PointerEvent::Up => return self.pointer_up(),
-      PointerEvent::Cancelled | PointerEvent::Left => return self.cancel_pointer(),
+      PointerEvent::Down { .. }
+      | PointerEvent::Moved { .. }
+      | PointerEvent::Up
+      | PointerEvent::Cancelled
+      | PointerEvent::Left => {}
     }
 
     Ok(ActionOutcome::Stay)
@@ -829,72 +889,29 @@ impl PanelInput<'_> {
       Some(touch) => touch,
       None => return Ok(()),
     };
-    held.latest = at;
-    let Ok(sliding) = sliding_under(held.lands);
+    let Ok(motion) = held.motion(at);
+    self.apply_motion(motion)
+  }
 
-    match sliding {
-      Some((row, frame)) => {
-        let Ok(finger_at) = pointer_position(at);
+  fn apply_motion(&mut self, motion: Motion) -> Result<(), Never> {
+    match motion {
+      Motion::Pending => Ok(()),
+      Motion::Slide { row, frame, point } => {
         let Ok(step) = slide(
           &self.state.rows,
           row,
-          (Press::Drag(finger_at), frame),
+          (Press::Drag(point), frame),
           &mut self.state.model.adjustment,
         );
-        held.dragged = Dragged::Yes;
-
-        let Ok(()) = self.moved_for_frame(step);
-
-        return Ok(());
+        self.moved_for_frame(step)
       }
-      None => {}
-    }
-
-    let across = (at.0 - held.from.0).abs();
-    let by = at.1 - held.from.1;
-
-    match (
-      held.lands,
-      &held.picker_drag,
-      held.dragged,
-      across >= DRAGGED,
-      across > by.abs(),
-    ) {
-      (Some(Lands::Picker { .. }), Some(_), _, _, _)
-      | (Some(Lands::Picker { .. }), None, Dragged::No, true, true) => {
-        let Ok(point) = pointer_position(at);
-        held.dragged = Dragged::Yes;
-        held.picker_drag = Some(point);
-        return Ok(());
-      }
-      _ => {}
-    }
-
-    match (held.dragged, by.abs() >= DRAGGED) {
-      (Dragged::No, false) => return Ok(()),
-      (Dragged::Yes, _) | (Dragged::No, true) => held.dragged = Dragged::Yes,
-    }
-
-    match &held.pans {
-      Some((still, zoom, seen)) => {
-        let Ok(panned) = zoom.panned(
-          Point {
-            x: at.0 - held.from.0,
-            y: by,
-          },
-          *seen,
-        );
-        self.state.zoom = Some((still.clone(), panned));
+      Motion::Pan(still, panned) => {
+        self.state.zoom = Some((still, panned));
         *self.dirty = Dirty::Yes;
+        Ok(())
       }
-      None => {
-        let Ok(pixels) = toward_zero_i32(by);
-        let y = held.scroll.within_limits_subtract(pixels);
-        let Ok(()) = self.scroll(y);
-      }
+      Motion::Scroll(y) => self.scroll(y),
     }
-
-    Ok(())
   }
 
   fn moved_for_frame(&mut self, step: Option<u32>) -> Result<(), Never> {
@@ -910,17 +927,13 @@ impl PanelInput<'_> {
   }
 
   fn lifted(&mut self) -> Result<ActionOutcome, Never> {
-    let touch = {
-      let optional_touch = self.finger.take();
-
-      match optional_touch {
-        Some(matched_touch) => matched_touch,
-        ::core::option::Option::None => return Ok(ActionOutcome::Stay),
-      }
+    let touch = match self.finger.take() {
+      Some(touch) => touch,
+      None => return Ok(ActionOutcome::Stay),
     };
 
-    match (touch.lands, touch.picker_drag) {
-      (Some(Lands::Picker { row, frame }), Some(at)) => {
+    match (touch.lands, touch.picker_drag, touch.dragged) {
+      (Some(Lands::Picker { row, frame }), Some(at), _) => {
         let Ok(()) = press_picker(
           &mut self.state.model,
           &self.state.rows,
@@ -930,20 +943,17 @@ impl PanelInput<'_> {
         self.reported.presses = self.reported.presses.within_limits_add(1);
         *self.stale = Stale::Yes;
         *self.dirty = Dirty::Yes;
-        return Ok(ActionOutcome::Stay);
+        Ok(ActionOutcome::Stay)
       }
-      _ => {}
-    }
-
-    match touch.dragged {
-      Dragged::Yes => {
+      (_, _, Dragged::Yes) => {
         let Ok(()) = keep_adjustment(&mut self.state.model.adjustment);
-
-        return Ok(ActionOutcome::Stay);
+        Ok(ActionOutcome::Stay)
       }
-      Dragged::No => {}
+      (_, _, Dragged::No) => self.tapped(&touch),
     }
+  }
 
+  fn tapped(&mut self, touch: &Touch) -> Result<ActionOutcome, Never> {
     match touch.lands {
       Some(button @ Lands::ButtonPress { .. }) => {
         let Ok(released_at) = pointer_position(touch.latest);
@@ -965,7 +975,7 @@ impl PanelInput<'_> {
     }
 
     self.reported.presses = self.reported.presses.within_limits_add(1);
-    self.lifted_pointer_position(&touch)
+    self.lifted_pointer_position(touch)
   }
 
   fn lifted_pointer_position(&mut self, touch: &Touch) -> Result<ActionOutcome, Never> {
@@ -1041,4 +1051,74 @@ fn step_sound_with_effects(landed: u32, effects: SoundEffects) -> Result<(), Nev
   }
 
   Ok(())
+}
+
+enum Motion {
+  Pending,
+  Slide {
+    row: u32,
+    frame: Rectangle<i32>,
+    point: Point<i32>,
+  },
+  Pan(std::path::PathBuf, crate::zoom::Zoom),
+  Scroll(i32),
+}
+
+impl Touch {
+  fn motion(&mut self, at: (f64, f64)) -> Result<Motion, Never> {
+    self.latest = at;
+    let Ok(sliding) = sliding_under(self.lands);
+
+    match sliding {
+      Some((row, frame)) => {
+        let Ok(point) = pointer_position(at);
+        self.dragged = Dragged::Yes;
+        Ok(Motion::Slide { row, frame, point })
+      }
+      None => self.drag(at),
+    }
+  }
+
+  fn drag(&mut self, at: (f64, f64)) -> Result<Motion, Never> {
+    let delta = Point {
+      x: at.0 - self.from.0,
+      y: at.1 - self.from.1,
+    };
+    let across = delta.x.abs();
+
+    match (
+      self.lands,
+      &self.picker_drag,
+      self.dragged,
+      across >= DRAGGED,
+      across > delta.y.abs(),
+    ) {
+      (Some(Lands::Picker { .. }), Some(_), _, _, _)
+      | (Some(Lands::Picker { .. }), None, Dragged::No, true, true) => {
+        let Ok(point) = pointer_position(at);
+        self.dragged = Dragged::Yes;
+        self.picker_drag = Some(point);
+        Ok(Motion::Pending)
+      }
+      _ => self.vertical_drag(delta),
+    }
+  }
+
+  fn vertical_drag(&mut self, delta: Point<f64>) -> Result<Motion, Never> {
+    match (self.dragged, delta.y.abs() >= DRAGGED) {
+      (Dragged::No, false) => return Ok(Motion::Pending),
+      (Dragged::Yes, _) | (Dragged::No, true) => self.dragged = Dragged::Yes,
+    }
+
+    match &self.pans {
+      Some((still, zoom, seen)) => {
+        let Ok(panned) = zoom.panned(delta, *seen);
+        Ok(Motion::Pan(still.clone(), panned))
+      }
+      None => {
+        let Ok(pixels) = toward_zero_i32(delta.y);
+        Ok(Motion::Scroll(self.scroll.within_limits_subtract(pixels)))
+      }
+    }
+  }
 }

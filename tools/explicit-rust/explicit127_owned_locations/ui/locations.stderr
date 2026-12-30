@@ -1,0 +1,27 @@
+warning: a fixed directory under home bypasses the user's directory settings
+  --> $DIR/locations.rs:5:23
+   |
+LL |     let _ = home.join(".config/console");
+   |                       ^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_places::Base::Configuration.user()` or `.under(home)` for a supplied home, then append any remaining components
+   = note: `#[warn(explicit127_owned_locations)]` on by default
+
+warning: a fixed directory under home bypasses the user's directory settings
+  --> $DIR/locations.rs:6:36
+   |
+LL |     let _ = Path::join(&user.home, STATE);
+   |                                    ^^^^^
+   |
+   = help: use `console_core_places::Base::State.user()` or `.under(home)` for a supplied home, then append any remaining components
+
+warning: a fixed directory under home bypasses the user's directory settings
+  --> $DIR/locations.rs:7:15
+   |
+LL |     home.push("Downloads/files");
+   |               ^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_places::Folder::Downloads.user()` or `.under(home)` for a supplied home, then append any remaining components
+
+warning: 3 warnings emitted
+

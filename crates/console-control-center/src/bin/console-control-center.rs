@@ -8,6 +8,9 @@ use std::sync::mpsc::{SyncSender, TrySendError};
 mod capture;
 #[path = "console-control-center/host.rs"]
 mod host;
+#[path = "console-control-center/input.rs"]
+mod input;
+use input::Input;
 
 use console_control_center::selection::{
   self, CANCEL, CORNER_CONTROLS, Corners, Drag, Prompt, Purpose,
@@ -22,24 +25,26 @@ use console_core_geometry::{Point, Rectangle, Size};
 use console_core_internal_programs::{InternalProgram, SELECT_SCREENSHOT_AREA};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
-use console_core_pointer::{EDGE_SWIPE, Swipe, swipe};
+use console_core_pointer::EdgeSwipe;
 use console_core_shapes::{Covers, Edge, Shape, Weight, hover_indicator};
+use console_core_state_machine::SingleEffectMachine;
 use console_draw_painting::Run;
 use console_draw_surface::{
-  Activation, Anchor, CachedFrame, Closed, Hover, Keyboard, KeyboardEvent, Keysym, Margin,
-  PointerCursor, PointerEvent, RepaintHover, Room, Surface, SurfaceError, Under, Wanted,
+  Anchor, CachedFrame, Closed, Hover, Keyboard, Margin, PointerCursor, PointerEvent,
+  RepaintHover, Room, Surface, SurfaceError, Under, Wanted,
 };
 use console_onscreen::{CONTROL_CENTER, CONTROL_CENTER_PANEL, focus};
 use console_operating_system::Effect;
 use console_palette::worn;
+use console_panel_user_interface::layer_input::{Action, Controls};
 
 enum Showing {
   Edge {
-    from: Option<(f64, f64)>,
+    swipe: EdgeSwipe,
   },
   Sheet {
     sheet: Box<Sheet>,
-    at: Option<(f64, f64)>,
+    swipe: EdgeSwipe,
     focused: Tapped,
     hover: Hover<Tapped>,
   },
@@ -58,6 +63,7 @@ enum Selection {
   Corners(Corners),
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 enum SelectionStart {
   AwaitDrag,
   PickCorners,
@@ -65,14 +71,18 @@ enum SelectionStart {
 
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 enum Next {
-  Stay,
   Open,
-  PutAway,
-  TakeScreenshot,
-  Select(Purpose),
+  Dismiss(After),
+  Select(Purpose, SelectionStart),
   Capture(Purpose, Rectangle<i32>),
-  Launch(InternalProgram),
   Repaint,
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+enum After {
+  Nothing,
+  TakeScreenshot,
+  Launch(InternalProgram),
 }
 
 enum Intent {
@@ -113,21 +123,29 @@ fn serve(host: &mut impl host::Services) -> Result<ExitCode, Never> {
   let wearing = match worn().run(host.palette()) {
     Ok(wearing) => wearing,
     Err(why) => {
-      eprintln!("console-control-center: no palette: {why}");
+      console_core_logging::error!("no palette: {why}");
 
       return Ok(ExitCode::FAILURE);
     }
   };
 
-  let mut surface = match Surface::connect().run(host.surfaces()) {
+  let surface = match Surface::connect().run(host.surfaces()) {
     Ok(surface) => surface,
     Err(why) => {
-      eprintln!("console-control-center: {why}");
+      console_core_logging::error!("{why}");
 
       return Ok(ExitCode::FAILURE);
     }
   };
 
+  serve_surface(host, surface, wearing)
+}
+
+fn serve_surface(
+  host: &mut impl host::Services,
+  mut surface: Surface,
+  wearing: Wearing,
+) -> Result<ExitCode, Never> {
   let Ok(worker_host) = host.capture_worker();
   let capture = match capture::worker(worker_host).run(host.threads()) {
     Ok(capture) => capture,
@@ -140,7 +158,7 @@ fn serve(host: &mut impl host::Services) -> Result<ExitCode, Never> {
   Ok(match run(&mut surface, wearing, &capture, host) {
     Ok(()) => ExitCode::SUCCESS,
     Err(why) => {
-      eprintln!("console-control-center: {why}");
+      console_core_logging::error!("{why}");
 
       ExitCode::FAILURE
     }
@@ -149,7 +167,7 @@ fn serve(host: &mut impl host::Services) -> Result<ExitCode, Never> {
 
 fn run(
   surface: &mut Surface,
-  mut wearing: Wearing,
+  wearing: Wearing,
   capture: &SyncSender<capture::Request>,
   host: &mut impl host::Services,
 ) -> Result<(), SurfaceError> {
@@ -160,27 +178,22 @@ fn run(
       None
     }
   };
+  let Ok(controls) = Controls::for_application(CONTROL_CENTER);
   let showing = edge(surface)?;
-  let mut opening = None;
-
-  let ran = iterate(
-    (surface, showing, &mut wearing, host, &mut opening),
-    |(surface_2, showing_2, wearing_2, host_2, cache)| {
-      Ok(
-        match round(
-          surface_2,
-          wearing_2,
-          showing_2,
-          capture,
-          (requests.as_ref(), cache),
-          host_2,
-        ) {
-          Ok(showing_3) => Step::Again((surface_2, showing_3, wearing_2, host_2, cache)),
-          Err(fault) => Step::Halt(fault),
-        },
-      )
-    },
-  );
+  let panel = Panel {
+    surface,
+    wearing,
+    capture,
+    requests,
+    opening: None,
+    host,
+  };
+  let ran = iterate((panel, showing), |(mut driver, current)| {
+    Ok(match driver.round(current, &controls) {
+      Ok(visible) => Step::Again((driver, visible)),
+      Err(fault) => Step::Halt(fault),
+    })
+  });
 
   run_ran(ran)
 }
@@ -192,118 +205,139 @@ fn run_ran(ran: core::result::Result<SurfaceError, Endless>) -> Result<(), Surfa
   }
 }
 
-fn round(
-  surface: &mut Surface,
-  wearing: &mut Wearing,
-  mut showing: Showing,
-  capture: &SyncSender<capture::Request>,
-  (requests, opening): (Option<&UnixDatagram>, &mut Option<CachedFrame<Wearing>>),
-  host: &mut impl host::Services,
-) -> Result<Showing, SurfaceError> {
-  let waiting = requests.map(AsFd::as_fd);
-  let activity = surface.perform(Surface::wait_with_activity(waiting.as_slice(), None))?;
+struct Panel<'a, H> {
+  surface: &'a mut Surface,
+  wearing: Wearing,
+  capture: &'a SyncSender<capture::Request>,
+  requests: Option<UnixDatagram>,
+  opening: Option<CachedFrame<Wearing>>,
+  host: &'a mut H,
+}
 
-  match surface.closed() {
-    Ok(Closed::Yes) => return Err(SurfaceError::Hung),
-    Ok(Closed::No) => {}
-  }
+impl<H: host::Services> Panel<'_, H> {
+  fn round(
+    &mut self,
+    mut showing: Showing,
+    controls: &Controls,
+  ) -> Result<Showing, SurfaceError> {
+    let waiting = self.requests.as_ref().map(AsFd::as_fd);
+    let activity = self
+      .surface
+      .perform(Surface::wait_with_activity(waiting.as_slice(), None))?;
 
-  let Ok(events) = surface.pointer_events();
-  let Ok(keys) = surface.keyboard_events();
-
-  let shortcut = match activity {
-    console_draw_surface::Activity::Host => None,
-    console_draw_surface::Activity::Descriptor(_) | console_draw_surface::Activity::General => {
-      requests
+    match self.surface.closed() {
+      Ok(Closed::Yes) => return Err(SurfaceError::Hung),
+      Ok(Closed::No) => {}
     }
-  };
 
-  match shortcut {
-    Some(socket) => match console_operating_system::run_shared(focus::heard(), socket) {
-      Ok(Some(focus::Request::Take)) => match showing {
-        Showing::Selecting {
-          purpose: Purpose::Screenshot,
-          ..
-        } => {}
-        Showing::Edge { .. }
-        | Showing::Sheet { .. }
-        | Showing::Selecting {
-          purpose: Purpose::Text,
-          ..
-        } => {
-          return select(
-            surface,
-            wearing,
-            Purpose::Screenshot,
-            SelectionStart::PickCorners,
-            host.palette(),
-          );
+    let Ok(events) = self.surface.pointer_events();
+    let Ok(keys) = self.surface.physical_key_presses();
+    let Ok(request) = self.shortcut(activity, &mut showing);
+
+    match request {
+      Some(next) => self.apply(showing, next).map(|(visible, _)| visible),
+      None => {
+        let commands = keys.into_iter().flat_map(|press| {
+          let Ok(action) = controls.action(press);
+          action
+        });
+        self.inputs(showing, events, commands)
+      }
+    }
+  }
+
+  fn shortcut(
+    &self,
+    activity: console_draw_surface::Activity,
+    showing: &mut Showing,
+  ) -> Result<Option<Next>, Never> {
+    let socket = match (activity, &self.requests) {
+      (console_draw_surface::Activity::Host, _) | (_, None) => return Ok(None),
+      (_, Some(socket)) => socket,
+    };
+
+    match console_operating_system::run_shared(focus::heard(), socket) {
+      Ok(Some(focus::Request::Take)) => Showing::apply_to(showing, (Input::Shortcut, None)),
+      Ok(Some(focus::Request::Release) | None) => Ok(None),
+      Err(fault) => {
+        console_core_logging::warn!("reading screenshot shortcut: {fault}");
+        Ok(None)
+      }
+    }
+  }
+
+  fn inputs(
+    &mut self,
+    mut showing: Showing,
+    events: Vec<PointerEvent>,
+    keys: impl Iterator<Item = Action>,
+  ) -> Result<Showing, SurfaceError> {
+    let inputs = events
+      .into_iter()
+      .map(Input::Pointer)
+      .chain(keys.map(Input::Key));
+    let mut repaint = None;
+
+    for input in inputs {
+      let Ok(room) = self.surface.logical();
+      let Ok(next) = Showing::apply_to(&mut showing, (input, room));
+
+      match next {
+        None => {}
+        Some(command) => {
+          let (after, pending) = self.apply(showing, command)?;
+          showing = after;
+          repaint = pending;
         }
-      },
-      Err(fault) => console_core_logging::warn!("reading screenshot shortcut: {fault}"),
-      Ok(Some(focus::Request::Release) | None) => {}
-    },
-    ::core::option::Option::None => {}
+      }
+    }
+
+    hover_showing(self.surface, &self.wearing, &mut showing, repaint)?;
+    Ok(showing)
   }
 
-  let mut repaint = None;
-
-  for input in events
-    .into_iter()
-    .map(Input::Pointer)
-    .chain(keys.into_iter().map(Input::Key))
-  {
-    let Ok(room) = surface.logical();
-    let Ok(next) = match input {
-      Input::Pointer(event) => step(&mut showing, event, room),
-      Input::Key(KeyboardEvent::Down { key }) => keyed(&mut showing, key, room),
-    };
-
-    repaint = match &next {
-      Next::Stay => repaint,
-      Next::Repaint => Some(RepaintHover),
-      Next::Open
-      | Next::PutAway
-      | Next::TakeScreenshot
-      | Next::Select(_)
-      | Next::Capture(_, _)
-      | Next::Launch(_) => None,
-    };
-
-    showing = match next {
-      Next::Stay | Next::Repaint => showing,
-      Next::Open => open(surface, wearing, host.palette(), opening)?,
-      Next::PutAway => edge(surface)?,
-      Next::TakeScreenshot => {
-        let put_away = edge(surface)?;
-        let Ok(()) = send_capture(
-          capture,
-          capture::Request::Screenshot(None),
-          host.capture_notices(),
-        );
-
-        put_away
-      }
-      Next::Select(purpose) => select(
-        surface,
-        wearing,
+  fn apply(
+    &mut self,
+    showing: Showing,
+    next: Next,
+  ) -> Result<(Showing, Option<RepaintHover>), SurfaceError> {
+    let changed = match next {
+      Next::Open => open(
+        self.surface,
+        &mut self.wearing,
+        self.host.palette(),
+        &mut self.opening,
+      ),
+      Next::Select(purpose, start) => select(
+        self.surface,
+        &mut self.wearing,
         purpose,
-        SelectionStart::AwaitDrag,
-        host.palette(),
-      )?,
-      Next::Capture(purpose, region) => submit_capture(surface, capture, purpose, region, host)?,
-      Next::Launch(program) => {
-        let put_away = edge(surface)?;
-        let Ok(()) = start(program, host.programs());
-
-        put_away
+        start,
+        self.host.palette(),
+      ),
+      Next::Capture(purpose, region) => {
+        submit_capture(self.surface, self.capture, purpose, region, self.host)
       }
+      Next::Dismiss(after) => self.dismiss(after),
+      Next::Repaint => return Ok((showing, Some(RepaintHover))),
     };
+    changed.map(|visible| (visible, None))
   }
 
-  hover_showing(surface, wearing, &mut showing, repaint)?;
+  fn dismiss(&mut self, after: After) -> Result<Showing, SurfaceError> {
+    let hidden = edge(self.surface)?;
+    let Ok(()) = match after {
+      After::Nothing => Ok(()),
+      After::TakeScreenshot => send_capture(
+        self.capture,
+        capture::Request::Screenshot(None),
+        self.host.capture_notices(),
+      ),
+      After::Launch(program) => start(program, self.host.programs()),
+    };
 
-  Ok(showing)
+    Ok(hidden)
+  }
 }
 
 fn hover_showing(
@@ -312,34 +346,20 @@ fn hover_showing(
   showing: &mut Showing,
   repaint: Option<RepaintHover>,
 ) -> Result<(), SurfaceError> {
-  let Ok(pointer) = surface.pointer_position();
-
   match showing {
     Showing::Sheet {
       sheet,
       focused,
       hover,
       ..
-    } => {
-      let target = pointer.and_then(|at| {
-        let Ok(hit) = hit_test(sheet, (at.x, at.y));
-
-        (hit != Tapped::Outside).then_some(hit)
-      });
-      let Ok(feedback) = hover.observe(target);
-      let Ok(()) = control_cursor(surface, target);
-
-      match feedback.or(repaint) {
-        Some(RepaintHover) => paint_sheet(surface, wearing, sheet, (*focused, target)),
-        None => Ok(()),
-      }
-    }
+    } => hover_sheet(surface, wearing, sheet, (*focused, hover), repaint),
     Showing::Selecting {
       purpose,
       prompt,
       selection,
       hover,
     } => {
+      let Ok(pointer) = surface.pointer_position();
       let Ok(over) = cancel_hover(**prompt, *selection, pointer);
       let Ok(target) = hover_showing_for_selecting(over);
       let Ok(feedback) = hover.observe(target);
@@ -351,6 +371,27 @@ fn hover_showing(
       }
     }
     Showing::Edge { .. } => Ok(()),
+  }
+}
+
+fn hover_sheet(
+  surface: &mut Surface,
+  wearing: &Wearing,
+  sheet: &Sheet,
+  (focused, hover): (Tapped, &mut Hover<Tapped>),
+  repaint: Option<RepaintHover>,
+) -> Result<(), SurfaceError> {
+  let Ok(pointer) = surface.pointer_position();
+  let target = pointer.and_then(|at| {
+    let Ok(hit) = hit_test(sheet, (at.x, at.y));
+    (hit != Tapped::Outside).then_some(hit)
+  });
+  let Ok(feedback) = hover.observe(target);
+  let Ok(()) = control_cursor(surface, target);
+
+  match feedback.or(repaint) {
+    Some(RepaintHover) => paint_sheet(surface, wearing, sheet, (focused, target)),
+    None => Ok(()),
   }
 }
 
@@ -378,332 +419,6 @@ fn cancel_hover(
     (Selection::Ready | Selection::Corners(_), Some(at)) => prompt.cancels(at),
     (Selection::Dragging(_), _) | (_, None) => Ok(Covers::No),
   }
-}
-
-enum Input {
-  Pointer(PointerEvent),
-  Key(KeyboardEvent),
-}
-
-fn keyed(showing: &mut Showing, key: Keysym, room: Option<Size<u32>>) -> Result<Next, Never> {
-  let (sheet, focused) = match showing {
-    Showing::Sheet { sheet, focused, .. } => (sheet, focused),
-    Showing::Selecting {
-      purpose, selection, ..
-    } => {
-      return selection_key(*purpose, selection, key, room);
-    }
-    Showing::Edge { .. } => return Ok(Next::Stay),
-  };
-
-  let target = match key {
-    Keysym::Left | Keysym::ISO_Left_Tab => {
-      let Ok(tapped) = keyed_for_focused(focused);
-      tapped
-    }
-    Keysym::Right | Keysym::Tab => {
-      let Ok(tapped) = keyed_focused(focused);
-      tapped
-    }
-    Keysym::Up => {
-      let Ok(tapped) = keyed_for_up(focused);
-      tapped
-    }
-    Keysym::Down => {
-      let Ok(tapped) = keyed_for_down(focused);
-      tapped
-    }
-    Keysym::Return | Keysym::KP_Enter | Keysym::space => {
-      return activated(sheet, Activation::Focused, *focused);
-    }
-    Keysym::Escape => return Ok(Next::PutAway),
-    _ => return Ok(Next::Stay),
-  };
-
-  *focused = target;
-  Ok(Next::Repaint)
-}
-
-fn keyed_for_focused(focused: &mut Tapped) -> Result<Tapped, Never> {
-  Ok(match *focused {
-    Tapped::Screenshot | Tapped::Outside => Tapped::TaskManager,
-    Tapped::ScreenshotArea => Tapped::Screenshot,
-    Tapped::CaptureText => Tapped::ScreenshotArea,
-    Tapped::Close => Tapped::CaptureText,
-    Tapped::TaskManager => Tapped::Close,
-  })
-}
-
-fn keyed_focused(focused: &mut Tapped) -> Result<Tapped, Never> {
-  Ok(match *focused {
-    Tapped::Screenshot => Tapped::ScreenshotArea,
-    Tapped::ScreenshotArea => Tapped::CaptureText,
-    Tapped::CaptureText => Tapped::Close,
-    Tapped::Close => Tapped::TaskManager,
-    Tapped::Outside | Tapped::TaskManager => Tapped::Screenshot,
-  })
-}
-
-fn keyed_for_up(focused: &mut Tapped) -> Result<Tapped, Never> {
-  Ok(match *focused {
-    Tapped::Screenshot | Tapped::ScreenshotArea | Tapped::Outside => Tapped::TaskManager,
-    Tapped::CaptureText => Tapped::Screenshot,
-    Tapped::Close => Tapped::ScreenshotArea,
-    Tapped::TaskManager => Tapped::CaptureText,
-  })
-}
-
-fn keyed_for_down(focused: &mut Tapped) -> Result<Tapped, Never> {
-  Ok(match *focused {
-    Tapped::Screenshot | Tapped::Outside => Tapped::CaptureText,
-    Tapped::ScreenshotArea => Tapped::Close,
-    Tapped::CaptureText | Tapped::Close => Tapped::TaskManager,
-    Tapped::TaskManager => Tapped::Screenshot,
-  })
-}
-
-fn selection_key(
-  purpose: Purpose,
-  selection: &mut Selection,
-  key: Keysym,
-  room: Option<Size<u32>>,
-) -> Result<Next, Never> {
-  match key {
-    Keysym::Escape => return Ok(Next::PutAway),
-    _other => {}
-  }
-
-  let size = match (purpose, room) {
-    (Purpose::Screenshot, Some(size)) => size,
-    (Purpose::Screenshot, None) | (Purpose::Text, _) => return Ok(Next::Stay),
-  };
-
-  let mut corners = match selection {
-    Selection::Corners(corners) => *corners,
-    Selection::Ready => {
-      let Ok(centered) = Corners::centered(size);
-
-      centered
-    }
-    Selection::Dragging(_) => return Ok(Next::Stay),
-  };
-
-  let Ok(()) = match key {
-    Keysym::Left => corners.move_by(Point { x: -1, y: 0 }, size),
-    Keysym::Right => corners.move_by(Point { x: 1, y: 0 }, size),
-    Keysym::Up => corners.move_by(Point { x: 0, y: -1 }, size),
-    Keysym::Down => corners.move_by(Point { x: 0, y: 1 }, size),
-    Keysym::Tab | Keysym::ISO_Left_Tab | Keysym::F18 => corners.toggle_fine(),
-    Keysym::Return | Keysym::KP_Enter | Keysym::space => {
-      let Ok(region) = corners.pick(size);
-
-      match region {
-        Some(region_2) => return Ok(Next::Capture(purpose, region_2)),
-        None => Ok(()),
-      }
-    }
-    _ => return Ok(Next::Stay),
-  };
-
-  *selection = Selection::Corners(corners);
-  Ok(Next::Repaint)
-}
-
-fn activated(
-  sheet: &Sheet,
-  activation: Activation<(f64, f64)>,
-  focused: Tapped,
-) -> Result<Next, Never> {
-  let Ok(target) = activated_resolve(sheet, activation, focused);
-
-  Ok(match target {
-    Some(Tapped::Screenshot) => Next::TakeScreenshot,
-    Some(Tapped::ScreenshotArea) => Next::Select(Purpose::Screenshot),
-    Some(Tapped::CaptureText) => Next::Select(Purpose::Text),
-    Some(Tapped::Close) => Next::Launch(InternalProgram::PutAway),
-    Some(Tapped::TaskManager) => Next::Launch(InternalProgram::TaskManager),
-    Some(Tapped::Outside) => Next::PutAway,
-    None => Next::Stay,
-  })
-}
-
-fn activated_resolve(
-  sheet: &Sheet,
-  activation: Activation<(f64, f64)>,
-  focused: Tapped,
-) -> Result<Option<Tapped>, Never> {
-  activation.resolve(
-    || Some(focused),
-    |point| match hit_test(sheet, point) {
-      ::core::result::Result::Ok(_result_value) => ::core::option::Option::Some(_result_value),
-      ::core::result::Result::Err(_impossible_variant) => match _impossible_variant {},
-    },
-  )
-}
-
-fn step(
-  showing: &mut Showing,
-  event: PointerEvent,
-  room: Option<Size<u32>>,
-) -> Result<Next, Never> {
-  Ok(match (showing, event) {
-    (
-      Showing::Selecting {
-        purpose,
-        prompt,
-        selection,
-        ..
-      },
-      event_2,
-    ) => {
-      return selection_step(*purpose, **prompt, selection, event_2, room);
-    }
-    (Showing::Edge { from }, PointerEvent::Down { at }) => {
-      *from = Some(at);
-
-      Next::Stay
-    }
-    (Showing::Edge { from }, PointerEvent::Moved { at }) => {
-      let start = match *from {
-        Some(start) => start,
-        None => return Ok(Next::Stay),
-      };
-      let Ok(direction) = swipe(start, at, EDGE_SWIPE);
-
-      {
-        let Ok(selected_direction) = step_for_direction(from, direction);
-        selected_direction
-      }
-    }
-    (Showing::Edge { from }, PointerEvent::Up | PointerEvent::Cancelled | PointerEvent::Left) => {
-      *from = None;
-
-      Next::Stay
-    }
-    (Showing::Edge { .. }, PointerEvent::Scrolled { .. } | PointerEvent::Pinched { .. }) => {
-      Next::Stay
-    }
-    (Showing::Sheet { at, .. }, PointerEvent::Down { at: down }) => {
-      *at = Some(down);
-
-      Next::Stay
-    }
-    (
-      Showing::Sheet {
-        sheet, at, focused, ..
-      },
-      PointerEvent::Up,
-    ) => match at.take() {
-      Some(start) => return activated(sheet, Activation::At(start), *focused),
-      None => Next::Stay,
-    },
-    (Showing::Sheet { at, .. }, PointerEvent::Cancelled | PointerEvent::Left) => {
-      *at = None;
-
-      Next::Stay
-    }
-    (Showing::Sheet { at: Some(from), .. }, PointerEvent::Moved { at }) => {
-      let Ok(direction) = swipe(*from, at, EDGE_SWIPE);
-
-      {
-        let Ok(selected_direction) = step_direction(direction);
-        selected_direction
-      }
-    }
-    (Showing::Sheet { at: None, .. }, PointerEvent::Moved { .. })
-    | (Showing::Sheet { .. }, PointerEvent::Scrolled { .. } | PointerEvent::Pinched { .. }) => {
-      Next::Stay
-    }
-  })
-}
-
-fn step_for_direction(
-  from: &mut Option<(f64, f64)>,
-  direction: Option<Swipe>,
-) -> Result<Next, Never> {
-  Ok(match direction {
-    Some(Swipe::Down) => {
-      *from = None;
-
-      Next::Open
-    }
-    Some(Swipe::Up | Swipe::Left | Swipe::Right) | None => Next::Stay,
-  })
-}
-
-fn step_direction(direction: Option<Swipe>) -> Result<Next, Never> {
-  Ok(match direction {
-    Some(Swipe::Up) => Next::PutAway,
-    Some(Swipe::Down | Swipe::Left | Swipe::Right) | None => Next::Stay,
-  })
-}
-
-fn selection_step(
-  purpose: Purpose,
-  prompt: Prompt,
-  selection: &mut Selection,
-  event: PointerEvent,
-  room: Option<Size<u32>>,
-) -> Result<Next, Never> {
-  Ok(match event {
-    PointerEvent::Down { at: (x, y) } => {
-      let point = Point { x, y };
-      *selection = Selection::Dragging(Drag {
-        from: point,
-        at: point,
-      });
-      Next::Stay
-    }
-    PointerEvent::Moved { at: (x, y) } => match selection {
-      Selection::Dragging(drag) => {
-        drag.at = Point { x, y };
-        Next::Repaint
-      }
-      Selection::Ready | Selection::Corners(_) => Next::Stay,
-    },
-    PointerEvent::Up => {
-      let drag = match *selection {
-        Selection::Dragging(drag) => drag,
-        Selection::Ready | Selection::Corners(_) => return Ok(Next::Stay),
-      };
-
-      *selection = Selection::Ready;
-      let region = room.and_then(|size| {
-        let Ok(region) = drag.region(size);
-        region
-      });
-      let Ok(cancel) = prompt.cancels(drag.from);
-      let Ok(ended_on_cancel) = prompt.cancels(drag.at);
-
-      {
-        let Ok(selected) = selection_step_for_up(purpose, region, cancel, ended_on_cancel);
-        selected
-      }
-    }
-    PointerEvent::Cancelled | PointerEvent::Left | PointerEvent::Pinched { .. } => {
-      match selection {
-        Selection::Dragging(_) => {
-          *selection = Selection::Ready;
-          Next::Repaint
-        }
-        Selection::Ready | Selection::Corners(_) => Next::Stay,
-      }
-    }
-    PointerEvent::Scrolled { .. } => Next::Stay,
-  })
-}
-
-fn selection_step_for_up(
-  purpose: Purpose,
-  region: Option<Rectangle<i32>>,
-  cancel: Covers,
-  ended_on_cancel: Covers,
-) -> Result<Next, Never> {
-  Ok(match (region, cancel, ended_on_cancel) {
-    (Some(region_2), _, _) => Next::Capture(purpose, region_2),
-    (None, Covers::Yes, Covers::Yes) => Next::PutAway,
-    (None, _, _) => Next::Repaint,
-  })
 }
 
 fn submit_capture(
@@ -791,7 +506,7 @@ fn edge(surface: &mut Surface) -> Result<Showing, SurfaceError> {
 
   paint(surface, &[])?;
 
-  Ok(Showing::Edge { from: None })
+  Ok(Showing::default())
 }
 
 fn refresh_colors(
@@ -850,7 +565,7 @@ fn open_room(
 
   Ok(Showing::Sheet {
     sheet: Box::new(laid),
-    at: None,
+    swipe: EdgeSwipe::default(),
     focused,
     hover: Hover::default(),
   })
@@ -873,27 +588,14 @@ fn select(
 
   let Ok(()) = refresh_colors(wearing, palette);
   let Ok(prompt) = selection::prompt(room, wearing);
-  let Ok(selection) = select_selection(start, room);
+  let Ok(initial) = Selection::initialize(&(start, room), None);
+  let selection = initial.state;
   paint_selection(surface, wearing, purpose, prompt, selection)?;
   Ok(Showing::Selecting {
     purpose,
     prompt: Box::new(prompt),
     selection,
     hover: Hover::default(),
-  })
-}
-
-fn select_selection(
-  start: SelectionStart,
-  room: Size<u32>,
-) -> core::result::Result<Selection, Never> {
-  Ok(match start {
-    SelectionStart::AwaitDrag => Selection::Ready,
-    SelectionStart::PickCorners => {
-      let Ok(corners) = Corners::centered(room);
-
-      Selection::Corners(corners)
-    }
   })
 }
 
@@ -923,13 +625,11 @@ fn sheet_shapes(
     color: wearing.pink,
   };
 
-  match focused {
-    Tapped::Screenshot => laid.screenshot.edge = outline,
-    Tapped::ScreenshotArea => laid.screenshot_area.edge = outline,
-    Tapped::CaptureText => laid.capture_text.edge = outline,
-    Tapped::Close => laid.close.edge = outline,
-    Tapped::TaskManager => laid.task_manager.edge = outline,
-    Tapped::Outside => {}
+  let Ok(focus) = laid.button_mut(focused);
+
+  match focus {
+    Some(button) => button.edge = outline,
+    None => {}
   }
 
   let Ok(screenshot) = measure_label(SCREENSHOT, laid.screenshot.size.width);
@@ -950,12 +650,11 @@ fn sheet_shapes(
   );
 
   let target = match hover {
-    Some(Tapped::Screenshot) => Some(laid.screenshot),
-    Some(Tapped::ScreenshotArea) => Some(laid.screenshot_area),
-    Some(Tapped::CaptureText) => Some(laid.capture_text),
-    Some(Tapped::Close) => Some(laid.close),
-    Some(Tapped::TaskManager) => Some(laid.task_manager),
-    Some(Tapped::Outside) | None => None,
+    Some(action) => {
+      let Ok(button) = laid.button_mut(action);
+      button.copied()
+    }
+    None => None,
   };
 
   match target {
@@ -976,43 +675,15 @@ fn paint_selection(
   prompt: Prompt,
   selection: Selection,
 ) -> Result<(), SurfaceError> {
-  let room = {
-    let outcome_room = surface.logical();
-
-    match outcome_room {
-      Ok(Some(matched_room)) => matched_room,
-      ::core::result::Result::Ok(::core::option::Option::None)
-      | ::core::result::Result::Err(_) => return Ok(()),
-    }
+  let Ok(available) = surface.logical();
+  let room = match available {
+    Some(room) => room,
+    None => return Ok(()),
   };
-
-  let (said, guides) = match selection {
-    Selection::Dragging(drag) => {
-      let Ok(region) = drag.region(room);
-
-      match region {
-        Some(region_2) => {
-          let Ok(shapes) = selection::outline(region_2, wearing);
-          return paint(surface, &shapes);
-        }
-        ::core::option::Option::None => {}
-      }
-
-      let Ok(instruction) = purpose.instruction();
-
-      (instruction, Vec::new())
-    }
-    Selection::Corners(corners) => {
-      let Ok(shapes) = corners.shapes(room, wearing);
-      let Ok(instruction) = corners.instruction();
-
-      (instruction, shapes)
-    }
-    Selection::Ready => {
-      let Ok(instruction) = purpose.instruction();
-
-      (instruction, Vec::new())
-    }
+  let Ok(view) = selection_view(selection, room, wearing, purpose);
+  let (said, guides) = match view {
+    SelectionView::Outline(shapes) => return paint(surface, &shapes),
+    SelectionView::Prompt(said, guides) => (said, guides),
   };
   let Ok(instruction) = measure_label(said, prompt.instruction.size.width);
   let Ok(cancel) = measure_label(CANCEL, prompt.cancel.size.width);
@@ -1024,6 +695,41 @@ fn paint_selection(
   let Ok(hovered) = cancel_hover(prompt, selection, pointer);
 
   paint_hovered(surface, wearing, prompt, &mut shapes, hovered)
+}
+
+enum SelectionView {
+  Outline([Shape; 4]),
+  Prompt(&'static str, Vec<Shape>),
+}
+
+fn selection_view(
+  selection: Selection,
+  room: Size<u32>,
+  wearing: &Wearing,
+  purpose: Purpose,
+) -> Result<SelectionView, Never> {
+  match selection {
+    Selection::Dragging(drag) => {
+      let Ok(region) = drag.region(room);
+
+      match region {
+        Some(area) => {
+          let Ok(shapes) = selection::outline(area, wearing);
+          return Ok(SelectionView::Outline(shapes));
+        }
+        None => {}
+      }
+    }
+    Selection::Corners(corners) => {
+      let Ok(shapes) = corners.shapes(room, wearing);
+      let Ok(instruction) = corners.instruction();
+      return Ok(SelectionView::Prompt(instruction, shapes));
+    }
+    Selection::Ready => {}
+  }
+
+  let Ok(instruction) = purpose.instruction();
+  Ok(SelectionView::Prompt(instruction, Vec::new()))
 }
 
 fn paint_shapes(
@@ -1112,22 +818,48 @@ mod tests {
   use super::*;
   use console_core_color::palette;
   use console_draw_surface::fingers::{Fingers, Touch};
+  use console_panel_user_interface::layer_input::Direction;
+
+  fn step(
+    showing: &mut Showing,
+    event: PointerEvent,
+    room: Option<Size<u32>>,
+  ) -> Result<Option<Next>, Never> {
+    Showing::apply_to(showing, (Input::Pointer(event), room))
+  }
+
+  fn keyed(
+    showing: &mut Showing,
+    key: Action,
+    room: Option<Size<u32>>,
+  ) -> Result<Option<Next>, Never> {
+    Showing::apply_to(showing, (Input::Key(key), room))
+  }
+
+  fn selection_key(
+    purpose: Purpose,
+    selection: &mut Selection,
+    key: Action,
+    room: Option<Size<u32>>,
+  ) -> Result<Option<Next>, Never> {
+    selection.observe((purpose, input::Pick::Key(key), room))
+  }
 
   #[test]
   fn only_a_downward_swipe_opens_the_sheet_from_the_top_edge() {
-    let mut showing = Showing::Edge { from: None };
+    let mut showing = Showing::default();
     let press = PointerEvent::Down { at: (50.0, 3.0) };
     let events = [
-      (press, Next::Stay),
-      (PointerEvent::Up, Next::Stay),
-      (press, Next::Stay),
-      (PointerEvent::Moved { at: (110.0, 8.0) }, Next::Stay),
-      (PointerEvent::Up, Next::Stay),
-      (press, Next::Stay),
-      (PointerEvent::Moved { at: (50.0, 30.0) }, Next::Stay),
-      (PointerEvent::Moved { at: (50.0, 60.0) }, Next::Open),
-      (PointerEvent::Moved { at: (50.0, 100.0) }, Next::Stay),
-      (PointerEvent::Up, Next::Stay),
+      (press, None),
+      (PointerEvent::Up, None),
+      (press, None),
+      (PointerEvent::Moved { at: (110.0, 8.0) }, None),
+      (PointerEvent::Up, None),
+      (press, None),
+      (PointerEvent::Moved { at: (50.0, 30.0) }, None),
+      (PointerEvent::Moved { at: (50.0, 60.0) }, Some(Next::Open)),
+      (PointerEvent::Moved { at: (50.0, 100.0) }, None),
+      (PointerEvent::Up, None),
     ];
 
     for (event, expected) in events {
@@ -1167,9 +899,9 @@ mod tests {
       Touch::Up { id: 1 },
     ];
     let expected = [
-      Next::Stay,
-      Next::Repaint,
-      Next::Capture(
+      None,
+      Some(Next::Repaint),
+      Some(Next::Capture(
         purpose,
         Rectangle {
           origin: Point { x: 50, y: 70 },
@@ -1178,12 +910,105 @@ mod tests {
             height: 20,
           },
         },
-      ),
+      )),
     ];
     for (touch, next) in touches.into_iter().zip(expected) {
       let Ok(event) = fingers.handle_touch(touch);
       let touch_event = event.ok_or("a drag should produce a pointer event")?;
       assert_eq!(step(&mut showing, touch_event, Some(room)), Ok(next));
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_shortcut_replaces_text_selection_but_preserves_a_screenshot_drag()
+  -> Result<(), palette::PaletteError> {
+    let Ok(colors) = palette::read(include_str!(
+      "../../../../files/usr/local/lib/console/palette.sh"
+    ));
+    let wearing = Wearing::out_of(&colors)?;
+    let room = Size {
+      width: 800,
+      height: 600,
+    };
+    let Ok(prompt) = selection::prompt(room, &wearing);
+
+    for purpose in [Purpose::Screenshot, Purpose::Text] {
+      let mut showing = Showing::Selecting {
+        purpose,
+        prompt: Box::new(prompt),
+        selection: Selection::Ready,
+        hover: Hover::default(),
+      };
+      let down = PointerEvent::Down { at: (40.0, 60.0) };
+      assert_eq!(step(&mut showing, down, Some(room)), Ok(None));
+      assert_eq!(
+        keyed(&mut showing, Action::Move(Direction::Right), Some(room)),
+        Ok(None)
+      );
+      let Ok(next) = Showing::apply_to(&mut showing, (Input::Shortcut, None));
+
+      match purpose {
+        Purpose::Screenshot => {
+          assert_eq!(next, None);
+          assert!(matches!(
+            showing,
+            Showing::Selecting {
+              selection: Selection::Dragging(_),
+              ..
+            }
+          ));
+        }
+        Purpose::Text => assert_eq!(
+          next,
+          Some(Next::Select(
+            Purpose::Screenshot,
+            SelectionStart::PickCorners
+          ))
+        ),
+      }
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn an_interrupted_drag_cannot_submit_on_release() -> Result<(), palette::PaletteError> {
+    let Ok(colors) = palette::read(include_str!(
+      "../../../../files/usr/local/lib/console/palette.sh"
+    ));
+    let wearing = Wearing::out_of(&colors)?;
+    let room = Size {
+      width: 800,
+      height: 600,
+    };
+    let Ok(prompt) = selection::prompt(room, &wearing);
+    let mut showing = Showing::Selecting {
+      purpose: Purpose::Text,
+      prompt: Box::new(prompt),
+      selection: Selection::Ready,
+      hover: Hover::default(),
+    };
+
+    for event in [
+      PointerEvent::Left,
+      PointerEvent::Cancelled,
+      PointerEvent::Pinched { by: 1.0 },
+    ] {
+      let down = PointerEvent::Down { at: (50.0, 75.0) };
+      let moved = PointerEvent::Moved { at: (120.0, 160.0) };
+      assert_eq!(step(&mut showing, down, Some(room)), Ok(None));
+      assert_eq!(
+        step(&mut showing, moved, Some(room)),
+        Ok(Some(Next::Repaint))
+      );
+      assert_eq!(
+        step(&mut showing, event, Some(room)),
+        Ok(Some(Next::Repaint))
+      );
+      assert_eq!(step(&mut showing, PointerEvent::Up, Some(room)), Ok(None));
+      assert_eq!(keyed(&mut showing, Action::Activate, Some(room)), Ok(None));
     }
 
     Ok(())
@@ -1199,23 +1024,23 @@ mod tests {
     let mut selecting = Selection::Ready;
 
     for key in [
-      Keysym::Left,
-      Keysym::Return,
-      Keysym::Return,
-      Keysym::Right,
-      Keysym::Down,
-      Keysym::F18,
-      Keysym::Down,
+      Action::Move(Direction::Left),
+      Action::Activate,
+      Action::Activate,
+      Action::Move(Direction::Right),
+      Action::Move(Direction::Down),
+      Action::More,
+      Action::Move(Direction::Down),
     ] {
       assert_eq!(
         selection_key(purpose, &mut selecting, key, room),
-        Ok(Next::Repaint)
+        Ok(Some(Next::Repaint))
       );
     }
 
     assert_eq!(
-      selection_key(purpose, &mut selecting, Keysym::Return, room),
-      Ok(Next::Capture(
+      selection_key(purpose, &mut selecting, Action::Activate, room),
+      Ok(Some(Next::Capture(
         purpose,
         Rectangle {
           origin: Point { x: 368, y: 300 },
@@ -1224,11 +1049,11 @@ mod tests {
             height: 33
           }
         },
-      ))
+      )))
     );
     assert_eq!(
-      selection_key(purpose, &mut selecting, Keysym::Escape, room),
-      Ok(Next::PutAway)
+      selection_key(purpose, &mut selecting, Action::Cancel, room),
+      Ok(Some(Next::Dismiss(After::Nothing)))
     );
   }
 
@@ -1246,43 +1071,52 @@ mod tests {
       &wearing,
     );
     let buttons = [
-      (laid.screenshot, Next::TakeScreenshot),
-      (laid.screenshot_area, Next::Select(Purpose::Screenshot)),
-      (laid.capture_text, Next::Select(Purpose::Text)),
-      (laid.close, Next::Launch(InternalProgram::PutAway)),
+      (laid.screenshot, Next::Dismiss(After::TakeScreenshot)),
+      (
+        laid.screenshot_area,
+        Next::Select(Purpose::Screenshot, SelectionStart::AwaitDrag),
+      ),
+      (
+        laid.capture_text,
+        Next::Select(Purpose::Text, SelectionStart::AwaitDrag),
+      ),
+      (
+        laid.close,
+        Next::Dismiss(After::Launch(InternalProgram::PutAway)),
+      ),
       (
         laid.task_manager,
-        Next::Launch(InternalProgram::TaskManager),
+        Next::Dismiss(After::Launch(InternalProgram::TaskManager)),
       ),
     ];
     let mut showing = Showing::Sheet {
       sheet: Box::new(laid),
-      at: None,
+      swipe: EdgeSwipe::default(),
       focused: Tapped::TaskManager,
       hover: Hover::default(),
     };
 
     for (panel, expected) in buttons {
-      let Ok(focus) = keyed(&mut showing, Keysym::Tab, None);
-      assert_eq!(focus, Next::Repaint);
-      let Ok(chosen) = keyed(&mut showing, Keysym::Return, None);
+      let Ok(focus) = keyed(&mut showing, Action::Next, None);
+      assert_eq!(focus, Some(Next::Repaint));
+      let Ok(chosen) = keyed(&mut showing, Action::Activate, None);
 
-      assert_eq!(chosen, expected);
+      assert_eq!(chosen.as_ref(), Some(&expected));
       let at = (
         f64::from(panel.at.x) + f64::from(panel.size.width) / 2.0,
         f64::from(panel.at.y) + f64::from(panel.size.height) / 2.0,
       );
       let Ok(down) = step(&mut showing, PointerEvent::Down { at }, None);
       let Ok(up) = step(&mut showing, PointerEvent::Up, None);
-      assert_eq!(down, Next::Stay);
-      assert_eq!(up, expected);
+      assert_eq!(down, None);
+      assert_eq!(up, Some(expected));
 
       let Ok(second_press) = step(&mut showing, PointerEvent::Down { at }, None);
       let Ok(cancelled) = step(&mut showing, PointerEvent::Cancelled, None);
       let Ok(release_after_cancel) = step(&mut showing, PointerEvent::Up, None);
-      assert_eq!(second_press, Next::Stay);
-      assert_eq!(cancelled, Next::Stay);
-      assert_eq!(release_after_cancel, Next::Stay);
+      assert_eq!(second_press, None);
+      assert_eq!(cancelled, None);
+      assert_eq!(release_after_cancel, None);
     }
 
     Ok(())

@@ -5,9 +5,9 @@ use std::io;
 use console_core_state_machine::Service;
 use console_core_state_machine::refresh::{Policy, Publish, Refresh};
 
-use crate::download_catalog::Catalog;
+use crate::download_catalogue::Catalogue;
 
-pub(crate) type DownloadRefresh = Refresh<io::Result<Catalog>>;
+pub(crate) type DownloadRefresh = Refresh<io::Result<Catalogue>>;
 
 pub(crate) const POLICY: Policy = Policy {
   publish: Publish::Each,
@@ -18,14 +18,8 @@ pub(crate) const POLICY: Policy = Policy {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_state_machine::MultiEffectMachine;
   use console_core_state_machine::refresh::{Effect, Request};
-  use console_core_state_machine::{Machine, Never};
-
-  fn complete() -> Result<Request<io::Result<Catalog>>, Never> {
-    Ok(Request::Completed(Err(io::Error::other(
-      "sample scan result",
-    ))))
-  }
 
   #[test]
   fn multiple_changes_during_a_scan_queue_one_follow_up() {
@@ -40,7 +34,7 @@ mod tests {
     assert!(changed.effects.is_empty());
     assert!(changed_again.effects.is_empty());
 
-    let Ok(report) = complete();
+    let report = Request::Completed(Err(io::Error::other("initial scan failed")));
     let Ok(follow_up) = DownloadRefresh::transition(changed_again.state, report);
     assert!(matches!(
       follow_up.effects.as_slice(),
@@ -49,7 +43,7 @@ mod tests {
         Effect::Read([Service::FileSystem])
       ]
     ));
-    let Ok(report_2) = complete();
+    let report_2 = Request::Completed(Err(io::Error::other("follow-up scan failed")));
     let Ok(finished) = DownloadRefresh::transition(follow_up.state, report_2);
     assert!(matches!(
       finished.effects.as_slice(),

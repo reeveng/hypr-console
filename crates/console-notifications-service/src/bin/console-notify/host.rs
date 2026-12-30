@@ -1,13 +1,14 @@
 //! Host providers supplied to the notification daemon when it starts.
 
+use console_waiting::clock::Instant;
 use std::io;
 use std::os::unix::net::UnixDatagram;
-use std::time::Instant;
 
 use console_core_atomic_writes::Unwritten;
 use console_core_never::Never;
 use console_core_time::monotonic_time;
-use console_notifications_service::serving::{self, Holding};
+use console_notifications_client::reading::Inbox;
+use console_notifications_service::serving;
 use console_onscreen::focus::{Layer, LocalFocus};
 use console_operating_system::latch::{LocalWakeups, Wakeups};
 use console_operating_system::{Effect, run_shared};
@@ -30,7 +31,7 @@ pub(super) trait Desktop {
 
   fn release_peer(&mut self) -> io::Result<()>;
 
-  fn save_inbox(&mut self, holding: &Holding) -> Result<(), Unwritten>;
+  fn save_inbox(&mut self, inbox: &Inbox) -> Result<(), Unwritten>;
 }
 
 pub(super) struct LocalDesktop {
@@ -66,7 +67,7 @@ impl Desktop for LocalDesktop {
     Layer::Popups.release_peer().run(&mut self.focus)
   }
 
-  fn save_inbox(&mut self, holding: &Holding) -> Result<(), Unwritten> {
-    serving::save_inbox(holding).run(&mut self.focus.storage)
+  fn save_inbox(&mut self, inbox: &Inbox) -> Result<(), Unwritten> {
+    serving::save_inbox(inbox).run(&mut self.focus.storage)
   }
 }

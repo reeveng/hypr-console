@@ -92,9 +92,12 @@ impl<'a> DesktopEntry<'a> {
 
   pub fn worth(&self) -> Result<Worth, Never> {
     let said = |value: Option<&str>| value.map(str::to_lowercase);
-    let drawn = self.kind == Some("Application")
-      && said(self.no_display).as_deref() != Some("true")
-      && said(self.hidden).as_deref() != Some("true");
+    let drawn = self.kind.is_some_and(|kind| match kind {
+      "Application" => [self.no_display, self.hidden]
+        .into_iter()
+        .all(|value| said(value).as_deref() != Some("true")),
+      _ => false,
+    });
 
     Ok(Worth::from(drawn))
   }
@@ -139,21 +142,27 @@ pub(crate) fn read_with<Environment>(
     Worth::Drawing => {}
   }
 
-  match entry.try_exec {
-    Some(wanted) => {
-      let Ok(installed) = here(environment, wanted);
+  let Ok(installed) = launchable(entry.try_exec, environment, here);
 
-      match installed {
-        Installed::No => return Ok(None),
-        Installed::Yes => {}
-      }
-    }
-    None => {}
+  match installed {
+    Installed::No => return Ok(None),
+    Installed::Yes => {}
   }
 
   let Ok(says) = entry.says();
 
   read_says(entry, says)
+}
+
+fn launchable<Environment>(
+  try_exec: Option<&str>,
+  environment: &mut Environment,
+  here: impl FnOnce(&mut Environment, &str) -> Result<Installed, Never>,
+) -> Result<Installed, Never> {
+  match try_exec {
+    Some(wanted) => here(environment, wanted),
+    None => Ok(Installed::Yes),
+  }
 }
 
 fn read_says(entry: DesktopEntry<'_>, says: Option<&str>) -> Result<Option<Application>, Never> {

@@ -46,11 +46,14 @@ use core::cmp::Ordering;
 use core::num::ParseIntError;
 
 use console_core_never::Never;
+use console_core_schema::Integer;
 use console_core_words::Words;
 
 pub mod alert_settings;
 pub mod charge_limit;
 pub mod protection;
+mod thresholds;
+pub use thresholds::{InvalidLevels, Thresholds};
 pub mod watch;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,27 +161,20 @@ impl Levels {
   }
 
   pub fn with(self, step: Step, level: i32) -> Result<Self, Never> {
-    let (floor, ceiling) = match step {
-      Step::Low => (self.lower, 100),
-      Step::Lower => (self.protect, self.low),
-      Step::Protect => (NEVER, self.lower),
-    };
-    let level_2 = level.clamp(floor, ceiling);
-    let Ok(levels) = self.prepare_levels(step, level_2);
+    let Ok(mut levels) = self.sane();
+    let Ok(Integer(range)) = levels.bounds(step);
+    let (floor, ceiling) = range.into_inner();
+    let Ok(()) = levels.assign(step, level.clamp(floor, ceiling));
 
     Ok(levels)
   }
 
-  fn prepare_levels(self, step: Step, level_2: i32) -> Result<Levels, Never> {
-    let mut levels = self;
-
-    match step {
-      Step::Low => levels.low = level_2,
-      Step::Lower => levels.lower = level_2,
-      Step::Protect => levels.protect = level_2,
-    }
-
-    Ok(levels)
+  pub fn bounds(self, step: Step) -> Result<Integer, Never> {
+    Ok(Integer(match step {
+      Step::Low => self.lower..=100,
+      Step::Lower => self.protect..=self.low,
+      Step::Protect => NEVER..=self.lower,
+    }))
   }
 
   pub fn sane(self) -> Result<Self, Never> {
@@ -201,38 +197,18 @@ impl Levels {
     said: &str,
     mut report: impl FnMut(UnreadLevel<'_>),
   ) -> Result<Self, Never> {
-    let Ok(settings) = console_core_initialization_files::assignments(said);
-    let mut levels = Levels::default();
-
-    for step in EVERY {
-      let Ok(key) = step.key();
-      let found = settings.iter().find(|(named, _)| named == key);
-
-      let (_key, value) = match found {
-        Some((_key, value)) => (_key, value),
-        None => continue,
-      };
-
-      let level = match value.parse() {
-        Ok(level) => level,
-        Err(fault) => {
-          report(UnreadLevel { key, value, fault });
-
-          continue;
-        }
-      };
-
-      let Ok(()) = Self::read_every(&mut levels, step, level);
-    }
-
+    let Ok(levels) = Thresholds::parse(said, move |_, fault| {
+      report(fault);
+      Ok::<(), Never>(())
+    });
     levels.sane()
   }
 
-  fn read_every(levels: &mut Levels, step: Step, level: i32) -> Result<(), Never> {
+  fn assign(&mut self, step: Step, level: i32) -> Result<(), Never> {
     match step {
-      Step::Low => levels.low = level,
-      Step::Lower => levels.lower = level,
-      Step::Protect => levels.protect = level,
+      Step::Low => self.low = level,
+      Step::Lower => self.lower = level,
+      Step::Protect => self.protect = level,
     }
 
     Ok(())
@@ -242,7 +218,10 @@ impl Levels {
     let step = EVERY.into_iter().rev().find(|step| {
       let Ok(level) = self.at(*step);
 
-      level != NEVER && charge <= level
+      match level {
+        NEVER => false,
+        _ => charge <= level,
+      }
     });
 
     Ok(step)

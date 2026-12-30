@@ -1,11 +1,11 @@
 //! A second ring-3 client on its own bootstrap channel. The supervisor
 //! answers messages locally. This channel has no document grants.
 use super::{
-  AddressSpace, Channel, ChannelHandle, Client, Delivery, Error, Kernel, Outcome, Packet, Parent,
-  Program, Receive, ReplyRegisters, ReplyTarget, RequestIdentifier, Runtime, Slot, Status,
-  Submission, Task, programs, spawn, trace,
+  AddressSpace, Channel, ChannelHandle, Client, Delivery, Dispatch, Error, Kernel, Outcome,
+  Packet, Program, Receive, ReplyRegisters, ReplyTarget, RequestIdentifier, Runtime, Slot,
+  Status, Submission, Task, programs, spawn, trace,
 };
-use console_operating_system_consoleos::interprocess_communication::{Effect, storage::Window};
+use console_operating_system_consoleos::interprocess_communication::Effect;
 
 const HELD: RequestIdentifier = RequestIdentifier(4);
 
@@ -13,7 +13,6 @@ pub(super) struct Reader {
   pub(super) task: Task,
   supervisor: ChannelHandle,
   channel: Channel,
-  window: Window,
   progress: Progress,
 }
 
@@ -27,22 +26,25 @@ enum Progress {
 impl Reader {
   pub(super) fn start(
     kernel: &mut Kernel,
-    parent: &Parent,
+    parent: console_kernel::handles::ProcessId,
+    job: console_kernel::handles::HandleValue,
     space: &mut AddressSpace,
   ) -> Result<Self, Error> {
-    let process = spawn(kernel, parent.process, parent.reader_job)?;
+    let process = spawn(kernel, parent, job)?;
     let mut task = Task::start(kernel, process, space, Program::READER, 0)?;
     let Ok(()) = task.grant_channel(task.bootstrap);
     task.status = Status::WaitingForCommit;
+    let Ok(client) = task.endpoint();
+    let supervisor = ChannelHandle {
+      process: parent,
+      handle: process.channel,
+    };
+    let channel = Channel::open(kernel, client, supervisor)?;
 
     Ok(Self {
       task,
-      supervisor: ChannelHandle {
-        process: parent.process,
-        handle: process.channel,
-      },
-      channel: Channel::EMPTY,
-      window: Window::default(),
+      supervisor,
+      channel,
       progress: Progress::Waiting,
     })
   }
@@ -53,7 +55,7 @@ impl Reader {
 
     self.enqueue(kernel, client, packet)?;
     self.accept(kernel, packet)?;
-    let result = self.respond(packet, submission)?;
+    let result = self.respond(kernel, packet, submission)?;
     self.refund(
       kernel,
       client,
@@ -71,7 +73,9 @@ impl Reader {
     client: ChannelHandle,
     packet: Packet,
   ) -> Result<(), Error> {
-    let submitted = self.channel.submit(kernel, client, packet, None)?;
+    let submitted = self
+      .channel
+      .submit(kernel, client, Dispatch::Plain(packet), None)?;
 
     match submitted {
       Some(Delivery::Queued) => Ok(()),
@@ -119,7 +123,12 @@ impl Reader {
       .ok_or(Error::Transport)
   }
 
-  fn respond(&mut self, packet: Packet, submission: Submission) -> Result<ReplyRegisters, Error> {
+  fn respond(
+    &mut self,
+    kernel: &mut Kernel,
+    packet: Packet,
+    submission: Submission,
+  ) -> Result<ReplyRegisters, Error> {
     match (self.progress, submission, packet.value) {
       (Progress::Waiting, Submission::Message, programs::MARKER) => {
         self.progress = Progress::Echoed;
@@ -129,9 +138,7 @@ impl Reader {
         })
       }
       (Progress::Echoed, Submission::Document(request), programs::OPEN_DOCUMENT) => {
-        let Ok(slot) = self.channel.slot();
-
-        match self.window.claim(slot, request.access) {
+        match self.channel.claim(kernel, self.supervisor, request.access) {
           Err(_denied) => {
             self.progress = Progress::Denied;
             Ok(ReplyRegisters {
@@ -181,10 +188,13 @@ impl Runtime<'_> {
   }
 
   pub(super) fn hold_commit(&mut self, identifier: RequestIdentifier) -> Result<(), Error> {
-    match (identifier, self.client.status, self.reader.task.status) {
+    let Some(reader) = &mut self.reader else {
+      return Ok(());
+    };
+    match (identifier, self.client.status, reader.task.status) {
       (HELD, Status::WaitingForReply(HELD), Status::WaitingForCommit) => {
         self.server.task.status = Status::WaitingForReader;
-        self.reader.task.status = Status::Runnable;
+        reader.task.status = Status::Runnable;
         self.worker.status = Status::Runnable;
         Ok(())
       }
@@ -199,15 +209,16 @@ impl Runtime<'_> {
       _ => return Err(Error::Transport),
     }
 
-    let reply = self.reader.handle(&mut self.kernel, request)?;
-    let Ok(()) = self.reader.task.receive_result(reply);
+    let reader = self.reader.as_mut().ok_or(Error::Transport)?;
+    let reply = reader.handle(&mut self.kernel, request)?;
+    let Ok(()) = reader.task.receive_result(reply);
     Ok(())
   }
 
   pub(super) fn release_commit(&mut self) -> Result<(), Error> {
     match self.server.task.status {
       Status::WaitingForReader => {
-        self.reader.check()?;
+        self.reader.as_ref().ok_or(Error::Transport)?.check()?;
         let Ok(()) = trace(
           HELD,
           None,

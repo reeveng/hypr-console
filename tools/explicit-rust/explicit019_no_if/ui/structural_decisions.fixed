@@ -31,10 +31,7 @@ fn payload(input: Result<Option<u8>, ()>) -> u8 {
 }
 
 fn pair(left: &Option<u8>, right: &Option<u8>) -> u8 {
-    match (left, right) {
-        (Some(x), Some(y)) => { x + y },
-        (::core::option::Option::None, _) | (_, ::core::option::Option::None) => { 0 },
-    }
+    if let (Some(x), Some(y)) = (left, right) { x + y } else { 0 }
 }
 
 struct Table(Option<u8>);
@@ -77,9 +74,9 @@ fn has_neighbors(items: &[u8]) -> &'static str {
 
 fn ordered_arms() {
     let mut lhs = 4;
-    let result = match ::core::cmp::Ord::cmp(&::core::convert::identity(lhs), &::core::convert::identity({ lhs = 11; 9 })) {
-        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => lhs,
-        ::core::cmp::Ordering::Less => 0,
+    let result = match lhs >= { lhs = 11; 9 } {
+        true => lhs,
+        false => 0,
     };
     assert_eq!(result, 0);
     assert_eq!(lhs, 11);
@@ -99,19 +96,16 @@ impl Observe<'_> {
 
 fn drop_scopes() {
     let drops = Cell::new(0);
-    match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(Observe(&drops).length()), &::core::convert::identity(1)); _explicit_ordering } {
-        ::core::cmp::Ordering::Greater => {
-            assert_eq!(drops.get(), 1);
-        },
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {},
+    if Observe(&drops).length() > 1 {
+        assert_eq!(drops.get(), 1);
     }
-    match ::core::cmp::Ord::cmp(&::core::convert::identity(Observe(&drops).length()), &::core::convert::identity(1)) {
-        ::core::cmp::Ordering::Greater => assert_eq!(drops.get(), 1),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => unreachable!(),
+    match Observe(&drops).length() > 1 {
+        true => assert_eq!(drops.get(), 1),
+        false => unreachable!(),
     }
-    match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(Observe(&drops).length()), &::core::convert::identity(1)); _explicit_ordering } {
-        ::core::cmp::Ordering::Greater => assert_eq!(drops.get(), 3),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => unreachable!(),
+    match { Observe(&drops).length() > 1 } {
+        true => assert_eq!(drops.get(), 3),
+        false => unreachable!(),
     }
     fn after(_: (), count: u8) { assert_eq!(count, 4); }
     after(

@@ -25,10 +25,10 @@ pub struct Page<'a> {
   pub next: Option<u64>,
 }
 
-#[doc = "Fold names once when the ordered catalog changes. A typed word can only"]
+#[doc = "Fold names once when the ordered catalogue changes. A typed word can only"]
 #[doc = "occur in entries containing every adjacent byte pair of the folded word."]
 #[doc = "Use the rarest pair to find candidates, then verify the complete word."]
-pub struct Catalog {
+pub struct Catalogue {
   entries: Vec<(String, String)>,
   pairs: BTreeMap<[u8; 2], Vec<u64>>,
   letters: Vec<Letters>,
@@ -91,7 +91,7 @@ impl Letters {
   }
 }
 
-impl Catalog {
+impl Catalogue {
   pub fn ordered(names: Vec<String>) -> Result<Self, Never> {
     let mut pairs = BTreeMap::<[u8; 2], Vec<u64>>::new();
     let mut entries = Vec::with_capacity(names.len());
@@ -149,7 +149,7 @@ impl Catalog {
   }
 
   #[doc = "Keep one extra match for the navigation decision. An unfiltered"]
-  #[doc = "catalog can seek straight to the requested page, even near its end."]
+  #[doc = "catalogue can seek straight to the requested page, even near its end."]
   pub fn page(&self, word: &str, first: u64) -> Result<Page<'_>, Never> {
     let Ok(start) = index(first);
     let Ok(limit) = index(PAGE_SIZE);
@@ -251,7 +251,7 @@ impl Catalog {
       .reject(move |(_, text)| !text.starts_with(&prefix));
     let holds = candidates
       .chain(others)
-      .reject(move |(_, text)| text.starts_with(&wanted) || !text.contains(&wanted));
+      .reject(move |(_, text)| !matches!(text.find(&wanted), Some(1..)));
 
     Ok(
       all
@@ -267,8 +267,8 @@ mod tests {
   use super::*;
 
   fn matching(names: &[String], word: &str) -> Result<Vec<String>, Never> {
-    let Ok(catalog) = Catalog::ordered(names.to_vec());
-    let Ok(rows) = catalog.matching(word);
+    let Ok(catalogue) = Catalogue::ordered(names.to_vec());
+    let Ok(rows) = catalogue.matching(word);
     Ok(rows.map(String::from).collect())
   }
 
@@ -280,6 +280,8 @@ mod tests {
 
   #[test]
   fn candidate_masks_preserve_exact_results_and_ranking() {
+    use console_core_search::{Query, Rank, Term};
+
     let names: Vec<_> = (0..640)
       .flat_map(|id| {
         [
@@ -289,7 +291,14 @@ mod tests {
         ]
       })
       .collect();
-    let Ok(catalog) = Catalog::ordered(names.clone());
+    let Ok(catalogue) = Catalogue::ordered(names.clone());
+    let terms: Vec<_> = names
+      .iter()
+      .map(|name| {
+        let Ok(term) = Term::new(name);
+        (name.as_str(), term)
+      })
+      .collect();
 
     for query in [
       "99",
@@ -302,13 +311,22 @@ mod tests {
       "player",
       "not present",
     ] {
-      let (mut leading, other): (Vec<_>, Vec<_>) = names
-        .iter()
-        .reject(|name| !name.to_lowercase().contains(query))
-        .map(String::as_str)
-        .partition(|name| name.to_lowercase().starts_with(query));
+      let Ok(search) = Query::new(query);
+      let mut leading = Vec::new();
+      let mut other = Vec::new();
+
+      for (name, term) in &terms {
+        let Ok(rank) = search.rank(term);
+
+        match rank {
+          Some(Rank::Exact | Rank::Prefix) => leading.push(*name),
+          Some(Rank::Contains) => other.push(*name),
+          None => {}
+        }
+      }
+
       leading.extend(other);
-      let Ok(found) = catalog.matching(query);
+      let Ok(found) = catalogue.matching(query);
       assert!(found.eq(leading), "{query}");
     }
   }
@@ -327,12 +345,12 @@ mod tests {
     let names = (0..PAGE_SIZE)
       .flat_map(|id| [format!("Other File {id}"), format!("Files {id}")])
       .collect();
-    let Ok(catalog) = Catalog::ordered(names);
+    let Ok(catalogue) = Catalogue::ordered(names);
 
     for query in ["", " fi "] {
-      let Ok(first) = catalog.page(query, 0);
-      let Ok(second) = catalog.page(query, PAGE_SIZE);
-      let Ok(all) = catalog.matching(query);
+      let Ok(first) = catalogue.page(query, 0);
+      let Ok(second) = catalogue.page(query, PAGE_SIZE);
+      let Ok(all) = catalogue.matching(query);
       assert_eq!(first.next, Some(PAGE_SIZE));
       assert_eq!(second.next, None);
       assert!(first.names.into_iter().chain(second.names).eq(all));

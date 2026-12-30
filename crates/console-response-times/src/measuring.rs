@@ -12,21 +12,29 @@
 //! `On` too: losing a week of lines to a typo is the quieter fault.
 
 use console_core_never::Never;
+use console_core_schema::Choices;
 use console_core_words::Words;
 pub use console_defaults::LocalDefaults;
-use console_defaults::Store;
+use console_defaults::{Preference, Store};
 
 use crate::Effect;
 
 pub const SETTING: &str = "measuring";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
+#[schema(key)]
 pub enum Measuring {
   #[words(key = "on")]
   On,
   #[words(key = "off")]
   Off,
 }
+
+pub const MEASURING: Preference<Choices<Measuring>> = Preference {
+  key: SETTING,
+  schema: Measuring::SCHEMA,
+  fallback: Measuring::On,
+};
 
 impl Measuring {
   pub fn flipped(self) -> Result<Measuring, Never> {
@@ -38,43 +46,17 @@ impl Measuring {
 }
 
 pub fn read(said: Option<&str>) -> Result<Measuring, Never> {
-  let said_3 = match said {
-    Some(said_2) => said_2,
-    None => return Ok(Measuring::On),
-  };
-
-  let Ok(found) = Measuring::from_key(said_3);
-
-  match found {
-    Some(chosen) => Ok(chosen),
-    None => {
-      console_core_logging::warn!(
-        "console-response-times: {SETTING}={said} is neither on nor off; measuring stays on",
-        said = said_3
-      );
-
-      Ok(Measuring::On)
-    }
-  }
+  MEASURING.read(said)
 }
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn current<Dependency: Store>() -> impl Effect<Measuring, Never, Dependency> {
-  |defaults: &mut Dependency| {
-    let Ok(told) = console_defaults::setting(SETTING).run(defaults);
-
-    read(told.as_deref())
-  }
+  MEASURING.current()
 }
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn choose<Dependency: Store>(chosen: Measuring) -> impl Effect<(), Never, Dependency> {
-  let Ok(key) = chosen.key();
-
-  console_defaults::set(console_defaults::Setting {
-    key: SETTING,
-    value: key,
-  })
+  MEASURING.choose(chosen)
 }
 
 #[cfg(test)]
@@ -90,6 +72,13 @@ mod tests {
   fn off_is_off_and_on_is_on() {
     assert_eq!(read(Some("off")), Ok(Measuring::Off));
     assert_eq!(read(Some("on")), Ok(Measuring::On));
+
+    for choice in Measuring::VARIANTS {
+      assert_eq!(
+        console_core_schema::laws::round_trip(&MEASURING.schema, choice),
+        Ok(())
+      );
+    }
   }
 
   #[test]

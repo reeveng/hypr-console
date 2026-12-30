@@ -282,9 +282,12 @@ fn chosen_zone(stage: &mut Device) -> Result<Trip, Why> {
 }
 
 fn offered(was: String, zones: &[String]) -> Result<Trip, Why> {
-  let going = OFFERED
-    .into_iter()
-    .find(|zone| *zone != was && zones.iter().any(|known| known == zone));
+  let going = OFFERED.into_iter().find(|zone| {
+    matches!(
+      (*zone != was, zones.iter().any(|known| known == zone)),
+      (true, true)
+    )
+  });
 
   match going {
     Some(going_2) => placed(was, zones, going_2),

@@ -24,6 +24,7 @@ console-core-time.workspace = true
 console-core-computer-concepts.workspace = true
 console-operating-system.workspace = true
 console-core-finite-numbers.workspace = true
+console-core-text-boundaries.workspace = true
 console-core-words.workspace = true
 console-core-arguments.workspace = true
 console-core-atomic-writes.workspace = true

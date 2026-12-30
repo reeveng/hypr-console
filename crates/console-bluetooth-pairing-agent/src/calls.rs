@@ -36,55 +36,47 @@ pub enum Calls {
 pub fn calls(objects: &Objects, once: &Once) -> Result<Result<Calls, Error>, Never> {
   match once {
     Once::Power(power) => every_radio(objects, *power),
-    Once::Connect(address) => {
-      let Ok(found) = objects.device(*address);
-
-      Ok(match found {
-        Some(device) => {
-          let Ok(connecting) = device::connect(ObjectPath(&device.path));
-
-          Ok(Calls::Needed {
-            name: device.alias.clone(),
-            messages: vec![connecting],
-          })
-        }
-        None => Err(Error::Connect {
+    Once::Connect(address) => device_call(
+      objects,
+      *address,
+      |found| device::connect(ObjectPath(&found.path)),
+      || {
+        Err(Error::Connect {
           name: address.to_string(),
           reason: Reason::OutOfRange,
-        }),
+        })
+      },
+    ),
+    Once::Disconnect(address) => device_call(
+      objects,
+      *address,
+      |found| device::disconnect(ObjectPath(&found.path)),
+      || Ok(Calls::Unneeded),
+    ),
+    Once::Forget(address) => device_call(objects, *address, adapter::remove_device, || {
+      Ok(Calls::Unneeded)
+    }),
+  }
+}
+
+fn device_call(
+  objects: &Objects,
+  address: console_core_media_access_control_addresses::Address,
+  build: fn(&device::Device) -> Result<Message, Never>,
+  missing: impl FnOnce() -> Result<Calls, Error>,
+) -> Result<Result<Calls, Error>, Never> {
+  let Ok(found) = objects.device(address);
+
+  Ok(match found {
+    Some(device) => {
+      let Ok(message) = build(device);
+      Ok(Calls::Needed {
+        name: device.alias.clone(),
+        messages: vec![message],
       })
     }
-    Once::Disconnect(address) => {
-      let Ok(found) = objects.device(*address);
-
-      Ok(Ok(match found {
-        Some(device) => {
-          let Ok(leaving) = device::disconnect(ObjectPath(&device.path));
-
-          Calls::Needed {
-            name: device.alias.clone(),
-            messages: vec![leaving],
-          }
-        }
-        None => Calls::Unneeded,
-      }))
-    }
-    Once::Forget(address) => {
-      let Ok(found) = objects.device(*address);
-
-      Ok(Ok(match found {
-        Some(device) => {
-          let Ok(removing) = adapter::remove_device(device);
-
-          Calls::Needed {
-            name: device.alias.clone(),
-            messages: vec![removing],
-          }
-        }
-        None => Calls::Unneeded,
-      }))
-    }
-  }
+    None => missing(),
+  })
 }
 
 fn every_radio(objects: &Objects, power: Power) -> Result<Result<Calls, Error>, Never> {

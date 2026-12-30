@@ -110,10 +110,22 @@ impl Worker {
   }
 }
 
+/// Borrowed work cannot outlive its scope. Only a host executor can
+/// authorize scoped host threads within its parallelism limit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScopedThreads {
+  CallerOnly,
+  Host,
+}
+
 pub trait Workers {
   type StartError: Error;
 
   fn parallelism(&self) -> Result<NonZeroU32, Never>;
+
+  fn scoped_threads(&self) -> Result<ScopedThreads, Never> {
+    Ok(ScopedThreads::CallerOnly)
+  }
 
   fn start(
     &self,
@@ -123,6 +135,30 @@ pub trait Workers {
 
   fn join(&self, worker: Worker) -> Result<(), Failed> {
     worker.join()
+  }
+}
+
+impl<W: Workers + ?Sized> Workers for &W {
+  type StartError = W::StartError;
+
+  fn parallelism(&self) -> Result<NonZeroU32, Never> {
+    W::parallelism(self)
+  }
+
+  fn scoped_threads(&self) -> Result<ScopedThreads, Never> {
+    W::scoped_threads(self)
+  }
+
+  fn start(
+    &self,
+    name: String,
+    work: impl FnOnce() + Send + 'static,
+  ) -> Result<Worker, Self::StartError> {
+    W::start(self, name, work)
+  }
+
+  fn join(&self, worker: Worker) -> Result<(), Failed> {
+    W::join(self, worker)
   }
 }
 

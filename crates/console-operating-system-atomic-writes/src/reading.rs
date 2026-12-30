@@ -1,6 +1,5 @@
 //! Bounded file reads through a service supplied by the caller.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use std::io;
 use std::path::Path;
 use std::str::FromStr;
@@ -63,7 +62,8 @@ pub fn read_bounded_bytes<FileReader: Reader>(
 ) -> impl Effect<Vec<u8>, io::Error, FileReader> {
   move |files: &mut FileReader| {
     let budget = u64::from(limit);
-    let bytes = files.bytes_up_to(at, budget.within_limits_add(1))?;
+    let probe = budget.checked_add(1).ok_or(io::ErrorKind::FileTooLarge)?;
+    let bytes = files.bytes_up_to(at, probe)?;
     let length = u64::try_from(bytes.len()).map_err(|_too_wide| io::ErrorKind::FileTooLarge)?;
 
     match length.cmp(&budget) {

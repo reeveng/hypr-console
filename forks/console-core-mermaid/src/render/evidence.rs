@@ -325,10 +325,10 @@ impl RenderEvidence {
     }
 
     #[must_use]
-    pub const fn font_catalog_fingerprint(
+    pub const fn font_catalogue_fingerprint(
         &self,
-    ) -> merman_render::diagram_theme::FontCatalogFingerprint {
-        self.session().font_catalog_fingerprint()
+    ) -> merman_render::diagram_theme::FontCatalogueFingerprint {
+        self.session().font_catalogue_fingerprint()
     }
 
     #[must_use]
@@ -516,7 +516,7 @@ mod tests {
     };
 
     #[test]
-    fn theme_evidence_status_exposes_the_complete_coarse_catalog() {
+    fn theme_evidence_status_exposes_the_complete_coarse_catalogue() {
         assert_eq!(
             ThemeEvidenceStatus::ALL,
             &[

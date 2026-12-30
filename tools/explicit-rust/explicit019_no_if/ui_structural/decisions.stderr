@@ -4,8 +4,16 @@ error: `if` leaves an outcome implicit: the path not taken has no name here
 LL |     if left > right { 1 } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
    = note: `#[deny(explicit019_no_if)]` on by default
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/decisions.rs:11:13
+   |
+LL |     if left > right { 1 } else { 0 }
+   |             ^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/decisions.rs:23:5
@@ -13,7 +21,7 @@ error: `if` leaves an outcome implicit: the path not taken has no name here
 LL |     if let state::Stage::Ready = value { 1 } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/decisions.rs:35:5
@@ -21,7 +29,15 @@ error: `if` leaves an outcome implicit: the path not taken has no name here
 LL |     if sample().value() > 0 { 1 } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/decisions.rs:35:25
+   |
+LL |     if sample().value() > 0 { 1 } else { 0 }
+   |                         ^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/decisions.rs:43:5
@@ -29,7 +45,23 @@ error: `if` leaves an outcome implicit: the path not taken has no name here
 LL |     if left > right { 1 } else { 0 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/decisions.rs:43:13
+   |
+LL |     if left > right { 1 } else { 0 }
+   |             ^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a boolean query hides the current state
+  --> $DIR/decisions.rs:48:16
+   |
+LL |     let skip = missing.is_none();
+   |                ^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/decisions.rs:49:5
@@ -39,7 +71,7 @@ LL | |         println!("skipped");
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/decisions.rs:52:5
@@ -49,7 +81,15 @@ LL | |         println!("missing");
 LL | |     }
    | |_____^
    |
-   = help: match on an enum that names the outcomes
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
-error: aborting due to 6 previous errors
+error: a boolean query hides the current state
+  --> $DIR/decisions.rs:52:8
+   |
+LL |     if missing.is_none() {
+   |        ^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: aborting due to 11 previous errors
 

@@ -30,6 +30,16 @@ fn only_one_borrower_can_hold_the_heap() -> Result<(), Box<dyn Error>> {
   Ok(())
 }
 
+fn check_recovered_region(
+  mut held: console_kernel::locking::Guard<'_, Heap<'_>>,
+) -> Result<(), Box<dyn Error>> {
+  let entire = Layout::from_size_align(65520, 16)?;
+
+  let _whole_region = held.allocate(entire)?;
+
+  Ok(())
+}
+
 #[test]
 #[cfg_attr(
   dylint_lib = "explicit096_no_unchecked_memory",
@@ -52,13 +62,6 @@ fn only_one_borrower_can_hold_the_heap() -> Result<(), Box<dyn Error>> {
     reason = "each scoped worker owns its live allocation and returns it under the heap lock only after its local references end"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the scoped worker is joined and a worker panic is reported to the test as an error"
-  )
-)]
 fn threads_keep_distinct_live_allocations_and_recover_all_the_memory()
 -> Result<(), Box<dyn Error>> {
   fn exercise_worker(
@@ -75,17 +78,23 @@ fn threads_keep_distinct_live_allocations_and_recover_all_the_memory()
       };
 
       // SAFETY: this thread owns this live allocation exclusively; the allocator's lock protects metadata while the allocation itself remains disjoint from every other live block.
-      unsafe { std::slice::from_raw_parts_mut(at.as_ptr(), layout.size()) }.fill(worker);
+      // SAFETY REVIEW: owner=allocating worker | bounds=its disjoint layout.size bytes | lifetime=initialized before the barrier | synchronization=heap lock grants sole block ownership
+      unsafe { at.as_ptr().write_bytes(worker, layout.size()) };
 
       barrier_2.wait();
 
       // SAFETY: the allocation is still live and exclusively owned by this thread, and the read covers only its requested bytes.
+      // SAFETY REVIEW: owner=same worker | bounds=initialized bytes of its live block | lifetime=read before return | synchronization=barrier separates writes from checks
       let bytes = unsafe { std::slice::from_raw_parts(at.as_ptr(), layout.size()) };
-      assert!(bytes.iter().all(|byte| *byte == worker));
+
+      for byte in bytes {
+        assert_eq!(*byte, worker);
+      }
 
       let Ok(mut held) = lock_2.lock();
 
       // SAFETY: this thread returns its still-live allocation with its original layout and has no outstanding references into it.
+      // SAFETY REVIEW: owner=returning worker | bounds=same layout as allocation | lifetime=read ends before release | synchronization=heap spinlock held
       unsafe { held.deallocate(at, layout) }?;
     }
 
@@ -96,22 +105,11 @@ fn threads_keep_distinct_live_allocations_and_recover_all_the_memory()
     threads: Vec<thread::ScopedJoinHandle<'_, Result<(), console_kernel::heap::HeapError>>>,
   ) -> Result<(), Box<dyn Error + 'static>> {
     for thread in threads {
-      let outcome = thread
-        .join()
+      let outcome = console_program_lifetime::threads::join_scoped(thread)
         .map_err(|_panicked| "an allocation worker panicked")?;
 
       outcome?;
     }
-
-    Ok(())
-  }
-
-  fn check_recovered_region(
-    mut held: console_kernel::locking::Guard<'_, Heap<'_>>,
-  ) -> Result<(), Box<dyn Error>> {
-    let entire = Layout::from_size_align(65520, 16)?;
-
-    let _whole_region = held.allocate(entire)?;
 
     Ok(())
   }
@@ -168,13 +166,6 @@ fn threads_keep_distinct_live_allocations_and_recover_all_the_memory()
     reason = "ownership of the exclusive initialized allocation moves into the scoped worker and is returned with the original layout"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the scoped worker is joined and a worker panic is reported to the test as an error"
-  )
-)]
 fn an_allocation_can_be_returned_by_a_different_thread() -> Result<(), Box<dyn Error>> {
   fn transfer_allocation(lock: SpinLock<Heap<'_>>, layout: Layout) -> Result<(), Box<dyn Error>> {
     let at = {
@@ -184,19 +175,24 @@ fn an_allocation_can_be_returned_by_a_different_thread() -> Result<(), Box<dyn E
     };
 
     // SAFETY: the live allocation is exclusively borrowed for its requested size and the heap outlives the scoped worker.
-    let contents = unsafe { std::slice::from_raw_parts_mut(at.as_ptr(), layout.size()) };
-
-    contents.fill(0x4d);
+    // SAFETY REVIEW: owner=parent worker | bounds=layout.size initialized bytes after the raw fill | lifetime=scoped worker finishes before arena drop | synchronization=exclusive slice moved to child
+    let contents = unsafe {
+      at.as_ptr().write_bytes(0x4d, layout.size());
+      std::slice::from_raw_parts_mut(at.as_ptr(), layout.size())
+    };
 
     thread::scope(|scope| -> Result<(), Box<dyn Error>> {
       let lock_2 = &lock;
       let worker = scope.spawn(move || -> Result<(), console_kernel::heap::HeapError> {
-        assert!(contents.iter().all(|byte| *byte == 0x4d));
+        for byte in contents.iter() {
+          assert_eq!(*byte, 0x4d);
+        }
 
         let at_2 = std::ptr::NonNull::from(contents).cast::<u8>();
         let Ok(mut held) = lock_2.lock();
 
         // SAFETY: allocation ownership moved to this thread, contents is consumed before freeing it, and the shared heap is exclusively locked.
+        // SAFETY REVIEW: owner=scoped worker | bounds=same allocation and original layout | lifetime=consumed slice ends before deallocation | synchronization=heap spinlock held
         unsafe { held.deallocate(at_2, layout) }?;
 
         let Ok(statistics) = held.statistics();
@@ -224,8 +220,7 @@ fn an_allocation_can_be_returned_by_a_different_thread() -> Result<(), Box<dyn E
   fn join_worker(
     worker: thread::ScopedJoinHandle<'_, Result<(), console_kernel::heap::HeapError>>,
   ) -> Result<(), Box<dyn Error + 'static>> {
-    let outcome = worker
-      .join()
+    let outcome = console_program_lifetime::threads::join_scoped(worker)
       .map_err(|_panicked| "the freeing thread panicked")?;
     outcome?;
     Ok(())

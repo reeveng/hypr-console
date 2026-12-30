@@ -33,6 +33,23 @@ pub fn groups(songs: &[Song]) -> Result<Vec<Album<'_>>, Never> {
       _ => {}
     }
 
+    let Ok(album) = Album::for_song(song, title);
+    let entry = groups.entry(album.key.clone()).or_insert(album);
+    entry.tracks.push(song);
+  }
+
+  let mut albums: Vec<_> = groups.into_values().collect();
+  albums.sort_by_cached_key(|album| (album.artist.to_lowercase(), album.title.to_lowercase()));
+
+  for album in &mut albums {
+    let Ok(()) = album.order_tracks();
+  }
+
+  Ok(albums)
+}
+
+impl<'a> Album<'a> {
+  fn for_song(song: &'a Song, title: &'a str) -> Result<Self, Never> {
     let artist = match song.tags.album.artist.trim() {
       "" => song.tags.artist.trim(),
       credited => credited,
@@ -45,55 +62,45 @@ pub fn groups(songs: &[Song]) -> Result<Vec<Album<'_>>, Never> {
         title: title.to_lowercase(),
       },
     };
-    let album = groups.entry(key.clone()).or_insert_with(|| Album {
+
+    Ok(Self {
       key,
       artist,
       title,
       tracks: Vec::new(),
-    });
-
-    album.tracks.push(song);
+    })
   }
 
-  let mut albums: Vec<_> = groups.into_values().collect();
-  albums.sort_by_cached_key(|album| (album.artist.to_lowercase(), album.title.to_lowercase()));
-
-  for album in &mut albums {
-    album.tracks.sort_by_cached_key(|song| {
+  fn order_tracks(&mut self) -> Result<(), Never> {
+    self.tracks.sort_by_cached_key(|song| {
       let Ok(title) = song.says();
       let track = &song.tags.album;
 
       (
         match track.disc {
-          ::core::option::Option::Some(option_value) => option_value,
-          ::core::option::Option::None => 1,
+          Some(option_value) => option_value,
+          None => 1,
         },
         match track.track {
-          ::core::option::Option::Some(option_value) => option_value,
-          ::core::option::Option::None => u32::MAX,
+          Some(option_value) => option_value,
+          None => u32::MAX,
         },
         title.to_lowercase(),
       )
     });
+    Ok(())
   }
-
-  Ok(albums)
 }
 
 pub fn release_id(said: &str) -> Result<Option<&str>, Never> {
   let mut parts = said.split('-');
 
   for length in [8, 4, 4, 4, 12] {
-    match parts.next() {
-      Some(part) => {
-        let Ok(bytes_release_id_part) = release_id_for_part(length, part);
+    let Ok(valid) = release_id_for_part(length, parts.next());
 
-        match bytes_release_id_part {
-          ReleaseIdPart::Valid => {}
-          ReleaseIdPart::Invalid => return Ok(None),
-        }
-      }
-      None => return Ok(None),
+    match valid {
+      ReleaseIdPart::Valid => {}
+      ReleaseIdPart::Invalid => return Ok(None),
     }
   }
 
@@ -103,12 +110,16 @@ pub fn release_id(said: &str) -> Result<Option<&str>, Never> {
   })
 }
 
-fn release_id_for_part(length: u32, part: &str) -> Result<ReleaseIdPart, Never> {
-  let Ok(bytes) = console_core_number_conversion::fitted::<_, u32>(part.len());
+fn release_id_for_part(length: u32, part: Option<&str>) -> Result<ReleaseIdPart, Never> {
+  let digits = match part {
+    Some(text) => text,
+    None => return Ok(ReleaseIdPart::Invalid),
+  };
+  let Ok(bytes) = console_core_number_conversion::fitted::<_, u32>(digits.len());
 
   Ok(match ReleaseIdPart::from(bytes == length) {
     ReleaseIdPart::Valid => {
-      ReleaseIdPart::from(part.bytes().all(|byte| byte.is_ascii_hexdigit()))
+      ReleaseIdPart::from(digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
     }
     ReleaseIdPart::Invalid => ReleaseIdPart::Invalid,
   })

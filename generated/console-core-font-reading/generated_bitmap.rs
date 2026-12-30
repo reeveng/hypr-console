@@ -18,20 +18,20 @@ pub struct BitmapSize {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<BitmapSize>() == 48);
-  assert!(core::mem::align_of::<BitmapSize>() == 1);
-  assert!(core::mem::offset_of!(BitmapSize, index_subtable_list_offset) == 0);
-  assert!(core::mem::offset_of!(BitmapSize, index_subtable_list_size) == 4);
-  assert!(core::mem::offset_of!(BitmapSize, number_of_index_subtables) == 8);
-  assert!(core::mem::offset_of!(BitmapSize, color_ref) == 12);
-  assert!(core::mem::offset_of!(BitmapSize, hori) == 16);
-  assert!(core::mem::offset_of!(BitmapSize, vert) == 28);
-  assert!(core::mem::offset_of!(BitmapSize, start_glyph_index) == 40);
-  assert!(core::mem::offset_of!(BitmapSize, end_glyph_index) == 42);
-  assert!(core::mem::offset_of!(BitmapSize, ppem_x) == 44);
-  assert!(core::mem::offset_of!(BitmapSize, ppem_y) == 45);
-  assert!(core::mem::offset_of!(BitmapSize, bit_depth) == 46);
-  assert!(core::mem::offset_of!(BitmapSize, flags) == 47);
+  let _: [(); 48] = [(); core::mem::size_of::<BitmapSize>()];
+  let _: [(); 1] = [(); core::mem::align_of::<BitmapSize>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(BitmapSize, index_subtable_list_offset)];
+  let _: [(); 4] = [(); core::mem::offset_of!(BitmapSize, index_subtable_list_size)];
+  let _: [(); 8] = [(); core::mem::offset_of!(BitmapSize, number_of_index_subtables)];
+  let _: [(); 12] = [(); core::mem::offset_of!(BitmapSize, color_ref)];
+  let _: [(); 16] = [(); core::mem::offset_of!(BitmapSize, hori)];
+  let _: [(); 28] = [(); core::mem::offset_of!(BitmapSize, vert)];
+  let _: [(); 40] = [(); core::mem::offset_of!(BitmapSize, start_glyph_index)];
+  let _: [(); 42] = [(); core::mem::offset_of!(BitmapSize, end_glyph_index)];
+  let _: [(); 44] = [(); core::mem::offset_of!(BitmapSize, ppem_x)];
+  let _: [(); 45] = [(); core::mem::offset_of!(BitmapSize, ppem_y)];
+  let _: [(); 46] = [(); core::mem::offset_of!(BitmapSize, bit_depth)];
+  let _: [(); 47] = [(); core::mem::offset_of!(BitmapSize, flags)];
 };
 
 impl BitmapSize {
@@ -154,20 +154,20 @@ pub struct SbitLineMetrics {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<SbitLineMetrics>() == 12);
-  assert!(core::mem::align_of::<SbitLineMetrics>() == 1);
-  assert!(core::mem::offset_of!(SbitLineMetrics, ascender) == 0);
-  assert!(core::mem::offset_of!(SbitLineMetrics, descender) == 1);
-  assert!(core::mem::offset_of!(SbitLineMetrics, width_max) == 2);
-  assert!(core::mem::offset_of!(SbitLineMetrics, caret_slope_numerator) == 3);
-  assert!(core::mem::offset_of!(SbitLineMetrics, caret_slope_denominator) == 4);
-  assert!(core::mem::offset_of!(SbitLineMetrics, caret_offset) == 5);
-  assert!(core::mem::offset_of!(SbitLineMetrics, min_origin_sb) == 6);
-  assert!(core::mem::offset_of!(SbitLineMetrics, min_advance_sb) == 7);
-  assert!(core::mem::offset_of!(SbitLineMetrics, max_before_bl) == 8);
-  assert!(core::mem::offset_of!(SbitLineMetrics, min_after_bl) == 9);
-  assert!(core::mem::offset_of!(SbitLineMetrics, pad1) == 10);
-  assert!(core::mem::offset_of!(SbitLineMetrics, pad2) == 11);
+  let _: [(); 12] = [(); core::mem::size_of::<SbitLineMetrics>()];
+  let _: [(); 1] = [(); core::mem::align_of::<SbitLineMetrics>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(SbitLineMetrics, ascender)];
+  let _: [(); 1] = [(); core::mem::offset_of!(SbitLineMetrics, descender)];
+  let _: [(); 2] = [(); core::mem::offset_of!(SbitLineMetrics, width_max)];
+  let _: [(); 3] = [(); core::mem::offset_of!(SbitLineMetrics, caret_slope_numerator)];
+  let _: [(); 4] = [(); core::mem::offset_of!(SbitLineMetrics, caret_slope_denominator)];
+  let _: [(); 5] = [(); core::mem::offset_of!(SbitLineMetrics, caret_offset)];
+  let _: [(); 6] = [(); core::mem::offset_of!(SbitLineMetrics, min_origin_sb)];
+  let _: [(); 7] = [(); core::mem::offset_of!(SbitLineMetrics, min_advance_sb)];
+  let _: [(); 8] = [(); core::mem::offset_of!(SbitLineMetrics, max_before_bl)];
+  let _: [(); 9] = [(); core::mem::offset_of!(SbitLineMetrics, min_after_bl)];
+  let _: [(); 10] = [(); core::mem::offset_of!(SbitLineMetrics, pad1)];
+  let _: [(); 11] = [(); core::mem::offset_of!(SbitLineMetrics, pad2)];
 };
 
 impl SbitLineMetrics {
@@ -542,16 +542,16 @@ pub struct BigGlyphMetrics {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<BigGlyphMetrics>() == 8);
-  assert!(core::mem::align_of::<BigGlyphMetrics>() == 1);
-  assert!(core::mem::offset_of!(BigGlyphMetrics, height) == 0);
-  assert!(core::mem::offset_of!(BigGlyphMetrics, width) == 1);
-  assert!(core::mem::offset_of!(BigGlyphMetrics, hori_bearing_x) == 2);
-  assert!(core::mem::offset_of!(BigGlyphMetrics, hori_bearing_y) == 3);
-  assert!(core::mem::offset_of!(BigGlyphMetrics, hori_advance) == 4);
-  assert!(core::mem::offset_of!(BigGlyphMetrics, vert_bearing_x) == 5);
-  assert!(core::mem::offset_of!(BigGlyphMetrics, vert_bearing_y) == 6);
-  assert!(core::mem::offset_of!(BigGlyphMetrics, vert_advance) == 7);
+  let _: [(); 8] = [(); core::mem::size_of::<BigGlyphMetrics>()];
+  let _: [(); 1] = [(); core::mem::align_of::<BigGlyphMetrics>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(BigGlyphMetrics, height)];
+  let _: [(); 1] = [(); core::mem::offset_of!(BigGlyphMetrics, width)];
+  let _: [(); 2] = [(); core::mem::offset_of!(BigGlyphMetrics, hori_bearing_x)];
+  let _: [(); 3] = [(); core::mem::offset_of!(BigGlyphMetrics, hori_bearing_y)];
+  let _: [(); 4] = [(); core::mem::offset_of!(BigGlyphMetrics, hori_advance)];
+  let _: [(); 5] = [(); core::mem::offset_of!(BigGlyphMetrics, vert_bearing_x)];
+  let _: [(); 6] = [(); core::mem::offset_of!(BigGlyphMetrics, vert_bearing_y)];
+  let _: [(); 7] = [(); core::mem::offset_of!(BigGlyphMetrics, vert_advance)];
 };
 
 impl BigGlyphMetrics {
@@ -631,13 +631,13 @@ pub struct SmallGlyphMetrics {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<SmallGlyphMetrics>() == 5);
-  assert!(core::mem::align_of::<SmallGlyphMetrics>() == 1);
-  assert!(core::mem::offset_of!(SmallGlyphMetrics, height) == 0);
-  assert!(core::mem::offset_of!(SmallGlyphMetrics, width) == 1);
-  assert!(core::mem::offset_of!(SmallGlyphMetrics, bearing_x) == 2);
-  assert!(core::mem::offset_of!(SmallGlyphMetrics, bearing_y) == 3);
-  assert!(core::mem::offset_of!(SmallGlyphMetrics, advance) == 4);
+  let _: [(); 5] = [(); core::mem::size_of::<SmallGlyphMetrics>()];
+  let _: [(); 1] = [(); core::mem::align_of::<SmallGlyphMetrics>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(SmallGlyphMetrics, height)];
+  let _: [(); 1] = [(); core::mem::offset_of!(SmallGlyphMetrics, width)];
+  let _: [(); 2] = [(); core::mem::offset_of!(SmallGlyphMetrics, bearing_x)];
+  let _: [(); 3] = [(); core::mem::offset_of!(SmallGlyphMetrics, bearing_y)];
+  let _: [(); 4] = [(); core::mem::offset_of!(SmallGlyphMetrics, advance)];
 };
 
 impl SmallGlyphMetrics {
@@ -758,9 +758,7 @@ impl<'a> IndexSubtableList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    IndexSubtableList::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - IndexSubtableList::MIN_SIZE;
 
 impl Default for IndexSubtableList<'_> {
     fn default() -> Self {
@@ -811,11 +809,11 @@ pub struct IndexSubtableRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<IndexSubtableRecord>() == 8);
-  assert!(core::mem::align_of::<IndexSubtableRecord>() == 1);
-  assert!(core::mem::offset_of!(IndexSubtableRecord, first_glyph_index) == 0);
-  assert!(core::mem::offset_of!(IndexSubtableRecord, last_glyph_index) == 2);
-  assert!(core::mem::offset_of!(IndexSubtableRecord, index_subtable_offset) == 4);
+  let _: [(); 8] = [(); core::mem::size_of::<IndexSubtableRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<IndexSubtableRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(IndexSubtableRecord, first_glyph_index)];
+  let _: [(); 2] = [(); core::mem::offset_of!(IndexSubtableRecord, last_glyph_index)];
+  let _: [(); 4] = [(); core::mem::offset_of!(IndexSubtableRecord, index_subtable_offset)];
 };
 
 impl IndexSubtableRecord {
@@ -1000,7 +998,7 @@ impl<'a> IndexSubtable1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(IndexSubtable1::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - IndexSubtable1::MIN_SIZE;
 
 impl Default for IndexSubtable1<'_> {
     fn default() -> Self {
@@ -1500,10 +1498,10 @@ pub struct GlyphIdOffsetPair {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<GlyphIdOffsetPair>() == 4);
-  assert!(core::mem::align_of::<GlyphIdOffsetPair>() == 1);
-  assert!(core::mem::offset_of!(GlyphIdOffsetPair, glyph_id) == 0);
-  assert!(core::mem::offset_of!(GlyphIdOffsetPair, sbit_offset) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<GlyphIdOffsetPair>()];
+  let _: [(); 1] = [(); core::mem::align_of::<GlyphIdOffsetPair>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(GlyphIdOffsetPair, glyph_id)];
+  let _: [(); 2] = [(); core::mem::offset_of!(GlyphIdOffsetPair, sbit_offset)];
 };
 
 impl GlyphIdOffsetPair {
@@ -1723,11 +1721,11 @@ pub struct BdtComponent {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<BdtComponent>() == 4);
-  assert!(core::mem::align_of::<BdtComponent>() == 1);
-  assert!(core::mem::offset_of!(BdtComponent, glyph_id) == 0);
-  assert!(core::mem::offset_of!(BdtComponent, x_offset) == 2);
-  assert!(core::mem::offset_of!(BdtComponent, y_offset) == 3);
+  let _: [(); 4] = [(); core::mem::size_of::<BdtComponent>()];
+  let _: [(); 1] = [(); core::mem::align_of::<BdtComponent>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(BdtComponent, glyph_id)];
+  let _: [(); 2] = [(); core::mem::offset_of!(BdtComponent, x_offset)];
+  let _: [(); 3] = [(); core::mem::offset_of!(BdtComponent, y_offset)];
 };
 
 impl BdtComponent {

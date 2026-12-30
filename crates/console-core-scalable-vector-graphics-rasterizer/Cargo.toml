@@ -60,9 +60,6 @@ console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-geometry.workspace = true
 
-[dependencies.bytemuck]
-version = "1.16"
-
 [dependencies.console-core-raster-image-decoding]
 workspace = true
 optional = true
@@ -73,9 +70,6 @@ features = ["std"]
 
 [dependencies.console-core-pixel-buffers]
 workspace = true
-
-[dependencies.console-core-scalable-vector-graphics-values]
-path = "../console-core-scalable-vector-graphics-values"
 
 [dependencies.console-core-path-rasterizer]
 path = "../console-core-path-rasterizer"

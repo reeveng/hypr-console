@@ -6,7 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-arithmetic.workspace = true
 console-core-never.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-number-conversion.workspace = true
 console-core-screen-orientation.workspace = true
 console-core-geometry.workspace = true

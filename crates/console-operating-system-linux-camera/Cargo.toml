@@ -13,6 +13,8 @@ host-services = ["FileSystem", "Network", "System"]
 console-actor.workspace = true
 console-concurrency.workspace = true
 console-core-atomic-writes.workspace = true
+console-core-filesystem-contract = { path = "../console-core-filesystem-contract" }
+console-operating-system-unix.workspace = true
 console-core-effect.workspace = true
 console-core-external-programs.workspace = true
 console-core-geometry.workspace = true

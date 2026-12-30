@@ -1,0 +1,23 @@
+[package]
+name = "console-operating-system-consoleos-programs"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "console_operating_system_consoleos_programs"
+path = "src/lib.rs"
+
+[dependencies]
+console-core-file-names.workspace = true
+console-core-never.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-operating-system-consoleos-file-versions.workspace = true
+console-operating-system-consoleos-software.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+console-core-checksums = { path = "../console-core-checksums" }

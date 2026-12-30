@@ -167,11 +167,11 @@ grant access only within this demonstration.
 
 ### Comparing native permissions with Bubblewrap
 
-Run the [Rust cases](../../crates/console-kernel-programs/tests/bubblewrap/mod.rs)
+Run the [Rust cases](../../crates/console-operating-system-consoleos-programs/tests/bubblewrap/mod.rs)
 without installing Bubblewrap or fetching upstream sources.
 
 ```sh
-cargo test --locked -p console-kernel-programs --test the_programs bubblewrap::
+cargo test --locked -p console-operating-system-consoleos-programs --test the_programs bubblewrap::
 ```
 
 The reference is [Bubblewrap 0.13.1](https://github.com/containers/bubblewrap/tree/362936aea0d5c6e70f7af75d2d44b5a914cb4ba2/tests).

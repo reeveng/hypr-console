@@ -3,7 +3,9 @@ use std::io;
 use std::os::fd::AsFd;
 use std::process::ExitCode;
 
-use console_core_arguments::{Command, Flag, Operands, Presence, Takes, read, run_main};
+use console_core_arguments::{
+  Command, CommandLine, Flag, NoSubcommand, Operands, Presence, Takes, read, run_main,
+};
 use console_core_effect::{Cause, Classified, LiveClock, Recovery};
 use console_core_logging::{LocalLogging, LogDestination, Severity, install};
 use console_core_never::Never;
@@ -56,55 +58,51 @@ const RELAY_LOG: LogDestination = LogDestination {
 
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
-  let Ok(code) = run_main(
-    &COMMAND,
-    &words,
-    |words_2| read(&COMMAND, words_2),
-    |line| -> Result<ExitCode, Box<dyn std::error::Error>> {
-      let Ok(tracing) = line.presence(TRACE);
-      let trace = match tracing {
-        Presence::Present => {
-          LocalLogging::run(install(&RELAY_LOG))?;
-
-          Trace::Enabled
-        }
-        Presence::Absent => Trace::Disabled,
-      };
-      let Ok(probing) = line.presence(PROBE);
-      let Ok(managed) = line.presence(MANAGED);
-      let Ok(stopping) = line.value(STOP);
-
-      match (probing, managed, stopping) {
-        (Presence::Present, Presence::Absent, None) => {
-          probe(trace)?;
-
-          Ok(ExitCode::SUCCESS)
-        }
-        (Presence::Absent, mode, None) => {
-          match trace {
-            Trace::Disabled => LocalLogging::run(install(&RELAY_LOG))?,
-            Trace::Enabled => {}
-          }
-
-          let Ok(code) = relay(trace, mode);
-
-          Ok(code)
-        }
-        (Presence::Absent, Presence::Absent, Some(pid)) => {
-          stop(pid)?;
-
-          Ok(ExitCode::SUCCESS)
-        }
-        (Presence::Present, Presence::Present, None)
-        | (Presence::Present, _, Some(_))
-        | (Presence::Absent, Presence::Present, Some(_)) => {
-          Err(Box::from("choose one of --managed, --probe, and --stop"))
-        }
-      }
-    },
-  );
+  let Ok(code) = run_main(&COMMAND, &words, |words_2| read(&COMMAND, words_2), execute);
 
   code
+}
+
+fn execute(line: CommandLine<NoSubcommand>) -> Result<ExitCode, Box<dyn std::error::Error>> {
+  let trace = tracing(&line)?;
+  let Ok(probing) = line.presence(PROBE);
+  let Ok(managed) = line.presence(MANAGED);
+  let Ok(stopping) = line.value(STOP);
+
+  match (probing, managed, stopping) {
+    (Presence::Present, Presence::Absent, None) => probe(trace).map(|()| ExitCode::SUCCESS),
+    (Presence::Absent, mode, None) => start_relay(trace, mode),
+    (Presence::Absent, Presence::Absent, Some(pid)) => stop(pid)
+      .map(|()| ExitCode::SUCCESS)
+      .map_err(Box::<dyn std::error::Error>::from),
+    (Presence::Present, Presence::Present, None)
+    | (Presence::Present, _, Some(_))
+    | (Presence::Absent, Presence::Present, Some(_)) => {
+      Err(Box::from("choose one of --managed, --probe, and --stop"))
+    }
+  }
+}
+
+fn tracing(line: &CommandLine<NoSubcommand>) -> Result<Trace, Box<dyn std::error::Error>> {
+  let Ok(tracing) = line.presence(TRACE);
+  let trace = match tracing {
+    Presence::Present => {
+      LocalLogging::run(install(&RELAY_LOG))?;
+      Trace::Enabled
+    }
+    Presence::Absent => Trace::Disabled,
+  };
+  Ok(trace)
+}
+
+fn start_relay(trace: Trace, mode: Presence) -> Result<ExitCode, Box<dyn std::error::Error>> {
+  match trace {
+    Trace::Disabled => LocalLogging::run(install(&RELAY_LOG))?,
+    Trace::Enabled => {}
+  }
+
+  let Ok(code) = relay(trace, mode);
+  Ok(code)
 }
 
 const FATAL: u8 = 78;
@@ -162,26 +160,16 @@ fn serve<
 ) -> impl Effect<(), Unserved, (Places, Systemd, Controls, Relay)> {
   move |(places, service, controls, relay): &mut (Places, Systemd, Controls, Relay)| {
     let socket = place::socket().run(places)?;
-    let stop = match managed {
-      Presence::Absent => None,
-      Presence::Present => {
-        let control = systemd::stop_socket_path(process)
-          .run(service)
-          .map_err(Unserved::Control)?;
-        let stop = StopSocket::bind(&control)
-          .run(controls)
-          .map_err(Unserved::Control)?;
-
-        Some(stop)
-      }
-    };
+    let stop = control_socket(managed, process, service, controls)?;
     let ended = serving::serve_live(
       &socket,
       |group, say| sources::LocalSources::run(sources::hold_at(clock, group, say)),
-      trace,
-      &clock,
+      serving::RelayConfiguration {
+        trace,
+        clock: &clock,
+        stopped: stop.as_ref().map(AsFd::as_fd),
+      },
       descriptor,
-      stop.as_ref().map(AsFd::as_fd),
     )
     .run(relay);
 
@@ -189,6 +177,26 @@ fn serve<
       Ok(()) | Err(Cause::Interrupt) => Ok(()),
       Err(Cause::Fail(fault)) => Err(fault),
       Err(cause) => Err(Unserved::Scope(Box::new(cause))),
+    }
+  }
+}
+
+fn control_socket(
+  managed: Presence,
+  process: std::num::NonZeroI32,
+  service: &mut impl systemd::Service,
+  controls: &mut impl StopControls,
+) -> Result<Option<StopSocket>, Unserved> {
+  match managed {
+    Presence::Absent => Ok(None),
+    Presence::Present => {
+      let control = systemd::stop_socket_path(process)
+        .run(service)
+        .map_err(Unserved::Control)?;
+      StopSocket::bind(&control)
+        .run(controls)
+        .map(Some)
+        .map_err(Unserved::Control)
     }
   }
 }

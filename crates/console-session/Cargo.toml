@@ -20,6 +20,7 @@ path = "src/bin/session-start.rs"
 plasma = ["dep:console-session-plasma"]
 
 [dependencies]
+console-defaults.workspace = true
 console-session-contract.workspace = true
 console-session-plasma = { workspace = true, optional = true }
 console-core-state-machine.workspace = true

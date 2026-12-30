@@ -4,7 +4,7 @@
 //! widths come from the wire type, and a zero-copy record is checked by
 //! `bytemuck` before it is borrowed, including its alignment and array length.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_arithmetic::{OutsideRange, WithinLimitsAdd, WithinLimitsSubtract, checked_in};
 use core::ops::{Bound, Range, RangeBounds};
 
 use bytemuck::AnyBitPattern;
@@ -53,16 +53,8 @@ impl FontData<'static> {
     Self::new(rest)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "generated fixed default-table constructors call this predicate from compile-time Boolean assertions"
-    )
-  )]
-  pub(crate) const fn default_data_long_enough(n_bytes: u64) -> Result<bool, Never> {
-    Ok(n_bytes <= 262)
-  }
+  #[doc = "Bytes available even when default_table_data skips the two format bytes."]
+  pub(crate) const DEFAULT_TABLE_CAPACITY: u64 = 262;
 }
 
 impl<'a> FontData<'a> {
@@ -117,14 +109,14 @@ impl<'a> FontData<'a> {
   }
 
   fn slice_between(&self, start: Option<u64>, end: Option<u64>) -> Result<Option<Self>, Never> {
-    Ok(match (start, end) {
-      (Some(start_2), Some(end_2)) => {
-        let Ok(start_3) = index(start_2);
-        let Ok(end_3) = index(end_2);
+    Ok(match start.zip(end) {
+      Some((first, limit)) => {
+        let Ok(from) = index(first);
+        let Ok(to) = index(limit);
 
-        self.bytes.get(start_3..end_3).map(|bytes| Self { bytes })
+        self.bytes.get(from..to).map(|bytes| Self { bytes })
       }
-      (None, _) | (_, None) => None,
+      None => None,
     })
   }
 
@@ -160,9 +152,9 @@ impl<'a> FontData<'a> {
   }
 
   pub fn read_at_if_present<T: Scalar>(&self, range: Range<u64>) -> Result<Option<T>, Never> {
-    Ok(match range.start.cmp(&range.end) {
-      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => None,
-      core::cmp::Ordering::Less => match self.read_at(range.start) {
+    Ok(match checked_in(range.start, ..range.end) {
+      Err(OutsideRange(_)) => None,
+      Ok(start) => match self.read_at(start) {
         Ok(value) => Some(value),
         Err(_beyond_the_data) => None,
       },
@@ -183,9 +175,9 @@ impl<'a> FontData<'a> {
     &self,
     range: Range<u64>,
   ) -> Result<Option<&'a [T]>, Never> {
-    Ok(match range.start.cmp(&range.end) {
-      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => None,
-      core::cmp::Ordering::Less => match self.read_array(range) {
+    Ok(match checked_in(range.start, ..range.end) {
+      Err(OutsideRange(_)) => None,
+      Ok(start) => match self.read_array(start..range.end) {
         Ok(values) => Some(values),
         Err(_beyond_the_data) => None,
       },
@@ -238,13 +230,9 @@ impl<'a> FontData<'a> {
   fn check_in_bounds(&self, offset: u64) -> Result<(), ReadError> {
     let Ok(length) = self.len();
 
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(offset),
-      &::core::convert::identity(length),
-    ) {
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(()),
-      ::core::cmp::Ordering::Greater => Err(ReadError::OutOfBounds),
-    }
+    checked_in(offset, ..=length)
+      .map(|_valid_offset| ())
+      .map_err(|OutsideRange(_)| ReadError::OutOfBounds)
   }
 
   pub fn read_ref_at<T: AnyBitPattern + FixedSize>(

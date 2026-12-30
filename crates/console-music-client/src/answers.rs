@@ -19,7 +19,6 @@
 
 use console_core_never::Never;
 use console_core_number_conversion::{Float, toward_zero_i64};
-use console_core_words::Words;
 use std::path::PathBuf;
 
 use console_music_library::Seconds;
@@ -32,15 +31,8 @@ pub enum Over {
   Round,
 }
 
-pub const NAME: &str = "org.mpris.MediaPlayer2.console";
-
-pub const OBJECT: &str = "/org/mpris/MediaPlayer2";
-
-pub const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
-
-pub const APPLICATION: &str = "console.Player";
-
-pub const POSITION_CHANGED: &str = "PositionChanged";
+pub use console_events_client::bus::{NAME, OBJECT, PLAYER, POSITION_CHANGED};
+pub const APPLICATION: &str = console_events_client::bus::PLAYER_APPLICATION;
 
 pub const ROOT: &str = "org.mpris.MediaPlayer2";
 
@@ -50,16 +42,7 @@ pub const TRACK: &str = "/org/mpris/MediaPlayer2/Track/one";
 
 const A_SECOND: f64 = 1_000_000.0;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Words)]
-pub enum Status {
-  #[words(said = "Playing")]
-  Playing,
-  #[words(said = "Paused")]
-  Paused,
-  #[default]
-  #[words(said = "Stopped")]
-  Stopped,
-}
+pub type Status = console_events_client::bus::Sound;
 
 pub fn over_said(over: Over) -> Result<&'static str, Never> {
   Ok(match over {

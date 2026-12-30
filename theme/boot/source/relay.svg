@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1920" height="1200" viewBox="0 0 1600 1000">
+  <title>Console OS — Relay</title>
+  <defs>
+    <!-- Letterforms share a 120-unit cap height and clipped corners. -->
+    <path id="o" fill-rule="evenodd" d="M22 0H82L104 22V98L82 120H22L0 98V22Z
+      M38 30L34 34V86L38 90H66L70 86V34L66 30Z"/>
+    <path id="s" d="M102 0V30H35V45H82L102 65V99L81 120H0V90H68V75H20L0 55V21L21 0Z"/>
+    <g id="wordmark">
+      <path d="M22 0H96V30H38L34 34V86L38 90H96V120H22L0 98V22Z"/>
+      <use xlink:href="#o" x="103"/>
+      <path d="M215 120V0H247L287 62V0H319V120H287L247 58V120Z"/>
+      <use xlink:href="#s" x="327"/>
+      <use xlink:href="#o" x="437"/>
+      <path d="M549 0H583V90H635V120H549Z"/>
+      <path d="M642 0H735V30H676V45H727V75H676V90H735V120H642Z"/>
+      <!-- The OS cartouche is punched through so the counters stay transparent. -->
+      <path fill-rule="evenodd" d="M763 0H961L983 22V98L961 120H763L741 98V22Z
+        M786 20H830L844 34V86L830 100H786L772 86V34Z
+        M798 41L795 44V76L798 79H818L821 76V44L818 41Z
+        M926 20V41H878V50H912L926 64V86L912 100H854V79H902V70H868L854 56V34L868 20Z"/>
+    </g>
+    <pattern id="stars" width="423" height="337" patternUnits="userSpaceOnUse" fill="#aec5ef">
+      <circle cx="87" cy="113" r="1.5"/><circle cx="182" cy="43" r="1"/>
+      <circle cx="298" cy="94" r="1"/><circle cx="352" cy="189" r="1.2"/>
+      <circle cx="72" cy="262" r=".9"/><circle cx="218" cy="308" r="1.4"/>
+    </pattern>
+    <path id="spark" d="M0 -21Q1 -1 16 0Q1 1 0 21Q-1 1 -16 0Q-1 -1 0 -21Z"/>
+    <g id="meridians" fill="none" stroke="#637fc6" stroke-width="1.7">
+      <circle r="296"/><ellipse rx="273" ry="296"/><ellipse rx="209" ry="296"/>
+      <ellipse rx="113" ry="296"/><path d="M0 -296V296"/>
+    </g>
+    <linearGradient id="fade" x2="0" y2="1">
+      <stop offset=".48" stop-color="#0d1023" stop-opacity="0"/>
+      <stop offset=".74" stop-color="#0d1023"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="#0d1023"/>
+  <rect width="1600" height="1000" fill="url(#stars)" opacity=".6"/>
+  <g transform="translate(800 361) rotate(-21)" opacity=".69">
+    <use xlink:href="#meridians"/>
+    <use xlink:href="#meridians" transform="rotate(90)"/>
+    <ellipse rx="559" ry="111" stroke="#8995c2" stroke-width="2" fill="none"/>
+    <circle cx="478" cy="58" r="12" fill="#ffb143"/>
+  </g>
+  <rect width="1600" height="1000" fill="url(#fade)"/>
+  <g fill="#fff3cf">
+    <use xlink:href="#spark" x="443" y="156"/><use xlink:href="#spark" x="1233" y="502"/>
+    <use xlink:href="#spark" x="1324" y="115"/><use xlink:href="#spark" x="160" y="602"/>
+  </g>
+  <g transform="translate(144 281) scale(1.38) skewX(-11)">
+    <use xlink:href="#wordmark" x="-29" y="62" fill="#472887" stroke="#0d1023" stroke-width="7"/>
+    <use xlink:href="#wordmark" x="-22" y="47" fill="#932358" stroke="#0d1023" stroke-width="7"/>
+    <use xlink:href="#wordmark" x="-15" y="32" fill="#ed493e" stroke="#0d1023" stroke-width="7"/>
+    <use xlink:href="#wordmark" x="-8" y="17" fill="#ffae37" stroke="#0d1023" stroke-width="7"/>
+    <path d="M759 12H963V108H759Z" fill="#0d1023"/>
+    <use xlink:href="#wordmark" fill="#fff2c6" stroke="#0d1023" stroke-width="7"/>
+    <use xlink:href="#wordmark" fill="#fff2c6"/>
+  </g>
+</svg>

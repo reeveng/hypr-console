@@ -52,7 +52,7 @@ const MET: u32 = 8;
 const ALIKE_NUMERATOR: u32 = 7;
 const ALIKE_DENOMINATOR: u32 = 10;
 
-const ALIKE: [(&[&str], &str); 169] = [
+const ALIKE: &[(&[&str], &str)] = &[
   (
     &[
       "crates/console-input-controller/tests/workspace/mod.rs::root",
@@ -63,8 +63,6 @@ const ALIKE: [(&[&str], &str); 169] = [
   (
     &[
       "crates/console-home-screen/src/bin/console-home.rs::worth_asking_after",
-      "crates/console-input-controller/src/binds.rs::worth_asking_after",
-      "crates/console-status-bar/src/watch.rs::surface_worth_asking_after",
       "crates/console-wallpaper/src/covered.rs::worth_waking_for",
     ],
     "each listener decides which compositor events matter to it, and naming every event with no wildcard is what makes a new one get considered by each",
@@ -672,13 +670,6 @@ const ALIKE: [(&[&str], &str); 169] = [
       "crates/console-core-color/src/lib.rs::lightest_clearing",
     ],
     "The two contrast searches move opposite bounds and return opposite ends of the acceptable interval.",
-  ),
-  (
-    &[
-      "crates/console-core-effect/src/async_effect/scope.rs::await_exit",
-      "crates/console-core-effect/src/async_effect/scope.rs::join",
-    ],
-    "Joining propagates the child exit while observing it delivers the exit as a value to the parent.",
   ),
   (
     &[
@@ -1619,20 +1610,6 @@ const ALIKE: [(&[&str], &str); 169] = [
   ),
   (
     &[
-      "crates/console-status-bar/src/bin/console-bar/waking.rs::native_surfaces",
-      "crates/console-status-bar/src/bin/console-bar/waking.rs::resume_source",
-    ],
-    "Each bar source owns a distinct event subscription and callback lifetime.",
-  ),
-  (
-    &[
-      "crates/console-status-bar/src/watch.rs::watch",
-      "crates/console-status-bar/src/watch.rs::watching_notifications",
-    ],
-    "Each bar source owns a distinct event subscription and callback lifetime.",
-  ),
-  (
-    &[
       "crates/console-core-font-metrics/src/bitmap.rs::iter",
       "crates/console-core-font-metrics/src/variation.rs::iter",
     ],
@@ -1923,14 +1900,14 @@ fn read(top: &Path, files: &[PathBuf]) -> Result<Vec<Written>, Never> {
 }
 
 fn scan_sources() -> Result<Vec<Written>, Never> {
+  use console_concurrency::{HostWorkers, Workers};
   let Ok(top) = root();
   let Ok(files) = console_repository::sources::LocalSources::run(
     console_repository::sources::under(&top.join("crates")),
   );
-  let Ok(hands) =
-    fitted::<_, u32>(std::thread::available_parallelism().map_or(1, |hands| hands.get()));
+  let Ok(hands) = HostWorkers::default().parallelism();
   let Ok(many) = fitted::<_, u32>(files.len());
-  let Ok(each) = index(many.div_ceil(hands.max(1)).max(1));
+  let Ok(each) = index(many.div_ceil(hands.get()).max(1));
   let shares = files.chunks(each.max(1));
   let mut batches = Vec::new();
   batches.resize_with(shares.len().min(files.len()), Vec::new);

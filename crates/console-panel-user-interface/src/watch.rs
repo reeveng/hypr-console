@@ -18,6 +18,14 @@ pub(crate) struct Watches {
 }
 
 impl Watches {
+  fn start() -> io::Result<LatestValue<Option<Watch>>> {
+    let mut running = Running::Idle;
+    crate::background_work::PROCESS_JOBS.run(LatestValue::start(
+      String::from("panel tab watch"),
+      move |selected| running.select(selected),
+    ))
+  }
+
   pub(crate) fn select(&mut self, watch: Option<&Watch>) -> Result<(), Never> {
     match self.submit(watch) {
       Ok(()) => {}
@@ -34,17 +42,17 @@ impl Watches {
       (Some(worker), _) => worker,
       (None, None) => return Ok(()),
       (empty @ None, Some(_)) => {
-        let mut running = Running::Idle;
-        let started = crate::background_work::PROCESS_JOBS.run(LatestValue::start(
-          String::from("panel tab watch"),
-          move |selected| running.select(selected),
-        ))?;
-
+        let started = Self::start()?;
         empty.insert(started)
       }
     };
 
-    match worker.submit(watch.cloned()) {
+    let submitted = worker.submit(watch.cloned());
+    self.check_submission(submitted)
+  }
+
+  fn check_submission(&mut self, submitted: Result<(), WorkerStopped>) -> io::Result<()> {
+    match submitted {
       Ok(()) => Ok(()),
       Err(WorkerStopped) => {
         self.worker = None;
@@ -81,11 +89,15 @@ enum Running {
 }
 
 impl Running {
-  fn select(&mut self, selected: Option<Watch>) -> Result<(), Never> {
-    let current = match &self {
+  fn arguments(&self) -> Result<Option<&[String]>, Never> {
+    Ok(match self {
       Self::Idle => None,
       Self::Watching { watch, .. } => Some(watch.arguments.as_slice()),
-    };
+    })
+  }
+
+  fn select(&mut self, selected: Option<Watch>) -> Result<(), Never> {
+    let Ok(current) = self.arguments();
 
     match current.cmp(&selected.as_ref().map(|watch| watch.arguments.as_slice())) {
       std::cmp::Ordering::Equal => return Ok(()),

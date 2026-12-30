@@ -68,6 +68,28 @@ pub struct Pointer {
   logical_size: Option<Size<u32>>,
 }
 
+impl Found {
+  fn measure(
+    &mut self,
+    queue: &mut wayland_client::EventQueue<Self>,
+    hand: &QueueHandle<Self>,
+  ) -> EventResult {
+    match (self.sizes.as_ref(), self.screen.as_ref()) {
+      (Some(sizes), Some(screen)) => {
+        let _requested = sizes.get_xdg_output(screen, hand, ());
+      }
+      (Some(_), None) | (None, _) => {}
+    }
+
+    match queue.roundtrip(self) {
+      Ok(_answered) => {}
+      Err(fault) => console_core_logging::warn!("the screen said nothing of its size: {fault}"),
+    }
+
+    Ok(())
+  }
+}
+
 impl Pointer {
   #[must_use = "this effect does nothing until it is run"]
   pub fn connect<ConnectionService: crate::Connections>()
@@ -87,18 +109,7 @@ impl Pointer {
     let mut found = Found::default();
     queue.roundtrip(&mut found).map_err(Error::Measure)?;
 
-    match (found.sizes.as_ref(), found.screen.as_ref()) {
-      (Some(sizes), Some(screen)) => {
-        let _requested = sizes.get_xdg_output(screen, &hand, ());
-      }
-      (Some(_), None) | (None, _) => {}
-    }
-
-    match queue.roundtrip(&mut found) {
-      Ok(_answered) => {}
-      Err(fault) => console_core_logging::warn!("the screen said nothing of its size: {fault}"),
-    }
-
+    let Ok(()) = found.measure(&mut queue, &hand);
     let manager = found.manager.ok_or(Error::NoManager)?;
     let pointer = manager.create_virtual_pointer_with_output(
       found.seat.as_ref(),
@@ -177,16 +188,27 @@ impl HandleEvent<wl_registry::WlRegistry, ()> for Found {
       crate::heard::Registry::Other => return Ok(()),
     };
 
+    found.bind_global(registry, (name, interface, version), handle)
+  }
+}
+
+impl Found {
+  fn bind_global(
+    &mut self,
+    registry: &wl_registry::WlRegistry,
+    (name, interface, version): (u32, String, u32),
+    handle: &QueueHandle<Self>,
+  ) -> EventResult {
     match interface.as_str() {
       "zwlr_virtual_pointer_manager_v1" => {
-        found.manager = Some(registry.bind(name, version.min(2), handle, ()));
+        self.manager = Some(registry.bind(name, version.min(2), handle, ()));
       }
       "zxdg_output_manager_v1" => {
-        found.sizes = Some(registry.bind(name, version.min(3), handle, ()));
+        self.sizes = Some(registry.bind(name, version.min(3), handle, ()));
       }
-      "wl_seat" => found.seat = Some(registry.bind(name, version.min(5), handle, ())),
+      "wl_seat" => self.seat = Some(registry.bind(name, version.min(5), handle, ())),
       "wl_output" => {
-        let _screen = found
+        let _screen = self
           .screen
           .get_or_insert_with(|| registry.bind(name, version.min(3), handle, ()));
       }

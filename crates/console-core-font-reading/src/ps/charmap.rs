@@ -6,6 +6,8 @@
 use super::agl;
 use alloc::vec::Vec;
 use console_core_font_types::GlyphId;
+#[cfg(feature = "agl")]
+use console_core_schema::{Identity, Schema};
 
 const VARIANT_BIT: u32 = 0x80000000;
 
@@ -36,12 +38,16 @@ impl Charmap {
     let mut mapping = Vec::new();
 
     for (gid, name) in pairs {
-      let extra = EXTRA_GLYPH_LIST
-        .iter()
-        .zip(&mut extra_glyphs)
-        .find(|((_, extra_name), _)| name == *extra_name);
+      let extra =
+        EXTRA_GLYPH_LIST
+          .iter()
+          .zip(&mut extra_glyphs)
+          .find_map(|((_, extra_name), entry)| {
+            let Ok(found) = Identity::<&str>::SCHEMA.when_equivalent(&name, extra_name, || entry);
+            found
+          });
 
-      match extra.map(|(_, entry)| entry) {
+      match extra {
         Some((state @ State::Unchecked, glyph)) => {
           *state = State::Include;
           *glyph = gid;
@@ -65,13 +71,17 @@ impl Charmap {
         crate::Presence::Absent => {}
       }
 
-      let matching_base = EXTRA_GLYPH_LIST
-        .iter()
-        .zip(&mut extra_glyphs)
-        .find(|((extra_ch, _), _)| ch == *extra_ch);
+      let matching_base =
+        EXTRA_GLYPH_LIST
+          .iter()
+          .zip(&mut extra_glyphs)
+          .find_map(|((extra_ch, _), entry)| {
+            let Ok(found) = Identity::<u32>::SCHEMA.when_equivalent(&ch, extra_ch, || entry);
+            found
+          });
 
       match matching_base {
-        Some((_, (state, _))) => *state = State::Exclude,
+        Some((state, _)) => *state = State::Exclude,
         None => {}
       }
 

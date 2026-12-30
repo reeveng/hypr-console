@@ -305,7 +305,16 @@ impl Base {
     home: Option<&Path>,
     said: Option<&str>,
   ) -> Result<Option<PathBuf>, Never> {
-    let told = said.map(Path::new).reject(|at| !at.is_absolute());
+    self.resolve_path(home, said.map(Path::new))
+  }
+
+  #[doc = "Resolve an OS path without requiring the configured directory to be UTF-8."]
+  pub fn resolve_path(
+    self,
+    home: Option<&Path>,
+    said: Option<&Path>,
+  ) -> Result<Option<PathBuf>, Never> {
+    let told = said.reject(|at| !at.is_absolute());
 
     match told {
       Some(configured) => Ok(Some(configured.to_path_buf())),
@@ -398,22 +407,15 @@ impl Folder {
 
     let wanted = format!("{called}=");
 
-    let found = held
+    let configured = held
       .lines()
       .map(str::trim)
       .reject(|line| line.starts_with('#'))
-      .find_map(|line| line.strip_prefix(&wanted));
+      .find_map(|line| line.strip_prefix(&wanted))
+      .map(|value| value.trim().trim_matches('"'))
+      .reject(|value| value.is_empty());
 
-    let found_3 = match found {
-      Some(found_2) => found_2,
-      None => return Ok(None),
-    };
-
-    let said = found_3.trim().trim_matches('"');
-
-    Ok(match said {
-      "" => None,
-      said_2 => Some(match said_2.strip_prefix("$HOME/") {
+    Ok(configured.map(|path| match path.strip_prefix("$HOME/") {
         #[cfg_attr(
           dylint_lib = "explicit086_no_climbing_join",
           expect(
@@ -422,9 +424,8 @@ impl Folder {
           )
         )]
         Some(rest) => home.join(rest.trim_start_matches('/')),
-        None => PathBuf::from(said_2),
-      }),
-    })
+        None => PathBuf::from(path),
+    }))
   }
 
   #[must_use = "this effect does nothing until it is run"]

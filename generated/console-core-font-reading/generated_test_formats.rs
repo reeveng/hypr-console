@@ -84,7 +84,7 @@ impl<'a> Table1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Table1::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Table1::MIN_SIZE;
 
 impl Default for Table1<'_> {
     fn default() -> Self {

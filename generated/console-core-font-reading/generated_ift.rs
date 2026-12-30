@@ -573,23 +573,17 @@ impl<'a> PatchMapFormat1<'a> {
 
     pub fn _reserved_0_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u8>(previous.end)
     }
 
     pub fn _reserved_1_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_0_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u8>(previous.end)
     }
 
     pub fn _reserved_2_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_1_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u8>(previous.end)
     }
 
     pub fn field_flags_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -705,9 +699,7 @@ impl<'a> PatchMapFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    PatchMapFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - PatchMapFormat1::MIN_SIZE;
 
 impl Default for PatchMapFormat1<'_> {
     fn default() -> Self {
@@ -878,7 +870,7 @@ impl<'a> GlyphMap<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(GlyphMap::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - GlyphMap::MIN_SIZE;
 
 impl Default for GlyphMap<'_> {
     fn default() -> Self {
@@ -1024,7 +1016,7 @@ impl<'a> FeatureMap<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(FeatureMap::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - FeatureMap::MIN_SIZE;
 
 impl Default for FeatureMap<'_> {
     fn default() -> Self {
@@ -1375,23 +1367,17 @@ impl<'a> PatchMapFormat2<'a> {
 
     pub fn _reserved_0_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u8>(previous.end)
     }
 
     pub fn _reserved_1_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_0_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u8>(previous.end)
     }
 
     pub fn _reserved_2_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self._reserved_1_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u8::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u8>(previous.end)
     }
 
     pub fn field_flags_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -1583,7 +1569,7 @@ impl<'a> MappingEntries<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(MappingEntries::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MappingEntries::MIN_SIZE;
 
 impl Default for MappingEntries<'_> {
     fn default() -> Self {
@@ -1821,7 +1807,7 @@ impl<'a> EntryData<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(EntryData::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - EntryData::MIN_SIZE;
 
 impl Default for EntryData<'_> {
     fn default() -> Self {
@@ -2221,11 +2207,11 @@ pub struct DesignSpaceSegment {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<DesignSpaceSegment>() == 12);
-  assert!(core::mem::align_of::<DesignSpaceSegment>() == 1);
-  assert!(core::mem::offset_of!(DesignSpaceSegment, axis_tag) == 0);
-  assert!(core::mem::offset_of!(DesignSpaceSegment, start) == 4);
-  assert!(core::mem::offset_of!(DesignSpaceSegment, end) == 8);
+  let _: [(); 12] = [(); core::mem::size_of::<DesignSpaceSegment>()];
+  let _: [(); 1] = [(); core::mem::align_of::<DesignSpaceSegment>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(DesignSpaceSegment, axis_tag)];
+  let _: [(); 4] = [(); core::mem::offset_of!(DesignSpaceSegment, start)];
+  let _: [(); 8] = [(); core::mem::offset_of!(DesignSpaceSegment, end)];
 };
 
 impl DesignSpaceSegment {
@@ -2310,7 +2296,7 @@ impl<'a> IdStringData<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(IdStringData::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - IdStringData::MIN_SIZE;
 
 impl Default for IdStringData<'_> {
     fn default() -> Self {
@@ -2423,9 +2409,7 @@ impl<'a> TableKeyedPatch<'a> {
 
     pub fn _reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u32>(previous.end)
     }
 
     pub fn compatibility_id_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -2453,9 +2437,7 @@ impl<'a> TableKeyedPatch<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    TableKeyedPatch::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - TableKeyedPatch::MIN_SIZE;
 
 impl Default for TableKeyedPatch<'_> {
     fn default() -> Self {
@@ -2587,7 +2569,7 @@ impl<'a> TablePatch<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(TablePatch::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - TablePatch::MIN_SIZE;
 
 impl Default for TablePatch<'_> {
     fn default() -> Self {
@@ -2974,9 +2956,7 @@ impl<'a> GlyphKeyedPatch<'a> {
 
     pub fn _reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.format_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u32>(previous.end)
     }
 
     pub fn flags_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -3010,9 +2990,7 @@ impl<'a> GlyphKeyedPatch<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    GlyphKeyedPatch::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - GlyphKeyedPatch::MIN_SIZE;
 
 impl Default for GlyphKeyedPatch<'_> {
     fn default() -> Self {
@@ -3461,7 +3439,7 @@ impl<'a> GlyphPatches<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(GlyphPatches::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - GlyphPatches::MIN_SIZE;
 
 impl Default for GlyphPatches<'_> {
     fn default() -> Self {
@@ -3547,7 +3525,7 @@ impl<'a> GlyphData<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(GlyphData::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - GlyphData::MIN_SIZE;
 
 impl Default for GlyphData<'_> {
     fn default() -> Self {

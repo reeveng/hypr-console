@@ -1,5 +1,3 @@
-use core::str::FromStr;
-
 use crate::{Error, Stream};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -68,12 +66,7 @@ impl Stream<'_> {
     self.parse_mantissa()?;
     self.parse_exponent()?;
     let Ok(token) = self.slice_back(start);
-    let value = f64::from_str(token).map_err(|_syntax| Error::InvalidNumber(0))?;
-
-    value
-      .is_finite()
-      .then_some(value)
-      .ok_or(Error::InvalidNumber(0))
+    console_core_finite_numbers::parse_f64(token).map_err(|_| Error::InvalidNumber(0))
   }
 
   fn after_sign(&mut self) -> Result<u8, Error> {
@@ -241,6 +234,14 @@ mod tests {
   );
   parse_case!(parse_22, Stream::from("0.").parse_number(), Ok(0.0));
   parse_case!(parse_23, Stream::from("1.3e-2").parse_number(), Ok(0.013));
+
+  #[test]
+  fn overflow_reports_the_first_non_space_character() {
+    assert_eq!(
+      Stream::from("  1e400").parse_number(),
+      Err(crate::Error::InvalidNumber(3))
+    );
+  }
 
   parse_case!(
     parse_err_1,

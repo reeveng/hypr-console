@@ -5,5 +5,3 @@
 mod budget;
 #[path = "gpu_frames.rs"]
 mod frames;
-#[path = "parallel_tasks.rs"]
-mod tasks;

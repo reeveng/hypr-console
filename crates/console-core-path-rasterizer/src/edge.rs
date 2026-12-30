@@ -1,8 +1,8 @@
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_curve_geometry::bezier;
 use console_core_never::Never;
 use console_core_number_conversion::{nearest_f32_from_i64, toward_zero_i32, wrapped};
 use core::num::Wrapping;
-use kurbo::bezier;
 
 use crate::fixed_point::{DeltaRatio, FDot6, FDot16, fdot6, fdot16};
 use crate::{IsVerticalAnswer, Point, UpdateAnswer};
@@ -222,7 +222,8 @@ struct QuadraticAxis {
 
 impl QuadraticAxis {
   fn new([start, control, end]: [FDot6; 3], bits: u32) -> Result<Self, Never> {
-    let [bend, slope, _] = bezier::quadratic_coefficients([start, control, end].map(Wrapping));
+    let Ok([bend, slope, _]) =
+      bezier::quadratic_coefficients([start, control, end].map(Wrapping));
     let slope_2 = slope.0.wrapping_shl(9);
     let bend_2 = bend.0.wrapping_shl(9);
 
@@ -362,7 +363,7 @@ struct CubicAxis {
 
 impl CubicAxis {
   fn new([start, first, second, end]: [FDot6; 4], bits: CubicBits) -> Result<Self, Never> {
-    let [inflection, bend, slope, _] =
+    let Ok([inflection, bend, slope, _]) =
       bezier::cubic_coefficients([start, first, second, end].map(Wrapping), Wrapping(3));
     let slope_2 = slope.0.wrapping_shl(bits.coefficient_shift);
     let bend_2 = bend.0.wrapping_shl(bits.coefficient_shift);

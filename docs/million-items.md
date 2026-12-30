@@ -16,9 +16,9 @@ cargo bench --locked -p console-status-bar --bench status_bar -p console-applica
 ```
 
 The launcher measures copying the input, ordering and index construction separately
-from querying a prepared catalog. The page holds up to 128 labels.
+from querying a prepared catalogue. The page holds up to 128 labels.
 The `typed_fi` control materializes every matching
-name. The `last` case reads the last 128 names of an unfiltered catalog directly. A deep
+name. The `last` case reads the last 128 names of an unfiltered catalogue directly. A deep
 filtered page still walks earlier matches. Row handlers, icons, application discovery and
 window presentation are outside these timings.
 
@@ -90,7 +90,7 @@ inputs with different label widths, saved positions and changes in screen size.
 
 | One million ordered launcher entries before the three-byte filter | Criterion estimate |
 | --- | ---: |
-| Copy, order and build the catalog | 4.69 s |
+| Copy, order and build the catalogue | 4.69 s |
 | Copy every match for `fi` | 92.0 ms |
 | First 128 matches for `fi` | 13.9 µs |
 | First 128 matches for `f` | 17.0 µs |
@@ -153,10 +153,10 @@ download measurements preceded a helper extraction during lint review.
 
 ## What to watch
 
-* **Launcher.** Test an ordered catalog. Evenly interleaving names can hide a scan to
+* **Launcher.** Test an ordered catalogue. Evenly interleaving names can hide a scan to
   the first prefix. The single-letter summaries use two 128-bit masks per 128 labels,
   about 244 KiB for a million names in addition to the folded names and pair index.
-  Common pairs can still produce long candidate lists. Cold catalog construction
+  Common pairs can still produce long candidate lists. Cold catalogue construction
   and broad filtered searches can delay the first result.
 * **Status bar.** The worker prepares label widths and groups adjacent identical labels.
   Replacing a snapshot of distinct labels can be expensive. A resize recomputes which

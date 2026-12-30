@@ -1,5 +1,6 @@
 use std::hint::black_box;
 
+use console_core_schema::{Identity, Schema};
 use console_panel_user_interface::card::Card;
 use console_panel_user_interface::page::{ButtonPress, Face, Nowhere, Row};
 use criterion::Criterion;
@@ -31,8 +32,13 @@ fn key(rows: &[Row], label: &str) -> Result<ButtonPress, FixtureError> {
     .iter()
     .flat_map(|row| row.buttons.as_ref())
     .flat_map(|buttons| &buttons.presses)
-    .find(|button| matches!(button.face, Face::Written(text) if text == label))
-    .cloned()
+    .find_map(|button| match button.face {
+      Face::Written(text) => {
+        let Ok(found) = Identity::SCHEMA.when_equivalent(&text, &label, || button.clone());
+        found
+      }
+      Face::Glyph(_) | Face::Swatch(_) => None,
+    })
     .ok_or_else(|| FixtureError::MissingKey(label.to_owned()))
 }
 

@@ -102,7 +102,7 @@ mod facet;
 mod finite;
 mod materialization_error;
 mod materialized;
-mod preset_catalog;
+mod preset_catalogue;
 mod spec;
 mod support;
 mod theme_recipe;
@@ -121,8 +121,8 @@ pub use design::{
 pub use facet::ThemeRuleFacetV1;
 pub use materialization_error::{ThemeMaterializationDiagnosticV1, ThemeMaterializationErrorV1};
 pub use materialized::MaterializedThemeWireV1;
-pub use preset_catalog::{
-    THEME_PRESET_CATALOG_SCHEMA_VERSION_V1, ThemePresetApplicationNoteV1,
+pub use preset_catalogue::{
+    THEME_PRESET_CATALOGUE_SCHEMA_VERSION_V1, ThemePresetApplicationNoteV1,
     ThemePresetFamilyDesignV1, ThemePresetMetadataV1, ThemePresetQualifiedCellV1,
 };
 pub use spec::{

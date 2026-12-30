@@ -21,8 +21,7 @@ use super::{Area, AreaLayout, Editor, TextField, Typed, clipboard};
 const WIDE: u32 = 156;
 const ROW: u32 = 30;
 const COUNT: u32 = 7;
-const CONTROL_SHIFT: u32 = KeyPress::CONTROL | 1;
-const COMMAND_MODIFIERS: u32 = 1 | KeyPress::CONTROL | (1 << 3) | (1 << 6);
+use console_panel_user_interface_strip::keys::panel;
 
 const ACTIONS: [(&str, Effect); 7] = [
   ("Undo", Effect::Edit(Edit::Undo)),
@@ -97,13 +96,16 @@ impl Effect {
   }
 
   fn shortcut_edit(press: KeyPress) -> Result<Option<Effect>, Never> {
-    Ok(match (press.modifiers & COMMAND_MODIFIERS, press.key) {
-      (KeyPress::CONTROL, Keysym::a | Keysym::A) => Some(Self::Edit(Edit::SelectAll)),
-      (KeyPress::CONTROL, Keysym::z | Keysym::Z) => Some(Self::Edit(Edit::Undo)),
-      (KeyPress::CONTROL, Keysym::y | Keysym::Y) | (CONTROL_SHIFT, Keysym::z | Keysym::Z) => {
-        Some(Self::Edit(Edit::Redo))
-      }
-      _ => None,
+    let Ok(command) = panel::edit(press);
+    Ok(match command {
+      panel::Edit::SelectAll => Some(Self::Edit(Edit::SelectAll)),
+      panel::Edit::Undo => Some(Self::Edit(Edit::Undo)),
+      panel::Edit::Redo => Some(Self::Edit(Edit::Redo)),
+      panel::Edit::Copy
+      | panel::Edit::Cut
+      | panel::Edit::Paste
+      | panel::Edit::Menu
+      | panel::Edit::Other => None,
     })
   }
 }
@@ -119,6 +121,17 @@ struct Interaction;
 
 type Turn = SingleTransition<Option<Open>, Effect>;
 
+#[doc = "Owner = Focused editor context menu"]
+#[doc = "Lifetime = 1 menu invocation"]
+#[doc = "Cost = 1 selection and one effect per input"]
+#[doc = "Failure = Unrecognized input keeps the current selection."]
+#[doc = "Recovery = Dismissal closes the menu and a new opening resets its selection."]
+#[doc = "Late events = Ignore keys and clicks received after dismissal."]
+#[doc = "Authorize Initialize by editor host -> none"]
+#[doc = "Authorize Open by editor -> Redraw"]
+#[doc = "Authorize Key by editor input dispatcher -> Redraw, Edit, Cut, Copy, CopyAll, Paste"]
+#[doc = "Authorize Click by editor input dispatcher -> Redraw, Edit, Cut, Copy, CopyAll, Paste"]
+#[doc = "Authorize Dismiss by editor -> Redraw"]
 impl SingleEffectMachine for Interaction {
   type Input = ();
   type State = Option<Open>;
@@ -169,16 +182,18 @@ impl SingleEffectMachine for Interaction {
 
 impl Interaction {
   fn handle_key(menu: &mut Open, press: KeyPress) -> Result<Turn, Never> {
-    match (press.key, press.kind) {
-      (Keysym::Up | Keysym::k, _) => menu.selected = menu.selected.within_limits_subtract(1),
-      (Keysym::Down | Keysym::j, _) => {
+    let Ok(command) = panel::menu(press.key);
+
+    match (command, press.kind) {
+      (panel::Command::Up, _) => menu.selected = menu.selected.within_limits_subtract(1),
+      (panel::Command::Down, _) => {
         menu.selected = menu
           .selected
           .within_limits_add(1)
           .min(COUNT.within_limits_subtract(1));
       }
-      (Keysym::Escape, KeyPressKind::Initial) => return Self::choose(None),
-      (Keysym::Return | Keysym::KP_Enter | Keysym::space, KeyPressKind::Initial) => {
+      (panel::Command::Cancel, KeyPressKind::Initial) => return Self::choose(None),
+      (panel::Command::Activate, KeyPressKind::Initial) => {
         return Self::choose(Some(menu.selected));
       }
       _ => {}
@@ -250,14 +265,9 @@ impl Menu {
     press: KeyPress,
     place: Option<(Point<i32>, Size<u32>)>,
   ) -> Result<Option<Effect>, Never> {
-    let request = match (
-      press.key,
-      press.modifiers & COMMAND_MODIFIERS,
-      press.kind,
-      place,
-    ) {
-      (Keysym::Menu, 0, KeyPressKind::Initial, Some((point, room)))
-      | (Keysym::F10, 1, KeyPressKind::Initial, Some((point, room))) => {
+    let Ok(command) = panel::edit(press);
+    let request = match (command, press.kind, place) {
+      (panel::Edit::Menu, KeyPressKind::Initial, Some((point, room))) => {
         Request::Open(point, room)
       }
       _ => Request::Key(press),

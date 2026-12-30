@@ -4,7 +4,6 @@
 #![forbid(unsafe_code)]
 
 use console_core_arithmetic::WithinLimitsSubtract;
-use console_core_iteration::reject::*;
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
@@ -17,6 +16,9 @@ use console_core_number_conversion::{Float, index};
 
 use core::cmp::Ordering;
 
+pub mod hardware;
+mod hardware_report;
+pub use hardware_report::summarize_hardware;
 mod record;
 pub use record::{MAX_RECORD_BYTES, of};
 
@@ -107,6 +109,7 @@ pub struct Moment {
   pub gpu: Option<f64>,
   pub percent: Option<i32>,
   pub power: Power,
+  pub hardware: Option<hardware::Hardware>,
   pub busy: Vec<(String, f64)>,
   pub held: Vec<(String, f64)>,
   pub restarts: Vec<(String, f64)>,
@@ -142,46 +145,57 @@ impl Sleep {
 
 #[doc = "Only consecutive battery samples across a suspend and resume can measure sleep drain."]
 pub fn last_battery_sleep(moments: &[Moment]) -> Result<Option<Sleep>, Never> {
-  for [before, after] in moments.array_windows::<2>().rev() {
-    match (before.power.sample, after.power.sample) {
-      (Sample::BeforeSleep, Sample::AfterSleep) => {}
-      _ => continue,
-    }
+  Ok(
+    moments
+      .array_windows::<2>()
+      .rev()
+      .find_map(|[before, after]| {
+        let Ok(sleep) = battery_sleep(before, after);
+        sleep
+      }),
+  )
+}
 
-    match (
-      before.power.supply,
-      after.power.supply,
-      &before.power.boot,
-      &after.power.boot,
-    ) {
-      (Some(Supply::Battery), Some(Supply::Battery), Some(_), Some(_)) => {}
-      _ => continue,
-    }
+fn battery_sleep(before: &Moment, after: &Moment) -> Result<Option<Sleep>, Never> {
+  let endpoints = (&before.power, &after.power);
 
-    let (start, end) = match (before.energy, after.energy) {
-      (Some(WattHours(initial)), Some(WattHours(final_energy))) => (initial, final_energy),
-      _ => continue,
-    };
-    let Ok(interval) = elapsed(before, after);
-    let duration = match interval {
-      Some(Seconds(seconds)) => seconds,
-      None => continue,
-    };
-    let Ok(asleep) = sleep_duration(before, after, Seconds(duration));
-
-    match (start >= end, asleep.0 > duration / 2.0) {
-      (true, true) => {
-        return Ok(Some(Sleep {
-          woke: after.at,
-          asleep,
-          watthours: WattHours(start - end),
-        }));
-      }
-      (false, _) | (_, false) => continue,
-    }
+  match endpoints {
+    (
+      Power {
+        sample: Sample::BeforeSleep,
+        supply: Some(Supply::Battery),
+        boot: Some(_),
+        ..
+      },
+      Power {
+        sample: Sample::AfterSleep,
+        supply: Some(Supply::Battery),
+        boot: Some(_),
+        ..
+      },
+    ) => {}
+    _ => return Ok(None),
   }
 
-  Ok(None)
+  let Ok(interval) = elapsed(before, after);
+  Ok(interval.and_then(|duration| {
+    let (WattHours(start), WattHours(end)) = before.energy.zip(after.energy)?;
+    let Ok(asleep) = sleep_duration(before, after, duration);
+
+    match start.partial_cmp(&end) {
+      Some(Ordering::Equal | Ordering::Greater) => {}
+      Some(Ordering::Less) | None => return None,
+    }
+
+    match asleep.0.partial_cmp(&(duration.0 / 2.0)) {
+      Some(Ordering::Greater) => Some(Sleep {
+        woke: after.at,
+        asleep,
+        watthours: WattHours(start - end),
+      }),
+      Some(Ordering::Less | Ordering::Equal) | None => None,
+    }
+  }))
 }
 
 fn json_string(text: &str) -> Result<String, Never> {
@@ -208,6 +222,12 @@ pub fn serialize(moment: &Moment) -> Result<String, EncodingError> {
   match encoded_power {
     Some(power) => text.push_str(&format!(",\"power\":{power}")),
     None => {}
+  }
+
+  if let Some(reading) = &moment.hardware {
+    let encoded = serde_json::to_string(reading)?;
+    text.push_str(",\"hardware\":");
+    text.push_str(&encoded);
   }
 
   let Ok(busy) = object(&moment.busy, FRACTION);
@@ -250,9 +270,21 @@ fn serialize_encoded_power(
     None => {}
   }
 
-  (moment.power != Power::default())
-    .then(|| serde_json::to_string(&moment.power))
-    .transpose()
+  match &moment.power {
+    Power {
+      sample: Sample::Periodic,
+      supply: None,
+      full: None,
+      design: None,
+      profile: None,
+      brightness_percent: None,
+      refresh_millihertz: None,
+      boot: None,
+      build: None,
+      monotonic_ns: None,
+    } => Ok(None),
+    recorded => serde_json::to_string(recorded).map(Some),
+  }
 }
 
 fn object(named: &[(String, f64)], places: u32) -> Result<String, Never> {
@@ -324,12 +356,7 @@ pub fn usage_between(moments: &[Moment]) -> Result<Option<Used>, Never> {
 fn account_windows(moments: &[Moment], used: &mut Used) -> Result<Option<f64>, Never> {
   let mut drawn = (NONE, NONE);
 
-  for pair in moments.windows(2) {
-    let (before, after) = match (pair.first(), pair.last()) {
-      (Some(before), Some(after)) => (before, after),
-      (None, _) | (_, None) => continue,
-    };
-
+  for [before, after] in moments.array_windows::<2>() {
     let Ok(window) = elapsed(before, after);
 
     let went = match window {
@@ -342,7 +369,10 @@ fn account_windows(moments: &[Moment], used: &mut Used) -> Result<Option<f64>, N
     let Ok(()) = account_windows_for_pair(&mut drawn, after);
   }
 
-  Ok((drawn.1 > NONE).then(|| drawn.0 / drawn.1))
+  Ok(match drawn.1.partial_cmp(&NONE) {
+    Some(Ordering::Greater) => Some(drawn.0 / drawn.1),
+    Some(Ordering::Less | Ordering::Equal) | None => None,
+  })
 }
 
 fn account_windows_for_pair(drawn: &mut (f64, f64), after: &Moment) -> Result<(), Never> {
@@ -355,18 +385,22 @@ fn account_windows_for_pair(drawn: &mut (f64, f64), after: &Moment) -> Result<()
 }
 
 fn elapsed(before: &Moment, after: &Moment) -> Result<Option<Seconds>, Never> {
-  match (&before.power.boot, &after.power.boot) {
-    (Some(earlier), Some(later)) => match earlier.cmp(later) {
-      Ordering::Equal => {}
-      Ordering::Less | Ordering::Greater => return Ok(None),
-    },
-    (None, _) | (_, None) => {}
+  let boots = before.power.boot.as_ref().zip(after.power.boot.as_ref());
+
+  match boots.map(|(earlier, later)| earlier.cmp(later)) {
+    Some(Ordering::Less | Ordering::Greater) => return Ok(None),
+    Some(Ordering::Equal) | None => {}
   }
 
-  Ok(match (before.up, after.up) {
-    (Some(Seconds(was)), Some(Seconds(is))) => (is > was).then_some(Seconds(is - was)),
-    (None, _) | (_, None) => None,
-  })
+  Ok(
+    before
+      .up
+      .zip(after.up)
+      .and_then(|(Seconds(was), Seconds(is))| match is.partial_cmp(&was) {
+        Some(Ordering::Greater) => Some(Seconds(is - was)),
+        Some(Ordering::Less | Ordering::Equal) | None => None,
+      }),
+  )
 }
 
 #[derive(Default)]
@@ -378,9 +412,10 @@ struct CounterTotals {
 
 fn regular_counts(moments: &[Moment]) -> Result<CounterTotals, Never> {
   let mut totals = CounterTotals::default();
-  let mut regular = moments
-    .iter()
-    .reject(|moment| moment.power.sample != Sample::Periodic);
+  let mut regular = moments.iter().flat_map(|moment| match moment.power.sample {
+    Sample::Periodic => Some(moment),
+    Sample::BeforeSleep | Sample::AfterSleep | Sample::PluggedIn | Sample::Unplugged => None,
+  });
   let mut previous = match regular.next() {
     Some(first) => first,
     None => return Ok(totals),
@@ -445,36 +480,30 @@ fn account_window(
   after: &Moment,
   Seconds(elapsed): Seconds,
 ) -> Result<(), Never> {
-  let Ok(wall) = after.at.within_limits_subtract(before.at).float();
   let Ok(Seconds(asleep)) = sleep_duration(before, after, Seconds(elapsed));
   let awake = (elapsed - asleep).max(NONE);
 
   used.awake.0 += awake;
   used.asleep.0 += asleep;
 
-  match (before.power.supply, after.power.supply, after.power.sample) {
-    (Some(Supply::Mains | Supply::WithoutBattery), _, _)
-    | (_, Some(Supply::WithoutBattery), _) => return Ok(()),
-    (Some(Supply::Battery), Some(Supply::Mains), Sample::PluggedIn) => {}
-    (_, Some(Supply::Mains), _) => return Ok(()),
-    _ => {}
+  let Ok(WattHours(dropped)) = battery_drain(before, after);
+
+  match dropped.partial_cmp(&NONE) {
+    Some(Ordering::Greater) => {}
+    Some(Ordering::Less | Ordering::Equal) | None => return Ok(()),
   }
 
-  let dropped = match (before.energy, after.energy) {
-    (Some(WattHours(was)), Some(WattHours(is))) => (was - is).max(NONE),
-    (None, _) | (_, None) => NONE,
-  };
-
-  match (dropped > NONE, asleep > NONE) {
-    (true, false) => {
+  match asleep.partial_cmp(&NONE) {
+    Some(Ordering::Less | Ordering::Equal) | None => {
+      let Ok(wall) = after.at.within_limits_subtract(before.at).float();
       used.watthours.0 += dropped;
       used.flat.0 += wall / HOUR;
     }
-    (true, true) | (false, false) | (false, true) => {}
+    Some(Ordering::Greater) => {}
   }
 
-  match (dropped > NONE, asleep > awake) {
-    (true, true) => {
+  match asleep.partial_cmp(&awake) {
+    Some(Ordering::Greater) => {
       let slept = Sleep {
         woke: after.at,
         asleep: Seconds(asleep),
@@ -484,10 +513,31 @@ fn account_window(
 
       used.worst_sleep = Some(worse);
     }
-    (true, false) | (false, true) | (false, false) => {}
+    Some(Ordering::Less | Ordering::Equal) | None => {}
   }
 
   Ok(())
+}
+
+fn battery_drain(before: &Moment, after: &Moment) -> Result<WattHours, Never> {
+  match (before.power.supply, after.power.supply) {
+    (Some(Supply::Battery) | None, Some(Supply::Battery) | None) => {}
+    (Some(Supply::Battery), Some(Supply::Mains)) => match after.power.sample {
+      Sample::PluggedIn => {}
+      Sample::Periodic | Sample::BeforeSleep | Sample::AfterSleep | Sample::Unplugged => {
+        return Ok(WattHours(NONE));
+      }
+    },
+    (Some(Supply::Mains | Supply::WithoutBattery), Some(_) | None)
+    | (None, Some(Supply::Mains))
+    | (Some(Supply::Battery) | None, Some(Supply::WithoutBattery)) => return Ok(WattHours(NONE)),
+  }
+
+  let readings = before.energy.zip(after.energy);
+
+  Ok(WattHours(
+    readings.map_or(NONE, |(was, is)| (was.0 - is.0).max(NONE)),
+  ))
 }
 
 fn worse(held: Option<Sleep>, slept: Sleep) -> Result<Sleep, Never> {
@@ -510,6 +560,15 @@ enum Unseen {
   None,
 }
 
+impl Unseen {
+  fn baseline(self) -> Result<Option<f64>, Never> {
+    Ok(match self {
+      Self::Unknown => None,
+      Self::None => Some(NONE),
+    })
+  }
+}
+
 struct Counted<'a> {
   before: &'a [(String, f64)],
   after: &'a [(String, f64)],
@@ -523,13 +582,13 @@ fn add_growth(counted: Counted<'_>, into: &mut BTreeMap<String, f64>) -> Result<
     .map(|(named, amount)| (named.as_str(), *amount))
     .collect();
 
-  'over_names: for (named, amount) in counted.after {
-    let was = match (earlier.get(named.as_str()), counted.unseen) {
-      (Some(was), Unseen::Unknown | Unseen::None) => *was,
-      (None, Unseen::None) => NONE,
-      (None, Unseen::Unknown) => continue 'over_names,
+  let Ok(unseen) = counted.unseen.baseline();
+
+  for (named, amount) in counted.after {
+    let since = match earlier.get(named.as_str()).copied().or(unseen) {
+      Some(was) => amount - was,
+      None => continue,
     };
-    let since = amount - was;
 
     match since.partial_cmp(&NONE) {
       Some(Ordering::Greater) => *into.entry(named.clone()).or_insert(NONE) += since,
@@ -541,11 +600,16 @@ fn add_growth(counted: Counted<'_>, into: &mut BTreeMap<String, f64>) -> Result<
 }
 
 fn grew(moments: &[Moment]) -> Result<Vec<(String, f64)>, Never> {
-  let mut read = moments.iter().reject(|moment| moment.held.is_empty());
+  let mut read = moments
+    .iter()
+    .flat_map(|moment| match moment.held.as_slice() {
+      [] => None,
+      [_, ..] => Some(moment),
+    });
 
-  let (first, last) = match (read.next(), read.next_back()) {
-    (Some(first), Some(last)) => (first, last),
-    (None, _) | (_, None) => return Ok(Vec::new()),
+  let (first, last) = match read.next().zip(read.next_back()) {
+    Some(pair) => pair,
+    None => return Ok(Vec::new()),
   };
   let Ok(grown) = grew_grown(first, last);
 
@@ -578,9 +642,14 @@ fn grew_grown(first: &Moment, last: &Moment) -> Result<BTreeMap<String, f64>, Ne
 }
 
 pub fn watts(used: &Used) -> Result<Option<f64>, Never> {
-  Ok(match (used.flat.0 > NONE, used.watthours.0 > NONE) {
-    (true, true) => Some(used.watthours.0 / used.flat.0),
-    (true, false) | (false, true) | (false, false) => None,
+  match used.flat.0.partial_cmp(&NONE) {
+    Some(Ordering::Greater) => {}
+    Some(Ordering::Less | Ordering::Equal) | None => return Ok(None),
+  }
+
+  Ok(match used.watthours.0.partial_cmp(&NONE) {
+    Some(Ordering::Greater) => Some(used.watthours.0 / used.flat.0),
+    Some(Ordering::Less | Ordering::Equal) | None => None,
   })
 }
 

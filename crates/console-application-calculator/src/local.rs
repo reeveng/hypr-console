@@ -9,7 +9,7 @@ pub use console_operating_system_calculator::settings;
 
 pub fn card(_asked: &[String]) -> Result<Card, Never> {
   let Ok(format) = number_format();
-  crate::card_with_format(format)
+  crate::card::recoverable(format)
 }
 
 pub fn number_format() -> Result<Format, Never> {

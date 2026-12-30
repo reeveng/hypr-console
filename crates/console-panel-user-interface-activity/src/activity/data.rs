@@ -90,16 +90,22 @@ pub trait Source {
   fn lanes(&self, period: Period, kind: Kind, view: LaneView) -> Result<Vec<Lane<'_>>, Never>;
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Action {
-  Page(Page),
-  PageArrow(Page),
-  Scope(Scope),
-  Kind(Kind),
-  Chart { day: u32, slot: u32 },
-  Step(i32),
-  Segment { lane: u32, period: Period },
-  Close,
+console_core_state_machine::message_groups! {
+  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+  pub enum Action => pub enum Command {
+    Navigation {
+      Page(page: Page),
+      PageArrow(page: Page),
+      Scope(scope: Scope),
+      Kind(kind: Kind),
+    },
+    Timeline {
+      Chart { day: u32, slot: u32 },
+      Step(by: i32),
+      Segment { lane: u32, period: Period },
+    },
+    WindowCommand { Close },
+  }
 }
 
 #[derive(Clone, Copy, PartialEq)]

@@ -8,14 +8,18 @@ extern crate rustc_lexer;
 extern crate rustc_middle;
 extern crate rustc_span;
 
-#[path = "../../shared/bool_enum_conversion.rs"]
-mod bool_enum_conversion;
+#[path = "../../shared/boolean_state.rs"]
+mod boolean_state;
 mod fixes;
 
-use clippy_utils::diagnostics::span_lint_and_then;
-use rustc_hir::{FnDecl, FnRetTy, LangItem, TraitFn, TraitItem, TraitItemKind, def_id::DefId};
+use boolean_state::boolean_state;
+use clippy_utils::diagnostics::{span_lint_and_help, span_lint_and_then};
+use rustc_hir::{
+    ClosureKind, CoroutineKind, CoroutineSource, ExprKind, FnDecl, FnRetTy, LangItem, Node,
+    TraitFn, TraitItem, TraitItemKind, def_id::DefId,
+};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, Ty, TyKind};
+use rustc_middle::ty::{self, TyKind};
 use std::collections::HashMap;
 
 dylint_linting::impl_late_lint! {
@@ -36,19 +40,9 @@ pub struct Explicit007NoBoolReturn {
     uses: Option<fixes::Uses>,
 }
 
-fn boolean_answer(cx: &LateContext<'_>, answer: Ty<'_>) -> bool {
-    match answer.peel_refs().kind() {
-        TyKind::Bool => true,
-        TyKind::Adt(held, arguments) if matches!(
-            cx.tcx.get_diagnostic_name(held.did()), Some(rustc_span::sym::Option | rustc_span::sym::Result)
-        ) => arguments.types().any(|value| boolean_answer(cx, value)),
-        _ => false,
-    }
-}
-
 fn answers_a_bool(cx: &LateContext<'_>, def_id: DefId) -> bool {
     let answer = cx.tcx.fn_sig(def_id).skip_binder().output().skip_binder();
-    if boolean_answer(cx, answer) {
+    if boolean_state(cx, answer) {
         return true;
     }
     let TyKind::Alias(alias) = answer.kind() else {
@@ -64,7 +58,7 @@ fn answers_a_bool(cx: &LateContext<'_>, def_id: DefId) -> bool {
             return false;
         };
         cx.tcx.is_lang_item(projection.projection_term.def_id(), LangItem::FutureOutput)
-            && matches!(projection.term.kind(), ty::TermKind::Ty(value) if boolean_answer(cx, value))
+            && matches!(projection.term.kind(), ty::TermKind::Ty(value) if boolean_state(cx, value))
     })
 }
 
@@ -111,11 +105,32 @@ impl<'tcx> LateLintPass<'tcx> for Explicit007NoBoolReturn {
         kind: rustc_hir::intravisit::FnKind<'tcx>,
         decl: &'tcx FnDecl<'tcx>,
         body: &'tcx rustc_hir::Body<'tcx>,
-        _span: rustc_span::Span,
+        span: rustc_span::Span,
         def_id: rustc_hir::def_id::LocalDefId,
     ) {
-        // Skip closures.
         if matches!(kind, rustc_hir::intravisit::FnKind::Closure) {
+            // Async function bodies are compiler-generated closures. Check the
+            // declared future output once, on the function that owns it.
+            if let Node::Expr(expr) = cx.tcx.hir_node_by_def_id(def_id)
+                && let ExprKind::Closure(closure) = expr.kind
+                && matches!(
+                    closure.kind,
+                    ClosureKind::Closure
+                        | ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Closure))
+                )
+                && !span.from_expansion()
+                && let Some(signature) = cx.tcx.typeck(def_id).liberated_fn_sigs().get(expr.hir_id)
+                && boolean_state(cx, signature.output())
+            {
+                span_lint_and_help(
+                    cx,
+                    EXPLICIT007_NO_BOOL_RETURN,
+                    span,
+                    "boolean closure result is forbidden",
+                    None,
+                    "return the current state as an enum with the data each variant needs",
+                );
+            }
             return;
         }
         if implements_a_trait(cx, def_id) {

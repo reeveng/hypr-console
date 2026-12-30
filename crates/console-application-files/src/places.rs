@@ -283,10 +283,9 @@ fn unescaped(said: &[u8]) -> Result<OsString, Never> {
   })
 }
 
-fn unescape_step<'a>(
-  rest: &'a [u8],
-  mut written: Vec<u8>,
-) -> Result<Step<(&'a [u8], Vec<u8>), Vec<u8>>, Never> {
+type UnescapeStep<'a> = Step<(&'a [u8], Vec<u8>), Vec<u8>>;
+
+fn unescape_step(rest: &[u8], mut written: Vec<u8>) -> Result<UnescapeStep<'_>, Never> {
   let Ok(split) = escape_at(rest);
   let (before, after) = match split {
     Some(pair) => pair,
@@ -315,7 +314,9 @@ fn unescape_step<'a>(
   Ok(Step::Again((rest_3, written)))
 }
 
-fn escape_at(rest: &[u8]) -> Result<Option<(&[u8], &[u8])>, Never> {
+type EscapeSplit<'a> = (&'a [u8], &'a [u8]);
+
+fn escape_at(rest: &[u8]) -> Result<Option<EscapeSplit<'_>>, Never> {
   Ok(
     match rest
       .iter()

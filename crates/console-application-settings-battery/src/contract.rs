@@ -32,11 +32,9 @@ pub trait PowerSettings: console_application_settings_security::LockTiming {
 
   fn adaptive_sleep(source: PowerSource) -> Result<Vec<Row>, Never>;
 
-  fn delay(action: idle::Action, profile: idle::Profile) -> Result<Delay, Never>;
+  fn timing() -> Result<console_defaults::Profile, Never>;
 
   fn set_delay(action: idle::Action, profile: idle::Profile, delay: Delay) -> Result<(), Never>;
-
-  fn on_suspend() -> Result<LockScreen, Never>;
 
   fn set_suspend(chosen: LockScreen) -> Result<(), Never>;
 }

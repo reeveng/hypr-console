@@ -64,6 +64,15 @@ fn installation_step<E>(
 struct Installation<E>(PhantomData<E>);
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = the installer owns the staged program"]
+#[doc = "Lifetime = 1 turn per installation report"]
+#[doc = "Cost = 1 write followed by at most one activation"]
+#[doc = "Failure = finish with the write or activation error"]
+#[doc = "Recovery = start a new installation"]
+#[doc = "Late events = ignore reports after finish or outside the active phase"]
+#[doc = "Authorize Initialize by installer -> Write"]
+#[doc = "Authorize Activated by activator -> none"]
+#[doc = "Authorize Written by staging writer -> Activate"]
 impl<E> SingleEffectMachine for Installation<E> {
   type Input = ();
   type State = State<E>;

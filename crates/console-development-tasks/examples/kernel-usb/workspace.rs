@@ -1041,8 +1041,7 @@ impl Seat<'_> {
       Visible("Workspace First"),
       Visible("Reader [zB-only]"),
       Press(&["end"], "Reader length 20", 1),
-      Visible("Reader [zB-onlydraft-01xyz"),
-      Visible("q]"),
+      Visible("Reader [zB-onlydraft-01xyz\nq]"),
       Count("Notification dismissed", 1),
     ])?;
     self.verify_screenshot()?;
@@ -1278,51 +1277,93 @@ pub(super) fn check_directory(work: &Path) -> Result<(), Failure> {
   let disk = LocalFiles::run(console_core_atomic_writes::filesystem::read(
     work.join("session.img"),
   ))?;
-  let record = disk
-    .as_chunks::<512>()
-    .0
-    .get(28)
-    .ok_or("missing directory")?;
-  let (header, bytes) = record
-    .split_first_chunk::<18>()
-    .ok_or("missing record header")?;
-  (header.get(8..16) == Some(6u64.to_le_bytes().as_slice()))
-    .then_some(())
-    .ok_or("unexpected directory revision")?;
-  check_entries(bytes)?;
+  check_entries(&disk)?;
   println!(
     "P1-01 interrupted download stayed private, retried and checked Unicode paths and bytes on reboot"
   );
   Ok(())
 }
 
+use console_operating_system_consoleos::{
+  files::{directory, versioned::Volume},
+  filesystem::{boot, folders},
+  login::seat::User,
+};
+use console_program_contract::services::storage::{
+  Block, BlockReading, BlockSynchronization, BlockWriting,
+};
+
+struct Snapshot<'a>(&'a [[u8; 512]]);
+
+impl BlockReading for Snapshot<'_> {
+  type Error = Failure;
+
+  fn read_blocks(&mut self, block: Block, into: &mut [u8]) -> Result<(), Failure> {
+    let sector = boot::sector(User::First, block).map_err(|_| "outside home grant")?;
+    let at = console_core_number_conversion::checked_index(sector)?;
+    let source = self.0.get(at).ok_or("short session disk")?;
+    let target: &mut [u8; 512] = into.try_into()?;
+    *target = *source;
+    Ok(())
+  }
+}
+
+impl BlockWriting for Snapshot<'_> {
+  type Error = Failure;
+
+  fn write_blocks(&mut self, _: Block, _: &[u8]) -> Result<(), Failure> {
+    Err(Failure::from(
+      "a cold-boot check must never repair the disk",
+    ))
+  }
+}
+
+impl BlockSynchronization for Snapshot<'_> {
+  type Error = Failure;
+
+  fn flush(&mut self) -> Result<(), Failure> {
+    Ok(())
+  }
+}
+
 fn check_entries(bytes: &[u8]) -> Result<(), Failure> {
-  let entries = bytes.as_chunks::<108>().0;
-  let mut files = entries.iter().reject(|entry| **entry == [0; 108]);
+  use console_core_effect::portable::Effect;
+  let mut disk = Snapshot(bytes.as_chunks::<512>().0);
+  let index = console_core_number_conversion::checked_index(boot::HEADER)?;
+  let header = disk.0.get(index).ok_or("missing installation header")?;
+  let prefix = boot::prefix(header).map_err(|_| "damaged installation header")?;
+  let user = User::First;
+  let active = boot::active(user, prefix)
+    .run(&mut disk)
+    .map_err(|_| "damaged selector")?;
+  active.ok_or("directory migration incomplete")?;
+  let Ok(namespace) = boot::namespace(user, prefix);
+  let mut volume = Volume::open(disk, namespace, boot::BLOCKS)
+    .map_err(|error| format!("directory replay failed {error:?}"))?;
+  let Ok(owner) = boot::owner(user);
+  let mut view = folders::local(&mut volume, owner)
+    .map_err(|error| format!("missing boot folders {error:?}"))?;
+  let directory = directory::read()
+    .run(&mut view)
+    .map_err(|error| format!("directory read failed {error:?}"))?;
+  let Ok(entries) = directory.entries();
+  (entries.count() == 2)
+    .then_some(())
+    .ok_or("unexpected directory length")?;
 
   for (name, expected) in [
     ("home/download.a", ARCHIVE.as_bytes()),
     ("work/café.txt", b"Hello world!".as_slice()),
   ] {
-    let entry = files.next().ok_or("missing directory entry")?;
-    check_entry(entry, name, expected)?;
+    let contents = directory
+      .read(name)
+      .map_err(|_| "missing directory entry")?;
+    (contents == expected)
+      .then_some(())
+      .ok_or("published bytes differ")?;
   }
 
-  files
-    .next()
-    .is_none()
-    .then_some(())
-    .ok_or_else(|| Failure::from("unexpected extra file"))
-}
-
-fn check_entry(entry: &[u8; 108], name: &str, expected: &[u8]) -> Result<(), Failure> {
-  let ([length, size], rest) = entry.split_first_chunk().ok_or("missing lengths")?;
-  let (path, content) = rest.split_first_chunk::<26>().ok_or("missing filename")?;
-  let Ok(count) = index(u16::from(*length));
-  let Ok(bytes) = index(u16::from(*size));
-  ((path.get(..count), content.get(..bytes)) == (Some(name.as_bytes()), Some(expected)))
-    .then_some(())
-    .ok_or_else(|| Failure::from("published name or bytes differ"))
+  Ok(())
 }
 
 enum Link {
@@ -1875,7 +1916,25 @@ impl Seat<'_> {
       Count("Game Mode input count 1. Esc returns", 1),
       Next(&["esc"], "Console launcher"),
     ])?;
-    Ok(())
+    self.select(
+      [27800, 15000],
+      "Calculator opened. Type a calculation and press Enter. Esc returns.",
+    )?;
+    self.select([18800, 16600], "Calculator input updated")?;
+    self.select([29900, 21000], "Calculator input updated")?;
+    self.select([22500, 16600], "Calculator input updated")?;
+    self.select([26200, 21100], "Calculator result displayed")?;
+    self.visible("1+2 = 3")?;
+    self.select([4000, 3800], "Console launcher")?;
+    self.visible("ConsoleOS")?;
+    self.select([4500, 15000], "Editor length 4")?;
+    self.select([20000, 22100], "Allow Editor to write draft once? Y or N")?;
+    self.select([20000, 25000], "Write denied")?;
+    self.select([4500, 22100], "Reader length 0")?;
+    self.select([12000, 22100], "Allow Reader to read draft once? Y or N")?;
+    self.select([20000, 25000], "Reader access denied")?;
+    self.select([4000, 3800], "Console launcher")?;
+    self.visible("ConsoleOS")
   }
 }
 
@@ -2046,7 +2105,7 @@ impl Seat<'_> {
     let pixels = frame
       .strip_prefix(b"P6\n2560 1600\n255\n")
       .ok_or("missing landscape frame")?;
-    let mut matched = 0u32;
+    let mut matched = super::graphical::count(pixels, super::graphical::Panel::Landscape, text)?;
 
     for strip in pixels.chunks_exact(122880) {
       let equal = landscape_row(strip, text)?;

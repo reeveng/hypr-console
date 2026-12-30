@@ -56,7 +56,9 @@ use console_input_gamepad::router::{self, PROFILES};
 const THE_PROFILE: &str = "the profile";
 
 use console_core_arguments::{CommandLine, Operands, Subcommand};
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, Transition,
+};
 use console_program_contract::{Command, Effect, Event, Exit, ExitStatus, Subscription, Timer};
 
 const AGAIN: Timer = Timer {
@@ -199,7 +201,23 @@ pub struct Attempt {
 
 pub struct Profile;
 
-impl Machine for Profile {
+#[doc = "Owner = the profile switch owns the pending profile and retry count"]
+#[doc = "Lifetime = 1 turn per profile event"]
+#[doc = "Cost = 1 retry timer per failed lookup"]
+#[doc = "Failure = stop on failure or retry exhaustion"]
+#[doc = "Recovery = retry lookup when the scheduled timer fires"]
+#[doc = "Late events = ignore timer ticks outside the retry phase"]
+#[doc = "Authorize Initialize by runtime -> none"]
+#[doc = "Authorize Chosen by runtime -> none"]
+#[doc = "Authorize Custom by runtime -> none"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Opened by profile driver -> Run, Print, Stop, Custom"]
+#[doc = "Authorize Replied by command runner -> Print, Stop, Run, Subscribe"]
+#[doc = "Authorize Stopping by runtime -> none"]
+#[doc = "Authorize Tick by retry timer -> Run, Stop"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Forbid Fork, Interrupt, Notify, Prompt, Spawn, Stream, Unsubscribe, Write"]
+impl MultiEffectMachine for Profile {
   type Input = Switch;
   type State = Attempt;
   type Request = Event<console_core_never::Never>;
@@ -208,7 +226,7 @@ impl Machine for Profile {
   fn initialize(
     switch: &Switch,
     _previous: Option<Attempt>,
-    _effects: &mut Effects,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Attempt, Never> {
     Ok(Attempt {
       subscriptions: switch.profile.clone(),
@@ -221,15 +239,13 @@ impl Machine for Profile {
   fn handle(
     state: Attempt,
     event: Event<console_core_never::Never>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Attempt, Never> {
     let Ok(decided) = decide(&state, &event);
 
     decided.offered(effects)
   }
 }
-
-type Effects = Queue<Effect<ProfileEffect>>;
 
 fn decide(
   state: &Attempt,
@@ -648,11 +664,12 @@ mod tests {
     let Ok(effects) = said.effects();
 
     assert_eq!(said.initialized, Vec::new());
-    assert!(
-      !effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::Run(_))),
-      "{effects:?}"
+    assert_eq!(
+      effects,
+      [
+        Effect::Print(NO_PAD.to_string()),
+        Effect::Stop(Exit::Success)
+      ]
     );
 
     Ok(())

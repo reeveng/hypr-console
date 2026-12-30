@@ -216,7 +216,7 @@ pub fn rewrite(said: &str, rewrite: &Rewrite) -> Result<Option<String>, Never> {
       said
         .split_inclusive('\n')
         .map(|line| {
-          let same_line = line.strip_suffix('\n') == Some(rewrite.was) || line == rewrite.was;
+          let same_line = [line.strip_suffix('\n'), Some(line)].contains(&Some(rewrite.was));
 
           match RewriteMatch::from(same_line) {
             RewriteMatch::Matches => line.replacen(rewrite.was, rewrite.becomes, 1),

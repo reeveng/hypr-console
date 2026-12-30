@@ -2,7 +2,8 @@
 //! Focus belongs to the document machine. The byte buffer only reflects it.
 
 use console_core_state_machine::Never;
-use console_operating_system_consoleos::input::{BootReport, character};
+use console_operating_system_consoleos::input::BootReport;
+use console_operating_system_consoleos::keyboard::character;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Edit {

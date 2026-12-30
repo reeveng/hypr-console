@@ -887,7 +887,7 @@ mod tests {
     }
 
     #[test]
-    fn structural_path_sources_follow_safe_css_catalog_order_and_real_ancestry() {
+    fn structural_path_sources_follow_safe_css_catalogue_order_and_real_ancestry() {
         use crate::flowchart::FlowchartSourceFacetStatus::{Absent, Admitted, Unverified};
         let meter = crate::resources::OperationWorkMeter::new(
             crate::resources::RenderResourcePolicy::unbounded_for_trusted_input(),

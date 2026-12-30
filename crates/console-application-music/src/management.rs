@@ -1,4 +1,4 @@
-//! Navigation and requests for catalog work. Jobs carry the identity of their completion.
+//! Navigation and requests for catalogue work. Jobs carry the identity of their completion.
 
 use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::BTreeMap;
@@ -120,7 +120,7 @@ console_core_state_machine::message_groups! {
       Browse(album: Option<Key>),
       BrowseArtist(artist: Option<String>),
     },
-    Catalog {
+    Catalogue {
       Opened,
       Refresh,
       Cover(album: crate::album_art::Lookup),
@@ -171,7 +171,7 @@ impl Management {
   pub fn update(mut self, request: Request) -> Result<(Self, Vec<Work>), Never> {
     let Ok(work) = match Requests::from(request) {
       Requests::Browsing(page) => self.browse(page),
-      Requests::Catalog(catalog) => self.catalog(catalog),
+      Requests::Catalogue(catalogue) => self.catalogue(catalogue),
       Requests::Playback(playback) => playback.start(),
       Requests::Metadata(metadata) => self.metadata_request(metadata),
       Requests::Jobs(job) => self.job(job),
@@ -189,18 +189,18 @@ impl Management {
     Ok(vec![Work::FocusFirst])
   }
 
-  fn catalog(&mut self, catalog: Catalog) -> Result<Vec<Work>, Never> {
-    match catalog {
-      Catalog::Opened => match self.scan {
+  fn catalogue(&mut self, catalogue: Catalogue) -> Result<Vec<Work>, Never> {
+    match catalogue {
+      Catalogue::Opened => match self.scan {
         Status::Finished(_) => Ok(Vec::new()),
         Status::Idle | Status::Pending(_) => self
           .scan
           .submit(&mut self.turn, |id| vec![Work::Refresh { id }]),
       },
-      Catalog::Refresh => self.scan.submit(&mut self.turn, |id| {
+      Catalogue::Refresh => self.scan.submit(&mut self.turn, |id| {
         vec![Work::Refresh { id }, Work::Redraw]
       }),
-      Catalog::Cover(album) => self.cover.submit(&mut self.turn, |id| {
+      Catalogue::Cover(album) => self.cover.submit(&mut self.turn, |id| {
         vec![Work::Cover { id, album }, Work::Redraw]
       }),
     }

@@ -22,24 +22,15 @@ pub(super) fn draw(
   scene: &Scene<'_>,
   measure: &impl Measure,
 ) -> Result<Visible, SurfaceError> {
-  let points = match (surface.logical(), surface.layer_support()) {
-    (Ok(Some(points)), Ok(LayerSupport::Available)) => points,
-    (Ok(None), _) | (_, Ok(LayerSupport::Unavailable)) => return Ok(Visible::NotYet),
-  };
   let Ok(guide) = resize_guide(scene);
-  let (address, part) = match (scene.held, guide) {
-    (Some(held), None) => {
-      let Ok(part) = held.following();
-      (Some(held.address.as_str()), part)
+  let Ok(layer) = layer_part(scene, guide);
+  let (points, address, part) = match (surface.logical(), surface.layer_support(), layer) {
+    (Ok(Some(points)), Ok(LayerSupport::Available), Some((address, part))) => {
+      (points, address, part)
     }
-    (None, Some(line)) => (
-      None,
-      Part {
-        at: line.at,
-        size: line.size,
-      },
-    ),
-    (None, None) | (Some(_), Some(_)) => return Ok(Visible::NotYet),
+    (Ok(None), _, _) | (_, Ok(LayerSupport::Unavailable), _) | (_, _, None) => {
+      return Ok(Visible::NotYet);
+    }
   };
   let Ok(scale) = surface.scale();
   let Ok(device) = scale.device(points);
@@ -52,46 +43,78 @@ pub(super) fn draw(
   {
     Some(last) => draw_mark(surface, part, mark, last),
     None => {
-      let Ok(mut tile) = moving_tile(scene, measure);
-      let Ok(()) = tile.guide(guide);
       let last = motion.insert(Motion {
         frame,
         address: address.map(str::to_owned),
         mark: None,
         covered: None,
       });
-      let Ok(shapes) = backdrop(scene, measure);
-      let lift = Surface::draw_layer_on_retained_with(
-        part,
-        |pixels, size, _scale| {
-          let local = Frame {
-            device: size,
-            points: part.size,
-          };
-
-          match tile.paint(pixels, local, part.at) {
-            Ok(()) => {}
-            Err(fault) => console_core_logging::warn!("moving tile: {fault}"),
-          }
-
-          Ok(())
-        },
-        |pixels, size, moving: &mut Motion| {
-          pixels.repaint(size, |target| {
-            match shapes.paint(target, frame, console_core_geometry::Point::default()) {
-              Ok(()) => {}
-              Err(fault) => console_core_logging::warn!("overview backdrop: {fault}"),
-            }
-
-            Ok(())
-          })?;
-          moving.change(pixels, mark)
-        },
-      );
-
-      console_draw_surface::Effect::run(lift, &mut (surface, last))
+      lift(surface, last, scene, measure, (part, guide, mark))
     }
   }
+}
+
+fn layer_part<'a>(
+  scene: &Scene<'a>,
+  guide: Option<Panel>,
+) -> Result<Option<(Option<&'a str>, Part)>, console_core_never::Never> {
+  let (address, part) = match (scene.held, guide) {
+    (Some(held), None) => {
+      let Ok(part) = held.following();
+      (Some(held.address.as_str()), part)
+    }
+    (None, Some(line)) => (
+      None,
+      Part {
+        at: line.at,
+        size: line.size,
+      },
+    ),
+    (None, None) | (Some(_), Some(_)) => return Ok(None),
+  };
+  Ok(Some((address, part)))
+}
+
+fn lift(
+  surface: &mut Surface,
+  last: &mut Motion,
+  scene: &Scene<'_>,
+  measure: &impl Measure,
+  (part, guide, mark): (Part, Option<Panel>, Option<Panel>),
+) -> Result<Visible, SurfaceError> {
+  let frame = last.frame;
+  let Ok(mut tile) = moving_tile(scene, measure);
+  let Ok(()) = tile.guide(guide);
+  let Ok(shapes) = backdrop(scene, measure);
+  let lift = Surface::draw_layer_on_retained_with(
+    part,
+    |pixels, size, _scale| {
+      let local = Frame {
+        device: size,
+        points: part.size,
+      };
+
+      match tile.paint(pixels, local, part.at) {
+        Ok(()) => {}
+        Err(fault) => console_core_logging::warn!("moving tile: {fault}"),
+      }
+
+      Ok(())
+    },
+    |pixels, size, moving: &mut Motion| {
+      pixels.repaint(size, |target| {
+        match shapes.paint(target, frame, console_core_geometry::Point::default()) {
+          Ok(()) => {}
+          Err(fault) => console_core_logging::warn!("overview backdrop: {fault}"),
+        }
+
+        Ok(())
+      })?;
+      moving.change(pixels, mark)
+    },
+  );
+
+  console_draw_surface::Effect::run(lift, &mut (surface, last))
 }
 
 fn draw_mark(
@@ -124,6 +147,10 @@ impl Motion {
       Some(panel) => panel,
       None => return Ok(()),
     };
+    self.cover(pixels, panel)
+  }
+
+  fn cover(&mut self, pixels: &mut Retained, panel: Panel) -> io::Result<()> {
     let frame = self.frame;
     let geometry = Geometry {
       device: frame.device,
@@ -137,9 +164,21 @@ impl Motion {
       Some(area) => area,
       None => return Ok(()),
     };
+    let covered = Self::paint_marker(pixels, frame, area, panel)?;
+    self.covered = covered;
+    Ok(())
+  }
+
+  fn paint_marker(
+    pixels: &mut Retained,
+    frame: Frame,
+    area: console_draw_surface::retained::Area,
+    panel: Panel,
+  ) -> io::Result<Option<Patch>> {
     let mut saved = Ok(None);
     pixels.paint_with(area, &mut saved, |target, patch| {
       *patch = Patch::extract(frame.device, target, area).map(Some);
+
       match over(target, frame, &[Shape::Panel(panel)]) {
         Ok(()) => {}
         Err(fault) => console_core_logging::warn!("drop target: {fault}"),
@@ -147,9 +186,7 @@ impl Motion {
 
       Ok(())
     })?;
-    let covered = saved?;
-    self.covered = covered;
-    Ok(())
+    saved
   }
 }
 

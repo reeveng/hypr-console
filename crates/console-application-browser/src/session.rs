@@ -1,10 +1,11 @@
 use console_browser_renderer::privacy::{self, Retention};
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
+use console_core_schema::{Codec, Effect, Schema, Text, Unknown};
 use serde_json::{Map, Value, json};
 
 use crate::renderer::Renderer;
-use crate::toolbar::MAX_TABS;
+use crate::toolbar::{MAX_TABS, TAB_ID};
 
 const BLANK: &str = "about:blank";
 const MAX_BYTES: u64 = 64 * 1024;
@@ -23,45 +24,49 @@ pub(crate) struct Window {
 
 #[must_use]
 fn renderer(value: Option<&Value>) -> Result<Option<Renderer>, Never> {
-  Ok(match value.and_then(Value::as_str) {
-    Some("WebKit") => Some(Renderer::WebKit),
-    Some("Chromium") => Some(Renderer::Chromium),
-    Some("Servo") => Some(Renderer::Servo),
-    Some(_) | None => None,
-  })
+  Ok(
+    value
+      .and_then(Value::as_str)
+      .and_then(|name| match Renderer::SCHEMA.decode(name) {
+        Ok(engine) => Some(engine),
+        Err(Unknown::Encoding | Unknown::Value) => None,
+      }),
+  )
 }
 
-#[must_use]
-pub(crate) fn address(text: &str) -> core::result::Result<&str, console_core_never::Never> {
+struct UnsupportedAddress;
+
+const SESSION_ADDRESS: Text<UnsupportedAddress> = Text(|text| {
   let Ok(length) = fixed_index(text.len());
-  let web_or_file = ["https://", "http://", "file://"]
-    .iter()
-    .any(|prefix| text.starts_with(prefix));
 
-  Ok(match (length, web_or_file) {
-    (..=MAX_ADDRESS, true) => text,
-    _ => BLANK,
+  match (length, text.split_once("://")) {
+    (..=MAX_ADDRESS, Some(("http" | "https" | "file", _))) => Ok(()),
+    _ => Err(UnsupportedAddress),
+  }
+});
+
+#[must_use]
+pub(crate) fn address(text: &str) -> Result<&str, Never> {
+  Ok(match SESSION_ADDRESS.validate_str(text) {
+    Ok(allowed) => allowed,
+    Err(UnsupportedAddress) => BLANK,
   })
 }
 
 #[must_use]
-pub(crate) fn local_file(rest: &str) -> Result<Option<&str>, console_core_never::Never> {
-  let absolute = match rest.strip_prefix("//") {
-    Some(authority_and_path) => {
-      authority_and_path
-        .split_once('/')
-        .is_some_and(|(host, _)| match host {
-          "" => true,
-          name => name.eq_ignore_ascii_case("localhost"),
-        })
-    }
-    None => rest.starts_with('/'),
-  };
-  Ok(absolute.then_some(rest))
+pub(crate) fn local_file(rest: &str) -> Result<Option<&str>, Never> {
+  Ok(match rest.strip_prefix("//") {
+    Some(authority_and_path) => match authority_and_path.split_once('/') {
+      Some(("", _)) => Some(rest),
+      Some((host, _)) => host.eq_ignore_ascii_case("localhost").then_some(rest),
+      None => None,
+    },
+    None => rest.strip_prefix('/').map(|_| rest),
+  })
 }
 
 #[must_use]
-fn session_address(text: &str) -> Result<String, console_core_never::Never> {
+pub(crate) fn session_address(text: &str) -> Result<String, console_core_never::Never> {
   let Ok(allowed) = address(text);
   let Ok(retention) = privacy::retention(allowed);
 
@@ -140,11 +145,14 @@ pub(crate) fn encode(
   active_id: u32,
   mut tabs: Vec<(u32, Renderer, &str)>,
 ) -> core::result::Result<Option<String>, console_core_never::Never> {
-  tabs.sort_unstable_by_key(|(id, _, _)| *id);
-  let active = match (0u64..)
-    .zip(&tabs)
-    .find_map(|(position, (id, _, _))| (*id == active_id).then_some(position))
-  {
+  tabs.sort_unstable_by(|left, right| {
+    let Ok(order) = TAB_ID.compare(&left.0, &right.0);
+    order
+  });
+  let Ok(found) = TAB_ID
+    .position_by_key(&tabs, &active_id, |tab| tab.0)
+    .run(&mut ());
+  let active = match found {
     Some(position) => position,
     None => return Ok(None),
   };
@@ -168,7 +176,21 @@ mod tests {
   use super::*;
 
   #[test]
-  fn an_untrusted_page_address_is_rejected_on_save_and_legacy_restore() {
+  fn every_renderer_label_is_a_session_value_and_worker_names_are_distinct() {
+    for engine in Renderer::ALL {
+      let Ok(label) = engine.label();
+      let Ok(worker) = engine.worker_name();
+      assert_eq!(renderer(Some(&json!(label))), Ok(Some(engine)));
+      assert_eq!(renderer(Some(&json!(worker))), Ok(None));
+    }
+
+    assert_eq!(renderer(Some(&json!("webkit"))), Ok(None));
+    assert_eq!(renderer(Some(&json!(false))), Ok(None));
+  }
+
+  #[test]
+  fn an_untrusted_page_address_is_rejected_on_save_and_legacy_restore()
+  -> Result<(), Box<dyn std::error::Error>> {
     for location in [
       "https://user:secret@example.org/",
       "https://example.org/callback?code=secret&state=x",
@@ -180,8 +202,9 @@ mod tests {
       "https://example.org/?sig=secret&fbclid=x",
     ] {
       let Ok(saved) = encode(Renderer::Servo, 1, vec![(1, Renderer::WebKit, location)]);
-      assert!(saved.as_ref().is_some_and(|text| text.contains(BLANK)));
-      assert!(saved.is_some_and(|text| !text.contains("secret")));
+      let checkpoint = saved.ok_or("missing checkpoint")?;
+      assert!(checkpoint.contains(BLANK));
+      assert!(!checkpoint.contains("secret"));
       let old = json!({
         "active": 0, "default": "Servo",
         "tabs": [{"engine":"WebKit","address":location}]
@@ -190,18 +213,18 @@ mod tests {
       let active = restored.and_then(|window| window.tabs.into_iter().next());
       assert_eq!(active.map(|tab| tab.address).as_deref(), Some(BLANK));
     }
+
+    Ok(())
   }
 
   #[test]
-  fn redirect_tracking_is_removed_without_rewriting_normal_page_data() {
+  fn redirect_tracking_is_removed_without_rewriting_normal_page_data()
+  -> Result<(), Box<dyn std::error::Error>> {
     let url = "https://example.org/search?q=first&%75tm_source=x&q=a%2fb#code";
     let Ok(saved) = encode(Renderer::Chromium, 1, vec![(1, Renderer::Servo, url)]);
-    assert!(
-      saved
-        .as_ref()
-        .is_some_and(|text| text.contains("https://example.org/search?q=first&q=a%2fb#code"))
-    );
-    assert!(saved.is_some_and(|text| !text.contains("source")));
+    let checkpoint = saved.ok_or("missing checkpoint")?;
+    assert!(checkpoint.contains("https://example.org/search?q=first&q=a%2fb#code"));
+    assert!(!checkpoint.contains("source"));
 
     for address in [
       "https://example.org/docs?next=user@example.org#section",
@@ -210,6 +233,8 @@ mod tests {
       let Ok(restored) = session_address(address);
       assert_eq!(restored, address);
     }
+
+    Ok(())
   }
 
   #[test]

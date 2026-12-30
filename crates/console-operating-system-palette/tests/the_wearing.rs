@@ -7,6 +7,7 @@ use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::filesystem::{
   copy, create_folders, read_text, remove_folder_tree,
 };
+use console_core_places::Base;
 use console_core_temporary_directories::{LocalTemporaryDirectories, fresh};
 use console_operating_system_palette::wear;
 
@@ -52,27 +53,32 @@ fn place_home(files: &Path, home: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 fn copy_console(files: &Path, home: &Path) -> Result<(), Box<dyn Error>> {
+  let Ok(ours) = Base::Configuration.application_under(home);
+  let Ok(configuration) = Base::Configuration.under(home);
+
   copy_into(
     &files.join("home/@user@/.config/console/palette.css"),
-    &home.join(".config/console/palette.css"),
+    &ours.join("palette.css"),
   )?;
   copy_into(
     &files.join("home/@user@/.config/console/palette.toml"),
-    &home.join(".config/console/palette.toml"),
+    &ours.join("palette.toml"),
   )?;
   copy_into(
     &files.join("home/@user@/.config/console/kdeglobals"),
-    &home.join(".config/console/kdeglobals"),
+    &ours.join("kdeglobals"),
   )?;
   copy_into(
     &files.join("home/@user@/.config/kdeglobals"),
-    &home.join(".config/kdeglobals"),
+    &configuration.join("kdeglobals"),
   )?;
 
   Ok(())
 }
 
 fn copy_browser(files: &Path, home: &Path) -> Result<(), Box<dyn Error>> {
+  let Ok(ours) = Base::Configuration.application_under(home);
+
   copy_into(
     &files.join("home/@user@/.librewolf/console/chrome/palette.css"),
     &home.join(".librewolf/console/chrome/palette.css"),
@@ -83,7 +89,7 @@ fn copy_browser(files: &Path, home: &Path) -> Result<(), Box<dyn Error>> {
   )?;
   copy_into(
     &files.join("home/@user@/.config/console/hypr/hyprland.lua"),
-    &home.join(".config/console/hypr/hyprland.lua"),
+    &ours.join("hypr/hyprland.lua"),
   )?;
 
   Ok(())
@@ -107,7 +113,8 @@ fn place_system(files: &Path, system: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 fn write_theme(home: &Path) -> Result<(), Box<dyn Error>> {
-  let at = home.join(".config/console/color-theme");
+  let Ok(ours) = Base::Configuration.application_under(home);
+  let at = ours.join("color-theme");
 
   LocalFiles::run(console_core_atomic_writes::whole(&at, b"Forest\n"))?;
 
@@ -130,7 +137,8 @@ fn remove_stage(stage: &Path) -> Result<(), Box<dyn Error>> {
 fn alacritty_wears_the_configured_theme() -> Result<(), Box<dyn Error>> {
   let (stage, home, system) = staged("alacritty")?;
   wear::onto(&home, &system)?;
-  let toml = text(&home.join(".config/console/palette.toml"))?;
+  let Ok(ours) = Base::Configuration.application_under(&home);
+  let toml = text(&ours.join("palette.toml"))?;
 
   assert!(
     !toml.contains("0xae8baa"),
@@ -158,7 +166,8 @@ fn alacritty_wears_the_configured_theme() -> Result<(), Box<dyn Error>> {
 fn gtk_wears_the_configured_theme() -> Result<(), Box<dyn Error>> {
   let (stage, home, system) = staged("gtk")?;
   wear::onto(&home, &system)?;
-  let css = text(&home.join(".config/console/palette.css"))?;
+  let Ok(ours) = Base::Configuration.application_under(&home);
+  let css = text(&ours.join("palette.css"))?;
 
   assert!(
     !css.contains("#110b12"),
@@ -171,8 +180,9 @@ fn gtk_wears_the_configured_theme() -> Result<(), Box<dyn Error>> {
 }
 
 fn worn_rest(home: &Path, system: &Path) -> Result<(String, String, String), Box<dyn Error>> {
+  let Ok(ours) = Base::Configuration.application_under(home);
   let browser = text(&home.join(".librewolf/console/chrome/palette.css"))?;
-  let lua = text(&home.join(".config/console/hypr/hyprland.lua"))?;
+  let lua = text(&ours.join("hypr/hyprland.lua"))?;
   let paper = text(&system.join("etc/systemd/user/console-paper.service"))?;
 
   Ok((browser, lua, paper))
@@ -233,7 +243,8 @@ fn changing_an_existing_theme_updates_all_imports_together() -> Result<(), Box<d
 }
 
 fn switch_to_ocean(home: &Path, system: &Path) -> Result<(), Box<dyn Error>> {
-  let at = home.join(".config/console/color-theme");
+  let Ok(ours) = Base::Configuration.application_under(home);
+  let at = ours.join("color-theme");
   LocalFiles::run(console_core_atomic_writes::whole(
     &at,
     b"Ocean\nnight=102030\n",
@@ -243,21 +254,24 @@ fn switch_to_ocean(home: &Path, system: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 fn application_colors(home: &Path) -> Result<(String, String, String), Box<dyn Error>> {
-  let toml = text(&home.join(".config/console/palette.toml"))?;
-  let gtk = text(&home.join(".config/console/palette.css"))?;
-  let qt = text(&home.join(".config/kdeglobals"))?;
+  let Ok(ours) = Base::Configuration.application_under(home);
+  let Ok(configuration) = Base::Configuration.under(home);
+  let toml = text(&ours.join("palette.toml"))?;
+  let gtk = text(&ours.join("palette.css"))?;
+  let qt = text(&configuration.join("kdeglobals"))?;
   Ok((toml, gtk, qt))
 }
 
 #[test]
 fn an_unwritable_gtk_destination_does_not_block_alacritty() -> Result<(), Box<dyn Error>> {
   let (stage, home, system) = staged("broken-import")?;
-  let css = home.join(".config/console/palette.css");
+  let Ok(ours) = Base::Configuration.application_under(&home);
+  let css = ours.join("palette.css");
   LocalFiles::run(console_core_atomic_writes::gone(&css))?;
   LocalFiles::run(create_folders(&css))?;
   let result = wear::onto(&home, &system);
   assert!(matches!(result, Err(wear::WearError::Writing(_))));
-  let toml = text(&home.join(".config/console/palette.toml"))?;
+  let toml = text(&ours.join("palette.toml"))?;
   assert!(!toml.contains("0x110b12"));
   remove_stage(&stage)?;
   Ok(())

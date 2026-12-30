@@ -41,9 +41,10 @@
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_media_access_control_addresses::Address;
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_state_machine::{
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition, message_groups,
+};
 use console_home_screen::shape::Shape;
-use console_program_contract::{Effect, Event};
 
 pub const SEARCH: u32 = 0;
 
@@ -95,34 +96,52 @@ pub enum WallpaperView {
   Picture(Deeper),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Destination {
-  Settings,
-  Search,
-  Dictation,
-  Kind(u32),
-  QuickWorkspace,
-  QuickWorkspaceApps(Deeper),
-  Meeting(Meeting),
-  Languages,
-  Language(Deeper),
-  Alphabets(KeyboardMenu),
-  Zones,
-  Zone(Deeper),
-  Clock,
-  Wallpaper(WallpaperView),
+message_groups! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum Destination => pub enum Section<'a> {
+    Setup<'a> {
+      Settings,
+      Search,
+      Kind(at: u32),
+      QuickWorkspace,
+      QuickWorkspaceApps(workspace: Deeper),
+      Meeting(device: Meeting),
+    },
+    LanguagePage<'a> {
+      Dictation,
+      Languages,
+      Language(language: Deeper),
+      Alphabets(menu: KeyboardMenu),
+    },
+    TimePage<'a> {
+      Zones,
+      Zone(zone: Deeper),
+      Clock,
+    },
+    Background<'a> {
+      Wallpaper(view: WallpaperView),
+    },
+  }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SettingsEvent {
-  Opened(Destination),
-  SetWorkspaceApp(console_compositor::quick_workspace::Assignment),
-  Back,
-  SelectDisplay(String),
-  ShowNetwork(crate::wifi::Network),
-  HideNetwork,
-  Across { shape: Shape, step: i32 },
-  Down { shape: Shape, step: i32 },
+message_groups! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum SettingsEvent => enum Change {
+    Page {
+      Opened(destination: Destination),
+      SetWorkspaceApp(assignment: console_compositor::quick_workspace::Assignment),
+      Back,
+    },
+    Selection {
+      SelectDisplay(connector: String),
+      ShowNetwork(network: crate::wifi::Network),
+      HideNetwork,
+    },
+    Grid {
+      Across { shape: Shape, step: i32 },
+      Down { shape: Shape, step: i32 },
+    },
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,217 +187,199 @@ pub struct SettingsState {
   pub shared_network: Option<crate::wifi::Network>,
 }
 
-impl Machine for Settings {
+#[doc = "Owner = Settings navigation actor"]
+#[doc = "Lifetime = 1 open settings window"]
+#[doc = "Cost = 1 effect per navigation request"]
+#[doc = "Failure = Hiding a network after the selection has cleared has no effect."]
+#[doc = "Recovery = Opening a section or going back restores its selected row."]
+#[doc = "Late events = The panel serializes selection changes and ignores repeated network dismissals."]
+#[doc = "Authorize Initialize by settings host -> none"]
+#[doc = "Authorize Opened by settings panel -> Replace"]
+#[doc = "Authorize Back by settings panel -> Replace"]
+#[doc = "Authorize SetWorkspaceApp by workspace picker -> SaveWorkspaceApp"]
+#[doc = "Authorize SelectDisplay by display picker -> DisplaySelected"]
+#[doc = "Authorize ShowNetwork by network list -> NetworkShown"]
+#[doc = "Authorize HideNetwork by network details -> NetworkHidden"]
+#[doc = "Authorize Across by home screen controls -> HomeScreen"]
+#[doc = "Authorize Down by home screen controls -> HomeScreen"]
+impl SingleEffectMachine for Settings {
   type Input = ();
   type State = SettingsState;
-  type Request = Event<SettingsEvent>;
-  type Effect = Effect<SettingsEffect>;
+  type Request = SettingsEvent;
+  type Effect = SettingsEffect;
 
   fn initialize(
     _input: &(),
     _previous: Option<SettingsState>,
-    _effects: &mut Queue<Effect<SettingsEffect>>,
-  ) -> Result<SettingsState, Never> {
-    Ok(SettingsState {
-      destination: Destination::Settings,
-      display: None,
-      shared_network: None,
+  ) -> Result<SingleTransition<SettingsState, Self::Effect>, Never> {
+    Ok(SingleTransition {
+      state: SettingsState {
+        destination: Destination::Settings,
+        display: None,
+        shared_network: None,
+      },
+      effect: None,
     })
   }
 
   fn handle(
     mut state: SettingsState,
-    event: Event<SettingsEvent>,
-    effects: &mut Queue<Effect<SettingsEffect>>,
-  ) -> Result<SettingsState, Never> {
-    match event {
-      Event::Custom(SettingsEvent::Opened(onto)) => {
-        let Ok(at) = standing_on(&onto);
-        let Ok(()) = effects.offer(Effect::Custom(SettingsEffect::Replace(at)));
+    event: SettingsEvent,
+  ) -> Result<SingleTransition<SettingsState, Self::Effect>, Never> {
+    let Ok(effect) = match Change::from(event) {
+      Change::Page(page) => state.navigate(page).map(Some),
+      Change::Selection(selection) => state.select(selection),
+      Change::Grid(grid) => grid.resize().map(Some),
+    };
 
-        state.destination = onto;
-        Ok(state)
-      }
-      Event::Custom(SettingsEvent::SetWorkspaceApp(assignment)) => {
-        let Ok(()) = effects.offer(Effect::Custom(SettingsEffect::SaveWorkspaceApp(assignment)));
-        Ok(state)
-      }
-
-      Event::Custom(SettingsEvent::Back) => {
-        let (destination, row) = match state.destination {
-          Destination::Alphabets(KeyboardMenu::Open) => {
-            (Destination::Alphabets(KeyboardMenu::Closed), DEEPER)
-          }
-          Destination::Alphabets(KeyboardMenu::Install | KeyboardMenu::Remove) => {
-            (Destination::Alphabets(KeyboardMenu::Open), DEEPER)
-          }
-          Destination::Wallpaper(WallpaperView::Picture(ref picture)) => {
-            (Destination::Wallpaper(WallpaperView::Pictures), picture.at)
-          }
-          Destination::QuickWorkspaceApps(ref workspace) => {
-            (Destination::QuickWorkspace, workspace.at)
-          }
-          Destination::Settings
-          | Destination::Search
-          | Destination::Dictation
-          | Destination::Kind(_)
-          | Destination::QuickWorkspace
-          | Destination::Meeting(_)
-          | Destination::Languages
-          | Destination::Language(_)
-          | Destination::Alphabets(KeyboardMenu::Closed)
-          | Destination::Zones
-          | Destination::Zone(_)
-          | Destination::Clock
-          | Destination::Wallpaper(WallpaperView::Pictures) => {
-            let Ok(row) = row_of(&state.destination);
-
-            (Destination::Settings, row)
-          }
-        };
-        let Ok(()) = effects.offer(Effect::Custom(SettingsEffect::Replace(row)));
-
-        state.destination = destination;
-        Ok(state)
-      }
-
-      Event::Custom(SettingsEvent::ShowNetwork(network)) => {
-        state.shared_network = Some(network);
-        let Ok(()) = effects.offer(Effect::Custom(SettingsEffect::NetworkShown));
-        Ok(state)
-      }
-
-      Event::Custom(SettingsEvent::SelectDisplay(connector)) => {
-        state.display = Some(connector);
-        let Ok(()) = effects.offer(Effect::Custom(SettingsEffect::DisplaySelected));
-        Ok(state)
-      }
-
-      Event::Custom(SettingsEvent::HideNetwork) => {
-        let hidden = state
-          .shared_network
-          .take()
-          .map(|_| SettingsEffect::NetworkHidden);
-
-        match hidden {
-          Some(effect) => {
-            let Ok(()) = effects.offer(Effect::Custom(effect));
-          }
-          None => {}
-        }
-
-        Ok(state)
-      }
-
-      Event::Custom(SettingsEvent::Across { shape, step }) => {
-        let Ok(columns) = step_index(shape.columns, step);
-
-        let Ok(across) = shape.with_columns(columns);
-
-        grid(state, across, effects)
-      }
-
-      Event::Custom(SettingsEvent::Down { shape, step }) => {
-        let Ok(rows) = step_index(shape.rows, step);
-
-        let Ok(down) = shape.with_rows(rows);
-
-        grid(state, down, effects)
-      }
-
-      Event::Opened
-      | Event::Modified(_)
-      | Event::Tick(_, _)
-      | Event::Replied(_)
-      | Event::Written(_)
-      | Event::Chosen(_)
-      | Event::Stopping => Ok(state),
-    }
+    Ok(SingleTransition { state, effect })
   }
 }
 
-fn grid(
-  state: SettingsState,
-  shape: Shape,
-  effects: &mut Queue<Effect<SettingsEffect>>,
-) -> Result<SettingsState, Never> {
-  let Ok(()) = effects.offer(Effect::Custom(SettingsEffect::HomeScreen(shape)));
+impl SettingsState {
+  fn navigate(&mut self, page: Page) -> Result<SettingsEffect, Never> {
+    Ok(match page {
+      Page::Opened(onto) => {
+        let Ok(at) = standing_on(&onto);
+        self.destination = onto;
+        SettingsEffect::Replace(at)
+      }
+      Page::SetWorkspaceApp(assignment) => SettingsEffect::SaveWorkspaceApp(assignment),
+      Page::Back => {
+        let Ok((destination, row)) = self.back();
+        self.destination = destination;
+        SettingsEffect::Replace(row)
+      }
+    })
+  }
 
-  Ok(state)
+  fn back(&self) -> Result<(Destination, u32), Never> {
+    Ok(match Section::from(&self.destination) {
+      Section::LanguagePage(LanguagePage::Alphabets(KeyboardMenu::Open)) => {
+        (Destination::Alphabets(KeyboardMenu::Closed), DEEPER)
+      }
+      Section::LanguagePage(LanguagePage::Alphabets(
+        KeyboardMenu::Install | KeyboardMenu::Remove,
+      )) => (Destination::Alphabets(KeyboardMenu::Open), DEEPER),
+      Section::Background(Background::Wallpaper(WallpaperView::Picture(picture))) => {
+        (Destination::Wallpaper(WallpaperView::Pictures), picture.at)
+      }
+      Section::Setup(Setup::QuickWorkspaceApps(workspace)) => {
+        (Destination::QuickWorkspace, workspace.at)
+      }
+      Section::Setup(_)
+      | Section::LanguagePage(_)
+      | Section::TimePage(_)
+      | Section::Background(_) => {
+        let Ok(row) = row_of(&self.destination);
+        (Destination::Settings, row)
+      }
+    })
+  }
+
+  fn select(&mut self, selection: Selection) -> Result<Option<SettingsEffect>, Never> {
+    Ok(match selection {
+      Selection::ShowNetwork(network) => {
+        self.shared_network = Some(network);
+        Some(SettingsEffect::NetworkShown)
+      }
+      Selection::SelectDisplay(connector) => {
+        self.display = Some(connector);
+        Some(SettingsEffect::DisplaySelected)
+      }
+      Selection::HideNetwork => self
+        .shared_network
+        .take()
+        .map(|_| SettingsEffect::NetworkHidden),
+    })
+  }
+}
+
+impl Grid {
+  fn resize(self) -> Result<SettingsEffect, Never> {
+    let Ok(resized) = match self {
+      Self::Across { shape, step } => {
+        let Ok(columns) = step_index(shape.columns, step);
+        shape.with_columns(columns)
+      }
+      Self::Down { shape, step } => {
+        let Ok(rows) = step_index(shape.rows, step);
+        shape.with_rows(rows)
+      }
+    };
+
+    Ok(SettingsEffect::HomeScreen(resized))
+  }
 }
 
 pub fn row_of(onto: &Destination) -> Result<u32, Never> {
-  match onto {
-    Destination::Dictation => Ok(DICTATION),
-    Destination::Kind(at) => Ok(FIRST_KIND.within_limits_add(*at)),
-    Destination::QuickWorkspace => Ok(QUICK_WORKSPACE),
-    Destination::QuickWorkspaceApps(workspace) => Ok(workspace.at),
-    Destination::Meeting(meeting) => Ok(meeting.at),
-    Destination::Languages => Ok(SAYS),
-    Destination::Alphabets(_) => Ok(TYPES),
-    Destination::Zones => Ok(WHERE),
-    Destination::Clock => Ok(CLOCK),
-    Destination::Wallpaper(WallpaperView::Pictures) => Ok(WALLPAPER_SETS),
-    Destination::Wallpaper(WallpaperView::Picture(picture)) => Ok(picture.at),
-    Destination::Language(deeper) | Destination::Zone(deeper) => Ok(deeper.at),
-    Destination::Settings | Destination::Search => Ok(SEARCH),
+  match Section::from(onto) {
+    Section::Setup(page) => page.row(),
+    Section::LanguagePage(page) => page.row(),
+    Section::TimePage(page) => page.row(),
+    Section::Background(Background::Wallpaper(WallpaperView::Pictures)) => Ok(WALLPAPER_SETS),
+    Section::Background(Background::Wallpaper(WallpaperView::Picture(picture))) => Ok(picture.at),
+  }
+}
+
+impl Setup<'_> {
+  fn row(self) -> Result<u32, Never> {
+    Ok(match self {
+      Self::Settings | Self::Search => SEARCH,
+      Self::Kind(at) => FIRST_KIND.within_limits_add(*at),
+      Self::QuickWorkspace => QUICK_WORKSPACE,
+      Self::QuickWorkspaceApps(workspace) => workspace.at,
+      Self::Meeting(device) => device.at,
+    })
+  }
+}
+
+impl LanguagePage<'_> {
+  fn row(self) -> Result<u32, Never> {
+    Ok(match self {
+      Self::Dictation => DICTATION,
+      Self::Languages => SAYS,
+      Self::Language(language) => language.at,
+      Self::Alphabets(_) => TYPES,
+    })
+  }
+}
+
+impl TimePage<'_> {
+  fn row(self) -> Result<u32, Never> {
+    Ok(match self {
+      Self::Zones => WHERE,
+      Self::Zone(zone) => zone.at,
+      Self::Clock => CLOCK,
+    })
   }
 }
 
 fn standing_on(onto: &Destination) -> Result<u32, Never> {
-  match onto {
-    Destination::Meeting(_) => Ok(MEETING),
-    Destination::Settings
-    | Destination::Search
-    | Destination::Dictation
-    | Destination::Kind(_)
-    | Destination::QuickWorkspace
-    | Destination::QuickWorkspaceApps(_)
-    | Destination::Languages
-    | Destination::Language(_)
-    | Destination::Alphabets(_)
-    | Destination::Zones
-    | Destination::Zone(_)
-    | Destination::Clock
-    | Destination::Wallpaper(_) => Ok(DEEPER),
+  match Section::from(onto) {
+    Section::Setup(Setup::Meeting(_)) => Ok(MEETING),
+    Section::Setup(_)
+    | Section::LanguagePage(_)
+    | Section::TimePage(_)
+    | Section::Background(_) => Ok(DEEPER),
   }
 }
 
 pub fn closes(onto: &Destination) -> Result<Closes, Never> {
-  match onto {
-    Destination::Settings => Ok(Closes::Yes),
-    Destination::Search
-    | Destination::Dictation
-    | Destination::Kind(_)
-    | Destination::QuickWorkspace
-    | Destination::QuickWorkspaceApps(_)
-    | Destination::Meeting(_)
-    | Destination::Languages
-    | Destination::Language(_)
-    | Destination::Alphabets(_)
-    | Destination::Zones
-    | Destination::Zone(_)
-    | Destination::Clock => Ok(Closes::No),
-    Destination::Wallpaper(_) => Ok(Closes::No),
+  match Section::from(onto) {
+    Section::Setup(Setup::Settings) => Ok(Closes::Yes),
+    Section::Setup(_)
+    | Section::LanguagePage(_)
+    | Section::TimePage(_)
+    | Section::Background(_) => Ok(Closes::No),
   }
 }
 
 pub fn under(onto: &Destination) -> Result<Under, Never> {
-  match onto {
-    Destination::Languages
-    | Destination::Language(_)
-    | Destination::Alphabets(_)
-    | Destination::Dictation => Ok(Under::Language),
-    Destination::Wallpaper(_) => Ok(Under::Wallpaper),
-    Destination::Settings
-    | Destination::Search
-    | Destination::Kind(_)
-    | Destination::QuickWorkspace
-    | Destination::QuickWorkspaceApps(_)
-    | Destination::Meeting(_)
-    | Destination::Zones
-    | Destination::Zone(_)
-    | Destination::Clock => Ok(Under::Configuration),
+  match Section::from(onto) {
+    Section::LanguagePage(_) => Ok(Under::Language),
+    Section::Background(_) => Ok(Under::Wallpaper),
+    Section::Setup(_) | Section::TimePage(_) => Ok(Under::Configuration),
   }
 }
 
@@ -392,16 +393,14 @@ fn step_index(now: u32, step: i32) -> Result<u32, Never> {
 #[cfg(test)]
 mod tests {
   use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-  use console_core_state_machine::run;
+  use console_core_state_machine::{Queued, run};
 
   use super::*;
 
-  type Ran = (Destination, Vec<Effect<SettingsEffect>>);
+  type Ran = (Destination, Vec<SettingsEffect>);
 
   fn ran(heard: &[SettingsEvent]) -> Result<Ran, Never> {
-    let events: Vec<Event<SettingsEvent>> = heard.iter().cloned().map(Event::Custom).collect();
-
-    let Ok(told) = run::<Settings>(&(), &events);
+    let Ok(told) = run::<Queued<Settings>>(&(), heard);
     let Ok(effects) = told.effects();
 
     Ok((told.state.destination, effects))
@@ -419,23 +418,42 @@ mod tests {
       security: crate::wifi::Security::Secured,
     };
     let events = [
-      Event::Custom(SettingsEvent::ShowNetwork(network.clone())),
-      Event::Custom(SettingsEvent::Opened(Destination::Search)),
+      SettingsEvent::ShowNetwork(network.clone()),
+      SettingsEvent::Opened(Destination::Search),
     ];
-    let Ok(open) = run::<Settings>(&(), &events);
+    let Ok(open) = run::<Queued<Settings>>(&(), &events);
     assert_eq!(open.state.destination, Destination::Search);
     assert_eq!(open.state.shared_network, Some(network));
 
-    let Ok(mut effects) = Queue::unbounded();
-    let Ok(closed) = Settings::handle(
-      open.state,
-      Event::Custom(SettingsEvent::HideNetwork),
-      &mut effects,
-    );
-    assert_eq!(closed.destination, Destination::Search);
-    assert_eq!(closed.shared_network, None);
-    let Ok(emitted) = effects.take_all();
-    assert_eq!(emitted, [Effect::Custom(SettingsEffect::NetworkHidden)]);
+    let Ok(closed) = Settings::handle(open.state, SettingsEvent::HideNetwork);
+    assert_eq!(closed.state.destination, Destination::Search);
+    assert_eq!(closed.state.shared_network, None);
+    assert_eq!(closed.effect, Some(SettingsEffect::NetworkHidden));
+
+    let Ok(repeated) = Settings::handle(closed.state, SettingsEvent::HideNetwork);
+    assert_eq!(repeated.state.destination, Destination::Search);
+    assert_eq!(repeated.effect, None);
+  }
+
+  #[test]
+  fn keyboard_actions_back_out_one_level_at_a_time() {
+    for action in [KeyboardMenu::Install, KeyboardMenu::Remove] {
+      let Ok(initial) = Settings::initialize(&(), None);
+      let open = SettingsEvent::Opened(Destination::Alphabets(action));
+      let Ok(active) = Settings::handle(initial.state, open);
+      let mut state = active.state;
+
+      for (destination, row) in [
+        (Destination::Alphabets(KeyboardMenu::Open), DEEPER),
+        (Destination::Alphabets(KeyboardMenu::Closed), DEEPER),
+        (Destination::Settings, TYPES),
+      ] {
+        let Ok(back) = Settings::handle(state, SettingsEvent::Back);
+        assert_eq!(back.state.destination, destination);
+        assert_eq!(back.effect, Some(SettingsEffect::Replace(row)));
+        state = back.state;
+      }
+    }
   }
 
   #[test]
@@ -448,9 +466,7 @@ mod tests {
     assert_eq!(state, Destination::Settings);
     assert_eq!(
       effects.last(),
-      Some(&Effect::Custom(SettingsEffect::Replace(
-        FIRST_KIND.within_limits_add(3)
-      )))
+      Some(&SettingsEffect::Replace(FIRST_KIND.within_limits_add(3)))
     );
 
     let Ok((_state, dictation)) = ran(&[
@@ -458,10 +474,7 @@ mod tests {
       SettingsEvent::Back,
     ]);
 
-    assert_eq!(
-      dictation.last(),
-      Some(&Effect::Custom(SettingsEffect::Replace(DICTATION)))
-    );
+    assert_eq!(dictation.last(), Some(&SettingsEffect::Replace(DICTATION)));
   }
 
   #[test]
@@ -483,15 +496,8 @@ mod tests {
     ]);
 
     assert_eq!(state, Destination::QuickWorkspace);
-    assert!(
-      effects.contains(&Effect::Custom(SettingsEffect::SaveWorkspaceApp(
-        assignment
-      )))
-    );
-    assert_eq!(
-      effects.last(),
-      Some(&Effect::Custom(SettingsEffect::Replace(4)))
-    );
+    assert!(effects.contains(&SettingsEffect::SaveWorkspaceApp(assignment)));
+    assert_eq!(effects.last(), Some(&SettingsEffect::Replace(4)));
   }
 
   #[test]
@@ -505,15 +511,12 @@ mod tests {
     ]);
 
     assert_eq!(state, Destination::Wallpaper(WallpaperView::Pictures));
-    assert_eq!(
-      effects.last(),
-      Some(&Effect::Custom(SettingsEffect::Replace(4)))
-    );
+    assert_eq!(effects.last(), Some(&SettingsEffect::Replace(4)));
     let Ok((state_2, effects_2)) = ran(&[SettingsEvent::Opened(state), SettingsEvent::Back]);
     assert_eq!(state_2, Destination::Settings);
     assert_eq!(
       effects_2.last(),
-      Some(&Effect::Custom(SettingsEffect::Replace(WALLPAPER_SETS)))
+      Some(&SettingsEffect::Replace(WALLPAPER_SETS))
     );
   }
 
@@ -521,10 +524,7 @@ mod tests {
   fn opening_one_stands_the_thumb_where_the_choices_start() {
     let Ok((_state, effects)) = ran(&[SettingsEvent::Opened(Destination::Search)]);
 
-    assert_eq!(
-      effects,
-      vec![Effect::Custom(SettingsEffect::Replace(DEEPER))]
-    );
+    assert_eq!(effects, vec![SettingsEffect::Replace(DEEPER)]);
   }
 
   #[test]
@@ -550,10 +550,7 @@ mod tests {
       ran(&[SettingsEvent::Opened(Destination::Meeting(meeting.clone()))]);
 
     assert_eq!(state, Destination::Meeting(meeting));
-    assert_eq!(
-      effects,
-      vec![Effect::Custom(SettingsEffect::Replace(MEETING))]
-    );
+    assert_eq!(effects, vec![SettingsEffect::Replace(MEETING)]);
   }
 
   #[test]
@@ -568,10 +565,7 @@ mod tests {
     ]);
 
     assert_eq!(state, Destination::Settings);
-    assert_eq!(
-      effects.last(),
-      Some(&Effect::Custom(SettingsEffect::Replace(4)))
-    );
+    assert_eq!(effects.last(), Some(&SettingsEffect::Replace(4)));
   }
 
   #[test]
@@ -588,14 +582,8 @@ mod tests {
       step: -1,
     }]);
 
-    assert_eq!(
-      across,
-      vec![Effect::Custom(SettingsEffect::HomeScreen(least))]
-    );
-    assert_eq!(
-      down,
-      vec![Effect::Custom(SettingsEffect::HomeScreen(least))]
-    );
+    assert_eq!(across, vec![SettingsEffect::HomeScreen(least)]);
+    assert_eq!(down, vec![SettingsEffect::HomeScreen(least)]);
   }
 
   #[test]
@@ -614,13 +602,7 @@ mod tests {
       step: -1,
     }]);
 
-    assert_eq!(
-      across,
-      vec![Effect::Custom(SettingsEffect::HomeScreen(wider))]
-    );
-    assert_eq!(
-      down,
-      vec![Effect::Custom(SettingsEffect::HomeScreen(shallower))]
-    );
+    assert_eq!(across, vec![SettingsEffect::HomeScreen(wider)]);
+    assert_eq!(down, vec![SettingsEffect::HomeScreen(shallower)]);
   }
 }

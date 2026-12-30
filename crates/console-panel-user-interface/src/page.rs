@@ -51,7 +51,8 @@ use console_core_controls::{Slider, Switch};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_state_machine::{EffectDependencies, Service};
-use console_events_client::again::Worthwhile;
+pub use console_draw_surface::Keysym;
+use console_events_client::again::Worth;
 use console_program_contract::{Command, EventGroup};
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -429,7 +430,7 @@ impl ButtonPress {
     Self::for_face(Face::Written(says), now, does)
   }
 
-  fn for_face(
+  pub(crate) fn for_face(
     face: Face,
     now: Active,
     does: impl Fn(&dyn Showing) + Send + Sync + 'static,
@@ -1257,6 +1258,14 @@ pub enum WakeOutcome {
 
 pub type OnWake = Retained<dyn Fn() -> WakeOutcome + Send + Sync>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyOutcome {
+  Handled,
+  Ignored,
+}
+
+pub type OnKey = Retained<dyn Fn(Keysym) -> Result<KeyOutcome, Never> + Send + Sync>;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Set {
   #[default]
@@ -1302,6 +1311,7 @@ pub struct TabUpdate {
 }
 
 type TabUpdates = Retained<dyn Fn() -> Result<Option<TabUpdate>, Never> + Send + Sync>;
+type Interest = Retained<dyn Fn(&str) -> Result<Worth, Never> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Page {
@@ -1312,14 +1322,16 @@ pub struct Page {
   pub entered: Option<Act>,
   pub meanwhile: Option<Retained<dyn Fn() -> Vec<Row> + Send + Sync>>,
   pub watch: Option<Watch>,
-  pub listens: BTreeMap<EventGroup, Worthwhile>,
+  pub listens: BTreeMap<EventGroup, Interest>,
   pub stirs: Option<OnWake>,
+  pub on_key: Option<OnKey>,
   pub set: Set,
   pub selecting: Vec<Selecting>,
   pub(crate) positions: Option<PagePositions>,
   pub(crate) adjacent: Option<Adjacent>,
   pub(crate) tab_updates: Option<TabUpdates>,
   pub(crate) subscription_refresh: Option<Retained<dyn Fn() + Send + Sync>>,
+  subscription_gap: Option<Retained<dyn Fn() -> Result<(), Never> + Send + Sync>>,
   pub(crate) extent: Extent,
   pub(crate) opening: Option<&'static str>,
   pub(crate) opening_read: OpeningRead,
@@ -1396,12 +1408,14 @@ impl Page {
       watch: None,
       listens: BTreeMap::new(),
       stirs: None,
+      on_key: None,
       set: Set::FromTheTop,
       selecting: Vec::new(),
       positions: None,
       adjacent: None,
       tab_updates: None,
       subscription_refresh: None,
+      subscription_gap: None,
       extent: Extent::Standard,
       opening: None,
       opening_read: OpeningRead::Immediate,
@@ -1485,6 +1499,18 @@ impl Page {
     Ok(self)
   }
 
+  #[doc = "Handle a translated key before panel navigation. Handled keys refresh the rows."]
+  #[doc = "The controller's A button sends Return, so the page receives Return only after direct input and until navigation resumes."]
+  pub fn on_key(
+    mut self,
+    handle: impl Fn(Keysym) -> Result<KeyOutcome, Never> + Send + Sync + 'static,
+  ) -> Result<Self, Never> {
+    let Ok(action) = retained(handle);
+    self.on_key = Some(action);
+
+    Ok(self)
+  }
+
   pub fn on_back(
     mut self,
     act: impl Fn(&dyn Showing) -> ActionOutcome + Send + Sync + 'static,
@@ -1564,11 +1590,30 @@ impl Page {
   pub fn with_subscription(
     mut self,
     event_group: EventGroup,
-    worth: Worthwhile,
+    worth: impl Fn(&str) -> Result<Worth, Never> + Send + Sync + 'static,
   ) -> Result<Self, Never> {
-    let _ = self.listens.insert(event_group, worth);
+    let Ok(receive) = retained(worth);
+    let _ = self.listens.insert(event_group, receive);
 
     Ok(self)
+  }
+
+  /// Discard retained observations when a tab becomes visible, the event
+  /// provider reconnects or its bounded inbox may have dropped a change.
+  pub fn on_subscription_gap(
+    mut self,
+    invalidate: impl Fn() -> Result<(), Never> + Send + Sync + 'static,
+  ) -> Result<Self, Never> {
+    let Ok(reset) = retained(invalidate);
+    self.subscription_gap = Some(reset);
+    Ok(self)
+  }
+
+  pub(crate) fn subscription_gap(&self) -> Result<(), Never> {
+    match &self.subscription_gap {
+      Some(reset) => reset(),
+      None => Ok(()),
+    }
   }
 
   #[doc = "Invalidate cached inputs before rows are read after a subscription wakeup."]

@@ -4,7 +4,6 @@ use console_compositor::quick_workspace::{
 };
 use console_core_atomic_writes::{Effect, Writer, filesystem::FileSystem};
 use console_core_controls::Switch;
-use console_core_iteration::reject::*;
 
 use console_core_never::Never;
 
@@ -47,15 +46,12 @@ pub fn rows_with<P: crate::General>(
       return Ok(rows);
     }
   };
-  let names = registered
-    .into_iter()
-    .chain(
-      workspaces
-        .keys()
-        .reject(|name| name.as_str() == quick_workspace::NAME)
-        .cloned(),
-    )
+  let mut names = workspaces
+    .keys()
+    .cloned()
     .collect::<std::collections::BTreeSet<_>>();
+  let _ = names.remove(quick_workspace::NAME);
+  names.extend(registered);
 
   for name in std::iter::once(quick_workspace::NAME.to_owned()).chain(names) {
     let Ok(at) = console_core_number_conversion::fitted(rows.len());
@@ -102,6 +98,15 @@ pub fn app_rows_with<P: crate::General>(
       return Ok(rows);
     }
   };
+  workspace_apps::<P>(rows, workspace, &workspaces, select)
+}
+
+fn workspace_apps<P: crate::General>(
+  mut rows: Vec<Row>,
+  workspace: &str,
+  workspaces: &quick_workspace::Workspaces,
+  select: impl Fn(Assignment) -> Result<Handler, Never>,
+) -> Result<Vec<Row>, Never> {
   let mut unlisted = match workspaces.get(workspace) {
     Some(apps) => apps.clone(),
     None => Applications::new(),
@@ -144,6 +149,15 @@ pub fn app_rows_with<P: crate::General>(
     rows.push(row);
   }
 
+  add_unavailable(rows, workspace, unlisted, select)
+}
+
+fn add_unavailable(
+  mut rows: Vec<Row>,
+  workspace: &str,
+  unlisted: Applications,
+  select: impl Fn(Assignment) -> Result<Handler, Never>,
+) -> Result<Vec<Row>, Never> {
   for (id, classes) in unlisted {
     let assignment = Assignment {
       workspace: workspace.to_owned(),

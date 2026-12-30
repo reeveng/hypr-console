@@ -1818,7 +1818,6 @@ fn flowchart_svg_edge_data_points(
     svg: &str,
     edge_id: &str,
 ) -> Vec<merman_render::model::LayoutPoint> {
-    use base64::Engine as _;
 
     let marker = format!(r#"data-id="{edge_id}""#);
     let marker_pos = svg
@@ -1836,8 +1835,7 @@ fn flowchart_svg_edge_data_points(
         .find('"')
         .map(|offset| value_start + offset)
         .expect("data-points end");
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(&tag[value_start..value_end])
+    let bytes = console_core_bytes::base64::decode_canonical(tag[value_start..value_end].as_bytes())
         .expect("data-points base64");
     serde_json::from_slice(&bytes).expect("data-points JSON")
 }

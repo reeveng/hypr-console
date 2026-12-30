@@ -2,17 +2,15 @@
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_time::{Date, Duration, MonotonicClock};
-use console_hypertext_transfer_client::{Method, Request, Response, Transport};
 use console_kernel::handles::{
   Boot, ByteCount, CreatedProcess, HandleError, HandleValue, Kernel,
 };
 use console_operating_system_consoleos::{
   background_job::Job,
-  calendar::{Calendar, Month, Utc},
+  calendar::{Calendar, Month, OutOfRange, Utc},
   camera::Camera,
   descriptor_polling::{Interests, Wake, poll},
   file_watching::Watch,
-  hypertext_transfer::{Failure, Origin},
   pixel_buffers::LinearLayout,
   process_groups::ProcessGroup,
   processes::Process,
@@ -190,7 +188,7 @@ impl MonotonicClock for Time<'_> {
 }
 
 #[test]
-fn the_calendar_handles_century_boundaries() {
+fn the_calendar_handles_century_boundaries() -> Result<(), OutOfRange> {
   let elapsed = Cell::new(Duration::ZERO);
   let Ok(clock) = wall_clock::Clock::synchronize(Time(&elapsed), Duration::ZERO);
   let calendar = Utc(clock);
@@ -207,78 +205,12 @@ fn the_calendar_handles_century_boundaries() {
   let january = calendar.grid(Month {
     year: 1970,
     number: 1,
-  });
-  assert!(january.is_ok_and(|grid| {
-    grid
-      .weeks
-      .first()
-      .is_some_and(|row| row == &["", "", "", "1", "2", "3", "4"])
-  }));
-}
+  })?;
+  let expected = ["", "", "", "1", "2", "3", "4"].map(String::from);
+  assert_eq!(
+    january.weeks.first().map(Vec::as_slice),
+    Some(expected.as_slice())
+  );
 
-struct Endpoint(u32);
-
-impl Transport for Endpoint {
-  type Error = Never;
-
-  fn exchange(&mut self, _: Request<'_>) -> Result<Response, Never> {
-    self.0 = self.0.wrapping_add(1);
-    Ok(Response {
-      status: 200,
-      body: vec![1],
-    })
-  }
-}
-
-#[test]
-fn denied_requests_never_touch_the_transport() {
-  let mut connection = Origin {
-    origin: "https://example.test",
-    limit: 32,
-    transport: Endpoint(0),
-  };
-  let valid = Request {
-    origin: connection.origin,
-    target: "/records",
-    method: Method::Get,
-    content_type: "application/json",
-    authorization: None,
-    body: &[],
-    response_limit: 32,
-  };
-
-  for request in [
-    Request {
-      origin: "https://different.test",
-      ..valid
-    },
-    Request {
-      target: "/../admin",
-      ..valid
-    },
-    Request {
-      target: "//other",
-      ..valid
-    },
-    Request {
-      content_type: "text\r\nheader",
-      ..valid
-    },
-    Request {
-      response_limit: 33,
-      ..valid
-    },
-  ] {
-    assert!(matches!(
-      connection.exchange(request),
-      Err(Failure::Denied | Failure::Limit)
-    ));
-  }
-
-  assert_eq!(connection.transport.0, 0);
-  assert!(matches!(
-    connection.exchange(valid),
-    Ok(Response { status: 200, .. })
-  ));
-  assert_eq!(connection.transport.0, 1);
+  Ok(())
 }

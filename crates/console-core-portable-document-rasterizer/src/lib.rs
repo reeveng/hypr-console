@@ -1,34 +1,11 @@
-/*!
-A crate for rendering PDF files.
-
-This crate allows you to render pages of a PDF file into bitmaps. It is supposed to be relatively
-lightweight, since we do not have any dependencies on the GPU. All the rendering happens on the CPU.
-
-The ultimate goal of this crate is to be a *feature-complete* and *performant* PDF rasterizer.
-With that said, we are currently still very far away from reaching that goal: So far, no effort
-has been put into performance optimizations, as we are still working on implementing missing features.
-However, this crate is currently the most comprehensive and feature-complete
-implementation of a PDF rasterizer in pure Rust. This claim is supported by the fact that we currently
-include over 1000 PDF files in our regression test suite. The majority of those have been scraped
-from the `pdf.js` and `PDFBOX` test suites and therefore represent a very large and diverse sample
-of PDF files.
-
-As mentioned, there are still some serious limitations, including lack of support for
-encrypted/password-protected PDF files, blending and isolation, knockout groups as well as a range
-of smaller features such as color key masking. But you should be able to render the vast majority
-of PDF files without too many issues.
-
-## Safety
-This crate forbids unsafe code via a crate-level attribute.
-
-## Examples
-For usage examples, see the [example](https://github.com/LaurenzV/console_core_portable_document_rasterizer/tree/master/console_core_portable_document_rasterizer/examples) in
-the GitHub repository.
-
-## Cargo features
-This crate has one optional feature:
-- `embed-fonts`: See the description of [`console_core_portable_document_rasterizer-interpret`](https://docs.rs/console_core_portable_document_rasterizer-interpret/latest/console_core_portable_document_interpreter/#cargo-features) for more information.
-*/
+//! Render PDF pages to premultiplied RGBA pixels with the Console path rasterizer.
+//!
+//! Reuse a [`RenderCache`] across pages of one document. [`RenderSettings`]
+//! selects the viewport, scale and background. The default background is
+//! transparent. [`Pixmap::take`] transfers the pixel buffer to its caller.
+//!
+//! The `embed-fonts` and `embed-cmaps` features enable the interpreter's
+//! bundled fonts and character maps.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -54,16 +31,11 @@ use kurbo::{Affine, Rect, Shape};
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 
+pub use console_core_path_rasterizer::{Color, Pixmap};
 pub use console_core_portable_document_interpreter;
 pub use console_core_portable_document_interpreter::console_core_portable_document_syntax;
-pub use vello_cpu;
 
-use vello_cpu::color::AlphaColor;
-use vello_cpu::color::Srgb;
-use vello_cpu::color::palette::css::TRANSPARENT;
-use vello_cpu::color::palette::css::WHITE;
-use vello_cpu::{Level, Pixmap, RenderMode};
-
+mod canvas;
 mod renderer;
 
 #[doc = "Limit a tiling pattern to the requested number of device pixels."]
@@ -124,7 +96,7 @@ pub struct RenderSettings {
   #[doc = "Viewport height in pixels. Derive it from the page size when absent."]
   pub height: Option<u16>,
   #[doc = "Color initially filling the viewport."]
-  pub bg_color: AlphaColor<Srgb>,
+  pub bg_color: Color,
   #[doc = "Horizontal position of the viewport on the scaled page."]
   pub x_offset: ViewOffset,
   #[doc = "Vertical position of the viewport on the scaled page."]
@@ -138,7 +110,7 @@ impl Default for RenderSettings {
       y_scale: ScaleFactor(1.0),
       width: None,
       height: None,
-      bg_color: TRANSPARENT,
+      bg_color: Color::TRANSPARENT,
       x_offset: ViewOffset(0.0),
       y_offset: ViewOffset(0.0),
     }
@@ -150,7 +122,7 @@ impl Default for RenderSettings {
 pub enum RenderError {
   #[doc = "One of the viewport dimensions is zero."]
   Empty,
-  #[doc = "The viewport area exceeds the rasterizer's allocation limit."]
+  #[doc = "The viewport or its compositing surfaces exceed the allocation limit."]
   TooLarge,
 }
 
@@ -158,7 +130,7 @@ impl std::fmt::Display for RenderError {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
       Self::Empty => to.write_str("the page has an empty rendering viewport"),
-      Self::TooLarge => to.write_str("the page rendering viewport exceeds the pixel limit"),
+      Self::TooLarge => to.write_str("the page exceeds the rendering allocation limit"),
     }
   }
 }
@@ -197,15 +169,8 @@ pub fn render<'a>(
     interpreter_settings.clone(),
   );
 
-  let vello_settings = vello_cpu::RenderSettings {
-    level: Level::new(),
-    num_threads: 0,
-    render_mode: RenderMode::OptimizeSpeed,
-  };
-  let Ok(mut device) = Renderer::new(viewport, vello_settings, &mut cache.outlines);
-
-  device.ctx.set_paint(settings.bg_color);
-  device.ctx.fill_rect(&canvas);
+  let Ok(mut device) = Renderer::new(viewport, &mut cache.outlines);
+  let Ok(()) = device.ctx.clear(settings.bg_color);
   let Ok(intersected_crop_box) = page.intersected_crop_box();
   let mut clip_path = intersected_crop_box.to_kurbo().to_path(0.1);
   clip_path.apply_affine(initial_transform);
@@ -219,11 +184,7 @@ pub fn render<'a>(
   device.pop_transparency_group();
   device.pop_clip_path();
 
-  let mut pixmap = Pixmap::new(viewport.width, viewport.height);
-  let mut resources = vello_cpu::Resources::default();
-  device.ctx.render_to_pixmap(&mut resources, &mut pixmap);
-
-  Ok(pixmap)
+  device.ctx.finish()
 }
 
 fn viewport(page: Size<f32>, settings: &RenderSettings) -> Result<Size<u16>, RenderError> {
@@ -281,7 +242,7 @@ pub fn render_pdf(
   let rendering = RenderSettings {
     x_scale: scale,
     y_scale: scale,
-    bg_color: WHITE,
+    bg_color: Color::WHITE,
     ..Default::default()
   };
   let mut pixmaps = Vec::new();
@@ -299,15 +260,6 @@ pub fn render_pdf(
   }
 
   Ok(pixmaps)
-}
-
-pub(crate) fn derive_settings(
-  settings: &vello_cpu::RenderSettings,
-) -> Result<vello_cpu::RenderSettings, Never> {
-  Ok(vello_cpu::RenderSettings {
-    num_threads: 0,
-    ..*settings
-  })
 }
 
 #[cfg(test)]

@@ -4,8 +4,24 @@ error: `&&` skips the right operand when the left is false
 LL |     let _ = value > 0 && seen.insert(value);
    |                       ^^
    |
-   = help: match on named outcomes and keep conditional work in the relevant arm or state transition
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
    = note: `#[deny(explicit019_no_if)]` on by default
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/logical_operators.rs:20:19
+   |
+LL |     let _ = value > 0 && seen.insert(value);
+   |                   ^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a boolean query hides the current state
+  --> $DIR/logical_operators.rs:20:26
+   |
+LL |     let _ = value > 0 && seen.insert(value);
+   |                          ^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: `||` skips the right operand when the left is true
   --> $DIR/logical_operators.rs:22:35
@@ -13,7 +29,23 @@ error: `||` skips the right operand when the left is true
 LL |     let _ = seen.contains(&value) || seen.insert(value);
    |                                   ^^
    |
-   = help: match on named outcomes and keep conditional work in the relevant arm or state transition
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a boolean query hides the current state
+  --> $DIR/logical_operators.rs:22:13
+   |
+LL |     let _ = seen.contains(&value) || seen.insert(value);
+   |             ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a boolean query hides the current state
+  --> $DIR/logical_operators.rs:22:38
+   |
+LL |     let _ = seen.contains(&value) || seen.insert(value);
+   |                                      ^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: `&&` skips the right operand when the left is false
   --> $DIR/logical_operators.rs:24:23
@@ -21,7 +53,31 @@ error: `&&` skips the right operand when the left is false
 LL |     assert!(value > 0 && value < 10);
    |                       ^^
    |
-   = help: match on named outcomes and keep conditional work in the relevant arm or state transition
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/logical_operators.rs:24:19
+   |
+LL |     assert!(value > 0 && value < 10);
+   |                   ^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/logical_operators.rs:24:32
+   |
+LL |     assert!(value > 0 && value < 10);
+   |                                ^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a boolean query hides the current state
+  --> $DIR/logical_operators.rs:26:13
+   |
+LL |     let _ = (0..10).any(|n| n == 1 || n == 3);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: `||` skips the right operand when the left is true
   --> $DIR/logical_operators.rs:26:36
@@ -29,7 +85,43 @@ error: `||` skips the right operand when the left is true
 LL |     let _ = (0..10).any(|n| n == 1 || n == 3);
    |                                    ^^
    |
-   = help: match on named outcomes and keep conditional work in the relevant arm or state transition
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
-error: aborting due to 4 previous errors
+error: a comparison reduces the decision to a boolean
+  --> $DIR/logical_operators.rs:26:31
+   |
+LL |     let _ = (0..10).any(|n| n == 1 || n == 3);
+   |                               ^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/logical_operators.rs:26:41
+   |
+LL |     let _ = (0..10).any(|n| n == 1 || n == 3);
+   |                                         ^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: `&&` skips the right operand when the left is false
+  --> $DIR/logical_operators.rs:7:15
+   |
+LL |         $left && $right
+   |               ^^
+...
+LL |     let _ = generated!(true, false);
+   |             ----------------------- in this macro invocation
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+   = note: this error originates in the macro `generated` (in Nightly b$DIRlds, run with -Z macro-backtrace for more info)
+
+error: a boolean query hides the current state
+  --> $DIR/logical_operators.rs:35:17
+   |
+LL |                 seen.insert(item);
+   |                 ^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: aborting due to 15 previous errors
 

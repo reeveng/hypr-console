@@ -15,11 +15,13 @@
 
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service,
+};
 use console_input_event_devices::presses::ButtonPress;
 use console_login_greeter::greeting::{Greeting, Status};
+use console_login_greeter::session::PatternAction;
 use console_login_pattern::{Clicked, Direction, Pattern, Secret, Touch};
-use console_program_contract::{Effect, Event, Exit};
 
 pub const FEWEST: u32 = 4;
 
@@ -56,12 +58,14 @@ pub enum LoginPatternEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginPatternEffect {
   Save(Secret),
+  Finish,
 }
 
 impl EffectDependencies for LoginPatternEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
       Self::Save(_) => &[Service::FileSystem],
+      Self::Finish => &[],
     })
   }
 }
@@ -77,16 +81,25 @@ impl Drawing {
   }
 }
 
-impl Machine for LoginPattern {
+#[doc = "Owner = Settings login-pattern editor"]
+#[doc = "Lifetime = 1 pattern change through cancellation or confirmation"]
+#[doc = "Cost = 1 pattern comparison and at most one save per event"]
+#[doc = "Failure = A mismatch returns to pattern entry."]
+#[doc = "Recovery = Draw the desired pattern again and confirm it."]
+#[doc = "Late events = The editor stops consuming input after Finish."]
+#[doc = "Authorize Initialize by settings dialog -> none"]
+#[doc = "Authorize Pressed by pattern controls -> Save, Finish"]
+#[doc = "Authorize Touched by pattern controls -> Save, Finish"]
+impl MultiEffectMachine for LoginPattern {
   type Input = ();
   type State = Drawing;
-  type Request = Event<LoginPatternEvent>;
-  type Effect = Effect<LoginPatternEffect>;
+  type Request = LoginPatternEvent;
+  type Effect = LoginPatternEffect;
 
   fn initialize(
     _input: &(),
     _previous: Option<Drawing>,
-    _effects: &mut Queue<Self::Effect>,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Drawing, Never> {
     let Ok(pattern) = Pattern::new();
     let greeting = Greeting {
@@ -102,24 +115,15 @@ impl Machine for LoginPattern {
 
   fn handle(
     drawing: Drawing,
-    event: Event<LoginPatternEvent>,
-    effects: &mut Queue<Self::Effect>,
+    event: LoginPatternEvent,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Drawing, Never> {
     match event {
-      Event::Custom(LoginPatternEvent::Pressed(press)) => pressed(drawing, press, effects),
-      Event::Custom(LoginPatternEvent::Touched(touch)) => on_touch(drawing, touch, effects),
-      Event::Opened
-      | Event::Modified(_)
-      | Event::Tick(..)
-      | Event::Replied(_)
-      | Event::Written(_)
-      | Event::Chosen(_)
-      | Event::Stopping => Ok(drawing),
+      LoginPatternEvent::Pressed(press) => pressed(drawing, press, effects),
+      LoginPatternEvent::Touched(touch) => on_touch(drawing, touch, effects),
     }
   }
 }
-
-type Effects = Queue<Effect<LoginPatternEffect>>;
 
 fn with_pattern(drawing: Drawing, pattern: Pattern) -> Result<Drawing, Never> {
   Ok(Drawing {
@@ -143,8 +147,11 @@ fn cleared(drawing: Drawing, step: Step, message: &str) -> Result<Drawing, Never
   })
 }
 
-fn stopped(drawing: Drawing, effects: &mut Effects) -> Result<Drawing, Never> {
-  let Ok(()) = effects.offer(Effect::Stop(Exit::Success));
+fn stopped(
+  drawing: Drawing,
+  effects: &mut impl EffectCollector<LoginPatternEffect>,
+) -> Result<Drawing, Never> {
+  let Ok(()) = effects.offer(LoginPatternEffect::Finish);
 
   Ok(drawing)
 }
@@ -158,14 +165,11 @@ fn moved(drawing: Drawing, direction: Direction) -> Result<Drawing, Never> {
 fn pressed(
   drawing: Drawing,
   press: ButtonPress,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<LoginPatternEffect>,
 ) -> Result<Drawing, Never> {
-  match press {
-    ButtonPress::Up => moved(drawing, Direction::Up),
-    ButtonPress::Down => moved(drawing, Direction::Down),
-    ButtonPress::Left => moved(drawing, Direction::Left),
-    ButtonPress::Right => moved(drawing, Direction::Right),
-    ButtonPress::Back => match drawing.greeting.pattern.path.len() {
+  match PatternAction::from(press) {
+    PatternAction::Move(direction) => moved(drawing, direction),
+    PatternAction::Back => match drawing.greeting.pattern.path.len() {
       0 => stopped(drawing, effects),
       1.. => {
         let Ok(undone) = drawing.greeting.pattern.undone();
@@ -173,7 +177,7 @@ fn pressed(
         with_pattern(drawing, undone)
       }
     },
-    ButtonPress::Choose => {
+    PatternAction::Choose => {
       let Ok(clicked) = drawing.greeting.pattern.click();
 
       on_click(drawing, clicked, effects)
@@ -181,7 +185,11 @@ fn pressed(
   }
 }
 
-fn on_touch(drawing: Drawing, touch: Touch, effects: &mut Effects) -> Result<Drawing, Never> {
+fn on_touch(
+  drawing: Drawing,
+  touch: Touch,
+  effects: &mut impl EffectCollector<LoginPatternEffect>,
+) -> Result<Drawing, Never> {
   let pattern = &drawing.greeting.pattern;
 
   match (touch, pattern.finger, pattern.path.is_empty()) {
@@ -196,14 +204,22 @@ fn on_touch(drawing: Drawing, touch: Touch, effects: &mut Effects) -> Result<Dra
   }
 }
 
-fn on_click(drawing: Drawing, clicked: Clicked, effects: &mut Effects) -> Result<Drawing, Never> {
+fn on_click(
+  drawing: Drawing,
+  clicked: Clicked,
+  effects: &mut impl EffectCollector<LoginPatternEffect>,
+) -> Result<Drawing, Never> {
   match clicked {
     Clicked::Traced(next) => with_pattern(drawing, next),
     Clicked::Submitted(secret) => submitted(drawing, secret, effects),
   }
 }
 
-fn submitted(drawing: Drawing, secret: Secret, effects: &mut Effects) -> Result<Drawing, Never> {
+fn submitted(
+  drawing: Drawing,
+  secret: Secret,
+  effects: &mut impl EffectCollector<LoginPatternEffect>,
+) -> Result<Drawing, Never> {
   let Ok(letters) = secret.as_str();
   let Ok(fewest) = console_core_number_conversion::index(FEWEST);
 
@@ -212,10 +228,8 @@ fn submitted(drawing: Drawing, secret: Secret, effects: &mut Effects) -> Result<
     (false, Step::Choosing) => cleared(drawing, Step::Confirming(secret), AGAIN),
     (false, Step::Confirming(first)) => match Equality::from(first == secret) {
       Equality::Equal => {
-        let Ok(()) = effects.offer_all([
-          Effect::Custom(LoginPatternEffect::Save(secret)),
-          Effect::Stop(Exit::Success),
-        ]);
+        let Ok(()) =
+          effects.offer_all([LoginPatternEffect::Save(secret), LoginPatternEffect::Finish]);
 
         Ok(drawing)
       }
@@ -231,11 +245,11 @@ mod tests {
   use console_core_state_machine::{run, run_from};
   use console_login_pattern::Target;
 
-  fn presses(presses: &[ButtonPress]) -> Result<Vec<Event<LoginPatternEvent>>, Never> {
+  fn presses(presses: &[ButtonPress]) -> Result<Vec<LoginPatternEvent>, Never> {
     Ok(
       presses
         .iter()
-        .map(|press| Event::Custom(LoginPatternEvent::Pressed(*press)))
+        .map(|press| LoginPatternEvent::Pressed(*press))
         .collect(),
     )
   }
@@ -317,10 +331,7 @@ mod tests {
 
     assert_eq!(
       effects,
-      vec![
-        Effect::Custom(LoginPatternEffect::Save(kept_2)),
-        Effect::Stop(Exit::Success)
-      ]
+      vec![LoginPatternEffect::Save(kept_2), LoginPatternEffect::Finish]
     );
 
     Ok(())
@@ -387,10 +398,10 @@ mod tests {
       Touch::Moved(fourth),
       Touch::Up,
     ];
-    let events: Vec<Event<LoginPatternEvent>> = stroke
+    let events: Vec<LoginPatternEvent> = stroke
       .iter()
       .chain(stroke.iter())
-      .map(|touch| Event::Custom(LoginPatternEvent::Touched(*touch)))
+      .map(|touch| LoginPatternEvent::Touched(*touch))
       .collect();
     let Ok(trace) = run::<LoginPattern>(&(), &events);
     let Ok(effects) = trace.effects();
@@ -399,10 +410,7 @@ mod tests {
 
     assert_eq!(
       effects,
-      vec![
-        Effect::Custom(LoginPatternEffect::Save(kept_2)),
-        Effect::Stop(Exit::Success)
-      ]
+      vec![LoginPatternEffect::Save(kept_2), LoginPatternEffect::Finish]
     );
 
     Ok(())
@@ -411,12 +419,11 @@ mod tests {
   #[test]
   fn a_tap_away_from_the_dots_leaves_without_keeping() {
     let away = Point { x: 220, y: 180 };
-    let tap = [Touch::Down(away), Touch::Up]
-      .map(|touch| Event::Custom(LoginPatternEvent::Touched(touch)));
+    let tap = [Touch::Down(away), Touch::Up].map(|touch| LoginPatternEvent::Touched(touch));
     let Ok(trace) = run::<LoginPattern>(&(), &tap);
     let Ok(effects) = trace.effects();
 
-    assert_eq!(effects, vec![Effect::Stop(Exit::Success)]);
+    assert_eq!(effects, vec![LoginPatternEffect::Finish]);
   }
 
   #[test]
@@ -424,11 +431,11 @@ mod tests {
     let Ok(drawn) = confirming(TWICE.to_vec(), vec![]);
     let drawn_2 = drawn.ok_or(EXPECTED_DRAWING)?;
     let tap = [Touch::Down(Point { x: 220, y: 180 }), Touch::Up]
-      .map(|touch| Event::Custom(LoginPatternEvent::Touched(touch)));
+      .map(|touch| LoginPatternEvent::Touched(touch));
     let Ok(trace) = run_from::<LoginPattern>(drawn_2, &tap);
     let Ok(effects) = trace.effects();
 
-    assert_eq!(effects, vec![Effect::Stop(Exit::Success)]);
+    assert_eq!(effects, vec![LoginPatternEffect::Finish]);
 
     Ok(())
   }
@@ -439,6 +446,6 @@ mod tests {
     let Ok(trace) = run::<LoginPattern>(&(), &back);
     let Ok(effects) = trace.effects();
 
-    assert_eq!(effects, vec![Effect::Stop(Exit::Success)]);
+    assert_eq!(effects, vec![LoginPatternEffect::Finish]);
   }
 }

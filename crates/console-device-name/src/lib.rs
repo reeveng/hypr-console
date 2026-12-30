@@ -2,7 +2,7 @@
 //!
 //! `CONSOLE_HOST` has no default, because an address is someone's machine and
 //! this tree does not carry one. The programs in `console-device` may not read
-//! it: they are `console_core_state_machine::Machine`s and a value that arrives
+//! it: they are `console_core_state_machine::MultiEffectMachine`s and a value that arrives
 //! through the side of one is a value no transcript can put a different answer
 //! in. So it is read out here, by the binaries, and handed in as the first word
 //! of an arguments. It is its own crate because the publish and the device
@@ -79,11 +79,12 @@ pub fn sole_home(said: &str) -> Result<Option<&str>, Never> {
 pub fn account(said: &str) -> Result<Option<&str>, Never> {
   let name = said.trim_end_matches('\n');
 
-  let valid = name.as_bytes().first().is_some_and(|_| {
-    name.bytes().all(
+  let valid = match name {
+    "" | "." | ".." => false,
+    _ => name.bytes().all(
       |byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'$'),
-    )
-  }) && !matches!(name, "." | "..");
+    ),
+  };
 
   Ok(valid.then_some(name))
 }

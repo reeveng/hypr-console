@@ -28,8 +28,11 @@ use console_application_calculator_configuration::Format;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
-use console_core_state_machine::{Machine, Queue};
+use console_core_state_machine::{SingleEffectMachine, SingleTransition, effect_services};
 use console_core_words::Words;
+
+#[cfg(feature = "desktop")]
+pub(crate) mod recovery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
 pub enum Operator {
@@ -43,16 +46,12 @@ pub enum Operator {
   Divide,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Key {
-  Digit(u8),
-  Point,
-  Operator(Operator),
-  Equals,
-  Clear,
-  Sign,
-  Percent,
-  Backspace,
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum Key => enum Command {
+    Entry { Digit(digit: u8), Point, Backspace },
+    Calculation { Operator(operator: Operator), Equals, Clear, Sign, Percent },
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,22 +70,51 @@ pub struct Sum {
 
 pub struct Calculator;
 
-impl Machine for Calculator {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refresh;
+
+effect_services! {
+  Refresh {
+    Self => [Panels],
+  }
+}
+
+#[doc = "Owner = Calculator keypad"]
+#[doc = "Lifetime = 1 open calculator"]
+#[doc = "Cost = 1 display refresh at most per key"]
+#[doc = "Failure = An invalid arithmetic result sets the error display."]
+#[doc = "Recovery = Clear or begin another entry."]
+#[doc = "Late events = Keys are processed in order with no deferred results."]
+#[doc = "Authorize Initialize by keypad -> none"]
+#[doc = "Authorize Digit by calculator input -> Refresh"]
+#[doc = "Authorize Point by calculator input -> Refresh"]
+#[doc = "Authorize Backspace by calculator input -> Refresh"]
+#[doc = "Authorize Operator by calculator input -> Refresh"]
+#[doc = "Authorize Equals by calculator input -> Refresh"]
+#[doc = "Authorize Clear by calculator input -> Refresh"]
+#[doc = "Authorize Sign by calculator input -> Refresh"]
+#[doc = "Authorize Percent by calculator input -> Refresh"]
+impl SingleEffectMachine for Calculator {
   type Input = ();
   type State = Sum;
   type Request = Key;
-  type Effect = Never;
+  type Effect = Refresh;
 
-  fn initialize(
-    _input: &(),
-    _previous: Option<Sum>,
-    _effects: &mut Queue<Never>,
-  ) -> Result<Sum, Never> {
-    Ok(Sum::default())
+  fn initialize(_: &(), previous: Option<Sum>) -> Result<SingleTransition<Sum, Refresh>, Never> {
+    Ok(SingleTransition {
+      state: match previous {
+        Some(saved) => saved,
+        None => Sum::default(),
+      },
+      effect: None,
+    })
   }
 
-  fn handle(sum: Sum, key: Key, _effects: &mut Queue<Never>) -> Result<Sum, Never> {
-    sum.press(key)
+  fn handle(sum: Sum, key: Key) -> Result<SingleTransition<Sum, Refresh>, Never> {
+    let Ok(state) = sum.press(key);
+    let effect = (state != sum).then_some(Refresh);
+
+    Ok(SingleTransition { state, effect })
   }
 }
 
@@ -152,15 +180,27 @@ impl Sum {
   pub fn press(&self, key: Key) -> Result<Sum, Never> {
     let Ok(from) = self.press_failed();
 
-    match key {
-      Key::Digit(digit) => from.type_digit(&digit.min(9).to_string()),
-      Key::Point => from.type_point(),
-      Key::Operator(operator) => from.waiting_on(operator),
-      Key::Equals => from.equals(),
-      Key::Clear => Ok(Sum::default()),
-      Key::Sign => from.signed(),
-      Key::Percent => from.percent(),
-      Key::Backspace => from.rubbed_out(),
+    match Command::from(key) {
+      Command::Entry(entry) => from.edit(entry),
+      Command::Calculation(calculation) => from.calculate(calculation),
+    }
+  }
+
+  fn edit(self, entry: Entry) -> Result<Sum, Never> {
+    match entry {
+      Entry::Digit(digit) => self.type_digit(&digit.min(9).to_string()),
+      Entry::Point => self.type_point(),
+      Entry::Backspace => self.rubbed_out(),
+    }
+  }
+
+  fn calculate(self, calculation: Calculation) -> Result<Sum, Never> {
+    match calculation {
+      Calculation::Operator(operator) => self.waiting_on(operator),
+      Calculation::Equals => self.equals(),
+      Calculation::Clear => Ok(Sum::default()),
+      Calculation::Sign => self.signed(),
+      Calculation::Percent => self.percent(),
     }
   }
 
@@ -361,30 +401,38 @@ pub fn format_number(number: FiniteF64) -> Result<String, Never> {
 
   let value = f64::from(number);
   let scientific = format!("{value:e}");
-  let written_power = match scientific.rsplit_once('e') {
-    Some((_, power)) => power,
-    None => return Ok(scientific),
-  };
-  let places = match written_power.parse::<i32>() {
-    Ok(power) => TRUSTED.within_limits_subtract(power.within_limits_add(1)),
-    Err(_unrecognized_power) => return Ok(scientific),
-  };
+  let Ok(places) = decimal_places(&scientific);
 
   match places {
-    0.. => {
-      let Ok(precision) = console_core_number_conversion::index(places.unsigned_abs());
-      let written = format!("{value:.precision$}");
-
-      Ok(match precision {
-        0 => written,
-        _fractional_places => written
-          .trim_end_matches('0')
-          .trim_end_matches('.')
-          .to_string(),
-      })
-    }
-    _ => Ok(scientific),
+    Some(precision) => decimal(number, precision),
+    None => Ok(scientific),
   }
+}
+
+fn decimal_places(scientific: &str) -> Result<Option<u32>, Never> {
+  let (_, exponent) = match scientific.rsplit_once('e') {
+    Some(parts) => parts,
+    None => return Ok(None),
+  };
+  let power = match exponent.parse::<i32>() {
+    Ok(value) => value,
+    Err(_unrecognized_power) => return Ok(None),
+  };
+  let places = TRUSTED.within_limits_subtract(power.within_limits_add(1));
+  Ok((places >= 0).then_some(places.unsigned_abs()))
+}
+
+fn decimal(number: FiniteF64, places: u32) -> Result<String, Never> {
+  let value = f64::from(number);
+  let Ok(precision) = console_core_number_conversion::index(places);
+  let written = format!("{value:.precision$}");
+  Ok(match places {
+    0 => written,
+    _ => written
+      .trim_end_matches('0')
+      .trim_end_matches('.')
+      .to_string(),
+  })
 }
 
 #[cfg(test)]
@@ -392,13 +440,26 @@ mod tests {
   use super::*;
 
   fn press_all(keys: &[Key]) -> Result<Sum, Never> {
-    let Ok(initial) = Calculator::initial_transition(&(), None);
+    let Ok(initial) = Calculator::initialize(&(), None);
 
     Ok(keys.iter().fold(initial.state, |sum, key| {
-      let Ok(next) = Calculator::transition(sum, *key);
+      let Ok(next) = Calculator::handle(sum, *key);
 
       next.state
     }))
+  }
+
+  #[test]
+  fn a_repeated_decimal_point_does_not_request_another_refresh() {
+    let Ok(initial) = Calculator::initialize(&(), None);
+    assert_eq!(initial.effect, None);
+    let mut sum = initial.state;
+    assert_eq!(
+      Calculator::apply_to(&mut sum, Key::Point),
+      Ok(Some(Refresh))
+    );
+    assert_eq!(Calculator::apply_to(&mut sum, Key::Point), Ok(None));
+    assert_eq!(sum.shown(), Ok("0.".to_string()));
   }
 
   fn shows(keys: &[Key]) -> Result<String, Never> {

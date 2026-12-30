@@ -125,7 +125,11 @@ pub(super) fn parent(path: &Path) -> Result<&Path> {
 pub(super) fn trusted(path: &Path) -> Result<()> {
   for part in path.ancestors() {
     let meta = LocalFiles::run(filesystem::link_metadata(part))?;
-    (meta.uid() == 0 && meta.mode() & 0o022 == 0 && !meta.is_symlink()).require(format!(
+    (matches!(
+      (meta.uid(), meta.mode() & 0o022, meta.is_symlink()),
+      (0, 0, false)
+    ))
+    .require(format!(
       "Expected a root-controlled path at {}",
       part.display()
     ))?;

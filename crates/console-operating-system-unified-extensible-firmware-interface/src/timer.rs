@@ -51,7 +51,7 @@ pub(super) trait InterruptTimer {
   fn count(&mut self, wanted: u64) -> Result<Counted, TimerError>;
 
   #[cfg(any(feature = "native-task-scheduling", feature = "virtio-block-smoke"))]
-  fn start(&mut self) -> Result<SchedulingTimer, TimerError>;
+  fn start(&mut self, quantum: Quantum) -> Result<SchedulingTimer, TimerError>;
 }
 
 pub(super) struct LocalInterruptTimer;
@@ -66,13 +66,23 @@ impl LocalInterruptTimer {
 
 impl InterruptTimer for LocalInterruptTimer {
   fn tick(&mut self) -> Result<(), Never> {
-    let _before = TICKS.fetch_add(1, Ordering::SeqCst);
-    acknowledge_interrupt()
+    const BOOT_PROCESSOR: u64 = 1 << 8;
+    let Ok(base) = base_register();
+
+    match base & BOOT_PROCESSOR {
+      0 => {}
+      _ => {
+        let _before = TICKS.fetch_add(1, Ordering::SeqCst);
+      }
+    }
+
+    acknowledge_interrupt(base)
   }
 
   #[cfg(feature = "virtio-block-smoke")]
   fn end_interrupt(&mut self) -> Result<(), Never> {
-    acknowledge_interrupt()
+    let Ok(base) = base_register();
+    acknowledge_interrupt(base)
   }
 
   #[cfg(feature = "virtio-block-smoke")]
@@ -85,8 +95,8 @@ impl InterruptTimer for LocalInterruptTimer {
   }
 
   #[cfg(any(feature = "native-task-scheduling", feature = "virtio-block-smoke"))]
-  fn start(&mut self) -> Result<SchedulingTimer, TimerError> {
-    SchedulingTimer::start_local()
+  fn start(&mut self, quantum: Quantum) -> Result<SchedulingTimer, TimerError> {
+    SchedulingTimer::start_local(quantum)
   }
 }
 
@@ -101,6 +111,13 @@ const ACKNOWLEDGED: u32 = 0;
 const ENABLED_WITH_SPURIOUS_VECTOR_255: u32 = 0x1ff;
 
 const PERIODIC_ON_VECTOR_32: u32 = 0x2_0020;
+
+#[cfg(any(feature = "native-task-scheduling", feature = "virtio-block-smoke"))]
+pub(super) enum Quantum {
+  Regular,
+  #[cfg(feature = "desktop-clients")]
+  Background,
+}
 
 #[cfg(any(feature = "native-task-scheduling", feature = "virtio-block-smoke"))]
 pub(super) struct SchedulingTimer(LocalController);
@@ -119,6 +136,7 @@ impl SchedulingTimer {
     // SAFETY: the caller holds IF clear and has armed the periodic deadline
     // timer. The STI interrupt shadow covers HLT, so even an interrupt pending
     // in the controller before this instruction wakes the CPU.
+    // SAFETY REVIEW: owner=local scheduler | bounds=one interruptible halt | lifetime=until wake with IF cleared again | synchronization=STI shadow protects entry to HLT
     unsafe { asm!("sti", "hlt", "cli", options(nostack)) };
 
     Ok(())
@@ -126,10 +144,22 @@ impl SchedulingTimer {
 
   #[must_use = "run on the local interrupt timer"]
   pub(super) fn start<Timer: InterruptTimer>() -> impl Effect<Self, TimerError, Timer> {
-    Timer::start
+    |timer: &mut Timer| timer.start(Quantum::Regular)
   }
 
-  fn start_local() -> Result<Self, TimerError> {
+  #[doc = "Poll for fresh input four times per normal period while a background job is runnable."]
+  #[cfg(feature = "desktop-clients")]
+  #[must_use = "run on the local interrupt timer"]
+  pub(super) fn background<Timer: InterruptTimer>() -> impl Effect<Self, TimerError, Timer> {
+    |timer: &mut Timer| timer.start(Quantum::Background)
+  }
+
+  fn start_local(quantum: Quantum) -> Result<Self, TimerError> {
+    let period = match quantum {
+      Quantum::Regular => PERIOD,
+      #[cfg(feature = "desktop-clients")]
+      Quantum::Background => PERIOD.div_euclid(4),
+    };
     let Ok(controller) = enable_controller();
 
     match controller {
@@ -137,7 +167,7 @@ impl SchedulingTimer {
       LocalController::MemoryMapped(_) | LocalController::RegisterMapped => {
         let Ok(()) = write(controller, Register::Divide, BY_SIXTEEN);
         let Ok(()) = write(controller, Register::TimerEntry, PERIODIC_ON_VECTOR_32);
-        let Ok(()) = write(controller, Register::InitialCount, PERIOD);
+        let Ok(()) = write(controller, Register::InitialCount, period);
         Ok(Self(controller))
       }
     }
@@ -195,8 +225,7 @@ pub(super) fn end_interrupt<Timer: InterruptTimer>() -> impl Effect<(), Never, T
   Timer::end_interrupt
 }
 
-fn acknowledge_interrupt() -> Result<(), Never> {
-  let Ok(base) = base_register();
+fn acknowledge_interrupt(base: u64) -> Result<(), Never> {
   let Ok(controller) = LocalController::read(base);
 
   write(controller, Register::EndOfInterrupt, ACKNOWLEDGED)
@@ -258,15 +287,18 @@ fn count_ticks(wanted: u64) -> Result<Counted, TimerError> {
 )]
 fn wait(until: u64) -> Result<(), Never> {
   // SAFETY: the bootstrap processor supports RDTSC and stays on this core for the check.
+  // SAFETY REVIEW: owner=boot CPU | bounds=one counter sample | lifetime=start of timer self-test | synchronization=local TSC read
   let started = unsafe { _rdtsc() };
 
   // SAFETY: every vector has a gate and a handler that returns or ends the run, the legacy controller is masked, and the only source left unmasked is the timer just programmed.
+  // SAFETY REVIEW: owner=boot CPU | bounds=enable delivery for installed gates | lifetime=until tick goal or timeout | synchronization=PIC masked and timer armed
   unsafe { asm!("sti", options(nomem, nostack)) };
 
   let _finished = (0..TIMEOUT_CYCLES).any(|_poll| {
     core::hint::spin_loop();
 
     // SAFETY: RDTSC reads the same counter as above and does not access memory.
+    // SAFETY REVIEW: owner=boot CPU | bounds=one counter sample | lifetime=timer deadline check | synchronization=same CPU as initial sample
     let elapsed = unsafe { _rdtsc() }.wrapping_sub(started);
 
     let ticks = TICKS.load(Ordering::SeqCst);
@@ -277,13 +309,14 @@ fn wait(until: u64) -> Result<(), Never> {
   });
 
   // SAFETY: masking interrupts touches no memory, and the rest of the boot runs as it did before the timer was tried.
+  // SAFETY REVIEW: owner=boot CPU | bounds=interrupt flag only | lifetime=end of timer self-test | synchronization=mask before restoring timer state
   unsafe { asm!("cli", options(nomem, nostack)) };
 
   Ok(())
 }
 
 #[must_use]
-fn enable_controller() -> Result<LocalController, Never> {
+pub(super) fn enable_controller() -> Result<LocalController, Never> {
   let Ok(base) = base_register();
   let Ok(controller) = LocalController::read(base);
 
@@ -313,6 +346,7 @@ fn base_register() -> Result<u64, Never> {
   let high: u32;
 
   // SAFETY: the APIC base register exists on every processor that reaches long mode, and reading it changes nothing.
+  // SAFETY REVIEW: owner=local APIC driver | bounds=one APIC base MSR | lifetime=controller mode selection | synchronization=current processor read only
   unsafe {
     asm!("rdmsr", in("ecx") BASE_REGISTER, out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags))
   };
@@ -334,6 +368,7 @@ fn write(controller: LocalController, register: Register, value: u32) -> Result<
     WriteTarget::Memory(address) => {
       // SAFETY: the firmware identity maps the local controller's register page. The
       // address planner selects a writable DWORD register in that page.
+      // SAFETY REVIEW: owner=local APIC driver | bounds=one writable DWORD in mapped APIC page | lifetime=while xAPIC mode is active | synchronization=volatile write on owning CPU
       unsafe {
         asm!("mov dword ptr [{address}], {value:e}", address = in(reg) address.0, value = in(reg) value, options(nostack, preserves_flags))
       };
@@ -352,12 +387,13 @@ fn write(controller: LocalController, register: Register, value: u32) -> Result<
     reason = "x2APIC is programmed through privileged WRMSR after checking controller support"
   )
 )]
-fn write_msr(register: u32, value: u64) -> Result<(), Never> {
+pub(super) fn write_msr(register: u32, value: u64) -> Result<(), Never> {
   let [a, b, c, d, e, f, g, h] = value.to_le_bytes();
   let low = u32::from_le_bytes([a, b, c, d]);
   let high = u32::from_le_bytes([e, f, g, h]);
 
   // SAFETY: the caller writes either the supported xAPIC-to-x2APIC transition or a writable register in active x2APIC mode.
+  // SAFETY REVIEW: owner=local APIC driver | bounds=validated mode transition or x2APIC register | lifetime=during local controller programming | synchronization=WRMSR on owning CPU
   unsafe {
     asm!("wrmsr", in("ecx") register, in("eax") low, in("edx") high, options(nostack, preserves_flags))
   };
@@ -374,6 +410,7 @@ fn write_msr(register: u32, value: u64) -> Result<(), Never> {
 )]
 fn out(port: u16, value: u8) -> Result<(), Never> {
   // SAFETY: the two ports written are the legacy interrupt controllers' mask registers, which nothing else in the kernel drives; an `out` touches no memory.
+  // SAFETY REVIEW: owner=boot interrupt controller | bounds=one mask byte per legacy PIC | lifetime=before enabling kernel interrupts | synchronization=boot CPU is sole PIC writer
   unsafe {
     asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags))
   };
@@ -404,7 +441,19 @@ impl fmt::Display for TimerError {
 pub(super) fn allow_delivery() -> Result<(), Never> {
   // SAFETY: the boot CPU has installed all gates, masked the legacy PIC,
   // and enabled only the interrupt sources owned by the experiment.
+  // SAFETY REVIEW: owner=boot CPU | bounds=one instruction window with IF enabled | lifetime=during interrupt probe | synchronization=installed gates and PIC masked
   unsafe { asm!("sti", "nop", "cli", options(nostack)) };
 
   Ok(())
+}
+
+#[cfg(feature = "installed-generation")]
+pub(super) fn enable_secondary() -> Result<(), Never> {
+  let Ok(controller) = enable_controller();
+  let Ok(()) = write(
+    controller,
+    Register::SpuriousVector,
+    ENABLED_WITH_SPURIOUS_VECTOR_255,
+  );
+  write(controller, Register::TaskPriority, 0)
 }

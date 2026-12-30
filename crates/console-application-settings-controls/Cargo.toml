@@ -15,9 +15,13 @@ console-core-localization.workspace = true
 console-core-logging.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
+console-core-words.workspace = true
 console-notifications-client.workspace = true
 console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
+
+[dev-dependencies]
+console-core-search.workspace = true
 
 [lints]
 workspace = true

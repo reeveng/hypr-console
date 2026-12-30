@@ -324,19 +324,7 @@ fn register_hover(
     |bench| {
       bench.iter_batched_ref(
         setup,
-        |prepared| {
-          let (retained, revision) = prepared.as_mut().map_err(|fault| fault.kind())?;
-
-          for at in [Some(black_box(position)), None] {
-            let Ok(mut view) = scene.render();
-            let Ok(_hover) = view.show_hover(at, wearing);
-            let image = pixels(&view, device)?;
-            retained.replace(device, image)?;
-            retained.copy_to(&buffer, revision)?;
-          }
-
-          Ok::<(), std::io::Error>(())
-        },
+        |prepared| redraw_hover(prepared, scene, device, position, &buffer),
         BatchSize::PerIteration,
       );
     },
@@ -344,19 +332,47 @@ fn register_hover(
   let _ = group.bench_function(BenchmarkId::new("hover_retained", scenario.name), |bench| {
     bench.iter_batched_ref(
       setup,
-      |prepared| {
-        let (retained, revision) = prepared.as_mut().map_err(|fault| fault.kind())?;
-
-        for hit in [Some(*black_box(target)), None] {
-          frame.show(hit, wearing, retained)?;
-          retained.copy_to(&buffer, revision)?;
-        }
-
-        Ok::<(), std::io::Error>(())
-      },
+      |prepared| retained_hover(prepared, &frame, wearing, target, &buffer),
       BatchSize::PerIteration,
     );
   });
+
+  Ok(())
+}
+
+fn redraw_hover(
+  prepared: &mut std::io::Result<(Retained, BufferRevision)>,
+  scene: Scene<'_>,
+  device: Size<u32>,
+  position: Point<i32>,
+  buffer: &Shared,
+) -> std::io::Result<()> {
+  let (retained, revision) = prepared.as_mut().map_err(|fault| fault.kind())?;
+
+  for at in [Some(black_box(position)), None] {
+    let Ok(mut view) = scene.render();
+    let Ok(_hover) = view.show_hover(at, scene.wearing);
+    let image = pixels(&view, device)?;
+    retained.replace(device, image)?;
+    retained.copy_to(buffer, revision)?;
+  }
+
+  Ok(())
+}
+
+fn retained_hover(
+  prepared: &mut std::io::Result<(Retained, BufferRevision)>,
+  frame: &HoverFrame,
+  wearing: Wearing,
+  target: &showing::HitRegion,
+  buffer: &Shared,
+) -> std::io::Result<()> {
+  let (retained, revision) = prepared.as_mut().map_err(|fault| fault.kind())?;
+
+  for hit in [Some(*black_box(target)), None] {
+    frame.show(hit, wearing, retained)?;
+    retained.copy_to(buffer, revision)?;
+  }
 
   Ok(())
 }

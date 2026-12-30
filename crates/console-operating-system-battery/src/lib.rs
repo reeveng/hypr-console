@@ -14,6 +14,8 @@ pub use console_core_state_machine::portable::Effect;
 pub trait Battery {
   fn charge(&mut self) -> Result<Charge, Never>;
 
+  #[doc = "Report the external supply directly. Return `Mains::NothingToAsk` if"]
+  #[doc = "there is no reading. The caller decides whether that permits its work."]
   fn mains(&mut self) -> Result<Mains, Never>;
 
   fn power_source(&mut self) -> Result<PowerSource, Never>;

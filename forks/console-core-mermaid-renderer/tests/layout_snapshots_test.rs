@@ -232,7 +232,7 @@ fn fixtures_match_layout_golden_snapshots_when_present() {
         .with_runtime_policy(runtime_policy.clone());
     let fixtures_root = workspace_root().join("fixtures");
     let render_contexts = RenderContextCatalog::load(&fixtures_root)
-        .expect("load committed fixture render-context catalog");
+        .expect("load committed fixture render-context catalogue");
     let mmd_files = collect_mmd_files(&fixtures_root);
     assert!(
         !mmd_files.is_empty(),

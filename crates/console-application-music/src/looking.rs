@@ -30,6 +30,7 @@ use console_core_atomic_writes::{
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
+use console_core_search::{Query, Search, Term, WordRank};
 use console_core_state_machine::portable::run_shared;
 
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
@@ -41,7 +42,7 @@ use console_music_playback::tags::{Album, Tags};
 
 const MAX_RECORDS: u32 = 65_536;
 const MAX_FIELD_BYTES: u32 = 64 * 1024;
-pub(crate) const CATALOG_FILE: &str = "songs.json";
+pub(crate) const CATALOGUE_FILE: &str = "songs.json";
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Song {
@@ -285,11 +286,11 @@ pub fn unread(songs: &[Song]) -> Result<u32, Never> {
 }
 
 pub fn at(cache: &Path) -> Result<PathBuf, Never> {
-  Ok(cache.join("console").join("music").join(CATALOG_FILE))
+  Ok(cache.join("console").join("music").join(CATALOGUE_FILE))
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn lock_catalog<Dependency: FileSystem + Writer>(
+pub fn lock_catalogue<Dependency: FileSystem + Writer>(
   cache: &Path,
 ) -> impl Effect<std::fs::File, std::io::Error, Dependency> {
   move |files: &mut Dependency| {
@@ -303,10 +304,10 @@ pub fn lock_catalog<Dependency: FileSystem + Writer>(
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn load<Dependency: Reader>(at: &Path) -> impl Effect<Vec<Song>, Never, Dependency> {
-  move |files: &mut Dependency| read_catalog(at, files)
+  move |files: &mut Dependency| read_catalogue(at, files)
 }
 
-fn read_catalog(at: &Path, files: &mut impl Reader) -> Result<Vec<Song>, Never> {
+fn read_catalogue(at: &Path, files: &mut impl Reader) -> Result<Vec<Song>, Never> {
   let Ok(held) = console_core_atomic_writes::read(at).run(files);
 
   match held {
@@ -404,13 +405,17 @@ impl<'de> Visitor<'de> for SongsVisitor {
       }
     }
 
+    IndexSongs(songs).finish(list)
+  }
+}
+
+impl IndexSongs {
+  fn finish<'de, A: SeqAccess<'de>>(self, mut list: A) -> Result<Self, A::Error> {
     let extra = list.next_element::<IgnoredAny>()?;
 
     match extra {
-      Some(serde::de::IgnoredAny) => {
-        Err(serde::de::Error::custom("song index has too many records"))
-      }
-      None => Ok(IndexSongs(songs)),
+      Some(IgnoredAny) => Err(serde::de::Error::custom("song index has too many records")),
+      None => Ok(self),
     }
   }
 }
@@ -477,23 +482,35 @@ pub fn parse(said: &str) -> Result<Vec<Song>, Never> {
     Err(_unreadable) => return Ok(Vec::new()),
   };
 
-  let mut kept = Vec::new();
+  Ok(
+    index
+      .songs
+      .0
+      .into_iter()
+      .flat_map(|record| {
+        let Ok(song) = record.into_song();
+        song
+      })
+      .collect(),
+  )
+}
 
-  for record in index.songs.0 {
-    let recorded = match record {
-      IndexedSong::Song(recorded) => recorded,
-      IndexedSong::Other(_ignored) => continue,
+impl IndexedSong {
+  fn into_song(self) -> Result<Option<Song>, Never> {
+    let recorded = match self {
+      Self::Song(recorded) => recorded,
+      Self::Other(_ignored) => return Ok(None),
     };
     let Ok(location) = parse_on_record(&recorded);
 
     let at = match location {
       Some(path) => path,
-      None => continue,
+      None => return Ok(None),
     };
 
     let Ok(song) = Song::of(&at);
     let Ok(tag_state) = parse_record(&recorded);
-    kept.push(Song {
+    Ok(Some(Song {
       tag_state,
       tags: Tags {
         title: recorded.title.0,
@@ -508,10 +525,8 @@ pub fn parse(said: &str) -> Result<Vec<Song>, Never> {
         },
       },
       ..song
-    });
+    }))
   }
-
-  Ok(kept)
 }
 
 fn parse_on_record(recorded: &SongRecord) -> Result<Option<PathBuf>, Never> {
@@ -535,93 +550,65 @@ pub enum MatchedIn {
   Else,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum How {
-  Whole,
-  Start,
-  Word,
-  Anywhere,
-}
+pub type How = WordRank;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Wanted<'a>(pub &'a str);
 
 pub fn how(said: &str, wanted: Wanted<'_>) -> Result<Option<How>, Never> {
-  let said_2 = said.trim().to_lowercase();
-  let wanted_2 = wanted.0.trim().to_lowercase();
-
-  match (said_2.as_str(), wanted_2.as_str()) {
-    ("", _) | (_, "") => return Ok(None),
-    (_said, _wanted) => {}
-  }
-
-  match said_2.cmp(&wanted_2) {
-    Ordering::Equal => return Ok(Some(How::Whole)),
-    Ordering::Less | Ordering::Greater => {}
-  }
-
-  how_with_wanted(said_2, &wanted_2)
-}
-
-fn how_with_wanted(said_2: String, wanted_2: &str) -> Result<Option<How>, Never> {
-  let mut found = None;
-
-  for (at, _) in said_2.match_indices(wanted_2) {
-    match at {
-      0 => return Ok(Some(How::Start)),
-      1.. => {
-        let before = said_2
-          .get(..at)
-          .and_then(|prefix| prefix.chars().next_back())
-          .reject(|letter| letter.is_alphanumeric());
-
-        match before {
-          Some(_separator) => return Ok(Some(How::Word)),
-          None => found = Some(How::Anywhere),
-        }
-      }
-    }
-  }
-
-  Ok(found)
+  let Ok(query) = Query::new(wanted.0.trim());
+  let Ok(term) = Term::new(said.trim());
+  query.word_rank(&term)
 }
 
 pub fn rank(song: &Song, word: &str) -> Result<Option<(MatchedIn, How)>, Never> {
-  let says = song.says()?;
-  let wanted = Wanted(word);
-  let title = how(says, wanted)?;
-  let name = how(&song.name, wanted)?;
-  let itself = [title, name].into_iter().flatten().min();
-  let artist = how(&song.tags.artist, wanted)?;
-  let rest = how(&song.tags.rest, wanted)?;
+  let Ok(query) = Query::new(word.trim());
+  song.matching(&query)
+}
 
-  Ok(
-    [
-      (MatchedIn::Song, itself),
-      (MatchedIn::Artist, artist),
-      (MatchedIn::Else, rest),
-    ]
-    .into_iter()
-    .flat_map(|(what, how)| how.map(|how_2| (what, how_2)))
-    .min(),
-  )
+impl Song {
+  fn matching(&self, query: &Query) -> Result<Option<(MatchedIn, How)>, Never> {
+    query.first_field([
+      (
+        MatchedIn::Song,
+        [self.tags.title.trim(), self.name.trim()].as_slice(),
+      ),
+      (MatchedIn::Artist, [self.tags.artist.trim()].as_slice()),
+      (MatchedIn::Else, [self.tags.rest.trim()].as_slice()),
+    ])
+  }
+}
+
+pub struct Songs<'a>(pub &'a [Song]);
+
+impl<'a> Search for Songs<'a> {
+  type Output = Vec<&'a Song>;
+  type Error = Never;
+
+  fn search(&self, word: &str) -> Result<Self::Output, Never> {
+    let trimmed = match word.trim() {
+      "" => return Ok(Vec::new()),
+      text => text,
+    };
+    let Ok(query) = Query::new(trimmed);
+    let mut found = Vec::new();
+
+    for song in self.0 {
+      let Ok(rank) = song.matching(&query);
+
+      match rank {
+        Some(relevance) => found.push((relevance, song)),
+        None => {}
+      }
+    }
+
+    found.sort_by_key(|(rank, _)| *rank);
+    Ok(found.into_iter().map(|(_, song)| song).collect())
+  }
 }
 
 pub fn ranked<'a>(songs: &'a [Song], word: &str) -> Result<Vec<&'a Song>, Never> {
-  let mut found: Vec<((MatchedIn, How), &Song)> = Vec::new();
-
-  for song in songs {
-    let rank = rank(song, word)?;
-
-    match rank {
-      Some(rank_2) => found.push((rank_2, song)),
-      None => {}
-    }
-  }
-
-  found.sort_by_key(|(rank, _)| *rank);
-
-  Ok(found.into_iter().map(|(_, song)| song).collect())
+  Songs(songs).search(word)
 }
 
 #[cfg(test)]
@@ -630,36 +617,37 @@ mod tests {
   use console_music_playback::tags::Tagged;
 
   fn tree(at: &Path) -> Result<Vec<Thing>, Never> {
-    let of = |folders: &[&str], songs: &[&str]| {
-      let thing = |path: &str, folder: bool| {
-        let located = PathBuf::from(path);
-        let name = match located.file_name().and_then(std::ffi::OsStr::to_str) {
-          Some(text) => text,
-          None => "",
-        };
+    use crate::library::Kind;
 
-        Thing {
-          name: match crate::library::Kind::from(folder) {
-            crate::library::Kind::AFolder => name.to_string(),
-            crate::library::Kind::ASong => {
-              let Ok(named) = console_core_file_names::title(name);
-
-              named
-            }
-          },
-          path: located,
-          folder,
-        }
-      };
-      let mut things: Vec<Thing> = folders.iter().map(|name| thing(name, true)).collect();
-      things.extend(songs.iter().map(|name| thing(name, false)));
-      things
-    };
     Ok(match at.to_str() {
-      Some("/music") => of(&["/music/Nujabes"], &["/music/505 [qU9mHegkTc4].opus"]),
-      Some("/music/Nujabes") => of(&[], &["/music/Nujabes/aruarian dance.mp3"]),
+      Some("/music") => {
+        let Ok(folder) = thing("/music/Nujabes", Kind::AFolder);
+        let Ok(song) = thing("/music/505 [qU9mHegkTc4].opus", Kind::ASong);
+        vec![folder, song]
+      }
+      Some("/music/Nujabes") => {
+        let Ok(song) = thing("/music/Nujabes/aruarian dance.mp3", Kind::ASong);
+        vec![song]
+      }
       Some(_) | None => Vec::new(),
     })
+  }
+
+  fn thing(location: &str, kind: crate::library::Kind) -> Result<Thing, Never> {
+    let path = PathBuf::from(location);
+    let filename = match path.file_name().and_then(std::ffi::OsStr::to_str) {
+      Some(name) => name,
+      None => "",
+    };
+    let (name, folder) = match kind {
+      crate::library::Kind::AFolder => (filename.to_owned(), true),
+      crate::library::Kind::ASong => {
+        let Ok(title) = console_core_file_names::title(filename);
+        (title, false)
+      }
+    };
+
+    Ok(Thing { name, path, folder })
   }
 
   fn a_song(name: &str, tags: Tags) -> Result<Song, Never> {
@@ -731,6 +719,22 @@ mod tests {
 
   fn search<'a>(songs: &'a [Song], word: &str) -> Result<Vec<&'a Song>, Never> {
     ranked(songs, word)
+  }
+
+  #[test]
+  fn an_exact_filename_beats_a_partial_title_in_the_same_field() {
+    let Ok(song) = a_song(
+      "/music/Blue.opus",
+      Tags {
+        title: "Deep Blue".to_string(),
+        artist: "Blue".to_string(),
+        ..Tags::default()
+      },
+    );
+    assert_eq!(
+      rank(&song, " BLUE "),
+      Ok(Some((MatchedIn::Song, How::Whole)))
+    );
   }
 
   #[test]

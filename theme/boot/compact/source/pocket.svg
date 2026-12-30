@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="168" viewBox="0 0 480 168">
+  <title>Console OS — Pocket</title>
+  <!-- A single track width for the C, the open ring and the S. -->
+  <g transform="translate(0 2) skewX(-10)" fill="none" stroke="#f7e7f3" stroke-width="8">
+    <path d="M183 31H94a33 33 0 0 0 0 66h89"/>
+    <path d="M258 31h-35a33 33 0 0 0 0 66h53a33 33 0 0 0 33-33"/>
+    <path d="M317 97h101a16.5 16.5 0 0 0 0-33h-70a16.5 16.5 0 0 1 0-33h91"/>
+  </g>
+  <path fill="#ffc2e7" d="M288 12c0 21 5 26 26 26-21 0-26 5-26 26 0-21-5-26-26-26 21 0 26-5 26-26Z"/>
+  <g fill="none" stroke="#f7e7f3" stroke-width="2.6" transform="translate(99 128)">
+    <path d="M20 0H7a7 7 0 0 0 0 14h13"/>
+    <rect x="31" width="21" height="14" rx="7"/>
+    <path d="M65 15V0l19 14V-1M116 0h-15a3.5 3.5 0 0 0 0 7h11a3.5 3.5 0 0 1 0 7H97"/>
+    <rect x="128" width="21" height="14" rx="7"/>
+    <path d="M162-1v15h18M210 0h-18v14h18m-18-7h16"/>
+    <g stroke="#ffc2e7">
+      <rect x="230" width="21" height="14" rx="7"/>
+      <path d="M282 0h-15a3.5 3.5 0 0 0 0 7h11a3.5 3.5 0 0 1 0 7h-15"/>
+    </g>
+  </g>
+</svg>

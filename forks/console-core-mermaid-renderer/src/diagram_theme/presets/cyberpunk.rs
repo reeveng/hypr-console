@@ -2,7 +2,7 @@
 
 use merman_theme_contract::*;
 
-use super::catalog::{PresetPalette, build_cross_family_recipe};
+use super::catalogue::{PresetPalette, build_cross_family_recipe};
 use super::design::*;
 use crate::DiagramFamilyId;
 use crate::diagram_theme::{ThemeTarget, ThemeVariant};

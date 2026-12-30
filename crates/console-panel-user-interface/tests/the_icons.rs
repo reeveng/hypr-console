@@ -32,6 +32,14 @@ fn sources() -> Result<Vec<PathBuf>, Never> {
   LocalSources::run(of_every_crate(root, &[&ourself, &declaring]))
 }
 
+fn icon_argument(rest: &str) -> Result<&str, Never> {
+  let argument = rest.trim_start();
+  Ok(match argument.strip_prefix("Some(") {
+    Some(wrapped) => wrapped,
+    None => argument,
+  })
+}
+
 #[test]
 fn nothing_hands_gtk_an_icon_name_it_spelled_itself() -> Result<(), Failure> {
   let doors = [
@@ -48,11 +56,8 @@ fn nothing_hands_gtk_an_icon_name_it_spelled_itself() -> Result<(), Failure> {
 
     for door in &doors {
       for rest in said.split(door.as_str()).skip(1) {
-        let argument = rest.trim_start();
-        let spelled = match argument.strip_prefix("Some(") {
-          Some(value) => value.starts_with('"'),
-          None => argument.starts_with('"'),
-        };
+        let Ok(value) = icon_argument(rest);
+        let spelled = value.starts_with('"');
 
         strange.extend(spelled.then(|| format!("{}: {door}", at.display())));
       }

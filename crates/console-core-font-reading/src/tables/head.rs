@@ -5,8 +5,8 @@ use crate::{Emptiness, FontData, FontRead, Overlap, Presence, ReadError};
 use console_core_font_types::{
   BigEndian, Fixed, FixedSize, LongDateTime, MajorMinor, Scalar, Tag,
 };
-use console_core_iteration::reject::*;
 use console_core_never::Never;
+use console_core_schema::{Identity, Schema};
 use core::ops::Range;
 
 fn format_flags(
@@ -14,10 +14,10 @@ fn format_flags(
   bits: u16,
   members: &[(&str, u16)],
 ) -> core::fmt::Result {
-  let names = members
-    .iter()
-    .reject(|(_name, flag)| bits & flag != *flag)
-    .map(|(name, _flag)| *name);
+  let names = members.iter().flat_map(|(name, flag)| {
+    let Ok(enabled) = Identity::<u16>::SCHEMA.when_equivalent(&(bits & flag), flag, || *name);
+    enabled
+  });
   let mut separator = "";
 
   for name in names {

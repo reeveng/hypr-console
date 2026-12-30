@@ -6,7 +6,7 @@ enclosing span. Production diagnostics go through console-core-logging.
 ```rust
 use console_core_effect::{Effect, Exit, Runtime};
 let (send, events) = std::sync::mpsc::sync_channel(4);
-let runtime = Runtime::default().with_recorder(move |event| {
+let Ok(runtime) = Runtime::default().with_recorder(move |event| {
   assert!(send.try_send(event).is_ok());
 });
 let read = Effect::<_, ()>::succeed(1).with_span("read").with_span("request");

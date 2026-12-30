@@ -32,8 +32,8 @@
 //! ```ignore
 //! let options = OptionsBuilder::default()
 //!     .randomness(RoughRandomness::new(RoughJsSeed::new(1.0), RoughMathRandom::new(2)))
-//!     .stroke(Srgba::from_raw(&[114u8, 87u8, 82u8, 255u8]).into_format())
-//!     .fill(Srgba::from_raw(&[254u8, 246u8, 201u8, 255u8]).into_format())
+//!     .stroke(Srgba::from([114, 87, 82, 255]))
+//!     .fill(Srgba::from([254, 246, 201, 255]))
 //!     .fill_style(FillStyle::Hachure)
 //!     .fill_weight(DPI * 0.01)
 //!     .build()
@@ -64,8 +64,8 @@
 //! ```ignore
 //! let options = OptionsBuilder::default()
 //!     .randomness(RoughRandomness::new(RoughJsSeed::new(1.0), RoughMathRandom::new(2)))
-//!     .stroke(Srgba::from_raw(&[114u8, 87u8, 82u8, 255u8]).into_format())
-//!     .fill(Srgba::from_raw(&[254u8, 246u8, 201u8, 255u8]).into_format())
+//!     .stroke(Srgba::from([114, 87, 82, 255]))
+//!     .fill(Srgba::from([254, 246, 201, 255]))
 //!     .fill_style(FillStyle::Hachure)
 //!     .fill_weight(DPI * 0.01)
 //!     .build()
@@ -94,8 +94,8 @@
 //! ```ignore
 //! let options = OptionsBuilder::default()
 //!     .randomness(RoughRandomness::new(RoughJsSeed::new(1.0), RoughMathRandom::new(2)))
-//!     .stroke(Srgba::from_raw(&[114u8, 87u8, 82u8, 255u8]).into_format())
-//!     .fill(Srgba::from_raw(&[254u8, 246u8, 201u8, 255u8]).into_format())
+//!     .stroke(Srgba::from([114, 87, 82, 255]))
+//!     .fill(Srgba::from([254, 246, 201, 255]))
 //!     .fill_style(FillStyle::Hachure)
 //!     .fill_weight(DPI * 0.01)
 //!     .build()
@@ -125,8 +125,8 @@
 //! ```ignore
 //! let options = OptionsBuilder::default()
 //!     .randomness(RoughRandomness::new(RoughJsSeed::new(1.0), RoughMathRandom::new(2)))
-//!     .stroke(Srgba::from_raw(&[114u8, 87u8, 82u8, 255u8]).into_format())
-//!     .fill(Srgba::from_raw(&[254u8, 246u8, 201u8, 255u8]).into_format())
+//!     .stroke(Srgba::from([114, 87, 82, 255]))
+//!     .fill(Srgba::from([254, 246, 201, 255]))
 //!     .fill_style(FillStyle::Hachure)
 //!     .fill_weight(DPI * 0.01)
 //!     .build()
@@ -171,7 +171,7 @@ pub mod points_on_path;
 pub mod renderer;
 pub mod work;
 
+pub use console_core_color::Srgba;
 pub use euclid::Point2D;
-pub use palette::Srgba;
 pub use path_segment::SvgPathSegment;
 pub use svgtypes::*;

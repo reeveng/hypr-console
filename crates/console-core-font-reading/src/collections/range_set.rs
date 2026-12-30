@@ -458,13 +458,14 @@ where
     _ => {}
   }
 
-  let adjacent = [(a_end, b_start), (b_end, a_start)]
-    .into_iter()
-    .any(|(end, start)| end.are_adjacent(start));
-  Ok(match crate::Presence::from(adjacent) {
-    crate::Presence::Present => MergeDecision::Merge,
-    crate::Presence::Absent => MergeDecision::KeepSeparate,
-  })
+  for (end, start) in [(a_end, b_start), (b_end, a_start)] {
+    match crate::Presence::from(end.are_adjacent(start)) {
+      crate::Presence::Present => return Ok(MergeDecision::Merge),
+      crate::Presence::Absent => {}
+    }
+  }
+
+  Ok(MergeDecision::KeepSeparate)
 }
 
 fn range_is_subset<T: Ord>(

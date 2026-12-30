@@ -12,9 +12,35 @@ use console_program_contract::Command;
 use crate::reading::Inbox;
 use crate::saying::{Effect, NotificationServices};
 
-pub use console_events_client::bus::{APPLICATION, NOTIFICATIONS};
+pub use console_events_client::bus::{
+  APPLICATION, INBOX_CHANGED, INBOX_PATH as AT, INBOX_VERSION, InboxSummary, NOTIFICATIONS,
+};
 
-pub const AT: &str = "/org/freedesktop/Notifications";
+pub const GET_SUMMARY: &str = "GetInboxSummary";
+
+#[must_use = "query the service on admission or after a subscription gap"]
+pub fn current_summary<C: console_bus::connection::Connector>()
+-> impl Effect<crate::reading::Waiting, console_bus::connection::ConnectionError, C> {
+  use console_bus::connection::{Bus, ConnectionError};
+  use console_bus::messages::Kind;
+  move |connector: &mut C| {
+    let mut bus = Bus::session().run(connector)?;
+    let Ok(request) = Message::call(&Whom {
+      to: NOTIFICATIONS,
+      at: AT,
+      on: APPLICATION,
+      calling: GET_SUMMARY,
+    });
+    let answer = Bus::call(&request).run(&mut bus)?;
+    let Ok(summary) = InboxSummary::from_values(&answer.values);
+    match (answer.kind, summary) {
+      (Kind::Answer, Some(value)) => Ok(value.into()),
+      _ => Err(ConnectionError::Rejected(
+        "invalid inbox summary".to_owned(),
+      )),
+    }
+  }
+}
 
 pub const KEPT: &str = "notifications.json";
 

@@ -46,7 +46,7 @@ mod tests {
                 RoughJsSeed::new(0.0),
                 RoughMathRandom::new(7),
             ))
-            .fill(roughr::Srgba::new(0.2, 0.3, 0.4, 1.0))
+            .fill(roughr::Srgba::from([0.2, 0.3, 0.4, 1.0]))
             .fill_style(FillStyle::Hachure)
             .hachure_gap(5.0)
             .roughness(0.7)

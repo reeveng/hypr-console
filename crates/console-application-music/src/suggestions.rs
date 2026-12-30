@@ -39,21 +39,16 @@ pub struct Tags {
   track: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(
+  Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, console_core_words::Words,
+)]
 pub enum Source {
+  #[words(label = "Same decoded audio")]
   Audio,
+  #[words(label = "Filename matches a local track")]
   Filename,
+  #[words(label = "MusicBrainz candidate")]
   MusicBrainz,
-}
-
-impl Source {
-  pub fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Audio => "Same decoded audio",
-      Self::Filename => "Filename matches a local track",
-      Self::MusicBrainz => "MusicBrainz candidate",
-    })
-  }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -158,6 +153,33 @@ pub fn local<'request, Dependency: Writer>(
 }
 
 fn local_suggestions(songs: &[Song], audio: &[Option<Audio>]) -> Result<Vec<Proposal>, Never> {
+  let Ok(Candidates { by_audio, by_name }) = candidates(songs, audio);
+  let mut suggestions = Vec::new();
+
+  for (song, audio_4) in songs.iter().zip(audio) {
+    match missing(song) {
+      Ok(Metadata::Incomplete) => {}
+      Ok(Metadata::Complete) => continue,
+    }
+
+    let Ok(query) = query(song);
+    let wave = audio_4.as_ref().and_then(|audio_5| {
+      let Ok(key) = audio_5.checksum();
+
+      by_audio.get(&key)
+    });
+    let Ok(()) = local_suggestions_for_audio(&by_name, &mut suggestions, &query, wave);
+  }
+
+  Ok(suggestions)
+}
+
+struct Candidates {
+  by_audio: BTreeMap<u64, BTreeSet<Tags>>,
+  by_name: BTreeMap<(String, String), BTreeSet<Tags>>,
+}
+
+fn candidates(songs: &[Song], audio: &[Option<Audio>]) -> Result<Candidates, Never> {
   let mut by_audio = BTreeMap::<u64, BTreeSet<Tags>>::new();
   let mut by_name = BTreeMap::<(String, String), BTreeSet<Tags>>::new();
 
@@ -184,24 +206,7 @@ fn local_suggestions(songs: &[Song], audio: &[Option<Audio>]) -> Result<Vec<Prop
     }
   }
 
-  let mut suggestions = Vec::new();
-
-  for (song, audio_4) in songs.iter().zip(audio) {
-    match missing(song) {
-      Ok(Metadata::Incomplete) => {}
-      Ok(Metadata::Complete) => continue,
-    }
-
-    let Ok(query) = query(song);
-    let wave = audio_4.as_ref().and_then(|audio_5| {
-      let Ok(key) = audio_5.checksum();
-
-      by_audio.get(&key)
-    });
-    let Ok(()) = local_suggestions_for_audio(&by_name, &mut suggestions, &query, wave);
-  }
-
-  Ok(suggestions)
+  Ok(Candidates { by_audio, by_name })
 }
 
 fn local_suggestions_for_audio(
@@ -340,6 +345,14 @@ fn forget_removed(
     remove_track_record::<Proposal>(accepted, files, |saved| saved.file.path == *path)?;
   }
 
+  prune_suggestions(cache, removed, files)
+}
+
+fn prune_suggestions(
+  cache: &Path,
+  removed: &BTreeSet<String>,
+  files: &mut (impl Reader + Writer),
+) -> io::Result<()> {
   let at = cache.join("metadata-suggestions-v1.json");
 
   match crate::review::read_json::<Vec<Proposal>, _>(&at).run(files) {
@@ -444,34 +457,56 @@ fn apply_overlays(
       Ok(Metadata::Complete) => continue,
     }
 
-    let Ok(query) = query(song);
-    let Ok(location) = stored_path(&query.file.path, Store::Accepted, places);
-    let stored = match location {
-      Some(at) => crate::review::read_json::<Proposal, _>(&at).run(files)?,
-      None => None,
-    };
-    let tags = match stored.reject(|proposal| proposal.file != query.file) {
-      Some(proposal) => proposal.tags,
-      None => continue,
-    };
-    song.tags.title = tags.title;
-    song.tags.artist = tags.artist;
+    let Ok(saved) = accepted_tags(song, places, files);
 
-    match (
-      song.tags.album.title.as_str(),
-      (!tags.album.is_empty()).then_some(tags.album),
-    ) {
-      ("", Some(title)) => {
-        song.tags.album = Album {
-          title,
-          artist: tags.album_artist,
-          release_id: tags.release,
-          disc: tags.disc,
-          track: tags.track,
-        };
+    match saved {
+      Some(tags) => {
+        let Ok(()) = overlay(song, tags);
       }
-      (_existing, _) => {}
+      None => {}
     }
+  }
+
+  Ok(())
+}
+
+fn accepted_tags(
+  song: &Song,
+  places: &mut impl Locations,
+  files: &mut impl Reader,
+) -> Result<Option<Tags>, Never> {
+  let Ok(query) = query(song);
+  let Ok(location) = stored_path(&query.file.path, Store::Accepted, places);
+  let stored = match location {
+    Some(at) => crate::review::read_json::<Proposal, _>(&at).run(files)?,
+    None => None,
+  };
+
+  Ok(
+    stored
+      .reject(|proposal| proposal.file != query.file)
+      .map(|proposal| proposal.tags),
+  )
+}
+
+fn overlay(song: &mut Song, tags: Tags) -> Result<(), Never> {
+  song.tags.title = tags.title;
+  song.tags.artist = tags.artist;
+
+  match (
+    song.tags.album.title.as_str(),
+    (!tags.album.is_empty()).then_some(tags.album),
+  ) {
+    ("", Some(title)) => {
+      song.tags.album = Album {
+        title,
+        artist: tags.album_artist,
+        release_id: tags.release,
+        disc: tags.disc,
+        track: tags.track,
+      };
+    }
+    (_existing, _) => {}
   }
 
   Ok(())
@@ -558,17 +593,7 @@ fn candidate(recording: Recording, search: &Search) -> Result<Option<Tags>, Neve
     possible
       .then_some(recording.releases)
       .map(|possible_recording| {
-        let releases: BTreeSet<_> = possible_recording
-          .into_iter()
-          .map(|release| release.title)
-          .collect();
-        let album = match releases.len() {
-          1 => match releases.into_iter().next() {
-            Some(title_2) => title_2,
-            None => String::new(),
-          },
-          _ => String::new(),
-        };
+        let Ok(album) = single_album(possible_recording);
 
         Tags {
           title: recording.title,
@@ -583,18 +608,41 @@ fn candidate(recording: Recording, search: &Search) -> Result<Option<Tags>, Neve
   )
 }
 
+fn single_album(releases: Vec<Release>) -> Result<String, Never> {
+  let mut titles = releases.into_iter().map(|release| release.title);
+  let first = match titles.next() {
+    Some(title) => title,
+    None => return Ok(String::new()),
+  };
+  let same = titles.all(|title| title == first);
+
+  Ok(
+    same
+      .then_some(first)
+      .map_or_else(String::new, |title| title),
+  )
+}
+
+fn distinct_candidate(
+  recording: Recording,
+  search: &Search,
+  seen: &mut BTreeSet<Tags>,
+) -> Result<Option<Tags>, Never> {
+  let Ok(found) = candidate(recording, search);
+
+  Ok(match found {
+    Some(tags) => seen.insert(tags.clone()).then_some(tags),
+    None => None,
+  })
+}
+
 fn proposals(response: Response, search: &Search) -> Result<Vec<Proposal>, Never> {
   let mut seen = BTreeSet::new();
   let mut proposals = Vec::new();
 
   for recording in response.recordings {
-    let Ok(candidate) = candidate(recording, search);
-    let tags = match candidate {
-      Some(tags) => tags,
-      None => continue,
-    };
-
-    let proposed = match seen.insert(tags.clone()).then_some(tags) {
+    let Ok(distinct) = distinct_candidate(recording, search, &mut seen);
+    let proposed = match distinct {
       Some(proposed) => proposed,
       None => continue,
     };
@@ -682,6 +730,14 @@ fn lookup(
     &mut services.waiting,
     &mut services.files,
   )?;
+  let bytes = recording_search(search, &mut services.processes)?;
+  save_proposals(&root, &at, &search.file, &bytes, &mut services.files)
+}
+
+fn recording_search(
+  search: &Search,
+  processes: &mut impl ArtworkProcesses,
+) -> io::Result<Vec<u8>> {
   let quote = |value: &str| value.replace('\\', "\\\\").replace('"', "\\\"");
   let title = quote(&search.title);
   let artist = quote(&search.artist);
@@ -699,13 +755,22 @@ fn lookup(
     "limit=20",
     "https://musicbrainz.org/ws/2/recording/",
   ])
-  .run(&mut services.processes)?;
-  let bytes = lookup_to_vec(search, response)?;
-  let _metadata = lock(&root.join("music"), &mut services.files)?;
-  validate(&search.file, &mut services.files)?;
+  .run(processes)?;
+  lookup_to_vec(search, response)
+}
 
-  console_core_atomic_writes::whole_with_folders(&at, &bytes)
-    .run(&mut services.files)
+fn save_proposals(
+  root: &Path,
+  at: &Path,
+  file: &FoundTrack,
+  bytes: &[u8],
+  files: &mut (impl FileSystem + Writer),
+) -> io::Result<()> {
+  let _metadata = lock(&root.join("music"), files)?;
+  validate(file, files)?;
+
+  console_core_atomic_writes::whole_with_folders(at, bytes)
+    .run(files)
     .map_err(io::Error::other)
 }
 

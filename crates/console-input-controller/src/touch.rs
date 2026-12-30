@@ -12,7 +12,7 @@ use core::cmp::Ordering;
 
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_i32;
-use console_core_state_machine::{Machine, Queue};
+use console_core_state_machine::{EffectCollector, MultiEffectMachine};
 use console_input_event_devices::{KeyCode, RelativeAxisCode};
 
 use crate::actions::ButtonPress;
@@ -24,9 +24,9 @@ pub const GAIN: f64 = 1.4;
 
 pub const POLL: f64 = 0.008;
 
-pub const SWAP: bool = false;
-pub const FLIP_X: bool = false;
-pub const FLIP_Y: bool = false;
+pub const AXIS_ORDER: AxisOrder = AxisOrder::SidewaysFirst;
+pub const HORIZONTAL: Direction = Direction::Normal;
+pub const VERTICAL: Direction = Direction::Normal;
 
 pub const TAP_SECONDS: f64 = 0.25;
 
@@ -65,32 +65,16 @@ enum Release {
   Lift,
 }
 
-enum AxisOrder {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AxisOrder {
   SidewaysFirst,
   DownFirst,
 }
 
-impl From<bool> for AxisOrder {
-  fn from(swap: bool) -> Self {
-    match swap {
-      true => Self::DownFirst,
-      false => Self::SidewaysFirst,
-    }
-  }
-}
-
-enum Direction {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
   Normal,
   Inverted,
-}
-
-impl From<bool> for Direction {
-  fn from(flip: bool) -> Self {
-    match flip {
-      true => Self::Inverted,
-      false => Self::Normal,
-    }
-  }
 }
 
 impl Direction {
@@ -99,15 +83,6 @@ impl Direction {
       Self::Normal => distance,
       Self::Inverted => distance.within_limits_reverse_sign(),
     })
-  }
-}
-
-impl From<bool> for Release {
-  fn from(tapped: bool) -> Self {
-    match tapped {
-      true => Self::Tap,
-      false => Self::Lift,
-    }
   }
 }
 
@@ -130,20 +105,36 @@ pub enum TouchRequest {
   FlushMotion,
 }
 
-impl Machine for Touch {
+#[doc = "Owner = the pointer owns the current touch contact"]
+#[doc = "Lifetime = 1 turn per touch sample"]
+#[doc = "Cost = 2 frames for a synthetic click"]
+#[doc = "Failure = discard motion without a contact"]
+#[doc = "Recovery = start a new stroke on contact"]
+#[doc = "Late events = flush only motion retained by the current stroke"]
+#[doc = "Authorize Initialize by touch device -> none"]
+#[doc = "Authorize AxisSample by touch device -> none"]
+#[doc = "Authorize Button by touch device -> Frame"]
+#[doc = "Authorize Contact by touch device -> Frame"]
+#[doc = "Authorize FlushMotion by input driver -> Frame"]
+#[doc = "Forbid Dispatch, Input, Run, Tell"]
+impl MultiEffectMachine for Touch {
   type Input = ();
   type State = Self;
   type Request = TouchRequest;
   type Effect = Effect;
 
-  fn initialize(_: &(), _: Option<Self>, _: &mut Queue<Effect>) -> Result<Self, Never> {
+  fn initialize(
+    _: &(),
+    _: Option<Self>,
+    _: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<Self, Never> {
     Ok(Self::default())
   }
 
   fn handle(
     mut touch: Self,
     request: TouchRequest,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Self, Never> {
     match request {
       TouchRequest::Contact { press, observed } => {
@@ -177,7 +168,7 @@ impl Touch {
     &mut self,
     press: ButtonPress,
     now: Seconds,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Effect>,
   ) -> Result<(), Never> {
     match press {
       ButtonPress::Down => {
@@ -194,7 +185,11 @@ impl Touch {
     }
   }
 
-  fn lift(&mut self, now: Seconds, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn lift(
+    &mut self,
+    now: Seconds,
+    effects: &mut impl EffectCollector<Effect>,
+  ) -> Result<(), Never> {
     match core::mem::take(&mut self.contact) {
       Contact::Lifted => Ok(()),
       Contact::Tracking(stroke) => tapped(stroke, now, effects),
@@ -249,14 +244,14 @@ impl Touch {
     }
   }
 
-  fn emit_motion(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn emit_motion(&mut self, effects: &mut impl EffectCollector<Effect>) -> Result<(), Never> {
     let (x, y) = core::mem::take(&mut self.moved);
-    let (horizontal, vertical) = match AxisOrder::from(SWAP) {
+    let (horizontal, vertical) = match AXIS_ORDER {
       AxisOrder::SidewaysFirst => (x, y),
       AxisOrder::DownFirst => (y, x),
     };
-    let Ok(across) = Direction::from(FLIP_X).apply(horizontal);
-    let Ok(down) = Direction::from(FLIP_Y).apply(vertical);
+    let Ok(across) = HORIZONTAL.apply(horizontal);
+    let Ok(down) = VERTICAL.apply(vertical);
 
     self.owed.0 += f64::from(across) * GAIN;
     self.owed.1 += f64::from(down) * GAIN;
@@ -283,7 +278,11 @@ impl Touch {
   }
 }
 
-fn tapped(stroke: Stroke, now: Seconds, effects: &mut Queue<Effect>) -> Result<(), Never> {
+fn tapped(
+  stroke: Stroke,
+  now: Seconds,
+  effects: &mut impl EffectCollector<Effect>,
+) -> Result<(), Never> {
   match tap_or_lift(stroke, now) {
     Ok(Release::Tap) => {
       let Ok(clicked) = click();
@@ -295,19 +294,39 @@ fn tapped(stroke: Stroke, now: Seconds, effects: &mut Queue<Effect>) -> Result<(
 }
 
 fn tap_or_lift(stroke: Stroke, now: Seconds) -> Result<Release, Never> {
-  let quick = now.0 - stroke.started.0 < TAP_SECONDS;
-  let still = stroke.travel < TAP_TRAVEL;
+  let elapsed = now.0 - stroke.started.0;
 
-  Ok(match (quick, still) {
-    (true, true) => Release::Tap,
-    (true, false) | (false, true) | (false, false) => Release::Lift,
-  })
+  Ok(
+    match (
+      elapsed.partial_cmp(&TAP_SECONDS),
+      stroke.travel.cmp(&TAP_TRAVEL),
+    ) {
+      (Some(Ordering::Less), Ordering::Less) => Release::Tap,
+      (None | Some(Ordering::Equal | Ordering::Greater), _)
+      | (_, Ordering::Equal | Ordering::Greater) => Release::Lift,
+    },
+  )
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
   use console_core_arithmetic::WithinLimitsAdd;
+
+  #[test]
+  fn reaching_either_tap_limit_does_not_click() {
+    for (elapsed, travel) in [(TAP_SECONDS, 0), (0.0, TAP_TRAVEL), (f64::NAN, 0)] {
+      let stroke = Stroke {
+        was: (None, None),
+        started: Seconds(0.0),
+        travel,
+      };
+      assert!(matches!(
+        tap_or_lift(stroke, Seconds(elapsed)),
+        Ok(Release::Lift)
+      ));
+    }
+  }
 
   #[test]
   fn a_quick_touch_that_stayed_still_is_a_click() {

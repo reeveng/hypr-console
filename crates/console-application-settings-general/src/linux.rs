@@ -5,11 +5,10 @@ use console_application_settings_controls::Linux;
 use console_application_settings_controls::Reading;
 use console_compositor::quick_workspace;
 use console_compositor::quick_workspace::{Assignment, Workspaces};
-use console_core_atomic_writes::{Effect, LocalFiles};
+use console_core_atomic_writes::Effect;
 use console_core_external_programs::{LocalPrograms, Program};
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
 use console_default_applications::{clock, editors, engines};
 use console_default_applications::{clock::Clock, editors::Application};
 use console_panel_user_interface::before::{LocalObservations, last, run_and_note};
@@ -117,12 +116,8 @@ impl General for Linux {
     crate::search_sources::rows()
   }
 
-  fn placement() -> Result<Option<Row>, Never> {
-    crate::window_placement::row().run(&mut (LocalPlaces, LocalFiles))
-  }
-
-  fn pointer() -> Result<Vec<Row>, Never> {
-    crate::pointer::rows()
+  fn preferences() -> Result<Vec<Row>, Never> {
+    crate::preferences::rows()
   }
 
   fn about() -> Result<Vec<Row>, Never> {

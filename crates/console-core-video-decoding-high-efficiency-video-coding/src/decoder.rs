@@ -5,7 +5,9 @@
 //! feature) that publishes finished CTB rows into the picture's shared [`Frame`]; jobs of later pictures
 //! block per row on the reference data they read, so several pictures decode concurrently.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_arithmetic::WithinLimitsAdd;
+#[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -13,6 +15,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
+use console_core_parallel_execution::{Serial, Workers};
+use console_core_synchronization::nonpoison::unpoison;
 use console_core_video_decoding_bitstream::{annexb_nals, length_prefixed_nals, unescape_rbsp};
 
 use crate::dpb::{
@@ -162,38 +166,20 @@ impl Default for Decoder {
   }
 }
 
-fn default_threads() -> core::result::Result<u64, Never> {
-  #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-  let width = match std::thread::available_parallelism() {
-    Ok(available) => {
-      let Ok(count) = fixed_index(available.get());
-      count.min(16)
-    }
-    Err(_parallelism_unavailable) => 1,
-  };
-  #[cfg(not(all(feature = "threads", not(target_arch = "wasm32"))))]
-  let width = 1;
-
-  Ok(width)
-}
-
 impl Decoder {
   pub fn new() -> core::result::Result<Self, Never> {
-    let Ok(width) = default_threads();
-    let Ok(threads) = index(width);
-    Self::with_threads(threads)
+    Self::with_workers(&Serial)
   }
 
-  pub fn with_threads(
-    threads: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> core::result::Result<Self, Never> {
+  pub fn with_workers(workers: &impl Workers) -> core::result::Result<Self, Never> {
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-    let Ok(pool) = {
-      let Ok(width) = console_core_number_conversion::fitted(threads);
-      console_concurrency::FifoPool::for_threads("hevc", width)
+    let Ok((pool, width)) = console_concurrency::FifoPool::with_workers("hevc", workers);
+    #[cfg(not(all(feature = "threads", not(target_arch = "wasm32"))))]
+    let width = {
+      let _unused = workers;
+      1_u32
     };
-    let Ok(max_in_flight) = fixed_index(threads.max(1).wrapping_add(2));
-
+    let worker_count = u64::from(width);
     Ok(Self {
       vpss: [const { None }; 16],
       spss: [const { None }; 16],
@@ -212,9 +198,23 @@ impl Decoder {
       #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
       pool,
       in_flight: VecDeque::new(),
-      max_in_flight,
+      max_in_flight: worker_count.within_limits_add(2),
       draft: DecodeQuality::Full,
     })
+  }
+
+  pub fn close(self, workers: &impl Workers) -> core::result::Result<(), Never> {
+    #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
+    match self.pool {
+      Some(pool) => {
+        let _joined = pool.close(workers);
+      }
+      None => {}
+    }
+
+    #[cfg(not(all(feature = "threads", not(target_arch = "wasm32"))))]
+    let _unused = workers;
+    Ok(())
   }
 
   pub fn from_hvcc(hvcc: &[u8]) -> Result<Self> {
@@ -865,10 +865,7 @@ fn scaling_matrices(
   )
 )]
 fn progress_lock<T>(progress: &Mutex<T>) -> core::result::Result<MutexGuard<'_, T>, Never> {
-  Ok(match progress.lock() {
-    Ok(progress_2) => progress_2,
-    Err(poisoned) => poisoned.into_inner(),
-  })
+  Ok(unpoison(progress.lock()))
 }
 
 impl DecodeStats {

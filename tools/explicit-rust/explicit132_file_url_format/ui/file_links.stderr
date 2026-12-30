@@ -1,0 +1,19 @@
+warning: interpolating a path after a file URL scheme can change the meaning of its bytes
+  --> $DIR/file_links.rs:3:21
+   |
+LL |     let _ = format!("file://{path}");
+   |                     ^^^^^^^^^^^^^^^
+   |
+   = help: build the complete URL with `console_core_file_uniform_resource_locators::url` before formatting. Use `escaped` for just the encoded path
+   = note: `#[warn(explicit132_file_url_format)]` on by default
+
+warning: interpolating a path after a file URL scheme can change the meaning of its bytes
+  --> $DIR/file_links.rs:4:21
+   |
+LL |     let _ = format!(r#"open file:///{}"#, "two words");
+   |                     ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: build the complete URL with `console_core_file_uniform_resource_locators::url` before formatting. Use `escaped` for just the encoded path
+
+warning: 2 warnings emitted
+

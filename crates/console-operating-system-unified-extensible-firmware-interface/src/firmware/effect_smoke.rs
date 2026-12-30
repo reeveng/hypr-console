@@ -6,6 +6,7 @@ use core::cell::Cell;
 use core::fmt;
 use core::ops::ControlFlow;
 
+use console_core_effect::portable::Effect;
 use console_core_effect::{Cause, Exit, Layer, Schedule};
 
 const DELAY: Duration = Duration::from_millis(10);
@@ -33,9 +34,8 @@ pub(crate) fn run() -> Result<(), UnexpectedRetry> {
   let Ok(schedule) = spaced.up_to(DELAY.within_limits_multiply(2));
   let result = console_core_effect::retry_scheduled(
     schedule,
-    &mut (),
     |unit| {
-      let ended = once(unit, &attempt, &released);
+      let Ok(ended) = once(unit, &attempt, &released);
 
       match ended {
         Exit::Success(()) => ControlFlow::Break(Ok(())),
@@ -49,7 +49,8 @@ pub(crate) fn run() -> Result<(), UnexpectedRetry> {
 
       ControlFlow::Continue(())
     },
-  );
+  )
+  .run(&mut ());
 
   match (result, elapsed.get(), released.get()) {
     (Ok(()), DELAY, 2) => Ok(()),
@@ -58,7 +59,11 @@ pub(crate) fn run() -> Result<(), UnexpectedRetry> {
 }
 
 #[must_use]
-fn once(unit: &mut (), attempt: &Cell<Attempt>, released: &Cell<u8>) -> Exit<(), Attempt> {
+fn once(
+  unit: &mut (),
+  attempt: &Cell<Attempt>,
+  released: &Cell<u8>,
+) -> Result<Exit<(), Attempt>, console_core_never::Never> {
   let Ok(layer) = Layer::scoped(
     |_: &mut ()| Ok(attempt.replace(Attempt::Available)),
     |_, _: &Exit<(), Attempt>| {
@@ -68,7 +73,7 @@ fn once(unit: &mut (), attempt: &Cell<Attempt>, released: &Cell<u8>) -> Exit<(),
     },
   );
 
-  layer.provide(unit, |_, service| {
+  Ok(layer.provide(unit, |_, service| {
     let Ok(outcome) = service.service();
 
     match outcome {
@@ -76,5 +81,5 @@ fn once(unit: &mut (), attempt: &Cell<Attempt>, released: &Cell<u8>) -> Exit<(),
       Attempt::Available => Exit::Success(()),
       Attempt::Finished => Exit::Failure(Cause::Fail(Attempt::Finished)),
     }
-  })
+  }))
 }

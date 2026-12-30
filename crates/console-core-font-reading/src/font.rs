@@ -9,6 +9,7 @@ use console_core_font_types::{
 };
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_schema::{Effect, Identity, Schema};
 
 #[derive(Clone)]
 pub enum FileRef<'a> {
@@ -207,14 +208,15 @@ impl<'a> FontRef<'a> {
     Ok(fonts)
   }
 
-  fn record(&self, tag: Tag) -> Result<Option<&'a TableRecord>, Never> {
+  pub(crate) fn record(&self, tag: Tag) -> Result<Option<&'a TableRecord>, Never> {
     let Ok(records) = self.table_directory.table_records();
 
     Ok(match self.order {
       TableOrder::Sorted => match records.binary_search_by(|record| {
         let Ok(found) = record.tag();
 
-        found.cmp(&tag)
+        let Ok(order) = Identity::<Tag>::SCHEMA.compare(&found, &tag);
+        order
       }) {
         Ok(position) => {
           let Ok(position_2) = fitted::<_, u64>(position);
@@ -224,11 +226,15 @@ impl<'a> FontRef<'a> {
         }
         Err(_insertion_position) => None,
       },
-      TableOrder::Unsorted => records.iter().find(|record| {
-        let Ok(found) = record.tag();
-
-        found == tag
-      }),
+      TableOrder::Unsorted => {
+        let Ok(record) = Identity::<Tag>::SCHEMA
+          .first_by_key(records, &tag, |record| {
+            let Ok(found) = record.tag();
+            found
+          })
+          .run(&mut ());
+        record
+      }
     })
   }
 

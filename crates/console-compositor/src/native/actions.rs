@@ -3,7 +3,6 @@
 use super::shell::ClientWindow;
 use super::*;
 use crate::{Coordinates, DispatchResult, Operation, WindowAction, WindowChange};
-use console_core_iteration::reject::*;
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
@@ -120,35 +119,27 @@ pub(crate) fn result(outcome: Result<(), Error>) -> Result<DispatchResult, Never
 
 #[doc = "Resolve a stack before moving its first tile. Reinsertion changes geometry and focus while window identifiers stay stable."]
 pub(crate) fn run_steps(at: &Path, steps: &[Step]) -> Result<(), Error> {
-  let batch = match steps {
-    [_, _, ..] => steps.iter().all(|step| matches!(step, Step::Beside(..))),
-    _ => false,
-  };
+  match steps {
+    [Step::Beside(..), Step::Beside(..), remaining @ ..] => {
+      for step in remaining {
+        match step {
+          Step::Beside(..) => {}
+          _ => return run_separately(at, steps),
+        }
+      }
 
-  match BesideBatch::from(batch) {
-    BesideBatch::Yes => return place_beside_batch(at, steps),
-    BesideBatch::No => {}
+      place_beside_batch(at, steps)
+    }
+    _ => run_separately(at, steps),
   }
+}
 
+fn run_separately(at: &Path, steps: &[Step]) -> Result<(), Error> {
   for step in steps {
     run_one(at, step)?;
   }
 
   Ok(())
-}
-
-enum BesideBatch {
-  Yes,
-  No,
-}
-
-impl From<bool> for BesideBatch {
-  fn from(all_beside: bool) -> Self {
-    match all_beside {
-      true => Self::Yes,
-      false => Self::No,
-    }
-  }
 }
 
 fn place_beside_batch(at: &Path, steps: &[Step]) -> Result<(), Error> {
@@ -259,11 +250,16 @@ impl Shell {
         let list = self.workspaces()?;
         let used: std::collections::BTreeSet<_> = list
           .iter()
-          .reject(|workspace| workspace.windows == Some(0))
-          .map(|workspace| workspace.id)
+          .filter_map(|workspace| match workspace.windows {
+            Some(0) => None,
+            Some(_) | None => Some(workspace.id),
+          })
           .collect();
         let id = (1..=u32::MAX)
-          .find(|number| !used.contains(&i64::from(*number)))
+          .find_map(|number| match used.get(&i64::from(number)) {
+            Some(_) => None,
+            None => Some(number),
+          })
           .ok_or(Error::InvalidWorkspace)?;
         let number = std::num::NonZeroU32::new(id).ok_or(Error::InvalidWorkspace)?;
         let Ok(workspace) = ControlWorkspace::number(number);

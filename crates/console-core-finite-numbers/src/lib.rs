@@ -237,17 +237,28 @@ impl fmt::Display for ParseError {
 
 impl core::error::Error for ParseError {}
 
+fn parse_number(said: &str) -> Result<(f64, FiniteF64), ParseError> {
+  let read = said.parse::<f64>().map_err(ParseError::NotANumber)?;
+  let Ok(held) = FiniteF64::of(read);
+
+  match held {
+    Some(number) => Ok((read, number)),
+    None => Err(ParseError::NotFinite),
+  }
+}
+
+#[doc = "Read a finite scalar while preserving the sign of zero, including signed underflow."]
+pub fn parse_f64(said: &str) -> Result<f64, ParseError> {
+  let (read, _) = parse_number(said)?;
+  Ok(read)
+}
+
 impl FromStr for FiniteF64 {
   type Err = ParseError;
 
   fn from_str(said: &str) -> Result<FiniteF64, ParseError> {
-    let read = said.parse::<f64>().map_err(ParseError::NotANumber)?;
-    let Ok(held) = FiniteF64::of(read);
-
-    match held {
-      Some(number) => Ok(number),
-      None => Err(ParseError::NotFinite),
-    }
+    let (_, number) = parse_number(said)?;
+    Ok(number)
   }
 }
 
@@ -271,6 +282,7 @@ mod tests {
   #[test]
   fn text_that_names_no_finite_number_is_a_parse_error() {
     for said in ["NaN", "nan", "inf", "-inf", "infinity", "1e400"] {
+      assert_eq!(parse_f64(said), Err(ParseError::NotFinite), "{said}");
       assert_eq!(
         said.parse::<FiniteF64>(),
         Err(ParseError::NotFinite),
@@ -283,6 +295,14 @@ mod tests {
       Err(ParseError::NotANumber(_))
     ));
     assert_eq!("2.5".parse::<FiniteF64>().map(f64::from), Ok(2.5));
+  }
+
+  #[test]
+  fn raw_scalars_keep_the_sign_of_zero() {
+    for said in ["-0", "-1e-500"] {
+      assert_eq!(parse_f64(said).map(f64::to_bits), Ok((-0.0_f64).to_bits()));
+      assert_eq!(said.parse::<FiniteF64>(), Ok(FiniteF64::ZERO));
+    }
   }
 
   #[test]

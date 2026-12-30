@@ -126,7 +126,7 @@ impl<'a> Hdmx<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Hdmx::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Hdmx::MIN_SIZE;
 
 impl Default for Hdmx<'_> {
     fn default() -> Self {

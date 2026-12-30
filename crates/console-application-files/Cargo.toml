@@ -29,6 +29,10 @@ name = "console-screenshot"
 path = "src/bin/console-screenshot.rs"
 
 [dependencies]
+console-core-search.workspace = true
+console-core-operation-slots.workspace = true
+console-core-effect.workspace = true
+console-core-directory-listing.workspace = true
 console-core-arithmetic.workspace = true
 console-core-time.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
@@ -61,6 +65,7 @@ console-panel-user-interface.workspace = true
 console-response-times.workspace = true
 console-operating-system.workspace = true
 console-core-state-machine.workspace = true
+console-core-synchronization.workspace = true
 console-actor.workspace = true
 
 [dev-dependencies]

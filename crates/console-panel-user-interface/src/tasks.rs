@@ -35,26 +35,27 @@
 //! with it, and what can be done is to stop it: "Stop Downloading A Song?",
 //! asked rather than done, because the press that reaches it is the one beside
 //! the press that started it. A card can also ask to interrupt a task.
-//! [`TaskEvent::Interrupt`] records the request, and the command is
-//! told to stop by the [`ProcessIdentity`] it was given when it began -- a value
-//! in the state like any other, since the inode in it is that one process's
-//! for as long as the machine is up. An interrupt that arrives before the
-//! command has begun is kept and said when it does, and one that arrives twice
-//! insists. A task is a fork, so what it started goes with it, and it is bound
-//! to the thread that waits on it rather than let go: an orphaned yt-dlp after
+//! [`Tasks`] routes [`TaskEvent::Interrupt`] to each matching [`Process`].
+//! Each process remembers early stops until it receives its [`ProcessIdentity`]
+//! and escalates independently. A task is a fork, so what it started goes
+//! with it. The fork is bound to the thread that waits on it. An orphaned yt-dlp after
 //! the panel's host has gone is a download no row can see or stop.
 //!
 //! The host keeps running tasks across panel openings so their rows can still
 //! show progress and offer a way to stop them.
 
 use console_actor::{Actor, SendError};
+use console_concurrency::{LatestReceiver, LatestSender};
 use console_core_external_programs::PrivateLine;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_state_machine::process::{self, Process};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, SingleEffectMachine,
+};
 use console_notifications_client::Application;
 use console_notifications_client::saying::LiveNotification;
-use console_operating_system::program_lifetime::ProcessIdentity;
+use console_operating_system::program_lifetime::{Forked, ProcessIdentity};
 use console_operating_system::program_runtime::commands::{self, Linux, Timing};
 use console_program_contract::{Answer, Command, ExitStatus, Notification};
 use console_program_lifetime::{Insistence, Interruption};
@@ -69,6 +70,35 @@ use crate::page::{
 pub const STOP: &str = "Stop";
 
 pub type Reply = Retained<dyn Fn(&Answer) -> Result<Option<Notification>, Never> + Send + Sync>;
+
+#[doc = "One panel row keeps its latest completed answer across redraws. Running tasks remain owned by Tasks."]
+pub struct TaskFeedback<T> {
+  latest: LatestReceiver<T>,
+  reply: Reply,
+}
+
+impl<T: Copy + Send + 'static> TaskFeedback<T> {
+  pub fn new(status: fn(&Answer) -> Result<T, Never>) -> Result<Self, Never> {
+    let Ok((sender, latest)) = LatestSender::pair();
+    let Ok(reply) = retained(
+      move |answer: &Answer| -> Result<Option<Notification>, Never> {
+        let Ok(value) = status(answer);
+        let Ok(()) = sender.replace(value);
+        Ok(None)
+      },
+    );
+    Ok(Self { latest, reply })
+  }
+
+  pub fn task(&self, command: Command) -> Result<Task, Never> {
+    let Ok(reply) = retained_reply(&self.reply);
+    Task::responding(command, reply)
+  }
+
+  pub fn status(&self) -> Result<Option<T>, Never> {
+    self.latest.try_current()
+  }
+}
 
 pub type InProgress = Actor<Tasks>;
 
@@ -90,7 +120,10 @@ pub enum Speaks {
 impl Task {
   pub fn of(command: Command) -> Result<Task, Never> {
     let Ok(then) = nothing_to_reply();
+    Self::responding(command, then)
+  }
 
+  fn responding(command: Command, then: Reply) -> Result<Task, Never> {
     Ok(Task {
       command,
       input: None,
@@ -136,8 +169,7 @@ impl Task {
 pub struct Started {
   pub command: Command,
   pub row: Command,
-  pub identity: Option<ProcessIdentity>,
-  pub interruption: Interruption,
+  process: Process<ProcessIdentity>,
 }
 
 impl Started {
@@ -145,9 +177,24 @@ impl Started {
     Ok(Started {
       command,
       row,
-      identity: None,
-      interruption: Interruption::None,
+      process: Process::Idle,
     })
+  }
+
+  fn dispatch(
+    &mut self,
+    request: process::Request<ProcessIdentity>,
+    effects: &mut impl EffectCollector<TaskEffect>,
+  ) -> Result<(), Never> {
+    let Ok(effect) = self.process.observe(request);
+
+    match effect {
+      Some(process::Effect::Spawn) => effects.offer(TaskEffect::Run(self.clone())),
+      Some(process::Effect::Interrupt(identity, insistence)) => {
+        effects.offer(TaskEffect::Interrupt(identity, insistence))
+      }
+      None => Ok(()),
+    }
   }
 }
 
@@ -194,6 +241,75 @@ impl EffectDependencies for TaskEffect {
 }
 
 impl Running {
+  fn start(
+    &mut self,
+    Started { command, row, .. }: Started,
+    effects: &mut impl EffectCollector<TaskEffect>,
+  ) -> Result<(), Never> {
+    let Ok(already) = self.running(&command);
+
+    match already {
+      Progress::Running => return Ok(()),
+      Progress::Idle => {}
+    }
+
+    let Ok(mut started) = Started::of(command, row);
+    let Ok(()) = started.dispatch(process::Request::Start, effects);
+    self.started.push(started);
+    Ok(())
+  }
+
+  fn began(
+    &mut self,
+    began: Began,
+    effects: &mut impl EffectCollector<TaskEffect>,
+  ) -> Result<(), Never> {
+    match self
+      .started
+      .iter_mut()
+      .find(|task| task.command == began.command)
+    {
+      Some(task) => task.dispatch(process::Request::Started(began.identity), effects),
+      None => Ok(()),
+    }
+  }
+
+  fn interrupt(
+    &mut self,
+    command: &Command,
+    effects: &mut impl EffectCollector<TaskEffect>,
+  ) -> Result<(), Never> {
+    for started in self
+      .started
+      .iter_mut()
+      .reject(|task| ![&task.command, &task.row].contains(&command))
+    {
+      let Ok(()) = started.dispatch(process::Request::Stop, effects);
+    }
+
+    Ok(())
+  }
+
+  fn end(
+    &mut self,
+    ended: Ended,
+    effects: &mut impl EffectCollector<TaskEffect>,
+  ) -> Result<(), Never> {
+    let started = match self
+      .started
+      .iter_mut()
+      .find(|task| task.command == ended.answer.command)
+    {
+      Some(active) => active,
+      None => return Ok(()),
+    };
+    let Ok(()) = started.dispatch(process::Request::Exited, effects);
+    self
+      .started
+      .retain(|task| task.process != Process::Finished);
+    effects.offer_all(ended.notification.map(TaskEffect::Notify))
+  }
+
   pub fn running(&self, command: &Command) -> Result<Progress, Never> {
     Ok(Progress::from(
       self
@@ -210,16 +326,18 @@ impl Running {
   }
 
   pub fn answered(&self, answer: Answer) -> Result<Answer, Never> {
-    let interruption = self
+    let task = match self
       .started
       .iter()
       .find(|started| started.command == answer.command)
-      .map(|started| started.interruption);
+    {
+      Some(started) => started,
+      None => return Ok(answer),
+    };
+    let Ok(interruption) = task.process.interruption();
     let Ok(status) = match interruption {
-      Some(Interruption::Requested | Interruption::Insisting) => {
-        answer.status.after_interrupting()
-      }
-      Some(Interruption::None) | None => Ok(answer.status),
+      Interruption::Requested | Interruption::Insisting => answer.status.after_interrupting(),
+      Interruption::None => Ok(answer.status),
     };
 
     Ok(Answer { status, ..answer })
@@ -228,7 +346,18 @@ impl Running {
 
 pub struct Tasks;
 
-impl Machine for Tasks {
+#[doc = "Owner = Panel process supervisor"]
+#[doc = "Lifetime = 1 supervisor session"]
+#[doc = "Cost = 1 active process per distinct command"]
+#[doc = "Failure = A process outcome can notify the user and release the running entry."]
+#[doc = "Recovery = An ended command can be started again."]
+#[doc = "Late events = Unmatched process reports are ignored. A pending stop follows a new process identity."]
+#[doc = "Authorize Initialize by supervisor -> none"]
+#[doc = "Authorize Start by task control -> Run"]
+#[doc = "Authorize Began by process launcher -> Interrupt"]
+#[doc = "Authorize Interrupt by task control -> Interrupt"]
+#[doc = "Authorize Ended by process monitor -> Notify"]
+impl MultiEffectMachine for Tasks {
   type Input = ();
   type State = Running;
   type Request = TaskEvent;
@@ -237,7 +366,7 @@ impl Machine for Tasks {
   fn initialize(
     _input: &(),
     previous: Option<Running>,
-    _effects: &mut Queue<TaskEffect>,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Running, Never> {
     Ok(match previous {
       Some(running) => running,
@@ -246,111 +375,19 @@ impl Machine for Tasks {
   }
 
   fn handle(
-    state: Running,
+    mut state: Running,
     request: TaskEvent,
-    effects: &mut Queue<TaskEffect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Running, Never> {
-    match request {
-      TaskEvent::Start(started) => start(state, started, effects),
-      TaskEvent::Began(began) => begin(state, began, effects),
-      TaskEvent::Interrupt(command) => interrupt(state, &command, effects),
-      TaskEvent::Ended(ended) => end(state, ended, effects),
-    }
+    let Ok(()) = match request {
+      TaskEvent::Start(started) => state.start(started, effects),
+      TaskEvent::Began(began) => state.began(began, effects),
+      TaskEvent::Interrupt(command) => state.interrupt(&command, effects),
+      TaskEvent::Ended(ended) => state.end(ended, effects),
+    };
+
+    Ok(state)
   }
-}
-
-fn start(
-  state: Running,
-  started: Started,
-  effects: &mut Queue<TaskEffect>,
-) -> Result<Running, Never> {
-  let Ok(already) = state.running(&started.command);
-
-  match already {
-    Progress::Running => Ok(state),
-    Progress::Idle => {
-      let Ok(()) = effects.offer(TaskEffect::Run(started.clone()));
-      let mut running = state;
-
-      running.started.push(started);
-
-      Ok(running)
-    }
-  }
-}
-
-fn begin(
-  state: Running,
-  began: Began,
-  effects: &mut Queue<TaskEffect>,
-) -> Result<Running, Never> {
-  let mut running = state;
-
-  for started in running
-    .started
-    .iter_mut()
-    .reject(|started| started.command != began.command)
-  {
-    started.identity = Some(began.identity);
-
-    match started.interruption {
-      Interruption::None => {}
-      Interruption::Requested => {
-        let Ok(()) = effects.offer(TaskEffect::Interrupt(began.identity, Insistence::Ask));
-      }
-      Interruption::Insisting => {
-        let Ok(()) = effects.offer(TaskEffect::Interrupt(began.identity, Insistence::Insist));
-      }
-    }
-  }
-
-  Ok(running)
-}
-
-fn interrupt(
-  state: Running,
-  command: &Command,
-  effects: &mut Queue<TaskEffect>,
-) -> Result<Running, Never> {
-  let mut running = state;
-
-  for started in running
-    .started
-    .iter_mut()
-    .reject(|started| ![&started.command, &started.row].contains(&command))
-  {
-    let Ok((insistence, interruption)) = started.interruption.again();
-
-    started.interruption = interruption;
-
-    match started.identity {
-      Some(identity) => {
-        let Ok(()) = effects.offer(TaskEffect::Interrupt(identity, insistence));
-      }
-      None => {}
-    }
-  }
-
-  Ok(running)
-}
-
-fn end(
-  mut state: Running,
-  ended: Ended,
-  effects: &mut Queue<TaskEffect>,
-) -> Result<Running, Never> {
-  state
-    .started
-    .retain(|task| task.command != ended.answer.command);
-
-  match ended.notification {
-    Some(notification) => {
-      let Ok(()) = effects.offer(TaskEffect::Notify(notification));
-    }
-    None => {}
-  }
-
-  Ok(state)
 }
 
 pub fn shown(rows: Vec<Row>, running: &Running) -> Result<Vec<Row>, Never> {
@@ -646,13 +683,7 @@ fn carry(
   Ok(())
 }
 
-fn run(
-  tasks: &Actor<Tasks>,
-  started: Started,
-  (then, speaks, application): (&Reply, Speaks, Application),
-  input: Option<PrivateLine>,
-) -> Result<(), Never> {
-  let tasks_2 = tasks.clone();
+fn retained_reply(then: &Reply) -> Result<Reply, Never> {
   #[cfg_attr(
     dylint_lib = "explicit081_no_shared_ownership",
     expect(
@@ -660,7 +691,18 @@ fn run(
       reason = "a public task completion closure remains registered for later commands while this worker retains its own invocation"
     )
   )]
-  let then_2 = then.clone();
+  let retained = then.clone();
+  Ok(retained)
+}
+
+fn run(
+  tasks: &Actor<Tasks>,
+  started: Started,
+  (then, speaks, application): (&Reply, Speaks, Application),
+  input: Option<PrivateLine>,
+) -> Result<(), Never> {
+  let tasks_2 = tasks.clone();
+  let Ok(then_2) = retained_reply(then);
   let command = started.command.clone();
 
   let submitted = crate::background_work::Pool::run(
@@ -778,6 +820,16 @@ impl Reporter for TaskOutput {
   }
 }
 
+fn launch(command: &Command, input: Option<PrivateLine>) -> std::io::Result<Forked> {
+  let Ok(mut platform) = Linux::new(Timing::Background);
+  let invocation = console_program_runtime::commands::resolve(command).run(&mut platform)?;
+
+  match input {
+    Some(line) => commands::fork_private(&invocation, line).run(&mut platform),
+    None => commands::fork(&invocation, Streams::COLLECT).run(&mut platform),
+  }
+}
+
 fn ran(
   tasks: &Actor<Tasks>,
   command: &Command,
@@ -785,16 +837,8 @@ fn ran(
   application: Application,
   input: Option<PrivateLine>,
 ) -> Result<Answer, Never> {
-  let Ok(mut platform) = Linux::new(Timing::Background);
-  let starting = match console_program_runtime::commands::resolve(command).run(&mut platform) {
-    Ok(invocation) => match input {
-      Some(line) => commands::fork_private(&invocation, line).run(&mut platform),
-      None => commands::fork(&invocation, Streams::COLLECT).run(&mut platform),
-    },
-    Err(fault) => Err(fault),
-  };
-  let started = match starting {
-    Ok(started) => started,
+  let started = match launch(command, input) {
+    Ok(child) => child,
     Err(fault) => return failed(command, fault),
   };
   let Ok(identity) = started.identity();
@@ -865,6 +909,23 @@ mod tests {
 
   fn said(summary: &str) -> Result<Notification, Never> {
     Notification::of(summary)
+  }
+
+  #[test]
+  fn task_feedback_keeps_the_latest_answer_across_row_rebuilds() {
+    let Ok(feedback) = TaskFeedback::new(|answer| Ok(answer.status));
+    assert_eq!(feedback.status(), Ok(None));
+
+    for status in [ExitStatus::Interrupt, ExitStatus::Success] {
+      let Ok(command) = pairing("device");
+      let Ok(answer) = answered(&command, status);
+      let Ok(task) = feedback.task(command);
+      let Ok(notice) = (task.then)(&answer);
+      assert!(notice.is_none());
+    }
+
+    assert_eq!(feedback.status(), Ok(Some(ExitStatus::Success)));
+    assert_eq!(feedback.status(), Ok(Some(ExitStatus::Success)));
   }
 
   fn an_identity() -> Result<ProcessIdentity, Failure> {
@@ -1023,12 +1084,7 @@ mod tests {
   #[test]
   fn a_second_press_while_the_first_runs_starts_nothing() {
     let Ok(one) = pairing("A");
-    let started = Started {
-      command: one.clone(),
-      row: one.clone(),
-      identity: None,
-      interruption: Interruption::None,
-    };
+    let Ok(started) = Started::of(one.clone(), one);
     assert_eq!(
       TaskEffect::Run(started.clone()).services(),
       Ok([Service::Process, Service::Panels].as_slice())
@@ -1040,28 +1096,27 @@ mod tests {
         TaskEvent::Start(started.clone()),
       ],
     );
+    let launching = Started {
+      process: Process::Launching(Interruption::None),
+      ..started
+    };
 
     assert_eq!(
       said.on(0),
-      Ok(Some([TaskEffect::Run(started.clone())].as_slice()))
+      Ok(Some([TaskEffect::Run(launching.clone())].as_slice()))
     );
     assert_eq!(
       said.on(1),
       Ok(Some([].as_slice())),
       "the same command was started twice at once"
     );
-    assert_eq!(said.state.started, vec![started]);
+    assert_eq!(said.state.started, vec![launching]);
   }
 
   #[test]
   fn once_it_has_answered_it_can_be_pressed_again() -> Result<(), Failure> {
     let Ok(one) = pairing("A");
-    let started = Started {
-      command: one.clone(),
-      row: one.clone(),
-      identity: None,
-      interruption: Interruption::None,
-    };
+    let Ok(started) = Started::of(one.clone(), one.clone());
     let Ok(answer) = answered(&one, ExitStatus::Success);
     let Ok(said) = console_core_state_machine::run::<Tasks>(
       &(),
@@ -1071,11 +1126,12 @@ mod tests {
           answer,
           notification: None,
         }),
-        TaskEvent::Start(started.clone()),
+        TaskEvent::Start(started),
       ],
     );
 
-    assert_eq!(said.on(2), Ok(Some([TaskEffect::Run(started)].as_slice())));
+    assert_eq!(said.on(2), said.on(0));
+    assert_eq!(said.state.running(&one), Ok(Progress::Running));
 
     Ok(())
   }
@@ -1084,18 +1140,8 @@ mod tests {
   fn two_devices_pair_apart() {
     let Ok(one) = pairing("A");
     let Ok(other) = pairing("B");
-    let first = Started {
-      command: one.clone(),
-      row: one,
-      identity: None,
-      interruption: Interruption::None,
-    };
-    let second = Started {
-      command: other.clone(),
-      row: other,
-      identity: None,
-      interruption: Interruption::None,
-    };
+    let Ok(first) = Started::of(one.clone(), one);
+    let Ok(second) = Started::of(other.clone(), other);
     let Ok(said) = console_core_state_machine::run::<Tasks>(
       &(),
       &[
@@ -1104,9 +1150,16 @@ mod tests {
       ],
     );
 
+    let launching = |task: Started| Started {
+      process: Process::Launching(Interruption::None),
+      ..task
+    };
     assert_eq!(
       said.effects(),
-      Ok(vec![TaskEffect::Run(first), TaskEffect::Run(second)])
+      Ok(vec![
+        TaskEffect::Run(launching(first)),
+        TaskEffect::Run(launching(second))
+      ])
     );
   }
 
@@ -1117,13 +1170,9 @@ mod tests {
     let first = row_for(&one)?;
     let second = row_for(&other)?;
     let rows = vec![first, second];
+    let Ok(started) = Started::of(one.clone(), one);
     let running = Running {
-      started: vec![Started {
-        command: one.clone(),
-        row: one.clone(),
-        identity: None,
-        interruption: Interruption::None,
-      }],
+      started: vec![started],
     };
     let Ok(shown) = shown(rows.clone(), &running);
     let lit = shown.first().ok_or("no first row")?;
@@ -1152,13 +1201,9 @@ mod tests {
   -> Result<(), Failure> {
     let Ok(plain) = pairing("A");
     let Ok(typed) = with_a_pin("A");
+    let Ok(started) = Started::of(typed, plain.clone());
     let running = Running {
-      started: vec![Started {
-        command: typed,
-        row: plain.clone(),
-        identity: None,
-        interruption: Interruption::None,
-      }],
+      started: vec![started],
     };
     let row = row_for(&plain)?;
     let Ok(shown) = shown(vec![row], &running);
@@ -1210,15 +1255,8 @@ mod tests {
       Program::Sh,
       &["-c", "echo one; echo two; echo why >&2; exit 3"],
     );
-    let Ok(started) = sent(
-      &kept.actor,
-      TaskEvent::Start(Started {
-        command: talking.clone(),
-        row: talking.clone(),
-        identity: None,
-        interruption: Interruption::None,
-      }),
-    );
+    let Ok(task) = Started::of(talking.clone(), talking.clone());
+    let Ok(started) = sent(&kept.actor, TaskEvent::Start(task));
     let Ok(answer) = ran(
       &kept.actor,
       &talking,
@@ -1371,6 +1409,98 @@ mod tests {
   }
 
   #[test]
+  fn stopping_a_shared_row_escalates_each_process_independently() -> Result<(), Failure> {
+    let Ok(row) = pairing("shared");
+    let Ok(one) = pairing("A");
+    let Ok(other) = pairing("B");
+    let Ok(first) = Started::of(one.clone(), row.clone());
+    let Ok(second) = Started::of(other.clone(), row.clone());
+    let a = an_identity()?;
+    let b = an_identity()?;
+    let Ok(answer) = answered(&one, ExitStatus::Interrupt);
+    let Ok(trace) = console_core_state_machine::run::<Tasks>(
+      &(),
+      &[
+        TaskEvent::Start(first),
+        TaskEvent::Start(second),
+        TaskEvent::Interrupt(one.clone()),
+        TaskEvent::Began(Began {
+          command: other,
+          identity: b,
+        }),
+        TaskEvent::Began(Began {
+          command: one,
+          identity: a,
+        }),
+        TaskEvent::Interrupt(row.clone()),
+        TaskEvent::Ended(Ended {
+          answer,
+          notification: None,
+        }),
+        TaskEvent::Interrupt(row),
+      ],
+    );
+
+    assert_eq!(trace.on(2), Ok(Some([].as_slice())));
+    assert_eq!(trace.on(3), Ok(Some([].as_slice())));
+    assert_eq!(
+      trace.on(4),
+      Ok(Some([TaskEffect::Interrupt(a, Insistence::Ask)].as_slice()))
+    );
+    assert_eq!(
+      trace.on(5),
+      Ok(Some(
+        [
+          TaskEffect::Interrupt(a, Insistence::Insist),
+          TaskEffect::Interrupt(b, Insistence::Ask),
+        ]
+        .as_slice()
+      ))
+    );
+    assert_eq!(trace.on(6), Ok(Some([].as_slice())));
+    assert_eq!(
+      trace.on(7),
+      Ok(Some(
+        [TaskEffect::Interrupt(b, Insistence::Insist)].as_slice()
+      ))
+    );
+    assert_eq!(trace.state.started.len(), 1);
+    Ok(())
+  }
+
+  #[test]
+  fn a_failed_launch_releases_its_row_and_delivers_one_notification() -> Result<(), Failure> {
+    let Ok(command) = pairing("A");
+    let Ok(task) = Started::of(command.clone(), command.clone());
+    let Ok(answer) = answered(&command, ExitStatus::Failure(None));
+    let Ok(notice) = said("Pairing failed");
+    let ended = TaskEvent::Ended(Ended {
+      answer,
+      notification: Some(notice.clone()),
+    });
+    let identity = an_identity()?;
+    let Ok(trace) = console_core_state_machine::run::<Tasks>(
+      &(),
+      &[
+        TaskEvent::Start(task),
+        TaskEvent::Interrupt(command.clone()),
+        ended.clone(),
+        ended,
+        TaskEvent::Began(Began { command, identity }),
+      ],
+    );
+
+    assert_eq!(
+      trace.on(2),
+      Ok(Some([TaskEffect::Notify(notice)].as_slice()))
+    );
+    assert_eq!(trace.on(3), Ok(Some([].as_slice())));
+    assert_eq!(trace.on(4), Ok(Some([].as_slice())));
+    assert!(trace.state.started.is_empty());
+    Ok(())
+  }
+
+  #[test]
   fn interrupting_what_is_not_running_does_nothing() {
     let Ok(one) = pairing("A");
     let Ok(said) = console_core_state_machine::run::<Tasks>(&(), &[TaskEvent::Interrupt(one)]);
@@ -1384,15 +1514,10 @@ mod tests {
   -> Result<(), Failure> {
     let Ok(one) = pairing("A");
     let Ok(started) = Started::of(one.clone(), one.clone());
-    let asked = Running {
-      started: vec![Started {
-        interruption: Interruption::Requested,
-        ..started.clone()
-      }],
-    };
-    let unasked = Running {
-      started: vec![started],
-    };
+    let Ok(launch) = Tasks::transition(Running::default(), TaskEvent::Start(started));
+    let unasked = launch.state;
+    let Ok(stop) = Tasks::transition(unasked.clone(), TaskEvent::Interrupt(one.clone()));
+    let asked = stop.state;
     let Ok(cut_short) = answered(&one, ExitStatus::Failure(None));
     let Ok(finished) = answered(&one, ExitStatus::Success);
 

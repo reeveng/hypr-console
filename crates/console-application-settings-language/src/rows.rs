@@ -7,6 +7,7 @@ use console_core_computer_concepts::Equality;
 
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
+use console_core_schema::Schema;
 use console_panel_user_interface::page::{Aside, Handler, NOW, Row};
 
 pub fn dictation_rows(language: &str, back: impl Chosen) -> Result<Vec<Row>, Never> {
@@ -24,7 +25,9 @@ pub fn dictation_rows_with<P: crate::LanguageSettings>(
   let Ok(naming) = Row::naming(&listens, Aside(""));
   let mut rows = vec![way_back, naming];
 
-  for offered in &console_input_dictation::languages::EVERY {
+  let Ok(choices) = crate::DICTATION.schema.describe();
+
+  for offered in choices {
     let mark = match Equality::from(offered.key == language) {
       Equality::Equal => NOW,
       Equality::Unequal => "",
@@ -45,12 +48,8 @@ pub fn dictation_rows_with<P: crate::LanguageSettings>(
 }
 
 pub fn dictation_says(language: &str) -> Result<String, Never> {
-  let known = console_input_dictation::languages::one(language)?;
-
-  Ok(match known.map(|found| found.says.to_string()) {
-    Some(says) => says,
-    None => String::new(),
-  })
+  let Ok(label) = crate::DICTATION.schema.label_for(language);
+  Ok(label.map_or_else(String::new, str::to_owned))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

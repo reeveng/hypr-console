@@ -50,16 +50,15 @@ path = "src/lib.rs"
 [dependencies.euclid]
 version = "0.22"
 
-[dependencies.console-core-curve-geometry]
-path = "../console-core-curve-geometry"
+[dependencies.kurbo]
+path = "../../crates/console-core-curve-geometry-compatibility"
 
 [dependencies.num-traits]
 version = "0.2"
 
-[dependencies.palette]
-version = "0.7"
+[dependencies.console-core-color]
+path = "../../crates/console-core-color"
 default-features = false
-features = ["std"]
 
 [dependencies.rand]
 version = "0.10.3"

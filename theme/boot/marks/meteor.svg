@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="-4 -4 320 320" fill="currentColor">
+  <title>Meteor</title>
+  <style>
+    .meteor-star { fill: #fff1d2 }
+    .meteor-upper { fill: #ffcc51 }
+    .meteor-middle { fill: #ff742e }
+    .meteor-lower { fill: #ef3940 }
+  </style>
+  <path class="meteor-star" fill-rule="evenodd" d="M238 10A64 64 0 1 1 238 138A64 64 0 1 1 238 10ZM238 26Q233 68 191 74Q233 79 238 122Q243 79 286 74Q243 68 238 26Z"/>
+  <path class="meteor-upper" d="M5 219C5 130 127 111 158 32C146 133 58 135 5 219Z"/>
+  <path class="meteor-middle" d="M18 269C17 176 154 153 162 87C196 187 55 197 18 269Z"/>
+  <path class="meteor-lower" d="M69 297C75 207 189 195 190 140C231 228 141 227 69 297Z"/>
+</svg>

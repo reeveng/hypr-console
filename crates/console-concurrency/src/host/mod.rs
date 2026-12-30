@@ -46,7 +46,7 @@ use std::thread;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_parallel_execution::{Failed, Worker, WorkerState, Workers};
+use console_core_parallel_execution::{Failed, ScopedThreads, Worker, WorkerState, Workers};
 
 mod fifo;
 mod inbox;
@@ -54,7 +54,7 @@ mod latest;
 mod lifecycle;
 mod work_queue;
 pub use fifo::FifoPool;
-pub use latest::{Latest, LatestValue, Unsubmitted, WorkerStopped};
+pub use latest::{Latest, LatestReceiver, LatestSender, LatestValue, Unsubmitted, WorkerStopped};
 pub use work_queue::WorkQueue;
 
 #[derive(Default)]
@@ -81,20 +81,12 @@ impl HostWorkers {
   }
 }
 
-impl Workers for &HostWorkers {
-  type StartError = std::io::Error;
-
-  fn parallelism(&self) -> Result<NonZeroU32, Never> {
-    HostWorkers::parallelism(self)
-  }
-
-  fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> std::io::Result<Worker> {
-    HostWorkers::start(self, name, work)
-  }
-}
-
 impl Workers for HostWorkers {
   type StartError = std::io::Error;
+
+  fn scoped_threads(&self) -> Result<ScopedThreads, Never> {
+    Ok(ScopedThreads::Host)
+  }
 
   fn parallelism(&self) -> Result<std::num::NonZeroU32, Never> {
     let Ok(count) = threads();
@@ -161,6 +153,11 @@ impl Cores {
     Ok(Cores { counted: limit })
   }
 
+  /// Apply a workload-specific ceiling without increasing the provider's grant.
+  pub fn up_to(self, maximum: NonZeroU32) -> Result<Cores, Never> {
+    Self::limited(self.counted.min(maximum))
+  }
+
   pub fn count(self) -> Result<NonZeroU32, Never> {
     Ok(self.counted)
   }
@@ -168,6 +165,10 @@ impl Cores {
 
 impl Workers for Cores {
   type StartError = std::io::Error;
+
+  fn scoped_threads(&self) -> Result<ScopedThreads, Never> {
+    Ok(ScopedThreads::Host)
+  }
 
   fn parallelism(&self) -> Result<NonZeroU32, Never> {
     self.count()
@@ -325,6 +326,16 @@ mod tests {
   }
 
   #[test]
+  fn an_algorithm_can_only_narrow_the_available_worker_budget() {
+    let four = NonZeroU32::MIN.within_limits_add(3);
+    let Ok(one) = Cores::one();
+    let Ok(grant) = Cores::limited(four);
+    assert_eq!(one.up_to(four), Ok(one));
+    assert_eq!(grant.up_to(NonZeroU32::MIN), Ok(one));
+    assert_eq!(grant.up_to(four), Ok(grant));
+  }
+
+  #[test]
   fn the_answers_come_back_in_the_order_the_items_went_in() -> Result<(), Failure> {
     let items: Vec<u32> = (0..500).collect();
     let Ok(cores) = Cores::limited(NonZeroU32::MIN.within_limits_add(3));
@@ -361,7 +372,7 @@ mod tests {
     let replies = for_each(cores, &[5, 0, 2, 7], effect)?;
     let empty = for_each(cores, &[], effect)?;
     assert_eq!(replies, [Ok(10), Err("zero"), Ok(4), Ok(14)]);
-    assert!(empty.is_empty());
+    assert_eq!(empty, []);
 
     Ok(())
   }
@@ -468,10 +479,11 @@ mod worker_identity {
     let Ok(bits) = id.bits();
     let mut replay = Replay(bits.to_be_bytes());
     let Ok(registry) = host.identifiers();
-    let collision = registry.reserve_identifier::<()>(&mut replay, |_| {
-      Ok(Claim::Reserved)
-    });
-    assert!(matches!(collision, Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists));
+    let collision = registry.reserve_identifier::<()>(&mut replay, |_| Ok(Claim::Reserved));
+    assert_eq!(
+      collision.err().map(|error| error.kind()),
+      Some(std::io::ErrorKind::AlreadyExists)
+    );
     let next = host.start(String::from("same"), || {})?;
     let Ok(replacement) = next.id();
     assert_ne!(id, replacement);

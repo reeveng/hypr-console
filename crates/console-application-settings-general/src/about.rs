@@ -6,6 +6,7 @@ use std::path::Path;
 
 use console_core_never::Never;
 use console_core_places::LocalPlaces;
+use console_core_schema::Text;
 use console_manifest_engine::generations::{self, Generation};
 use console_panel_user_interface::page::{Aside, Handler, Row, Subject};
 use console_panel_user_interface::tasks::Task;
@@ -117,24 +118,39 @@ fn release_tag<'a>(
     _ => return Ok(None),
   };
 
-  let valid_commit = match commit.len() {
-    40 => commit.bytes().all(|byte| byte.is_ascii_hexdigit()),
-    _ => false,
-  };
-  let matching_build = generation.is_none_or(|held| match (held.state, held.commit.len()) {
-    (generations::State::Finished, 1..) => commit.starts_with(&held.commit),
-    _ => false,
-  });
+  release_build((tag, commit), generation)
+}
 
-  Ok(
-    (match (valid_commit, matching_build) {
-      (true, true) => ["console-v", "legion-go-v"]
-        .into_iter()
-        .any(|prefix| tag.starts_with(prefix)),
-      _ => false,
-    })
-    .then_some(tag),
-  )
+struct InvalidCommit;
+
+const RELEASE_COMMIT: Text<InvalidCommit> = Text(|commit| match commit.len() {
+  40 => commit.bytes().try_for_each(|byte| match byte {
+    b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f' => Ok(()),
+    _ => Err(InvalidCommit),
+  }),
+  _ => Err(InvalidCommit),
+});
+
+fn release_build<'a>(
+  (tag, commit): (&'a str, &str),
+  generation: Option<&Generation>,
+) -> Result<Option<&'a str>, Never> {
+  let recognized = tag
+    .strip_prefix("console-v")
+    .or_else(|| tag.strip_prefix("legion-go-v"));
+
+  match (recognized, RELEASE_COMMIT.validate_str(commit)) {
+    (None, _) | (Some(_), Err(InvalidCommit)) => return Ok(None),
+    (Some(_), Ok(_)) => {}
+  }
+
+  Ok(match generation {
+    None => Some(tag),
+    Some(held) => match (held.state, held.commit.as_str()) {
+      (generations::State::Started, _) | (generations::State::Finished, "") => None,
+      (generations::State::Finished, prefix) => commit.strip_prefix(prefix).map(|_| tag),
+    },
+  })
 }
 
 fn operating_system() -> Result<String, Never> {
@@ -176,11 +192,25 @@ mod tests {
   use super::*;
 
   #[test]
-  fn a_release_marker_must_match_the_finished_generation() {
+  fn release_markers_require_a_known_prefix_and_a_full_hex_commit() {
+    let commit = "ABCDEF1234567890123456789012345678901234";
+    let tag = "legion-go-v1";
+    assert_eq!(release_build((tag, commit), None), Ok(Some(tag)));
+    assert_eq!(release_build(("other-v1", commit), None), Ok(None));
+    assert_eq!(release_build((tag, "ABCDEF"), None), Ok(None));
+    assert_eq!(
+      release_build((tag, &commit.replace('F', "G")), None),
+      Ok(None)
+    );
+  }
+
+  #[test]
+  fn a_release_marker_must_match_the_finished_generation()
+  -> Result<(), Box<dyn std::error::Error>> {
     let marker = "console-v0.1.8\n1234567890123456789012345678901234567890\n";
-    let Ok(pending) = generations::next(&[], generations::Commit("1234567"), None);
+    let pending = generations::next(&[], generations::Commit("1234567"), None)?;
     let Ok(installed) = pending.finished();
-    let Ok(later) = generations::next(&[], generations::Commit("9876543"), None);
+    let later = generations::next(&[], generations::Commit("9876543"), None)?;
     let Ok(other) = later.finished();
 
     assert_eq!(release_tag(marker, None), Ok(Some("console-v0.1.8")));
@@ -190,5 +220,6 @@ mod tests {
     );
     assert_eq!(release_tag(marker, Some(&pending)), Ok(None));
     assert_eq!(release_tag(marker, Some(&other)), Ok(None));
+    Ok(())
   }
 }

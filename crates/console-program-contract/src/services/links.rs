@@ -1,7 +1,7 @@
 //! A connection names a transport, not a trusted peer. Authentication binds
 //! that connection to a device before the directory can offer services.
 
-use super::connectivity::{Connection, Network};
+use super::connectivity::Connection;
 use super::identity::{Device, Grant};
 use console_core_computer_concepts::ByteCount;
 use console_core_effect::portable::{Effect, ScopeError, using};
@@ -70,8 +70,16 @@ pub struct Session {
   pub channel: Grant,
 }
 
-pub trait Transport: Network {
+pub trait NameResolution {
+  type Endpoint;
+  type Error;
+
   fn resolve(&mut self, name: &str, index: u32) -> Result<Option<Self::Endpoint>, Self::Error>;
+}
+
+pub trait Listening {
+  type Endpoint;
+  type Error;
 
   fn listen(
     &mut self,
@@ -82,6 +90,10 @@ pub trait Transport: Network {
   fn accept(&mut self, listener: Listener) -> Result<Option<Connection>, Self::Error>;
 
   fn close(&mut self, listener: Listener) -> Result<(), Self::Error>;
+}
+
+pub trait PeerAuthentication {
+  type Error;
 
   fn authenticate(
     &mut self,
@@ -91,7 +103,7 @@ pub trait Transport: Network {
 }
 
 #[must_use = "resolve one authorized address"]
-pub fn resolve<P: Transport>(
+pub fn resolve<P: NameResolution>(
   name: &str,
   index: u32,
 ) -> impl Effect<Option<P::Endpoint>, P::Error, P> {
@@ -99,7 +111,7 @@ pub fn resolve<P: Transport>(
 }
 
 #[must_use = "bound pending connections on this endpoint"]
-pub fn listen<P: Transport>(
+pub fn listen<P: Listening>(
   endpoint: P::Endpoint,
   limit: NonZeroU32,
 ) -> impl Effect<Listener, P::Error, P> {
@@ -108,7 +120,7 @@ pub fn listen<P: Transport>(
 
 #[doc = "Run the body on the open handle and release it on success or failure."]
 #[must_use]
-pub fn with_listener<P: Transport, Value, BodyError, Work>(
+pub fn with_listener<P: Listening, Value, BodyError, Work>(
   endpoint: P::Endpoint,
   limit: NonZeroU32,
   body: impl FnOnce(Listener) -> Work,
@@ -120,17 +132,17 @@ where
 }
 
 #[must_use = "take the next ready connection"]
-pub fn accept<P: Transport>(listener: Listener) -> impl Effect<Option<Connection>, P::Error, P> {
+pub fn accept<P: Listening>(listener: Listener) -> impl Effect<Option<Connection>, P::Error, P> {
   move |provider: &mut P| provider.accept(listener)
 }
 
 #[must_use = "stop accepting connections"]
-pub fn close<P: Transport>(listener: Listener) -> impl Effect<(), P::Error, P> {
+pub fn close<P: Listening>(listener: Listener) -> impl Effect<(), P::Error, P> {
   move |provider: &mut P| provider.close(listener)
 }
 
 #[must_use = "establish a protected session and report the authenticated peer"]
-pub fn authenticate<P: Transport>(
+pub fn authenticate<P: PeerAuthentication>(
   connection: Connection,
   identity: Grant,
 ) -> impl Effect<Session, P::Error, P> {
@@ -143,7 +155,10 @@ pub struct Datagram<Endpoint> {
   pub length: ByteCount,
 }
 
-pub trait Datagrams: Network {
+pub trait Datagrams {
+  type Endpoint;
+  type Error;
+
   fn send_to(&mut self, destination: Self::Endpoint, packet: &[u8]) -> Result<(), Self::Error>;
 
   fn receive_from(&mut self, buffer: &mut [u8]) -> Result<Datagram<Self::Endpoint>, Self::Error>;

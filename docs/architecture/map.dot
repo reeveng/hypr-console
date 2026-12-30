@@ -122,7 +122,7 @@ digraph desktop {
   "internal:Bluetooth" [label="Bluetooth", shape=box, style=rounded];
   "internal:BookAppearance" [label="BookAppearance", shape=box, style=rounded];
   "internal:Books" [label="Books", shape=box, style=rounded];
-  "internal:BooksCatalog" [label="BooksCatalog", shape=box, style=rounded];
+  "internal:BooksCatalogue" [label="BooksCatalogue", shape=box, style=rounded];
   "internal:Brightness" [label="Brightness", shape=box, style=rounded];
   "internal:Browser" [label="Browser", shape=box, style=rounded];
   "internal:BrowserChromium" [label="BrowserChromium", shape=box, style=rounded];
@@ -352,7 +352,7 @@ digraph desktop {
   "unit:gamescope-session.service" [label="gamescope-session.service", shape=box, style=solid];
   "unit:syncthing.service" [label="syncthing.service", shape=box, style=bold];
   "crate:console-application-books" -> "internal:Books" [label="starts", style=solid];
-  "crate:console-application-books" -> "internal:BooksCatalog" [label="starts", style=solid];
+  "crate:console-application-books" -> "internal:BooksCatalogue" [label="starts", style=solid];
   "crate:console-application-books" -> "internal:Downloads" [label="starts", style=solid];
   "crate:console-application-books" -> "internal:KeyboardToggle" [label="starts", style=solid];
   "crate:console-application-books" -> "program:Tesseract" [label="runs", style=solid];

@@ -35,6 +35,18 @@ impl EffectDependencies for TreeEffect {
 
 pub struct Tree;
 
+#[doc = "Owner = The recursive watcher owns the registration state for its tree."]
+#[doc = "Lifetime = 1 watch session through deregistration"]
+#[doc = "Cost = 1 invalidation per event at most"]
+#[doc = "Failure = Overflow marks the watch for rearming and requests a full rescan."]
+#[doc = "Recovery = Registration requests another rescan to cover the gap."]
+#[doc = "Late events = Duplicate registration while watching publishes nothing."]
+#[doc = "Authorize Initialize by watch owner -> none"]
+#[doc = "Authorize Entry by tree event source -> Publish"]
+#[doc = "Authorize Overflow by tree event source -> Publish"]
+#[doc = "Authorize TopologyChanged by tree event source -> Publish"]
+#[doc = "Authorize Registered by registration worker -> Publish"]
+#[doc = "Authorize Idle by polling loop -> none"]
 impl SingleEffectMachine for Tree {
   type Input = ();
   type State = TreeState;

@@ -7,11 +7,10 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
 use console_compositor::native::{self, Protection, WorkspaceUpdate};
-use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_lock_screen::idle::policy::{Request, Session, Timer};
 use console_operating_system::unix_stream::LocalSocket;
-use console_operating_system::wayland::client::globals::GlobalListContents;
+use console_operating_system::wayland::client::globals::{GlobalList, GlobalListContents};
 use console_operating_system::wayland::client::protocol::{wl_registry, wl_seat};
 use console_operating_system::wayland::client::{
   Connection, EventQueue, QueueHandle, delegate_noop,
@@ -45,21 +44,13 @@ enum LockEvents {
   },
 }
 
-impl Seat {
-  #[must_use = "this effect does nothing until it is run"]
-  pub fn connect<Dependency: Connections>(
+impl LockEvents {
+  fn subscribe(
+    globals: &GlobalList,
+    handle: &QueueHandle<Events>,
     control: Option<PathBuf>,
-  ) -> impl Effect<Self, Failure, Dependency> {
-    move |connections: &mut Dependency| Self::connect_with(connections, control)
-  }
-
-  fn connect_with(connections: &mut impl Connections, control: Option<PathBuf>) -> Result<Self> {
-    let connection = console_operating_system::wayland::connect().run(connections)?;
-    let (globals, mut queue) = registry::queue::<Events>(&connection)?;
-    let handle = queue.handle();
-    let seat = registry::seat(&globals, &handle, 1..=1)?;
-    let manager = globals.bind(&handle, 1..=1, ())?;
-    let lock_events = match control {
+  ) -> Result<Self> {
+    Ok(match control {
       Some(control_path) => {
         let stream = console_compositor::native::Effect::run(
           native::subscribe(&control_path),
@@ -73,17 +64,45 @@ impl Seat {
       }
       None => {
         let lock_manager: hyprland_lock_notifier_v1::HyprlandLockNotifierV1 =
-          globals.bind(&handle, 1..=1, ())?;
-        let _lock_notification = lock_manager.get_lock_notification(&handle, ());
+          globals.bind(handle, 1..=1, ())?;
+        let _lock_notification = lock_manager.get_lock_notification(handle, ());
         lock_manager.destroy();
 
         LockEvents::Hyprland
       }
-    };
+    })
+  }
+}
+
+impl Seat {
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn connect<Dependency: Connections>(
+    control: Option<PathBuf>,
+  ) -> impl Effect<Self, Failure, Dependency> {
+    move |connections: &mut Dependency| Self::connect_with(connections, control)
+  }
+
+  fn connect_with(connections: &mut impl Connections, control: Option<PathBuf>) -> Result<Self> {
+    let connection = console_operating_system::wayland::connect().run(connections)?;
+    let (globals, queue) = registry::queue::<Events>(&connection)?;
+
+    Self::bind(connection, globals, queue, control)
+  }
+
+  fn bind(
+    connection: Connection,
+    globals: GlobalList,
+    mut queue: EventQueue<Events>,
+    control: Option<PathBuf>,
+  ) -> Result<Self> {
+    let handle = queue.handle();
+    let seat = registry::seat(&globals, &handle, 1..=1)?;
+    let manager = globals.bind(&handle, 1..=1, ())?;
+    let lock_events = LockEvents::subscribe(&globals, &handle, control)?;
     let mut events = Events::default();
     let _initial = queue.roundtrip(&mut events)?;
 
-    let mut connected = Self {
+    Self {
       connection,
       queue,
       events,
@@ -91,20 +110,28 @@ impl Seat {
       manager,
       notifications: Vec::new(),
       lock_events,
-    };
-    connected.read_protection()?;
+    }
+    .initialized()
+  }
 
-    Ok(connected)
+  fn initialized(mut self) -> Result<Self> {
+    self.read_protection()?;
+    Ok(self)
   }
 
   pub fn reset(&mut self, timers: &[(Timer, u32)]) -> Result<()> {
     let handle = self.queue.handle();
+    let next = self
+      .events
+      .generation
+      .checked_add(1)
+      .ok_or_else(|| io::Error::other("idle timer generation exhausted"))?;
 
     for old in self.notifications.drain(..) {
       old.destroy();
     }
 
-    self.events.generation = self.events.generation.wrapping_add(1);
+    self.events.generation = next;
     self
       .events
       .requests
@@ -155,28 +182,38 @@ impl Seat {
       } => (control, stream, previous),
       LockEvents::Hyprland => return Ok(()),
     };
+    let observed = Self::observe_protection(control, stream, *previous)?;
+
+    match observed {
+      Some(now) => {
+        *previous = Some(now);
+        self.events.requests.push(Request::Session(now));
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn observe_protection(
+    control: &std::path::Path,
+    stream: &UnixStream,
+    previous: Option<Protection>,
+  ) -> Result<Option<Protection>> {
     let update = console_compositor::native::run_shared(native::read_update(), stream)?;
 
-    match (update, *previous) {
+    match (update, previous) {
       (WorkspaceUpdate::Disconnected, _) => {
         return Err(Failure::from(io::Error::from(io::ErrorKind::BrokenPipe)));
       }
-      (WorkspaceUpdate::Pending, Some(_)) => return Ok(()),
+      (WorkspaceUpdate::Pending, Some(_)) => return Ok(None),
       (WorkspaceUpdate::Modified, _) | (WorkspaceUpdate::Pending, None) => {}
     }
 
     let now =
       console_compositor::native::LocalDatagrams::run(native::session_protection(control))?;
 
-    match Equality::from(*previous == Some(now)) {
-      Equality::Unequal => {
-        *previous = Some(now);
-        self.events.requests.push(Request::Session(now));
-      }
-      Equality::Equal => {}
-    }
-
-    Ok(())
+    Ok((previous != Some(now)).then_some(now))
   }
 
   pub fn take(&mut self) -> core::result::Result<Vec<Request>, Never> {

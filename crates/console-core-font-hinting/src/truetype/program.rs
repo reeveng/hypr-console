@@ -155,7 +155,7 @@ mod tests {
       Ok((Program::ControlValue, cv_code, 33))
     );
 
-    state.decoder.pc = state.decoder.pc.within_limits_add(20);
+    state.decoder.pc = 53;
 
     state.enter(font_def, 1).required()?;
     assert_eq!(state.active_state(), Ok((Program::Font, font_code, 10)));

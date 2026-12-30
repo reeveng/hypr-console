@@ -41,8 +41,8 @@ repository = "https://github.com/linebender/svgtypes"
 
 [features]
 default = ["std"]
-libm = ["console-core-curve-geometry/libm"]
-std = ["console-core-curve-geometry/std"]
+libm = ["kurbo/libm"]
+std = []
 
 [lib]
 name = "console_core_scalable_vector_graphics_values"
@@ -51,12 +51,10 @@ path = "src/lib.rs"
 [dependencies]
 console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
+console-core-finite-numbers.workspace = true
 console-core-geometry.workspace = true
 
-[dependencies.console-core-application-programming-interface-compatibility]
-workspace = true
-
-[dependencies.console-core-curve-geometry]
+[dependencies.kurbo]
 workspace = true
 
 [dependencies.siphasher]

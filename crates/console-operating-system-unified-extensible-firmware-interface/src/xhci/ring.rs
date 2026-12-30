@@ -260,6 +260,7 @@ fn write_word_locally(address: u64, value: u32) -> Result<(), Never> {
 
   // SAFETY: callers supply an aligned DWORD in the controller BAR or an owned
   // DMA page. Volatile access preserves each device-visible store.
+  // SAFETY REVIEW: owner=xHCI ring driver | bounds=aligned DWORD within BAR or reserved DMA page | lifetime=while controller remains mapped | synchronization=volatile store ordered by ring publication
   unsafe { ptr::with_exposed_provenance_mut::<u32>(at).write_volatile(value) };
 
   Ok(())
@@ -282,6 +283,7 @@ fn write_word_locally(address: u64, value: u32) -> Result<(), Never> {
 fn read_word_locally(address: u64) -> Result<u32, Never> {
   let at = usize::from_le_bytes(address.to_le_bytes());
   // SAFETY: callers supply an aligned DWORD in the controller BAR or a DMA page.
+  // SAFETY REVIEW: owner=xHCI ring driver | bounds=aligned DWORD within BAR or reserved DMA page | lifetime=while controller remains mapped | synchronization=volatile load under controller ownership protocol
   Ok(unsafe { ptr::with_exposed_provenance::<u32>(at).read_volatile() })
 }
 

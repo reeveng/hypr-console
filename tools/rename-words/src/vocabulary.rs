@@ -18,6 +18,7 @@ use std::path::Path;
 
 pub struct Vocabulary {
     pub words: BTreeMap<String, Vec<String>>,
+    pub spellings: BTreeMap<String, String>,
     pub sites: BTreeMap<String, Vec<Site>>,
     pub walking: BTreeSet<String>,
 }
@@ -113,6 +114,7 @@ pub fn read(root: &Path) -> std::io::Result<Vocabulary> {
 
 fn parse(text: &str) -> Vocabulary {
     let mut words: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut spellings = BTreeMap::new();
     let mut sites: BTreeMap<String, Vec<Site>> = BTreeMap::new();
     let mut section = String::new();
     let mut walking_section = false;
@@ -129,6 +131,13 @@ fn parse(text: &str) -> Vocabulary {
         }
         let Some((left, right)) = line.split_once(" = ") else { continue };
         let (left, right) = (left.trim(), right.trim());
+
+        if section == "[spellings]" {
+            spellings.insert(left.to_string(), right.to_string());
+            spellings.insert(spoken(left), spoken(right));
+            spellings.insert(left.to_ascii_uppercase(), right.to_ascii_uppercase());
+            continue;
+        }
 
         if let Some(named) = per_site(&section) {
             if qualified(left).is_none() {
@@ -188,7 +197,7 @@ fn parse(text: &str) -> Vocabulary {
         }
     }
 
-    Vocabulary { words, sites, walking }
+    Vocabulary { words, spellings, sites, walking }
 }
 
 impl Vocabulary {
@@ -201,7 +210,7 @@ impl Vocabulary {
                 None => (site.place.as_str(), None),
             };
 
-            if !relative.starts_with(&format!("crates/{krate}/")) {
+            if !["crates", "forks"].iter().any(|root| relative.starts_with(&format!("{root}/{krate}/"))) {
                 continue;
             }
             if let Some(module) = module {
@@ -225,6 +234,13 @@ impl Vocabulary {
     pub fn kept_at(&self, word: &str, relative: &str) -> bool {
         self.site_choice(word, relative) == Some(word)
     }
+
+    pub fn suggestion(&self, word: &str, relative: &str) -> String {
+        match self.site_choice(word, relative) {
+            Some(choice) => choice.to_string(),
+            None => self.words.get(word).map(|options| options.join(" or ")).unwrap_or_default(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -247,5 +263,38 @@ mod tests {
         assert!(vocabulary.kept_at("Home", "crates/console-input-keymaps/src/keysym.rs"));
         assert!(!vocabulary.kept_at("Home", "crates/console-home-screen/src/lib.rs"));
         assert_eq!(vocabulary.words.get("Home"), Some(&vec!["HomeScreen".to_string()]));
+    }
+
+    #[test]
+    fn suggestions_prefer_the_choice_for_this_module() {
+        let vocabulary = parse("Held = State, Guard\n[what Held was]\nconsole-launcher = Cache\n");
+        assert_eq!(vocabulary.suggestion("Held", "crates/console-launcher/src/lib.rs"), "Cache");
+        assert_eq!(vocabulary.suggestion("Held", "crates/another/src/lib.rs"), "State or Guard");
+    }
+
+    #[test]
+    fn spellings_suggest_complete_names_at_the_use_site() {
+        let vocabulary = parse(include_str!("../../../vocabulary.conf"));
+        let src = "struct FontCatalog;\n  let catalog_id = CATALOG_FILE;\nPDFCatalogs::uncataloged();";
+        assert_eq!(vocabulary.spelling_errors("test.rs", src), [
+            "test.rs:1:8: error: use `FontCatalogue` instead of `FontCatalog`",
+            "test.rs:2:7: error: use `catalogue_id` instead of `catalog_id`",
+            "test.rs:2:20: error: use `CATALOGUE_FILE` instead of `CATALOG_FILE`",
+            "test.rs:3:1: error: use `PDFCatalogues` instead of `PDFCatalogs`",
+            "test.rs:3:14: error: use `uncatalogued` instead of `uncataloged`",
+        ]);
+    }
+
+    #[test]
+    fn spelling_rules_match_words_only_and_leave_external_spellings_alone() {
+        let vocabulary = parse("[spellings]\ncat = feline\n[what ExternalCat was]\nexample = ExternalCat\n");
+        let src = r##"let category = "cat"; // cat
+            let catch = r#"a "cat"
+                cat"#; /* cat */ ExternalCat"##;
+        assert!(vocabulary.spelling_errors("forks/example/src/lib.rs", src).is_empty());
+        assert_eq!(vocabulary.spelling_errors("other.rs", "Cat_cat_CAT"), [
+            "other.rs:1:1: error: use `Feline_feline_FELINE` instead of `Cat_cat_CAT`",
+        ]);
+        assert!(!vocabulary.words.contains_key("cat"));
     }
 }

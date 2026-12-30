@@ -75,6 +75,20 @@ pub(super) enum Report {
 
 pub(super) struct ReleaseSwitch;
 
+#[doc = "Owner = the release switch owns activation and rollback"]
+#[doc = "Lifetime = 1 turn per switch report"]
+#[doc = "Cost = 1 switch operation per turn"]
+#[doc = "Failure = inspect the live revision before restoring a failed activation"]
+#[doc = "Recovery = verify the restored release before finalizing"]
+#[doc = "Late events = match reports to the current switch phase"]
+#[doc = "Authorize Initialize by authorized updater -> Activate, Restore"]
+#[doc = "Authorize Activated by activation driver -> Verify, ReadLiveRevision"]
+#[doc = "Authorize Failed by switch driver -> none"]
+#[doc = "Authorize Finalized by release recorder -> none"]
+#[doc = "Authorize Observed by live revision reader -> RecordRestore, Finalize"]
+#[doc = "Authorize RestoreRecorded by rollback journal -> Restore"]
+#[doc = "Authorize Restored by rollback driver -> Verify"]
+#[doc = "Authorize Verified by release verifier -> Finalize, ReadLiveRevision"]
 impl SingleEffectMachine for ReleaseSwitch {
   type Input = Direction;
   type State = State;

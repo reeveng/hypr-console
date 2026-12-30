@@ -1,6 +1,5 @@
 use console_core_iteration::reject::*;
 use super::super::roughjs_common::RoughRectSpec;
-use super::super::roughjs_common::parse_hex_color_to_srgba as roughjs_parse_hex_color_to_srgba;
 use super::super::*;
 use crate::requirement::requirement_color_indices;
 use merman_model::families::requirement::RequirementDiagramModel;
@@ -663,8 +662,8 @@ pub(crate) fn render_requirement_diagram_svg_model(
         } else {
             std::borrow::Cow::Borrowed(masked_style.as_str())
         };
-        let data_points_b64 =
-            base64::engine::general_purpose::STANDARD.encode(json_stringify_points(&e.points));
+        let Ok(data_points_b64) =
+            console_core_bytes::base64::encode(json_stringify_points(&e.points));
 
         let mut marker_attr = String::new();
 
@@ -1006,8 +1005,8 @@ pub(crate) fn render_requirement_diagram_svg_model(
 
 
 
-        let geometry_stroke_color = roughjs_parse_hex_color_to_srgba(stroke_color)
-            .map_or(REQUIREMENT_ROUGH_GEOMETRY_COLOR, |_| stroke_color);
+        let Ok(parsed_stroke) = roughr::Srgba::from_hex_literal(stroke_color);
+        let geometry_stroke_color = parsed_stroke.map_or(REQUIREMENT_ROUGH_GEOMETRY_COLOR, |_| stroke_color);
 
         let x = -n.width / 2.0;
         let y = -n.height / 2.0;
@@ -1237,8 +1236,9 @@ pub(crate) fn render_requirement_diagram_svg_model(
                     message: "Requirement divider terminal emission failed".to_string(),
                 })?;
             } else {
-                let divider_d =
-                    if let Some(stroke) = roughjs_parse_hex_color_to_srgba(geometry_stroke_color) {
+                let Ok(divider_stroke) = roughr::Srgba::from_hex_literal(geometry_stroke_color);
+                let divider_d = match divider_stroke {
+                    Some(stroke) => {
                         if let Ok(mut opts) = roughr::core::OptionsBuilder::default()
                             .randomness(hand_drawn_seed.clone())
                             .roughness(0.0)
@@ -1263,9 +1263,9 @@ pub(crate) fn render_requirement_diagram_svg_model(
                         } else {
                             rough_double_line_path_d(x, divider_y, x + n.width, divider_y)
                         }
-                    } else {
-                        rough_double_line_path_d(x, divider_y, x + n.width, divider_y)
-                    };
+                    }
+                    None => rough_double_line_path_d(x, divider_y, x + n.width, divider_y),
+                };
                 write!(
                 &mut out,
                 r##"<g class="divider" style="{style}"><path d="{d}" stroke="{stroke}" stroke-width="{stroke_width}" fill="none" stroke-dasharray="0 0"{style_attr}/></g>"##,

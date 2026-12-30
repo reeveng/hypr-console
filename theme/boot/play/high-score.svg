@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="720" viewBox="-15 -13.5 430 387">
+  <title>High Score · Laughing joystick</title>
+  <style>
+    .outline { stroke: #1a1523; stroke-width: 7; stroke-linejoin: round; stroke-linecap: round; fill: #fff0c1 }
+    .ink { fill: #1a1523; stroke: none }
+    .line { fill: none; stroke: #1a1523; stroke-width: 4.5; stroke-linecap: round }
+    .light { fill: #fff0c1; stroke: none }
+    .red { fill: #f04e32 }
+    .gold { fill: #ffa22f }
+  </style>
+  <g class="outline">
+    <!-- Long, tapering sparks -->
+    <path class="gold" d="M251 127L342 19L330 77L387 53L283 165L301 109Z"/>
+    <path class="red" d="M86 200L18 186L40 171L2 118L65 155L45 162Z"/>
+    <path class="light" d="M264 18L270 38L292 43L271 50L266 72L260 51L238 45L258 38Z"/>
+    <!-- Cabinet -->
+    <path d="M39 245L43 288Q44 298 60 301L192 344Q211 350 225 342L361 264Q367 258 363 242L355 205Z"/>
+    <path class="red" d="M46 272L205 322L357 238L360 250L210 335L47 285Z" stroke="none"/>
+    <path d="M54 227L190 163Q198 159 210 162L345 196Q371 204 348 220L219 294Q207 302 188 297L52 257Q30 251 44 235Z"/>
+    <path class="ink" d="M200 301L215 296L215 342L199 346Z"/>
+    <g transform="rotate(-8 169 220)">
+      <ellipse class="ink" cx="161" cy="224" rx="73" ry="30"/>
+      <ellipse class="gold" cx="161" cy="222" rx="57" ry="22"/>
+      <ellipse class="ink" cx="161" cy="220" rx="44" ry="17"/>
+    </g>
+    <!-- Button -->
+    <path class="red" d="M246 226L245 211Q242 192 275 188Q310 185 311 204L311 216Q311 232 281 236Q253 239 246 226Z"/>
+    <path class="line" d="M246 212Q253 225 282 220Q306 215 310 204"/>
+    <path class="light" d="M255 208Q253 196 284 195Q263 198 255 208Z"/>
+    <!-- Stick -->
+    <path d="M114 126L153 110L193 211Q193 225 153 225Z"/>
+    <path class="ink" d="M117 143L160 133L197 215L176 220L155 167L133 176Z"/>
+    <path class="light" d="M211 41L227 12L222 45ZM217 59L237 53L219 67Z"/>
+    <!-- Ball -->
+    <circle class="red" cx="124" cy="89" r="77"/>
+    <path class="gold" stroke="none" d="M52 80Q68 145 142 148Q174 147 193 114Q174 166 112 161Q50 148 52 80Z"/>
+    <path class="light" d="M65 85Q72 31 130 29Q88 41 65 85Z"/>
+    <path class="ink" d="M96 94Q89 73 111 68Q132 65 135 87Q116 77 96 94ZM145 79Q140 58 157 55Q177 53 179 72Q166 63 145 79ZM101 106Q145 112 184 81Q161 163 101 106Z"/>
+    <path class="light" d="M127 106L166 96Q153 114 136 114Z"/>
+  </g>
+</svg>

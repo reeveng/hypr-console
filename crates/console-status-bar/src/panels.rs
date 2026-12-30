@@ -37,18 +37,15 @@ use console_core_state_machine::{
 };
 use console_onscreen::Up;
 
-use crate::showing::{BarAction, Lit};
+use crate::showing::{BarAction, BarCommand, Desktop, Lit, Tool};
 use console_panel_user_interface::settings::SettingsTab;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Panel {
-  Launcher,
-  Keyboard,
-  Clipboard,
-  Music,
-  Notifications,
-  Calendar,
-  Settings(SettingsTab),
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+  pub enum Panel => enum Target {
+    Control { Launcher, Keyboard, Clipboard },
+    Content { Music, Notifications, Calendar, Settings(item: SettingsTab) },
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,36 +106,21 @@ pub struct Panels {
 
 impl Panel {
   pub fn of(action: BarAction) -> Result<Option<Panel>, Never> {
-    Ok(match action {
-      BarAction::Launcher => Some(Panel::Launcher),
-      BarAction::Keyboard => Some(Panel::Keyboard),
-      BarAction::Clipboard => Some(Panel::Clipboard),
-      BarAction::Music => Some(Panel::Music),
-      BarAction::Notifications => Some(Panel::Notifications),
-      BarAction::Calendar => Some(Panel::Calendar),
-      BarAction::Settings(item) => Some(Panel::Settings(item)),
-      BarAction::Workspace(_)
-      | BarAction::Applet(_)
-      | BarAction::Menu(_)
-      | BarAction::Volume(_)
-      | BarAction::Power(_) => None,
-    })
+    match BarCommand::from(action) {
+      BarCommand::Tool(tool) => {
+        let Ok(panel) = tool.panel();
+        Ok(Some(panel))
+      }
+      BarCommand::Desktop(desktop) => desktop.panel(),
+      BarCommand::Device(_) => Ok(None),
+    }
   }
 
   pub fn invocation(self) -> Result<(InternalProgram, Vec<String>), Never> {
-    Ok(match self {
-      Panel::Launcher => (InternalProgram::Launcher, Vec::new()),
-      Panel::Keyboard => (InternalProgram::KeyboardToggle, Vec::new()),
-      Panel::Clipboard => (InternalProgram::Clipboard, Vec::new()),
-      Panel::Music => (InternalProgram::MusicPanel, Vec::new()),
-      Panel::Notifications => (InternalProgram::NotificationsPanel, Vec::new()),
-      Panel::Calendar => (InternalProgram::CalendarPanel, Vec::new()),
-      Panel::Settings(item) => {
-        let Ok(title) = item.title();
-
-        (InternalProgram::SettingsPanel, vec![title])
-      }
-    })
+    match Target::from(self) {
+      Target::Control(control) => control.invocation(),
+      Target::Content(content) => content.invocation(),
+    }
   }
 
   fn drawn(self) -> Result<Presentation, Never> {
@@ -150,6 +132,53 @@ impl Panel {
       | Panel::Notifications
       | Panel::Calendar
       | Panel::Settings(_) => Presentation::AsAPicker,
+    })
+  }
+}
+
+impl Tool {
+  fn panel(self) -> Result<Panel, Never> {
+    Ok(match self {
+      Self::Launcher => Panel::Launcher,
+      Self::Keyboard => Panel::Keyboard,
+      Self::Clipboard => Panel::Clipboard,
+      Self::Calendar => Panel::Calendar,
+    })
+  }
+}
+
+impl Desktop {
+  fn panel(self) -> Result<Option<Panel>, Never> {
+    Ok(match self {
+      Self::Music => Some(Panel::Music),
+      Self::Notifications => Some(Panel::Notifications),
+      Self::Settings(tab) => Some(Panel::Settings(tab)),
+      Self::Workspace(_) | Self::Applet(_) => None,
+    })
+  }
+}
+
+impl Control {
+  fn invocation(self) -> Result<(InternalProgram, Vec<String>), Never> {
+    let program = match self {
+      Self::Launcher => InternalProgram::Launcher,
+      Self::Keyboard => InternalProgram::KeyboardToggle,
+      Self::Clipboard => InternalProgram::Clipboard,
+    };
+    Ok((program, Vec::new()))
+  }
+}
+
+impl Content {
+  fn invocation(self) -> Result<(InternalProgram, Vec<String>), Never> {
+    Ok(match self {
+      Self::Music => (InternalProgram::MusicPanel, Vec::new()),
+      Self::Notifications => (InternalProgram::NotificationsPanel, Vec::new()),
+      Self::Calendar => (InternalProgram::CalendarPanel, Vec::new()),
+      Self::Settings(item) => {
+        let Ok(title) = item.title();
+        (InternalProgram::SettingsPanel, vec![title])
+      }
     })
   }
 }
@@ -325,6 +354,18 @@ fn ended(phase: Phase) -> Result<Phase, Never> {
   })
 }
 
+#[doc = "Owner = the status bar owns each panel phase"]
+#[doc = "Lifetime = 1 turn per panel event"]
+#[doc = "Cost = 1 launch or resident request per turn"]
+#[doc = "Failure = fall back to launch when a resident is unavailable"]
+#[doc = "Recovery = reconcile against the next visible panel list"]
+#[doc = "Late events = process termination against the current panel phase"]
+#[doc = "Authorize Initialize by status bar -> none"]
+#[doc = "Authorize Dispatched by resident dispatcher -> none"]
+#[doc = "Authorize Ended by panel monitor -> none"]
+#[doc = "Authorize Pressed by panel control -> RequestResident"]
+#[doc = "Authorize ResidentUnavailable by resident dispatcher -> Start"]
+#[doc = "Authorize Shown by compositor -> none"]
 impl SingleEffectMachine for Panels {
   type Input = ();
   type State = Panels;

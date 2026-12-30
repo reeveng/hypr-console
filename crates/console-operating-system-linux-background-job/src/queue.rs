@@ -49,6 +49,10 @@ pub struct Entry {
 
 mod policy;
 mod specification;
+mod settlement;
+
+pub use settlement::record;
+pub(super) use settlement::{lock_records, recover_publication};
 
 use policy::{Completion, Recovery};
 
@@ -92,7 +96,9 @@ impl Entry {
 
   fn service_activity(&self) -> io::Result<Activity> {
     let records = self.records()?;
-    records.status().map(Activity::from)
+    // Queue controls may already hold the records lock. Opening the store
+    // has replayed any pending publication, and activity needs no receipt.
+    records.status_with(|| Ok(())).map(Activity::from)
   }
 
   fn records(&self) -> io::Result<Records> {
@@ -219,7 +225,9 @@ impl Store {
     let folder = state.join("jobs");
     LocalFiles::run(filesystem::create_private_folders(&folder))?;
 
-    Ok(Self(folder))
+    let store = Self(folder);
+    store.recover_if_pending()?;
+    Ok(store)
   }
 
   fn path(&self, key: Key) -> Result<PathBuf, Never> {
@@ -350,6 +358,10 @@ impl Store {
     };
     let file = LocalFiles::run(open_lock_file(&path))?;
     filesystem::lock().run(&mut &file)?;
+    match lock {
+      Lock::Records => self.replay(Records::open)?,
+      Lock::Control => {}
+    }
 
     Ok(file)
   }
@@ -379,9 +391,7 @@ impl Store {
         match fault.kind().cmp(&io::ErrorKind::NotFound) {
           Ordering::Equal => {}
           Ordering::Less | Ordering::Greater => {
-            let Ok(rejected) = Task::handle(entry.intent, Request::RequiresAttention);
-            entry.intent = rejected.state;
-            self.save(entry)?;
+            let _rejected = self.transition(entry.key, Request::RequiresAttention)?;
           }
         }
 
@@ -407,7 +417,13 @@ impl Store {
     match entry.intent.cmp(&turn.state) {
       Ordering::Less | Ordering::Greater => {
         entry.intent = turn.state;
-        self.save(&entry)?;
+        match request {
+          Request::Manage(Control::Cancel) => {
+            let records = entry.records()?;
+            self.cancel(&entry, &records)?;
+          }
+          _ => self.save(&entry)?,
+        }
       }
       Ordering::Equal => {}
     }
@@ -434,7 +450,7 @@ impl Store {
 
         operate(&name, super::Operation::Start(&command, Some(entry.key)))
       }
-      Operation::Stop => operate(&name, super::Operation::Stop(None)),
+      Operation::Stop => operate(&name, super::Operation::StopKey(entry.key)),
     }
   }
 }
@@ -948,57 +964,6 @@ fn recover(store: &Store, entry: &Entry) -> io::Result<()> {
   let activity = entry.activity()?;
 
   store.change(entry.key, Request::Recover(activity))
-}
-
-pub fn finished(name: &str, key: Key, invocation: Id, exit: ServiceExit) -> io::Result<()> {
-  let store = Store::open()?;
-  let saved = store.read(key)?;
-
-  match saved {
-    Some(entry) => entry.finish(&store, name, invocation, exit),
-    None => Ok(()),
-  }
-}
-
-impl Entry {
-  fn finish(
-    &self,
-    store: &Store,
-    name: &str,
-    invocation: Id,
-    exit: ServiceExit,
-  ) -> io::Result<()> {
-    let Ok(expected) = self.name();
-    let valid = JobName::try_from(expected.as_str())?;
-    let records = Records::open(valid)?;
-    let current = records.active_id()?;
-
-    match (expected.as_str(), current).cmp(&(name, Some(invocation))) {
-      Ordering::Equal => {
-        let Ok(completion) = policy::completion(WorkPolicy::from(&self.work), exit);
-        store.complete(self.key, completion)
-      }
-      Ordering::Less | Ordering::Greater => Ok(()),
-    }
-  }
-}
-
-impl Store {
-  fn complete(&self, key: Key, completion: Completion) -> io::Result<()> {
-    match completion {
-      Completion::Record(request) => self.change(key, request),
-      Completion::RecordAndDispatchFiles(request) => {
-        self.change(key, request)?;
-
-        match next_files(self) {
-          Ok(()) => {}
-          Err(fault) => console_core_logging::warn!("continuing file jobs: {fault}"),
-        }
-
-        Ok(())
-      }
-    }
-  }
 }
 
 #[cfg(test)]

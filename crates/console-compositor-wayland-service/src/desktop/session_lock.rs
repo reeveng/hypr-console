@@ -167,6 +167,16 @@ struct Lock;
 
 type LockTurn = SingleTransition<Session, LockEffect>;
 
+#[doc = "Owner = compositor session lock"]
+#[doc = "Lifetime = 1 claim through unlock or abandonment"]
+#[doc = "Cost = 1 focus or protocol action per turn"]
+#[doc = "Failure = Refuse competing claims and invalid teardown"]
+#[doc = "Recovery = Retain protection until a replacement is presented"]
+#[doc = "Late events = Confirm only the active lock frame"]
+#[doc = "Authorize Initialize by compositor -> none"]
+#[doc = "Authorize End by lock client -> InvalidUnlock, InvalidDestroy, RefreshFocus"]
+#[doc = "Authorize Presented by output owner -> Confirm"]
+#[doc = "Authorize Start by lock client -> RefreshFocus, Refuse"]
 impl SingleEffectMachine for Lock {
   type Input = ();
   type State = Session;

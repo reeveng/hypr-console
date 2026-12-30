@@ -1,5 +1,6 @@
 //! The [language tag](https://developer.apple.com/fonts/TrueType-Reference-Manual/RM06/Chap6ltag.html) table.
 
+use console_core_schema::{Identity, Schema};
 include!("../../../../generated/console-core-font-reading/generated_ltag.rs");
 
 impl<'a> Ltag<'a> {
@@ -58,7 +59,10 @@ impl<'a> Ltag<'a> {
     )
   )]
   pub fn index_for_tag(&self, tag: &str) -> Option<u32> {
-    self.tag_indices().find(|x| x.1 == tag).map(|x| x.0)
+    self.tag_indices().find_map(|(index, candidate)| {
+      let Ok(found) = Identity::<&str>::SCHEMA.when_equivalent(&candidate, &tag, || index);
+      found
+    })
   }
 }
 

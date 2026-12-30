@@ -3,32 +3,26 @@
 
 use console_core_never::Never;
 use console_core_state_machine::identity::{Context, Grant};
-use console_kernel::programs::{Decision, Exit, Fault, Lifetime, Permission, Session, Term};
-use console_kernel::software::StorePath;
-use console_operating_system_consoleos::interprocess_communication::{
-  Slot,
-  storage::{Access, Request, Window},
+use console_operating_system_consoleos::interprocess_communication::storage::{Access, Request};
+use console_operating_system_consoleos::programs::{
+  Decision, Desktop, Exit, Fault, Lifetime, Permission, Session, Term,
 };
+use console_operating_system_consoleos::software::StorePath;
 use core::fmt::Write;
 
 use super::{CLIENT, Content, Installed, RECORD};
 use crate::serial::{PrimarySerialPort, Serial};
+use crate::userspace::scheduled::storage::{Admission, Permissions};
 
 pub(super) struct Client {
   context: Context,
   read: Option<Grant>,
   write: Option<Grant>,
-  window: Window,
-}
-
-pub(in crate::userspace::scheduled) enum Admission {
-  Allowed,
-  Denied,
 }
 
 impl Client {
   pub(super) fn start(
-    programs: &mut Session<Content>,
+    programs: &mut Session<Content, Desktop>,
     path: &StorePath,
     image: &[u8],
   ) -> Result<Self, Fault> {
@@ -41,13 +35,12 @@ impl Client {
       context,
       read: None,
       write: None,
-      window: Window::default(),
     })
   }
 
   fn permission(
     &mut self,
-    programs: &mut Session<Content>,
+    programs: &mut Session<Content, Desktop>,
     access: Access,
   ) -> Result<Admission, Fault> {
     let (permission, cached) = match access {
@@ -60,7 +53,7 @@ impl Client {
 }
 
 fn cached_or_review(
-  programs: &mut Session<Content>,
+  programs: &mut Session<Content, Desktop>,
   context: Context,
   permission: Permission,
   cached: &mut Option<Grant>,
@@ -72,7 +65,7 @@ fn cached_or_review(
 }
 
 fn authorize_grant(
-  programs: &mut Session<Content>,
+  programs: &mut Session<Content, Desktop>,
   context: Context,
   permission: Permission,
   grant: Option<Grant>,
@@ -87,7 +80,7 @@ fn authorize_grant(
 }
 
 fn review(
-  programs: &mut Session<Content>,
+  programs: &mut Session<Content, Desktop>,
   context: Context,
   permission: Permission,
   cached: &mut Option<Grant>,
@@ -140,17 +133,22 @@ fn decision(permission: Permission, input: Option<u8>) -> Result<Decision, Never
 }
 
 impl Installed {
-  pub(in crate::userspace::scheduled) fn authorize(
-    &mut self,
-    request: Request,
-  ) -> Result<Admission, Fault> {
+  fn revoke_read(&mut self) -> Result<Admission, Fault> {
+    match self.client.read.take() {
+      Some(grant) => self.programs.revoke_document(self.client.context, grant)?,
+      None => {}
+    }
+
+    Ok(Admission::Denied)
+  }
+}
+
+impl Permissions for Installed {
+  fn authorize(&mut self, request: Request) -> Result<Admission, Fault> {
     let admission = self.client.permission(&mut self.programs, request.access)?;
 
     match admission {
-      Admission::Allowed => {
-        let Ok(()) = self.client.window.approve(request);
-        Ok(Admission::Allowed)
-      }
+      Admission::Allowed => Ok(Admission::Allowed),
       Admission::Denied => {
         let _written = writeln!(
           Serial,
@@ -162,23 +160,12 @@ impl Installed {
     }
   }
 
-  pub(in crate::userspace::scheduled) fn claim(
-    &mut self,
-    slot: Slot,
-    access: Access,
-  ) -> Result<(), Fault> {
+  fn check_client(&mut self) -> Result<(), Fault> {
     self.programs.generation_of(self.client.context)?;
-    self
-      .client
-      .window
-      .claim(slot, access)
-      .map_err(|_| Fault::Denied)
+    Ok(())
   }
 
-  pub(in crate::userspace::scheduled) fn queued_read(
-    &mut self,
-    slot: Slot,
-  ) -> Result<Admission, Fault> {
+  fn queued_read(&mut self) -> Result<Admission, Fault> {
     let mut port = PrimarySerialPort;
     let Ok(()) = port.discard_input();
     let _written = writeln!(
@@ -189,27 +176,11 @@ impl Installed {
 
     match choice {
       Some(b'c') => Ok(Admission::Allowed),
-      Some(_) | None => self.revoke_read(slot),
+      Some(_) | None => self.revoke_read(),
     }
   }
 
-  fn revoke_read(&mut self, slot: Slot) -> Result<Admission, Fault> {
-    self.client.window.revoke(slot).map_err(|_| Fault::Denied)?;
-
-    match self.client.read.take() {
-      Some(grant) => self.programs.revoke_document(self.client.context, grant)?,
-      None => {}
-    }
-
-    Ok(Admission::Denied)
-  }
-
-  pub(in crate::userspace::scheduled) fn clear_request(&mut self) -> Result<(), Never> {
-    self.client.window.clear()
-  }
-
-  pub(in crate::userspace::scheduled) fn end_client(&mut self) -> Result<(), Fault> {
-    let Ok(()) = self.clear_request();
+  fn end_client(&mut self) -> Result<(), Fault> {
     self.programs.end(self.client.context, Exit::Completed)?;
     let _exit = self.programs.join(self.client.context)?;
     Ok(())

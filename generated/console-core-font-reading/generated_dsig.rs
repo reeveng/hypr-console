@@ -101,7 +101,7 @@ impl<'a> Dsig<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Dsig::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Dsig::MIN_SIZE;
 
 impl Default for Dsig<'_> {
     fn default() -> Self {
@@ -418,11 +418,11 @@ pub struct SignatureRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<SignatureRecord>() == 12);
-  assert!(core::mem::align_of::<SignatureRecord>() == 1);
-  assert!(core::mem::offset_of!(SignatureRecord, format) == 0);
-  assert!(core::mem::offset_of!(SignatureRecord, length) == 4);
-  assert!(core::mem::offset_of!(SignatureRecord, signature_block_offset) == 8);
+  let _: [(); 12] = [(); core::mem::size_of::<SignatureRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<SignatureRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(SignatureRecord, format)];
+  let _: [(); 4] = [(); core::mem::offset_of!(SignatureRecord, length)];
+  let _: [(); 8] = [(); core::mem::offset_of!(SignatureRecord, signature_block_offset)];
 };
 
 impl SignatureRecord {
@@ -543,9 +543,7 @@ impl<'a> SignatureBlockFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    SignatureBlockFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - SignatureBlockFormat1::MIN_SIZE;
 
 impl Default for SignatureBlockFormat1<'_> {
     fn default() -> Self {

@@ -24,7 +24,7 @@ use console_core_finite_numbers::FiniteF64;
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
-use console_core_time::WithinLimitsDuration;
+use console_core_time::{Duration, WithinLimitsDuration};
 use console_waiting::clock::Clock;
 
 const DRAG_STEPS: i32 = 8;
@@ -32,9 +32,24 @@ const DRAG_STEPS: i32 = 8;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
   Profile(String),
-  ButtonPress(Vec<String>),
-  Hold(Vec<String>),
-  Release(Vec<String>),
+  Buttons(Button, Vec<String>),
+  Analog(Analog),
+  Touch(Touch),
+  Wait(Duration),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, console_core_words::Words)]
+pub enum Button {
+  #[words(verb = "press")]
+  Press,
+  #[words(verb = "hold")]
+  Hold,
+  #[words(verb = "release")]
+  Release,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Analog {
   Thumbstick {
     which: String,
     to: Point<f64>,
@@ -42,18 +57,20 @@ pub enum Step {
   Center(String),
   Trigger {
     which: String,
-    amount: f64,
+    amount: TriggerTravel,
   },
-  Tap {
-    at: Point<i32>,
-  },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Touch {
+  Tap(Point<i32>),
   Drag {
     from: Point<i32>,
     to: Point<i32>,
-    seconds: f64,
+    duration: DragSeconds,
   },
-  Click(bool),
-  Wait(f64),
+  Down,
+  Up,
 }
 
 fn number(word: &str) -> Result<f64, GamepadError> {
@@ -91,183 +108,206 @@ fn thumbstick_named(said: &str) -> Result<String, Never> {
 impl Step {
   pub fn read(line: &str) -> Result<Option<Step>, GamepadError> {
     let Ok(bare) = console_core_initialization_files::without_a_comment(line);
-    let words: Vec<&str> = bare.split_whitespace().collect();
-    let (verb, rest) = match words.split_first() {
+    let mut words = bare.split_whitespace();
+    let verb = match words.next() {
+      Some(verb) => verb,
       None => return Ok(None),
-      Some((verb, rest)) => (*verb, rest),
     };
-    let named = || rest.iter().map(|said| (*said).to_string()).collect();
-    let step = match verb {
-      "profile" => {
-        let name = word(rest, 0, "profile")?;
+    let Ok(button) = Button::from_verb(verb);
 
-        Step::Profile(name)
-      }
-      "press" => Step::ButtonPress(named()),
-      "hold" => Step::Hold(named()),
-      "release" => Step::Release(named()),
-      "thumbstick" => {
-        let which = word(rest, 0, "thumbstick")?;
-        let sideways = word(rest, 1, "sideways")?;
-        let up_or_down = word(rest, 2, "up or down")?;
-        let x = number(&sideways)?;
-        let y = number(&up_or_down)?;
-
-        let Ok(named_2) = thumbstick_named(&which);
-
-        Step::Thumbstick {
-          which: named_2,
-          to: Point { x, y },
-        }
-      }
-      "center" => {
-        let which = word(rest, 0, "thumbstick")?;
-
-        let Ok(named_3) = thumbstick_named(&which);
-
-        Step::Center(named_3)
-      }
-      "trigger" => {
-        let which = word(rest, 0, "trigger")?;
-        let how_far = word(rest, 1, "how far")?;
-        let amount = number(&how_far)?;
-
-        Step::Trigger { which, amount }
-      }
-      "tap" => match rest.len() {
-        0 => Step::Tap {
-          at: Point {
-            x: MIDDLE,
-            y: MIDDLE,
-          },
-        },
-        1.. => {
-          let (x, y) = Self::read_across(rest)?;
-
-          Step::Tap { at: Point { x, y } }
-        }
-      },
-      "drag" => {
-        let from_across = word(rest, 0, "x")?;
-        let from_down = word(rest, 1, "y")?;
-        let to_across = word(rest, 2, "x")?;
-        let to_down = word(rest, 3, "y")?;
-        let from_x = whole(&from_across)?;
-        let from_y = whole(&from_down)?;
-        let to_x = whole(&to_across)?;
-        let to_y = whole(&to_down)?;
-        let seconds = match rest.get(4) {
-          Some(said) => number(said)?,
-          None => 0.0,
-        };
-
-        Step::Drag {
-          from: Point {
-            x: from_x,
-            y: from_y,
-          },
-          to: Point { x: to_x, y: to_y },
-          seconds,
-        }
-      }
-      "click" => {
-        let said = word(rest, 0, "down or up")?;
-
-        Step::Click(matches!(said.as_str(), "down" | "1"))
-      }
-      "wait" => {
-        let how_long = word(rest, 0, "how long")?;
-        let seconds = number(&how_long)?;
-
-        Step::Wait(seconds)
-      }
-      other => return Err(GamepadError::NoSuchStep(other.to_string())),
-    };
-    Ok(Some(step))
+    match button {
+      Some(action) => Ok(Some(Self::Buttons(
+        action,
+        words.map(str::to_owned).collect(),
+      ))),
+      None => Self::command(verb, &words.collect::<Vec<_>>()).map(Some),
+    }
   }
 
-  fn read_across(rest: &[&str]) -> Result<(i32, i32), GamepadError> {
-    let across = word(rest, 0, "x")?;
-    let down = word(rest, 1, "y")?;
-    let x = whole(&across)?;
-    let y = whole(&down)?;
-    Ok((x, y))
+  fn command(verb: &str, rest: &[&str]) -> Result<Self, GamepadError> {
+    match verb {
+      "profile" => word(rest, 0, "profile").map(Self::Profile),
+      "wait" => Self::wait(rest),
+      "thumbstick" | "trigger" | "center" => Analog::read(verb, rest).map(Self::Analog),
+      _ => Touch::read(verb, rest).map(Self::Touch),
+    }
+  }
+
+  fn wait(rest: &[&str]) -> Result<Self, GamepadError> {
+    let how_long = word(rest, 0, "how long")?;
+    let seconds = number(&how_long)?;
+    let WithinLimitsDuration(gap) = WithinLimitsDuration::from(seconds);
+    Ok(Self::Wait(gap))
   }
 
   pub fn run<S: Sink, C: Clock>(&self, go: &mut LegionGo<S, C>) -> Result<(), GamepadError> {
     match self {
-      Step::Profile(name) => go.load_profile(name),
-      Step::ButtonPress(buttons) => Self::run_button_press(go, buttons),
-      Step::Hold(buttons) => Self::run_hold(go, buttons),
-      Step::Release(buttons) => Self::run_on_release(go, buttons),
-      Step::Thumbstick { which, to } => go.thumbstick(which, *to),
-      Step::Center(which) => go.center(which),
-      Step::Trigger { which, amount } => go.trigger(which, TriggerTravel(*amount)),
-      Step::Tap { at } => {
-        let Ok(()) = go.tap(*at);
-
+      Self::Profile(name) => go.load_profile(name),
+      Self::Buttons(action, names) => action.run(go, names),
+      Self::Analog(control) => control.run(go),
+      Self::Touch(gesture) => {
+        let Ok(()) = gesture.run(go);
         Ok(())
       }
-      Step::Drag { from, to, seconds } => {
-        let Ok(()) = go.drag(*from, *to, DRAG_STEPS, DragSeconds(*seconds));
-
-        Ok(())
-      }
-      Step::Click(down) => {
-        let Ok(()) = go.touch_click(i32::from(*down));
-
-        Ok(())
-      }
-      Step::Wait(seconds) => {
-        let WithinLimitsDuration(gap) = WithinLimitsDuration::from(*seconds);
-        let Ok(()) = go.wait(gap);
-
+      Self::Wait(gap) => {
+        let Ok(()) = go.wait(*gap);
         Ok(())
       }
     }
   }
+}
 
-  fn run_on_release<S: Sink, C: Clock>(
+impl Button {
+  fn run<S: Sink, C: Clock>(
+    self,
     go: &mut LegionGo<S, C>,
-    buttons: &[String],
+    names: &[String],
   ) -> Result<(), GamepadError> {
-    match buttons.len() {
-      0 => go.release_all(),
-      1.. => Self::run_release(go, buttons),
-    }
-  }
+    let perform = match (self, names) {
+      (Self::Release, []) => return go.release_all(),
+      (Self::Release, [_, ..]) => LegionGo::release,
+      (Self::Hold, _) => LegionGo::hold,
+      (Self::Press, _) => LegionGo::press,
+    };
 
-  fn run_button_press<S: Sink, C: Clock>(
-    go: &mut LegionGo<S, C>,
-    buttons: &[String],
-  ) -> Result<(), GamepadError> {
-    for button in buttons {
-      go.press(button)?;
+    for name in names {
+      perform(go, name)?;
     }
 
     Ok(())
   }
+}
 
-  fn run_hold<S: Sink, C: Clock>(
-    go: &mut LegionGo<S, C>,
-    buttons: &[String],
-  ) -> Result<(), GamepadError> {
-    for button in buttons {
-      go.hold(button)?;
+impl Analog {
+  fn read(verb: &str, rest: &[&str]) -> Result<Self, GamepadError> {
+    match verb {
+      "thumbstick" => Self::stick(rest),
+      "center" => {
+        let which = word(rest, 0, "thumbstick")?;
+        let Ok(name) = thumbstick_named(&which);
+        Ok(Self::Center(name))
+      }
+      "trigger" => Self::trigger(rest),
+      other => Err(GamepadError::NoSuchStep(other.to_owned())),
     }
-
-    Ok(())
   }
 
-  fn run_release<S: Sink, C: Clock>(
-    go: &mut LegionGo<S, C>,
-    buttons: &[String],
-  ) -> Result<(), GamepadError> {
-    for button in buttons {
-      go.release(button)?;
-    }
+  fn stick(rest: &[&str]) -> Result<Self, GamepadError> {
+    let which = word(rest, 0, "thumbstick")?;
+    let sideways = word(rest, 1, "sideways")?;
+    let vertical = word(rest, 2, "up or down")?;
+    let x = number(&sideways)?;
+    let y = number(&vertical)?;
+    let Ok(name) = thumbstick_named(&which);
 
-    Ok(())
+    Ok(Self::Thumbstick {
+      which: name,
+      to: Point { x, y },
+    })
+  }
+
+  fn trigger(rest: &[&str]) -> Result<Self, GamepadError> {
+    let which = word(rest, 0, "trigger")?;
+    let how_far = word(rest, 1, "how far")?;
+    let amount = number(&how_far)?;
+
+    Ok(Self::Trigger {
+      which,
+      amount: TriggerTravel(amount),
+    })
+  }
+
+  fn run<S: Sink, C: Clock>(&self, go: &mut LegionGo<S, C>) -> Result<(), GamepadError> {
+    match self {
+      Self::Thumbstick { which, to } => go.thumbstick(which, *to),
+      Self::Center(which) => go.center(which),
+      Self::Trigger { which, amount } => go.trigger(which, *amount),
+    }
+  }
+}
+
+impl Touch {
+  fn read(verb: &str, rest: &[&str]) -> Result<Self, GamepadError> {
+    match (verb, rest) {
+      ("tap", []) => Ok(Self::Tap(Point {
+        x: MIDDLE,
+        y: MIDDLE,
+      })),
+      ("tap", _) => Self::tap(rest),
+      ("drag", _) => Self::drag(rest),
+      ("click", _) => Self::click(rest),
+      (other, _) => Err(GamepadError::NoSuchStep(other.to_owned())),
+    }
+  }
+
+  fn click(rest: &[&str]) -> Result<Self, GamepadError> {
+    let said = word(rest, 0, "down or up")?;
+    Ok(match said.as_str() {
+      "down" | "1" => Self::Down,
+      _ => Self::Up,
+    })
+  }
+
+  fn tap(rest: &[&str]) -> Result<Self, GamepadError> {
+    let across = word(rest, 0, "x")?;
+    let down = word(rest, 1, "y")?;
+    Self::position(Point {
+      x: &across,
+      y: &down,
+    })
+    .map(Self::Tap)
+  }
+
+  fn position(coordinates: Point<&str>) -> Result<Point<i32>, GamepadError> {
+    let x = whole(coordinates.x)?;
+    let y = whole(coordinates.y)?;
+    Ok(Point { x, y })
+  }
+
+  fn drag(rest: &[&str]) -> Result<Self, GamepadError> {
+    let from_across = word(rest, 0, "x")?;
+    let from_down = word(rest, 1, "y")?;
+    let to_across = word(rest, 2, "x")?;
+    let to_down = word(rest, 3, "y")?;
+
+    Self::travel(
+      Point {
+        x: &from_across,
+        y: &from_down,
+      },
+      Point {
+        x: &to_across,
+        y: &to_down,
+      },
+      rest.get(4).copied(),
+    )
+  }
+
+  fn travel(
+    start: Point<&str>,
+    end: Point<&str>,
+    seconds: Option<&str>,
+  ) -> Result<Self, GamepadError> {
+    let from = Self::position(start)?;
+    let to = Self::position(end)?;
+    let length = match seconds {
+      Some(said) => number(said)?,
+      None => 0.0,
+    };
+    Ok(Self::Drag {
+      from,
+      to,
+      duration: DragSeconds(length),
+    })
+  }
+
+  fn run<S: Sink, C: Clock>(self, go: &mut LegionGo<S, C>) -> Result<(), Never> {
+    match self {
+      Self::Tap(at) => go.tap(at),
+      Self::Drag { from, to, duration } => go.drag(from, to, DRAG_STEPS, duration),
+      Self::Down => go.touch_click(1),
+      Self::Up => go.touch_click(0),
+    }
   }
 }
 
@@ -337,7 +377,10 @@ mod tests {
   fn a_comment_after_a_step_is_still_a_comment() -> Result<(), GamepadError> {
     let press = step("press a  # click")?;
 
-    assert_eq!(press, Some(Step::ButtonPress(vec!["a".to_string()])));
+    assert_eq!(
+      press,
+      Some(Step::Buttons(Button::Press, vec!["a".to_string()]))
+    );
 
     Ok(())
   }
@@ -350,10 +393,10 @@ mod tests {
     assert_eq!(short, long);
     assert_eq!(
       short,
-      Some(Step::Thumbstick {
+      Some(Step::Analog(Analog::Thumbstick {
         which: "left-stick".to_string(),
         to: Point { x: 1.0, y: 0.0 },
-      })
+      }))
     );
 
     Ok(())
@@ -363,7 +406,7 @@ mod tests {
   fn releasing_nothing_is_releasing_everything() -> Result<(), GamepadError> {
     let release = step("release")?;
 
-    assert_eq!(release, Some(Step::Release(vec![])));
+    assert_eq!(release, Some(Step::Buttons(Button::Release, vec![])));
 
     Ok(())
   }
@@ -374,12 +417,10 @@ mod tests {
 
     assert_eq!(
       tap,
-      Some(Step::Tap {
-        at: Point {
-          x: MIDDLE,
-          y: MIDDLE
-        }
-      })
+      Some(Step::Touch(Touch::Tap(Point {
+        x: MIDDLE,
+        y: MIDDLE
+      })))
     );
 
     Ok(())
@@ -392,19 +433,19 @@ mod tests {
 
     assert_eq!(
       at_once,
-      Some(Step::Drag {
+      Some(Step::Touch(Touch::Drag {
         from: Point { x: 0, y: 0 },
         to: Point { x: 10, y: 10 },
-        seconds: 0.0,
-      })
+        duration: DragSeconds(0.0),
+      }))
     );
     assert_eq!(
       slowly,
-      Some(Step::Drag {
+      Some(Step::Touch(Touch::Drag {
         from: Point { x: 0, y: 0 },
         to: Point { x: 10, y: 10 },
-        seconds: 0.5,
-      })
+        duration: DragSeconds(0.5),
+      }))
     );
 
     Ok(())

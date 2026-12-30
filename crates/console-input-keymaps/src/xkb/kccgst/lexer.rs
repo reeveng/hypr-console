@@ -1,4 +1,4 @@
-use crate::xkb::code::Code;
+use crate::xkb::code::{Code, Run, byte_offset};
 use crate::xkb::code_slice::CodeSlice;
 use crate::xkb::diagnostic::DiagnosticKind;
 use crate::xkb::interner::Interned;
@@ -13,14 +13,13 @@ use crate::xkb::whitespace::Newline;
 use crate::xkb::whitespace::consume_whitespace;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
+use console_core_finite_numbers::{FiniteF64, ParseError};
 use console_core_never::Never;
 use console_core_number_conversion::FromBytes;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
-use std::num::ParseFloatError;
 use std::ops::ControlFlow;
 use std::ops::Range;
-use std::str::FromStr;
 
 #[derive(Debug)]
 pub(crate) struct Lexer {
@@ -40,7 +39,7 @@ struct ItemLexer<'a> {
 pub(crate) enum LexerError {
   UnterminatedKeyName,
   UnterminatedString,
-  InvalidFloatLiteral(ParseFloatError),
+  InvalidFloatLiteral(ParseError),
   InvalidIntegerLiteral,
   UnexpectedByte(u8),
 }
@@ -60,7 +59,8 @@ impl std::fmt::Display for LexerError {
 impl std::error::Error for LexerError {
   fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
     match self {
-      LexerError::InvalidFloatLiteral(float) => Some(float),
+      LexerError::InvalidFloatLiteral(ParseError::NotANumber(syntax)) => Some(syntax),
+      LexerError::InvalidFloatLiteral(fault @ ParseError::NotFinite) => Some(fault),
       LexerError::UnterminatedKeyName
       | LexerError::UnterminatedString
       | LexerError::InvalidIntegerLiteral
@@ -170,10 +170,17 @@ impl Iterator for Gaps<'_> {
     let Ok(from) = index(position);
     let rest = self.code.get(from..)?;
     let after = match rest {
-      [b'#', ..] | [b'/', b'/', ..] => match rest.iter().position(|byte| *byte == b'\n') {
-        Some(newline) => rest.get(newline..),
-        None => rest.get(rest.len()..),
-      },
+      [b'#', ..] | [b'/', b'/', ..] => {
+        let Ok(line_end) = byte_offset(rest, b'\n');
+
+        match line_end {
+          Some(newline) => {
+            let Ok(end) = index(newline);
+            rest.get(end..)
+          }
+          None => rest.get(rest.len()..),
+        }
+      }
       [..] => Some(rest),
     }?;
     let Ok(reached) = fitted::<_, SpanUnit>(self.code.len().within_limits_subtract(after.len()));
@@ -246,13 +253,6 @@ struct Lexed {
   length: SpanUnit,
 }
 
-fn run_length(bytes: &[u8], continues: impl Fn(&u8) -> bool) -> Result<SpanUnit, Never> {
-  fitted(match bytes.iter().position(|byte| !continues(byte)) {
-    Some(length) => length,
-    None => bytes.len(),
-  })
-}
-
 fn punctuation(byte: u8) -> Result<Option<Punctuation>, Never> {
   Ok(match byte {
     b';' => Some(Punctuation::Semicolon),
@@ -278,31 +278,20 @@ fn punctuation(byte: u8) -> Result<Option<Punctuation>, Never> {
 fn key_name(at: &At<'_, '_>, interner: &mut Interner) -> Result<Lexed, Spanned<LexerError>> {
   let Ok(body) = at.bytes_from(1);
 
-  match body
-    .iter()
-    .position(|byte| *byte == b'>' || !(b'!'..=b'~').contains(byte))
-  {
-    Some(contents) => {
-      let Ok(length) = fitted::<_, SpanUnit>(contents);
+  let Ok(length) = Run::KeyName.length(body);
+  let Ok(contents) = index(length);
 
-      match body.get(contents) {
-        Some(b'>') => {
-          let Ok(name) = at.intern(interner, 1..length.within_limits_add(1));
-          let total = length.within_limits_add(2);
-          let Ok(token) = at.spanned(Token::KeyName(name), total);
-          Ok(Lexed {
-            token,
-            length: total,
-          })
-        }
-        Some(_) | None => {
-          let Ok(fault) = at.fault(LexerError::UnterminatedKeyName, length.within_limits_add(1));
-          Err(fault)
-        }
-      }
+  match body.get(contents) {
+    Some(b'>') => {
+      let Ok(name) = at.intern(interner, 1..length.within_limits_add(1));
+      let total = length.within_limits_add(2);
+      let Ok(token) = at.spanned(Token::KeyName(name), total);
+      Ok(Lexed {
+        token,
+        length: total,
+      })
     }
-    None => {
-      let Ok(length) = fitted::<_, SpanUnit>(body.len());
+    Some(_) | None => {
       let Ok(fault) = at.fault(LexerError::UnterminatedKeyName, length.within_limits_add(1));
       Err(fault)
     }
@@ -351,10 +340,7 @@ fn string(at: &At<'_, '_>, interner: &mut Interner) -> Result<Lexed, Spanned<Lex
 
 fn ident(at: &At<'_, '_>, interner: &mut Interner) -> Result<Lexed, Spanned<LexerError>> {
   let Ok(after_first) = at.bytes_from(1);
-  let Ok(tail) = run_length(
-    after_first,
-    |byte| matches!(byte, b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9'),
-  );
+  let Ok(tail) = Run::Identifier.length(after_first);
   let length = tail.within_limits_add(1);
   let Ok(name) = at.intern(interner, 0..length);
   let Ok(token) = at.spanned(Token::Ident(name), length);
@@ -378,20 +364,20 @@ fn measure_number(at: &At<'_, '_>) -> Result<Measured, Never> {
 
   match written {
     [b'0', b'x', hexadecimal @ ..] => {
-      let Ok(digits) = run_length(hexadecimal, u8::is_ascii_hexdigit);
+      let Ok(digits) = Run::Hexadecimal.length(hexadecimal);
       Ok(Measured {
         shape: NumberShape::Hexadecimal,
         length: digits.within_limits_add(2),
       })
     }
     [_, decimal @ ..] => {
-      let Ok(integer_digits) = run_length(decimal, u8::is_ascii_digit);
+      let Ok(integer_digits) = Run::Decimal.length(decimal);
       let whole = integer_digits.within_limits_add(1);
       let Ok(after_whole) = at.bytes_from(whole);
 
       match after_whole {
         [b'.', fraction @ ..] => {
-          let Ok(fraction_digits) = run_length(fraction, u8::is_ascii_digit);
+          let Ok(fraction_digits) = Run::Decimal.length(fraction);
           Ok(Measured {
             shape: NumberShape::Float,
             length: whole
@@ -419,8 +405,9 @@ fn number(at: &At<'_, '_>, interner: &mut Interner) -> Result<Lexed, Spanned<Lex
   let parsed = match measured.shape {
     NumberShape::Float => {
       let digits: String = written.iter().map(|byte| char::from(*byte)).collect();
-      f64::from_str(&digits)
-        .map(|value| Token::Float(text, value))
+      digits
+        .parse::<FiniteF64>()
+        .map(|value| Token::Float(text, f64::from(value)))
         .map_err(LexerError::InvalidFloatLiteral)
     }
     NumberShape::Decimal => i64::from_bytes_dec(written)
@@ -515,5 +502,28 @@ impl Iterator for ItemLexer<'_> {
 
   fn next(&mut self) -> Option<Self::Item> {
     self.lex_one().transpose()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn overflowing_float_reports_the_entire_literal() {
+    let mut digits = vec![b'9'; 310];
+    digits.extend_from_slice(b".0");
+    let Ok(code) = Code::owning(digits);
+    let Ok(mut lexer) = Lexer::new(code, 1);
+    let mut output = Vec::new();
+    let result = lexer.lex_item(&mut Interner::default(), &mut output);
+    assert!(matches!(
+      result,
+      Err(Spanned {
+        span: Span { lo: 1, hi: 313 },
+        val: LexerError::InvalidFloatLiteral(ParseError::NotFinite),
+      })
+    ));
+    assert_eq!(output.len(), 0);
   }
 }

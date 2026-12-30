@@ -16,8 +16,8 @@
 //! asked of it twice and answered the same way. The binary is the only part
 //! that touches the kernel.  Which button is which is no one's to say here.
 //! `console_input_focus` names a press in the profile's own words and
-//! `console_input_gamepad::vocabulary` turns that into the word a person uses,
-//! which is what this table is written in. The trap that vocabulary exists for
+//! `console_input_gamepad::vocabulary` decodes that name to a button.
+//! The keyboard assigns a command to each button it uses. The trap that vocabulary exists for
 //! is live in this file: the button labelled X on this device is `BTN_NORTH` --
 //! `North` -- and the one labelled Y is `BTN_WEST`, and X is the button that
 //! puts the keyboard on the screen.  What comes back is a change rather than
@@ -31,16 +31,17 @@
 //! the middle rather than as a button.
 
 use console_core_never::Never;
+use console_core_schema::{Effect, first_by_key};
 use console_input_event_devices::{AbsoluteAxisCode, EventType};
 use console_input_focus::{DeviceKind, Direction, InputEvent, Spans, translate};
 use console_input_gamepad::axis::Range;
-use console_input_gamepad::vocabulary::spoken_for;
+use console_input_gamepad::vocabulary::Button;
 
 use crate::key_repeat::{Cadence, MOVING, TYPING};
 
 const DEADZONE: f64 = 0.5;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum KeyboardCommand {
   Up,
   Down,
@@ -56,6 +57,32 @@ pub enum KeyboardCommand {
 }
 
 impl KeyboardCommand {
+  fn for_button(button: Button) -> Result<Option<Self>, Never> {
+    Ok(match button {
+      Button::A | Button::LeftStick | Button::RightStick => Some(Self::Select),
+      Button::B => Some(Self::Backspace),
+      Button::X => Some(Self::Toggle),
+      Button::Y => Some(Self::Shift),
+      Button::Menu => Some(Self::Enter),
+      Button::LeftBumper => Some(Self::PreviousLanguage),
+      Button::RightBumper => Some(Self::NextLanguage),
+      Button::DpadUp => Some(Self::Up),
+      Button::DpadDown => Some(Self::Down),
+      Button::DpadLeft => Some(Self::Left),
+      Button::DpadRight => Some(Self::Right),
+      Button::View
+      | Button::LegionLeft
+      | Button::LegionRight
+      | Button::Keyboard
+      | Button::LeftPaddleTop
+      | Button::LeftPaddleBottom
+      | Button::RightPaddleTop
+      | Button::RightPaddleBottom
+      | Button::QuickAccess2
+      | Button::RightPaddle3 => None,
+    })
+  }
+
   pub fn direction(self) -> Result<Option<(i32, i32)>, Never> {
     Ok(match self {
       KeyboardCommand::Up => Some((0, -1)),
@@ -79,7 +106,7 @@ impl KeyboardCommand {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Element {
   Button(&'static str),
   Axis(AbsoluteAxisCode),
@@ -95,22 +122,6 @@ pub enum Change {
     element: Element,
   },
 }
-
-const BUTTONS: [(&str, KeyboardCommand); 13] = [
-  ("a", KeyboardCommand::Select),
-  ("b", KeyboardCommand::Backspace),
-  ("x", KeyboardCommand::Toggle),
-  ("y", KeyboardCommand::Shift),
-  ("menu", KeyboardCommand::Enter),
-  ("l1", KeyboardCommand::PreviousLanguage),
-  ("r1", KeyboardCommand::NextLanguage),
-  ("l3", KeyboardCommand::Select),
-  ("r3", KeyboardCommand::Select),
-  ("dpad-up", KeyboardCommand::Up),
-  ("dpad-down", KeyboardCommand::Down),
-  ("dpad-left", KeyboardCommand::Left),
-  ("dpad-right", KeyboardCommand::Right),
-];
 
 pub fn change(
   which: DeviceKind,
@@ -168,33 +179,31 @@ fn pressed(
   Ok(match direction {
     Direction::Up => Some(Change::Released { element }),
     Direction::Down => {
-      let Ok(spoken) = spoken_for(button);
-
-      BUTTONS
-        .iter()
-        .find(|(named, _)| *named == spoken)
-        .map(|(_, command)| Change::Pressed {
-          element,
-          command: *command,
-        })
+      let Ok(named) = Button::from_name(button);
+      let kind = match named {
+        Some(known) => known,
+        None => return Ok(None),
+      };
+      let Ok(action) = KeyboardCommand::for_button(kind);
+      action.map(|command| Change::Pressed { element, command })
     }
   })
 }
 
 fn moved(axis: Option<(AbsoluteAxisCode, i32)>, spans: &Spans) -> Result<Option<Change>, Never> {
-  let (axis_3, value) = match axis {
-    Some((axis_2, value)) => (axis_2, value),
+  let (code, value) = match axis {
+    Some(reading) => reading,
     None => return Ok(None),
   };
 
-  let element = Element::Axis(axis_3);
-
-  let range = match spans.iter().find(|(named, _)| *named == axis_3) {
+  let element = Element::Axis(code);
+  let Ok(span) = first_by_key(spans, &code, |entry| &entry.0).run(&mut ());
+  let range = match span {
     Some((_, range)) => *range,
     None => return Ok(Some(Change::Released { element })),
   };
 
-  let Ok(pushed) = from_stick(axis_3, value, range);
+  let Ok(pushed) = from_stick(code, value, range);
 
   stick_change(pushed, element)
 }
@@ -245,7 +254,22 @@ fn stick_command(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_input_gamepad::vocabulary::BUTTONS;
+
+  const BINDINGS: [(&str, KeyboardCommand); 13] = [
+    ("a", KeyboardCommand::Select),
+    ("b", KeyboardCommand::Backspace),
+    ("x", KeyboardCommand::Toggle),
+    ("y", KeyboardCommand::Shift),
+    ("menu", KeyboardCommand::Enter),
+    ("l1", KeyboardCommand::PreviousLanguage),
+    ("r1", KeyboardCommand::NextLanguage),
+    ("l3", KeyboardCommand::Select),
+    ("r3", KeyboardCommand::Select),
+    ("dpad-up", KeyboardCommand::Up),
+    ("dpad-down", KeyboardCommand::Down),
+    ("dpad-left", KeyboardCommand::Left),
+    ("dpad-right", KeyboardCommand::Right),
+  ];
 
   const STICK: (i32, i32) = (-32768, 32767);
 
@@ -332,6 +356,7 @@ mod tests {
   #[test]
   fn a_button_this_keyboard_does_nothing_with_asks_for_nothing() {
     assert_eq!(pressed("Select"), Ok(None));
+    assert_eq!(pressed("Unknown"), Ok(None));
     assert_eq!(
       command(InputEvent::Unnamed {
         code: 999,
@@ -440,13 +465,18 @@ mod tests {
   }
 
   #[test]
-  fn every_button_this_table_names_is_one_the_vocabulary_carries() {
-    for (name, _) in BUTTONS {
-      assert!(
-        BUTTONS.iter().any(|(spoken, _)| *spoken == name),
-        "{name} is not a button `vocabulary` knows"
-      );
+  fn both_spellings_of_every_button_agree_on_the_keyboard_command() {
+    let mut bindings: std::collections::BTreeMap<_, _> = BINDINGS.into_iter().collect();
+
+    for button in Button::VARIANTS {
+      let Ok(spoken) = button.spoken();
+      let Ok(profile) = button.profile();
+      let expected = bindings.remove(spoken);
+      assert_eq!(pressed(profile), Ok(expected), "{profile}");
+      assert_eq!(pressed(spoken), Ok(expected), "{spoken}");
     }
+
+    assert_eq!(bindings, std::collections::BTreeMap::new());
   }
 
   #[test]

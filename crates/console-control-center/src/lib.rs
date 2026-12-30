@@ -92,6 +92,24 @@ pub struct Sheet {
   pub task_manager: Panel,
 }
 
+impl Sheet {
+  pub fn button_mut(&mut self, target: Tapped) -> Result<Option<&mut Panel>, Never> {
+    let buttons = [
+      (Tapped::Screenshot, &mut self.screenshot),
+      (Tapped::ScreenshotArea, &mut self.screenshot_area),
+      (Tapped::CaptureText, &mut self.capture_text),
+      (Tapped::Close, &mut self.close),
+      (Tapped::TaskManager, &mut self.task_manager),
+    ];
+    Ok(
+      buttons
+        .into_iter()
+        .find(|(action, _)| *action == target)
+        .map(|(_, button)| button),
+    )
+  }
+}
+
 pub fn sheet(room: Size<u32>, wearing: &Wearing) -> Result<Sheet, Never> {
   let wide = room
     .width

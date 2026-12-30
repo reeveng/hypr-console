@@ -18,9 +18,11 @@ pub fn availability<ProgramService: Programs>() -> impl Effect<Installed, Never,
   }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, console_core_words::Words)]
 pub enum Installation {
+  #[words(option = "--user")]
   User,
+  #[words(option = "--system")]
   System,
 }
 
@@ -30,14 +32,6 @@ impl Installation {
     let Ok(scope) = self.option();
     command.args(["install", scope, "--", "flathub", application]);
     Ok(command)
-  }
-
-  #[must_use]
-  fn option(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::User => "--user",
-      Self::System => "--system",
-    })
   }
 }
 
@@ -158,10 +152,12 @@ impl Reference {
         let installed = size_column.trim();
         let download = download_column.trim();
 
-        (reference
-          .strip_prefix(&prefix)
-          .is_some_and(|_| reference.ends_with(&suffix))
-          && !installed.is_empty())
+        (reference.strip_prefix(&prefix).is_some_and(|_| {
+          matches!(
+            (reference.ends_with(&suffix), installed.is_empty()),
+            (true, false)
+          )
+        }))
         .then(|| PackageSizes {
           installed: installed.to_owned(),
           download: (!download.is_empty()).then(|| download.to_owned()),

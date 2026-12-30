@@ -10,7 +10,6 @@ use console_core_atomic_writes::{Effect, Reader, filesystem, read_bounded_bytes,
 use console_core_color::{Rgba, palette::ThemeSettings};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
-use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_places::{Base, LocalPlaces};
@@ -362,18 +361,17 @@ impl Scripts {
           format!("invalid name, program, or arguments for script {name:?}"),
         )
       };
-      let fields = [&name, &program];
-      fields
-        .iter()
-        .all(|field| !field.trim().is_empty())
-        .then_some(())
-        .ok_or_else(invalid)?;
-      fields
-        .into_iter()
-        .chain(&args)
-        .all(|field| !field.contains('\0'))
-        .then_some(())
-        .ok_or_else(invalid)?;
+      match (name.trim(), program.trim()) {
+        ("", _) | (_, "") => return Err(invalid()),
+        _ => {}
+      }
+
+      for field in [&name, &program].into_iter().chain(&args) {
+        match field.find('\0') {
+          Some(_) => return Err(invalid()),
+          None => {}
+        }
+      }
 
       let Ok(number) = fixed_index(scripts.commands.len());
 
@@ -483,21 +481,14 @@ impl Settings {
       .touchscreens
       .into_iter()
       .map(|(device, output)| {
-        let is_empty_equality = match Equality::from(device.trim().is_empty()) {
-          Equality::Equal => Equality::Equal,
-          Equality::Unequal => {
-            Equality::from(output.as_deref().is_some_and(|name| name.trim().is_empty()))
-          }
-        };
-
-        match is_empty_equality {
-          Equality::Equal => {
+        match (device.trim(), output.as_deref().map(str::trim)) {
+          ("", _) | (_, Some("")) => {
             return Err(io::Error::new(
               io::ErrorKind::InvalidData,
               "touchscreen and output names must be nonempty",
             ));
           }
-          Equality::Unequal => {}
+          _ => {}
         }
 
         let route = match output {
@@ -787,14 +778,14 @@ enum Change {
 
 impl Change {
   fn for_path(changed: &Path, watched: [Option<&Path>; 3]) -> Result<Self, Never> {
-    let relevant = watched
-      .into_iter()
-      .flatten()
-      .any(|file| file.starts_with(changed));
-    Ok(match Equality::from(relevant) {
-      Equality::Equal => Self::Pending,
-      Equality::Unequal => Self::None,
-    })
+    for file in watched.into_iter().flatten() {
+      match Equality::from(file.starts_with(changed)) {
+        Equality::Equal => return Ok(Self::Pending),
+        Equality::Unequal => {}
+      }
+    }
+
+    Ok(Self::None)
   }
 
   fn from_notice(
@@ -880,17 +871,16 @@ impl Watch {
     let parent = path.parent();
     let resolved_parent = self.resolved_file.as_deref().and_then(Path::parent);
     self.folders.clear();
-    self.folders.extend(parent.map(Path::to_path_buf));
-    self.folders.extend(
-      resolved_parent
-        .reject(|target| Some(*target) == parent)
-        .map(Path::to_path_buf),
-    );
-
-    let extra = theme
-      .and_then(Path::parent)
-      .reject(|directory| self.folders.iter().any(|folder| folder == *directory));
-    self.folders.extend(extra.map(Path::to_path_buf));
+    let mut watched = std::collections::BTreeSet::new();
+    for folder in [parent, resolved_parent, theme.and_then(Path::parent)]
+      .into_iter()
+      .flatten()
+    {
+      match watched.replace(folder) {
+        None => self.folders.push(folder.to_path_buf()),
+        Some(_) => {}
+      }
+    }
 
     run_shared(refresh(&self.folders), &self.directories)
   }

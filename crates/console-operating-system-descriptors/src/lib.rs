@@ -64,8 +64,6 @@ impl Conditions {
   pub const WRITABLE: Self = Self(PollFlags::OUT);
   pub const PRIORITY: Self = Self(PollFlags::PRI);
   pub const CLOSED: Self = Self(PollFlags::HUP);
-  #[cfg(target_os = "linux")]
-  pub const INPUT_CLOSED: Self = Self(PollFlags::RDHUP);
   pub const FAILED: Self = Self(PollFlags::ERR);
   pub const INVALID: Self = Self(PollFlags::NVAL);
 
@@ -225,21 +223,25 @@ pub fn inheritance(source: impl AsFd) -> io::Result<Inheritance> {
   })
 }
 
-#[cfg(target_os = "linux")]
-pub fn restrict_process_dumps() -> io::Result<()> {
-  use rustix::process::{DumpableBehavior, set_dumpable_behavior};
-  let checked_value = set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
-  Ok(checked_value)
+cfg_select! {
+  target_os = "linux" => {
+    pub mod memory;
+    #[cfg(feature = "packets")]
+    pub mod packets;
+    pub mod registrations;
+
+    impl Conditions {
+      pub const INPUT_CLOSED: Self = Self(PollFlags::RDHUP);
+    }
+
+    pub fn restrict_process_dumps() -> io::Result<()> {
+      use rustix::process::{DumpableBehavior, set_dumpable_behavior};
+      set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
+      Ok(())
+    }
+  }
+  _ => {}
 }
-
-#[cfg(target_os = "linux")]
-pub mod memory;
-
-#[cfg(all(target_os = "linux", feature = "packets"))]
-pub mod packets;
-
-#[cfg(target_os = "linux")]
-pub mod registrations;
 
 pub struct OpenFileLimit(rustix::process::Rlimit);
 

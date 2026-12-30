@@ -212,6 +212,23 @@ fn check_panel(panel: &mut Panel) -> Result<(), Box<dyn Error>> {
     every.len()
   );
 
+  let Ok(offered) = check_offers(&media);
+  assert_eq!(
+    offered,
+    Found::Yes,
+    "no complete set of offers in {} draws",
+    media.len()
+  );
+
+  for card in &media {
+    every_offer_answered(card)?;
+    every_mark_reachable(card)?;
+  }
+
+  Ok(())
+}
+
+fn check_offers(media: &[&Description]) -> Result<Found, Never> {
   let offered = media.iter().any(|card| {
     let mut stood = card.lines.iter().reject(|line| line.heading != Heading::No);
 
@@ -223,18 +240,7 @@ fn check_panel(panel: &mut Panel) -> Result<(), Box<dyn Error>> {
     }
   });
 
-  assert!(
-    offered,
-    "in none of the {} draws of the Media page did every row offer anything behind Y",
-    media.len()
-  );
-
-  for card in &media {
-    every_offer_answered(card)?;
-    every_mark_reachable(card)?;
-  }
-
-  Ok(())
+  Ok(Found::from(offered))
 }
 
 #[test]

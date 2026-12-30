@@ -18,7 +18,7 @@ use cases::{
 fn canonical_characterization_matrix_covers_every_variant_and_logical_family() {
     let capabilities = diagram_family_capabilities();
     assert_eq!(FAMILY_CHARACTERIZATION_MATRIX.len(), 43);
-    assert_eq!(capabilities.len(), 43, "pinned Mermaid 12 catalog drift");
+    assert_eq!(capabilities.len(), 43, "pinned Mermaid 12 catalogue drift");
 
     let expected_ids = FAMILY_CHARACTERIZATION_MATRIX
         .iter()
@@ -40,7 +40,7 @@ fn canonical_characterization_matrix_covers_every_variant_and_logical_family() {
     );
     assert_eq!(
         actual_ids, expected_ids,
-        "canonical catalog admission drift"
+        "canonical catalogue admission drift"
     );
 
     for row in FAMILY_CHARACTERIZATION_MATRIX {
@@ -69,7 +69,7 @@ fn canonical_characterization_matrix_covers_every_variant_and_logical_family() {
 }
 
 #[test]
-fn canonical_catalog_has_no_undeclared_semantic_or_editor_capability_gaps() {
+fn canonical_catalogue_has_no_undeclared_semantic_or_editor_capability_gaps() {
     let capabilities = diagram_family_capabilities();
     let semantic_without_editor = capabilities
         .iter()
@@ -85,12 +85,12 @@ fn canonical_catalog_has_no_undeclared_semantic_or_editor_capability_gaps() {
     assert_eq!(
         semantic_without_editor,
         PINNED_SEMANTIC_WITHOUT_EDITOR.iter().copied().collect(),
-        "canonical catalog introduced an undeclared semantic/editor capability gap"
+        "canonical catalogue introduced an undeclared semantic/editor capability gap"
     );
     assert_eq!(
         without_semantics,
         PINNED_WITHOUT_SEMANTICS.iter().copied().collect(),
-        "canonical catalog introduced an undeclared semantic admission gap"
+        "canonical catalogue introduced an undeclared semantic admission gap"
     );
 }
 
@@ -275,7 +275,7 @@ fn ids(values: impl IntoIterator<Item = &'static str>) -> BTreeSet<&'static str>
 }
 
 #[test]
-fn pinned_baseline_uses_one_catalog_for_all_registry_projections() {
+fn pinned_baseline_uses_one_catalogue_for_all_registry_projections() {
     let detector_ids = ids(DetectorRegistry::pinned_mermaid_baseline()
         .detector_ids()
         .collect::<Vec<_>>());
@@ -355,9 +355,9 @@ fn pinned_baseline_uses_one_catalog_for_all_registry_projections() {
 }
 
 #[test]
-fn canonical_catalog_admits_every_mermaid_family() {
+fn canonical_catalogue_admits_every_mermaid_family() {
     let capabilities = diagram_family_capabilities();
-    assert_eq!(capabilities.len(), 43, "pinned Mermaid 12 catalog drift");
+    assert_eq!(capabilities.len(), 43, "pinned Mermaid 12 catalogue drift");
 
     for capability in capabilities
         .iter()
@@ -379,7 +379,7 @@ fn canonical_catalog_admits_every_mermaid_family() {
         let capability = capabilities
             .iter()
             .find(|fact| fact.diagram_type == id)
-            .unwrap_or_else(|| panic!("{id} is missing from the canonical catalog"));
+            .unwrap_or_else(|| panic!("{id} is missing from the canonical catalogue"));
         assert!(capability.has_detector, "{id} detector missing");
         assert!(
             capability.has_semantic_parser,
@@ -526,7 +526,7 @@ fn canonical_supported_diagrams_are_backed_by_typed_render_parsers() {
 }
 
 #[test]
-fn built_in_typed_render_family_catalog_is_canonical_and_concrete() {
+fn built_in_typed_render_family_catalogue_is_canonical_and_concrete() {
     let families = built_in_typed_render_families();
     let diagram_types = families
         .iter()
@@ -592,7 +592,7 @@ fn empty_registries_are_explicit_overlay_starting_points() {
 }
 
 #[test]
-fn engine_uses_the_canonical_catalog_regardless_of_host_features() {
+fn engine_uses_the_canonical_catalogue_regardless_of_host_features() {
     let engine = MermaidEngine::new();
     for (source, expected) in [
         ("mindmap\n  root", "mindmap"),
@@ -616,7 +616,7 @@ fn engine_uses_the_canonical_catalog_regardless_of_host_features() {
                 snapshot.editor_facts(),
                 crate::ParsedEditorFacts::Available(_)
             ),
-            "{expected} must keep parser-backed editor facts in the canonical catalog"
+            "{expected} must keep parser-backed editor facts in the canonical catalogue"
         );
     }
 }
@@ -893,7 +893,7 @@ fn assert_combined_projections_match_standalone(
 }
 
 #[test]
-fn every_combined_catalog_variant_matches_its_standalone_semantic_and_editor_projections() {
+fn every_combined_catalogue_variant_matches_its_standalone_semantic_and_editor_projections() {
     let engine = MermaidEngine::new();
 
     for row in FAMILY_CHARACTERIZATION_MATRIX

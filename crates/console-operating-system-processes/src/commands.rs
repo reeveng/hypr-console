@@ -5,7 +5,7 @@ use console_core_time::{Duration, DurationArithmetic};
 use std::io;
 use std::os::fd::OwnedFd;
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Output, Stdio};
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;

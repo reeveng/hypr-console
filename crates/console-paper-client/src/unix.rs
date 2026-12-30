@@ -215,6 +215,13 @@ fn refused_reply(text: &[u8]) -> io::Result<String> {
   Err(io::Error::other(error))
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit116_no_unscoped_completion",
+  expect(
+    explicit116_no_unscoped_completion,
+    reason = "this public packet validator checks a borrowed datagram length synchronously and cannot settle an operation"
+  )
+)]
 pub fn complete(buffer: &[u8], length: NativeSize) -> io::Result<&[u8]> {
   match length.cmp(&buffer.len()) {
     Ordering::Less => buffer

@@ -32,12 +32,7 @@ fn rough_color(value: &str) -> Result<roughr::Srgba> {
     let color = roughr::Color::from_str(value.trim()).map_err(|error| Error::InvalidModel {
         message: format!("invalid Venn RoughJS color `{value}`: {error}"),
     })?;
-    Ok(roughr::Srgba::new(
-        <f32 as ::core::convert::From<::core::primitive::u8>>::from(color.red) / 255.0,
-        <f32 as ::core::convert::From<::core::primitive::u8>>::from(color.green) / 255.0,
-        <f32 as ::core::convert::From<::core::primitive::u8>>::from(color.blue) / 255.0,
-        <f32 as ::core::convert::From<::core::primitive::u8>>::from(color.alpha) / 255.0,
-    ))
+    Ok(roughr::Srgba::from([color.red, color.green, color.blue, color.alpha]))
 }
 
 #[must_use]

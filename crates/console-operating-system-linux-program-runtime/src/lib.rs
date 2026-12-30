@@ -38,19 +38,12 @@
 //! closes the reply channel, cancels the remaining children, and joins their
 //! workers so a full channel cannot strand a child or a worker.
 //!
-//! **Everything that wakes the loop waits for room.** The pool's carrier, an
-//! interpreter's listener and a fork's answer reach the loop through one
-//! channel, and it holds [`ARRIVING`] of them. A thread with something to say
-//! when it is full waits until the loop has taken one, and that is the right
-//! place for the wait: each of them has a buffer of its own behind it -- the
-//! socket the pool writes to, the kernel's queue for an input device, the pipe
-//! a fork prints into -- and the pool already ends a connection whose outbox is
-//! full rather than let one slow reader hold up every other. What decides the
-//! size is the largest burst that arrives at once, which is the pool's replay
-//! of every event group a program has subscribed to when it connects. The one
-//! thing that may not tell the loop anything is the loop: a [`Tell`] is for a
-//! thread the interpreter started, because one told from the loop's own thread
-//! into a full channel is a loop waiting for itself.
+//! The subscription worker, the interpreter's listener and job replies share
+//! one bounded inbox of [`ARRIVING`] messages. The pool starts its worker only
+//! when the first event group is requested. It retries one refused item before
+//! reading another. Closing the subscription cancels that retry. Listeners
+//! and job workers may wait for room, so [`Tell`] belongs on a producer thread.
+//! Sending from the loop itself could wait for that same loop to make room.
 
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
@@ -64,20 +57,21 @@ mod reaper;
 
 pub use console_concurrency::{Cores, for_each};
 
+use console_waiting::clock::Instant;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
-use std::time::Instant;
+use std::sync::mpsc::{
+  Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel,
+};
 
 use commands::Timing;
-use console_concurrency::{HostWorkers, Worker, Workers};
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Unwritten;
 use console_core_effect::portable::{self, Layer, layer};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_core_state_machine::{EffectDependencies, Machine};
+use console_core_state_machine::{EffectDependencies, MultiEffectMachine};
 use console_core_time::{MonotonicClock, monotonic_time};
 use console_operating_system_wall_clock::{UnixTime, WallClock, wall_time};
 use console_program_contract::services;
@@ -212,15 +206,22 @@ impl Interpreter for Pure {
   }
 }
 
+enum Inbox<E> {
+  Open {
+    receiver: Receiver<Arrived<E>>,
+    sender: SyncSender<Arrived<E>>,
+    listening: Subscribed,
+  },
+  Closed,
+}
+
 struct Linux<'a, C: Interpreter> {
   called: &'a str,
   interpreter: &'a mut C,
   subscriptions: Subscriptions,
-  arrived: Option<Receiver<Arrived<C::Event>>>,
-  forking: SyncSender<Arrived<C::Event>>,
+  inbox: Inbox<C::Event>,
   jobs: Tasks,
   commands: commands::Linux,
-  listening: Subscribed,
   clock: Clock,
 }
 
@@ -230,7 +231,7 @@ pub fn run<Subject, Context>(
   input: &Subject::Input,
 ) -> impl console_core_effect::portable::Effect<ExitCode, Never, Context>
 where
-  Subject: Machine<Request = Event<Context::Event>, Effect = Effect<Context::Effect>>,
+  Subject: MultiEffectMachine<Request = Event<Context::Event>, Effect = Effect<Context::Effect>>,
   Context: Interpreter<Event: Send + 'static>,
 {
   move |interpreter: &mut Context| {
@@ -253,14 +254,11 @@ pub fn execute<Subject, Context>(
   Context,
 >
 where
-  Subject: Machine<Request = Event<Context::Event>, Effect = Effect<Context::Effect>>,
+  Subject: MultiEffectMachine<Request = Event<Context::Event>, Effect = Effect<Context::Effect>>,
   Context: Interpreter<Event: Send + 'static>,
 {
   move |interpreter: &mut Context| {
-    let drivers = layer::succeed(Drivers {
-      workers: HostWorkers::default(),
-      events: subscription::LocalSubscriptions,
-    });
+    let drivers = layer::succeed(subscription::LocalSubscriptions);
     let platform = PlatformLayer {
       called,
       interpreter,
@@ -271,116 +269,74 @@ where
   }
 }
 
-struct Drivers<W, S> {
-  workers: W,
-  events: S,
+fn offer_pool<E>(
+  inbox: &SyncSender<Arrived<E>>,
+  received: Received,
+) -> Result<subscription::Delivery, Received> {
+  match inbox.try_send(Arrived::Pool(received)) {
+    Ok(()) => Ok(subscription::Delivery::Sent),
+    Err(TrySendError::Full(Arrived::Pool(pending))) => Err(pending),
+    Err(TrySendError::Disconnected(_) | TrySendError::Full(_)) => {
+      Ok(subscription::Delivery::Closed)
+    }
+  }
 }
 
-#[doc = "Drop the platform before the join to wake a forwarder blocked on either channel."]
+#[doc = "An expired wait must leave queued arrivals intact, including after a reconnect."]
+fn receive_before<E>(
+  inbox: &Receiver<Arrived<E>>,
+  remaining: Elapsed,
+) -> Result<Arrived<E>, RecvTimeoutError> {
+  match remaining {
+    Elapsed::ZERO => Err(RecvTimeoutError::Timeout),
+    time => inbox.recv_timeout(time),
+  }
+}
+
 struct PlatformLayer<'a, C> {
   called: &'a str,
   interpreter: &'a mut C,
 }
 
-impl<'a, C, W, S> Layer<Linux<'a, C>, ExecutionError<C::Error>, Drivers<W, S>>
-  for PlatformLayer<'a, C>
+impl<'a, C, S> Layer<Linux<'a, C>, ExecutionError<C::Error>, S> for PlatformLayer<'a, C>
 where
   C: Interpreter<Event: Send + 'static>,
-  W: Workers,
-  S: subscription::Service,
+  S: subscription::SinkService,
 {
   fn provide<A>(
     self,
     program: impl portable::Effect<A, ExecutionError<C::Error>, Linux<'a, C>>,
-  ) -> impl portable::Effect<A, ExecutionError<C::Error>, Drivers<W, S>> {
-    let acquire = move |drivers: &mut Drivers<W, S>| {
+  ) -> impl portable::Effect<A, ExecutionError<C::Error>, S> {
+    portable::Effect::provide_with(program, move |events: &mut S| {
       let PlatformLayer {
         called,
         interpreter,
       } = self;
-      let Drivers { workers, events } = drivers;
-      let Ok(subscriber) = portable::Effect::run(subscription::connect(&[]), events);
-      let Ok((subscriptions, pool)) = subscriber.split();
       let Ok(room) = index(ARRIVING);
       let (telling, arrived) = sync_channel::<Arrived<C::Event>>(room);
-      let start = forwarding(pool, telling.clone());
-      let forwarder =
-        portable::Effect::run(start, workers).map_err(|fault| ExecutionError::ServiceStart {
-          service: "program event forwarding",
-          detail: fault.to_string(),
-        })?;
-
+      let inbox = telling.clone();
+      let connect =
+        subscription::connect_to(subscription::Endpoint::Default, &[], move |event| {
+          offer_pool(&inbox, event)
+        });
+      let Ok(subscriptions) = portable::Effect::run(connect, events);
       let Ok(clock) = Clock::started();
       let Ok(commands) = commands::Linux::new(Timing::Inherited);
-      let platform = Linux {
+      Ok(Linux {
         called,
         interpreter,
         subscriptions,
-        arrived: Some(arrived),
-        forking: telling,
+        inbox: Inbox::Open {
+          receiver: arrived,
+          sender: telling,
+          listening: Subscribed::No,
+        },
         jobs: Tasks::default(),
         commands,
-        listening: Subscribed::No,
         clock,
-      };
-
-      Ok((platform, forwarder))
-    };
-
-    let session =
-      portable::Effect::requiring(program, |pair: &mut (Linux<'a, C>, Worker)| &mut pair.0);
-    portable::Effect::provide_scoped(
-      session,
-      acquire,
-      |drivers, (platform, forwarder), result| {
-        drop(platform);
-
-        match drivers.workers.join(forwarder) {
-          Ok(()) => {}
-          Err(console_concurrency::Failed) => {
-            console_core_logging::warn!(
-              "the program event forwarding worker failed before it could be joined"
-            );
-          }
-        }
-
-        result
-      },
-    )
-  }
-}
-
-#[must_use = "this effect does nothing until it is run"]
-fn forwarding<E: Send + 'static, Dependency: Workers>(
-  pool: Receiver<Received>,
-  carrying: SyncSender<Arrived<E>>,
-) -> impl console_core_effect::portable::Effect<Worker, Dependency::StartError, Dependency> {
-  move |workers: &mut Dependency| {
-    workers.start("program event forwarding".to_string(), move || {
-      let Ok(()) = forward_pool(pool, carrying);
+      })
     })
   }
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit055_no_unbounded_loop",
-  expect(
-    explicit055_no_unbounded_loop,
-    reason = "the pool carrier lives for a single subscription and exits when either its subscription or the owned event loop closes"
-  )
-)]
-fn forward_pool<E>(
-  pool: Receiver<Received>,
-  carrying: SyncSender<Arrived<E>>,
-) -> Result<(), Never> {
-  for received in pool.iter() {
-    match carrying.send(Arrived::Pool(received)) {
-      Ok(()) => {}
-      Err(_the_loop_has_ended) => return Ok(()),
-    }
-  }
-
-  Ok(())
 }
 
 impl<C: Interpreter> console_program_runtime::Clock for Linux<'_, C> {
@@ -440,22 +396,41 @@ impl<C: Interpreter> services::Console for Linux<'_, C> {
 }
 
 impl<C: Interpreter<Event: Send + 'static>> Linux<'_, C> {
+  fn interpret_arrival(
+    &mut self,
+    arrival: Arrived<C::Event>,
+  ) -> Result<Option<Wake<C::Event>>, C::Error> {
+    match arrival {
+      Arrived::Pool(Received::Connected) => self
+        .interpreter
+        .connected()
+        .map(|event| event.map(|value| Wake::Event(Event::Custom(value)))),
+      Arrived::Pool(Received::Event(change)) => Ok(Some(Wake::Event(Event::Modified(change)))),
+      Arrived::Custom(event) => Ok(Some(Wake::Event(Event::Custom(event)))),
+      Arrived::Reply(invocation, answer) => {
+        let Ok(said) = self.jobs.landed(invocation, answer);
+        Ok(Some(Wake::ForkReply(invocation, said)))
+      }
+      Arrived::Ended(exit) => Ok(Some(Wake::Stop(exit))),
+    }
+  }
+
   fn start_job(
     &mut self,
     fork: &console_program_contract::Fork,
     invocation: Option<Invocation>,
   ) -> Result<Vec<Event<C::Event>>, Never> {
-    Ok(match invocation {
-      Some(issued) => {
+    Ok(match (&self.inbox, invocation) {
+      (Inbox::Open { sender, .. }, Some(issued)) => {
         match self
           .jobs
-          .start(self.called, &mut self.commands, fork, issued, &self.forking)
+          .start(self.called, &mut self.commands, fork, issued, sender)
         {
           Ok(()) => Vec::new(),
           Err(answer) => vec![Event::Replied(answer)],
         }
       }
-      None => Vec::new(),
+      (Inbox::Closed, _) | (Inbox::Open { .. }, None) => Vec::new(),
     })
   }
 }
@@ -466,27 +441,53 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
   type Error = C::Error;
 
   fn start(&mut self) -> Result<(), C::Error> {
-    let listening = self.interpreter.listen(Tell(self.forking.clone()))?;
-    self.listening = listening;
+    match &mut self.inbox {
+      Inbox::Open {
+        sender, listening, ..
+      } => {
+        let subscription = self.interpreter.listen(Tell(sender.clone()))?;
+        *listening = subscription;
+      }
+      Inbox::Closed => {}
+    }
 
     Ok(())
   }
 
   fn listening(&self) -> Result<Subscribed, Never> {
-    Ok(self.listening)
+    Ok(match &self.inbox {
+      Inbox::Open { listening, .. } => *listening,
+      Inbox::Closed => Subscribed::No,
+    })
+  }
+
+  fn try_receive(&mut self) -> Result<Option<Wake<C::Event>>, C::Error> {
+    let Ok(progress) = self.jobs.progress();
+
+    match progress {
+      console_concurrency::WorkerState::Pending => return Ok(None),
+      console_concurrency::WorkerState::Finished => {}
+    }
+
+    let arrived = match &self.inbox {
+      Inbox::Open { receiver, .. } => receiver.try_recv(),
+      Inbox::Closed => return Ok(Some(Wake::Disconnected)),
+    };
+
+    match arrived {
+      Ok(item) => self.interpret_arrival(item),
+      Err(TryRecvError::Empty) => Ok(None),
+      Err(TryRecvError::Disconnected) => Ok(Some(Wake::Disconnected)),
+    }
   }
 
   fn receive(&mut self, deadline: Option<Elapsed>) -> Result<Wake<C::Event>, C::Error> {
     let result = console_core_iteration::iterate(self, |platform| {
       let Ok(now) = console_program_runtime::Clock::elapsed(platform);
 
-      let arrived = {
-        let optional_arrived = platform.arrived.as_ref();
-
-        match optional_arrived {
-          Some(matched_arrived) => matched_arrived,
-          ::core::option::Option::None => return Ok(Step::Halt(Ok(Wake::Disconnected))),
-        }
+      let arrived = match &platform.inbox {
+        Inbox::Open { receiver, .. } => receiver,
+        Inbox::Closed => return Ok(Step::Halt(Ok(Wake::Disconnected))),
       };
 
       #[cfg_attr(
@@ -497,7 +498,7 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
         )
       )]
       let arrival = match deadline {
-        Some(due) => match arrived.recv_timeout(due.within_limits_subtract(now)) {
+        Some(due) => match receive_before(arrived, due.within_limits_subtract(now)) {
           Ok(arrived_2) => arrived_2,
           Err(RecvTimeoutError::Timeout) => return Ok(Step::Halt(Ok(Wake::Deadline))),
           Err(RecvTimeoutError::Disconnected) => {
@@ -510,22 +511,10 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
         },
       };
 
-      Ok(match arrival {
-        Arrived::Pool(Received::Connected) => match platform.interpreter.connected() {
-          Ok(Some(event)) => Step::Halt(Ok(Wake::Event(Event::Custom(event)))),
-          Ok(None) => Step::Again(platform),
-          Err(error) => Step::Halt(Err(error)),
-        },
-        Arrived::Pool(Received::Event(change)) => {
-          Step::Halt(Ok(Wake::Event(Event::Modified(change))))
-        }
-        Arrived::Custom(event) => Step::Halt(Ok(Wake::Event(Event::Custom(event)))),
-        Arrived::Reply(invocation, answer) => {
-          let Ok(said) = platform.jobs.landed(invocation, answer);
-
-          Step::Halt(Ok(Wake::ForkReply(invocation, said)))
-        }
-        Arrived::Ended(exit) => Step::Halt(Ok(Wake::Stop(exit))),
+      Ok(match platform.interpret_arrival(arrival) {
+        Ok(Some(wake)) => Step::Halt(Ok(wake)),
+        Ok(None) => Step::Again(platform),
+        Err(fault) => Step::Halt(Err(fault)),
       })
     });
 
@@ -631,7 +620,11 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
   }
 
   fn finish(&mut self, _jobs: &BTreeMap<Task, Invocation>) -> Result<(), C::Error> {
-    drop(self.arrived.take());
+    match self.inbox {
+      Inbox::Closed => return Ok(()),
+      Inbox::Open { .. } => self.inbox = Inbox::Closed,
+    }
+
     let Ok(()) = self.jobs.finish();
 
     self.interpreter.finish()
@@ -774,47 +767,75 @@ fn notify(
 #[cfg(test)]
 mod platform_tests {
   use super::*;
-  use console_core_arithmetic::WithinLimitsAdd;
-  use std::io;
-  use std::num::NonZeroU32;
 
-  struct Unavailable;
-
-  impl Workers for Unavailable {
-    type StartError = io::Error;
-
-    fn parallelism(&self) -> Result<NonZeroU32, Never> {
-      Ok(NonZeroU32::MIN)
-    }
-
-    fn start(&self, _name: String, _work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
-      Err(io::Error::other("no worker available"))
-    }
+  #[test]
+  fn a_full_program_inbox_returns_the_event_until_room_opens() {
+    let (inbox, reader) = sync_channel::<Arrived<Never>>(1);
+    assert!(matches!(
+      inbox.try_send(Arrived::Ended(Exit::Success)),
+      Ok(())
+    ));
+    let pending = offer_pool(&inbox, Received::Connected);
+    assert!(matches!(pending, Err(Received::Connected)));
+    assert!(matches!(
+      reader.try_recv(),
+      Ok(Arrived::Ended(Exit::Success))
+    ));
+    assert!(matches!(
+      offer_pool(&inbox, Received::Connected),
+      Ok(subscription::Delivery::Sent)
+    ));
+    assert!(matches!(
+      reader.try_recv(),
+      Ok(Arrived::Pool(Received::Connected))
+    ));
+    drop(reader);
+    assert!(matches!(
+      offer_pool(&inbox, Received::Connected),
+      Ok(subscription::Delivery::Closed)
+    ));
   }
 
   #[test]
-  fn a_failed_forwarder_prevents_program_start() {
-    let drivers = layer::succeed(Drivers {
-      workers: Unavailable,
-      events: subscription::LocalSubscriptions,
-    });
+  fn an_elapsed_deadline_preserves_queued_arrivals_and_scope_exit_closes_the_inbox() {
     let mut interpreter = Pure;
     let platform = PlatformLayer {
       called: "test",
       interpreter: &mut interpreter,
     };
-    let starts = std::cell::Cell::new(0_u32);
-    let program = |_: &mut Linux<'_, Pure>| {
-      starts.set(starts.get().within_limits_add(1));
-      Ok(())
+    let program = |host: &mut Linux<'_, Pure>| {
+      let sender = match &host.inbox {
+        Inbox::Open { sender, .. } => sender.clone(),
+        Inbox::Closed => return Ok(None),
+      };
+      assert!(matches!(
+        sender.try_send(Arrived::Ended(Exit::Success)),
+        Ok(())
+      ));
+      assert_eq!(host.receive(Some(Elapsed::ZERO)), Ok(Wake::Deadline));
+      let future = Elapsed::from_secs(60);
+      assert_eq!(host.receive(Some(future)), Ok(Wake::Stop(Exit::Success)));
+      assert_eq!(host.try_receive(), Ok(None));
+      assert!(matches!(
+        sender.try_send(Arrived::Pool(Received::Connected)),
+        Ok(())
+      ));
+      assert!(matches!(
+        sender.try_send(Arrived::Ended(Exit::Success)),
+        Ok(())
+      ));
+      assert_eq!(host.try_receive(), Ok(None));
+      assert_eq!(host.try_receive(), Ok(Some(Wake::Stop(Exit::Success))));
+      Ok(Some(sender))
     };
-    let result = portable::Effect::run(drivers.then(platform).provide(program), &mut ());
-    assert!(matches!(
-      result,
-      Err(ExecutionError::ServiceStart { service: "program event forwarding", detail })
-        if detail == "no worker available"
-    ));
-    assert_eq!(starts.get(), 0);
+    let outcome = portable::Effect::run(
+      platform.provide(program),
+      &mut subscription::LocalSubscriptions,
+    );
+    assert!(matches!(outcome, Ok(Some(sender)) if matches!(
+      sender.try_send(Arrived::Pool(Received::Connected)),
+      Err(TrySendError::Disconnected(_))
+    )));
   }
 }
 

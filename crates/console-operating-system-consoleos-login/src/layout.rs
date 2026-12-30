@@ -119,7 +119,7 @@ mod tests {
   use super::*;
 
   #[test]
-  fn all_placements_are_inert_after_first_use() {
+  fn all_placements_are_inert_after_first_use() -> Result<(), Error> {
     let mut accepted = 0u32;
 
     for first in 0..=3 {
@@ -127,7 +127,8 @@ mod tests {
         for page in 0..=255 {
           match Layout::try_from([first, second, page]) {
             Ok(layout) => {
-              accepted = accepted.saturating_add(1);
+              let count = accepted.checked_add(1).ok_or(Error::InvalidData)?;
+              accepted = count;
               assert_eq!(Views::Fresh.decide(Some(layout)), Ok(Restore::Open(layout)));
               assert_eq!(Views::Live.decide(Some(layout)), Ok(Restore::KeepLive));
             }
@@ -140,5 +141,6 @@ mod tests {
     assert_eq!(accepted, 12);
     assert_eq!(Views::Fresh.decide(None), Ok(Restore::NoLayout));
     assert_eq!(Views::Live.decide(None), Ok(Restore::KeepLive));
+    Ok(())
   }
 }

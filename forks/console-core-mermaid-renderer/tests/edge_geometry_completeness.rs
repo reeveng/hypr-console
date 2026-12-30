@@ -5,7 +5,6 @@
 ))]
 
 use console_core_iteration::reject::*;
-use base64::Engine as _;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::svg::{SvgDebugOptions, SvgRenderOptions};
@@ -83,8 +82,9 @@ fn geometry_contains_every_painted_edge_occurrence_for_each_flowchart_adapter() 
         let mut painted = BTreeMap::<String, Vec<usize>>::new();
         for path in paths {
             let id = path.attribute("data-id").expect("edge occurrence ID");
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(path.attribute("data-points").unwrap())
+            let bytes = console_core_bytes::base64::decode_canonical(
+                path.attribute("data-points").unwrap().as_bytes(),
+            )
                 .unwrap();
             let points: Vec<serde_json::Value> =
                 serde_json::from_slice(&bytes).expect("serialized SVG point list");

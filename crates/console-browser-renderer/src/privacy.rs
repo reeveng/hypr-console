@@ -3,7 +3,6 @@
 //! Each renderer uses temporary site storage. Private tabs also keep their
 //! addresses out of desktop checkpoints and download recovery records.
 
-use console_core_iteration::reject::*;
 use std::borrow::Cow;
 
 use console_core_never::Never;
@@ -67,6 +66,29 @@ enum Field {
   Keep,
 }
 
+enum VideoSite {
+  ShortLink,
+  YouTube,
+  Other,
+}
+
+fn classify_ascii<T, const N: usize>(
+  spelling: &[u8],
+  groups: [(&[&str], T); N],
+  fallback: T,
+) -> Result<T, Never> {
+  for (names, outcome) in groups {
+    for name in names {
+      match spelling.eq_ignore_ascii_case(name.as_bytes()) {
+        true => return Ok(outcome),
+        false => {}
+      }
+    }
+  }
+
+  Ok(fallback)
+}
+
 fn field_name(field: &str) -> Result<Cow<'_, [u8]>, Never> {
   let key = match field.split_once('=') {
     Some((key, _)) => key,
@@ -83,16 +105,14 @@ fn field_name(field: &str) -> Result<Cow<'_, [u8]>, Never> {
 
 fn classify(field: &str, extra: &[&str]) -> Result<Field, Never> {
   let Ok(key) = field_name(field);
-  let matches = |name: &&str| key.eq_ignore_ascii_case(name.as_bytes());
-  Ok(
-    match (
-      SIGNATURES.iter().any(matches),
-      TRACKERS.iter().chain(extra).any(matches),
-    ) {
-      (true, _) => Field::Signature,
-      (false, true) => Field::Tracking,
-      (false, false) => Field::Keep,
-    },
+  classify_ascii(
+    &key,
+    [
+      (SIGNATURES, Field::Signature),
+      (TRACKERS, Field::Tracking),
+      (extra, Field::Tracking),
+    ],
+    Field::Keep,
   )
 }
 
@@ -115,26 +135,39 @@ pub fn retention(web_address: &str) -> Result<Retention, Never> {
   let authority = web_address
     .split_once("://")
     .and_then(|(_, site)| site.split(['/', '?', '#']).next());
-  let credentials = authority.is_some_and(|host| host.contains('@'));
-  let sensitive = web_address
+
+  match authority.and_then(|host| host.split_once('@')) {
+    Some(_) => return Ok(Retention::Omit),
+    None => {}
+  }
+
+  let fields = web_address
     .split(['?', '#'])
     .skip(1)
-    .flat_map(|query| query.split(['&', ';']))
-    .reject(|field| !field.contains('='))
-    .any(|field| {
-      let Ok(key) = field_name(field);
-      PRIVATE_FIELDS
-        .iter()
-        .chain(SIGNATURES)
-        .any(|name| key.eq_ignore_ascii_case(name.as_bytes()))
-    });
+    .flat_map(|query| query.split(['&', ';']));
 
-  Ok(
-    match (Retention::from(credentials), Retention::from(sensitive)) {
-      (Retention::Restore, Retention::Restore) => Retention::Restore,
-      (Retention::Omit, _) | (_, Retention::Omit) => Retention::Omit,
-    },
-  )
+  for field in fields {
+    let name = match field.split_once('=') {
+      Some((name, _)) => name,
+      None => continue,
+    };
+    let Ok(key) = field_name(name);
+    let Ok(decision) = classify_ascii(
+      &key,
+      [
+        (PRIVATE_FIELDS, Retention::Omit),
+        (SIGNATURES, Retention::Omit),
+      ],
+      Retention::Restore,
+    );
+
+    match decision {
+      Retention::Omit => return Ok(Retention::Omit),
+      Retention::Restore => {}
+    }
+  }
+
+  Ok(Retention::Restore)
 }
 
 fn policy(query: &str) -> Result<Query, Never> {
@@ -175,15 +208,14 @@ impl<'a> Address<'a> {
   }
 
   fn host_and_path(&self) -> Result<Option<(&str, &str)>, Never> {
-    let site = self
-      .base
-      .split_once("://")
-      .reject(|(scheme, _)| {
-        ["https", "http"]
-          .into_iter()
-          .all(|supported| !scheme.eq_ignore_ascii_case(supported))
-      })
-      .and_then(|(_, site)| site.split_once('/'))
+    let (scheme, site) = match self.base.split_once("://") {
+      Some(parts) => parts,
+      None => return Ok(None),
+    };
+    let Ok(web_site) =
+      classify_ascii(scheme.as_bytes(), [(&["https", "http"], Some(site))], None);
+    let parts = web_site
+      .and_then(|address| address.split_once('/'))
       .and_then(|(authority, path)| {
         let host = match authority.split_once(':') {
           None => authority,
@@ -198,7 +230,7 @@ impl<'a> Address<'a> {
         ))
       });
 
-    Ok(site)
+    Ok(parts)
   }
 
   fn video_feature(&self) -> Result<Option<&'static str>, Never> {
@@ -207,15 +239,19 @@ impl<'a> Address<'a> {
       Some(parts) => parts,
       None => return Ok(None),
     };
-    let matches = |name: &&str| host.eq_ignore_ascii_case(name);
+    let Ok(kind) = classify_ascii(
+      host.as_bytes(),
+      [
+        (YOUTUBE_SHORT_HOSTS, VideoSite::ShortLink),
+        (YOUTUBE_HOSTS, VideoSite::YouTube),
+      ],
+      VideoSite::Other,
+    );
 
-    match (
-      YOUTUBE_SHORT_HOSTS.iter().any(matches),
-      YOUTUBE_HOSTS.iter().any(matches),
-    ) {
-      (true, _) => video(path),
-      (false, true) => self.youtube(path),
-      (false, false) => Ok(None),
+    match kind {
+      VideoSite::ShortLink => video(path),
+      VideoSite::YouTube => self.youtube(path),
+      VideoSite::Other => Ok(None),
     }
   }
 
@@ -227,13 +263,13 @@ impl<'a> Address<'a> {
         let Ok(feature) = video(value);
         (name.as_ref() == b"v").then_some(feature).flatten()
       }),
-      _ => path
-        .split_once('/')
-        .reject(|(folder, _)| !YOUTUBE_PATHS.contains(folder))
-        .and_then(|(_, id)| {
-          let Ok(feature) = video(id);
-          feature
-        }),
+      _ => match path.split_once('/') {
+        Some((folder, id)) => match YOUTUBE_PATHS.contains(&folder) {
+          true => return video(id),
+          false => None,
+        },
+        None => None,
+      },
     };
 
     Ok(candidate)
@@ -247,10 +283,13 @@ impl<'a> Address<'a> {
       .then_some(self.query)
       .into_iter()
       .flat_map(|query| query.split('&'));
-    let kept = fields.reject(|field| {
+    let kept = fields.flat_map(|field| {
       let Ok(kind) = classify(field, extra);
 
-      matches!(kind, Field::Tracking)
+      match kind {
+        Field::Tracking => None,
+        Field::Signature | Field::Keep => Some(field),
+      }
     });
 
     for field in kept.chain(feature) {
@@ -275,11 +314,14 @@ fn video(id: &str) -> Result<Option<&'static str>, Never> {
   match id {
     "" | "videoseries" | "live_stream" => Ok(None),
     _ => {
-      let valid = id
-        .bytes()
-        .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_'));
+      for byte in id.bytes() {
+        match byte {
+          b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' => {}
+          _ => return Ok(None),
+        }
+      }
 
-      Ok(valid.then_some(YOUTUBE_FEATURE))
+      Ok(Some(YOUTUBE_FEATURE))
     }
   }
 }
@@ -306,6 +348,10 @@ mod tests {
       ("https://user@example.org/", Retention::Omit),
       ("https://example.org/#access%5ftoken=abc", Retention::Omit),
       ("https://user@example.org/?password=abc", Retention::Omit),
+      ("https://example.org/?token&code#auth", Retention::Restore),
+      ("https://example.org/?q=a@b;To%6ben=", Retention::Omit),
+      ("https://example.org/?q=a@b", Retention::Restore),
+      ("https://example.org/#part?%73IG=abc", Retention::Omit),
     ] {
       assert_eq!(retention(address), Ok(policy));
     }
@@ -351,6 +397,11 @@ mod tests {
   fn unrelated_and_signed_links_keep_their_own_fields() {
     for url in [
       "https://youtube.com/watch?v=Abcd-1234_X&si=private&sig=keep",
+      "https://youtu.be/Abcd-1234_X?utm_source=x&%53ig=keep",
+      "ftp://youtu.be/Abcd-1234_X?si=keep",
+      "https://youtube.com/Shorts/Abcd-1234_X?si=keep",
+      "https://youtu.be:invalid/Abcd-1234_X?si=keep",
+      "https://youtu.be/%41bc?si=keep",
       "https://youtube.com/watch?v=&si=empty",
       "https://youtube.com/playlist?list=a&feature=other",
       "https://youtube.com/embed/videoseries?list=a",

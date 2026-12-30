@@ -8,8 +8,9 @@ use core::cmp::Ordering;
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Containment, Point, Size};
 use console_core_never::Never;
-use console_core_number_conversion::{fitted, whole_i32};
+use console_core_number_conversion::{fitted, toward_zero_i32, whole_i32};
 use console_core_shapes::{Edge, Panel, Round, Shape};
+use console_draw_surface::PointerEvent;
 
 use crate::canvas::{Area, AreaLayout};
 
@@ -38,6 +39,71 @@ pub enum Drag {
   #[default]
   Idle,
   Holding(Grab),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Interaction {
+  Content(Point<f64>),
+  ScrollTo(i32),
+  Ignore,
+}
+
+impl Drag {
+  pub fn pointer<A>(
+    &mut self,
+    frame: &crate::canvas::Frame<A>,
+    scroll: i32,
+    event: PointerEvent,
+  ) -> Result<Interaction, Never> {
+    match event {
+      PointerEvent::Down { at: (x, y) } => self.press(frame.scrollbar, Point { x, y }),
+      PointerEvent::Moved { at: (x, y) } => self.moved(frame.scrollbar, Point { x, y }),
+      PointerEvent::Scrolled { by } => {
+        let next = (f64::from(scroll) + by).clamp(0.0, f64::from(frame.max_scroll.max(0)));
+        let Ok(position) = toward_zero_i32(next);
+        Ok(
+          (position != scroll)
+            .then_some(position)
+            .map_or(Interaction::Ignore, Interaction::ScrollTo),
+        )
+      }
+      PointerEvent::Up
+      | PointerEvent::Cancelled
+      | PointerEvent::Left
+      | PointerEvent::Pinched { .. } => {
+        *self = Self::Idle;
+        Ok(Interaction::Ignore)
+      }
+    }
+  }
+
+  fn press(&mut self, bar: Option<Scrollbar>, at: Point<f64>) -> Result<Interaction, Never> {
+    let hit = bar.and_then(|track| {
+      let Ok(press) = track.press(at);
+      press
+    });
+
+    match hit {
+      Some(Press { grab, scroll }) => {
+        *self = Self::Holding(grab);
+        Ok(scroll.map_or(Interaction::Ignore, Interaction::ScrollTo))
+      }
+      None => {
+        *self = Self::Idle;
+        Ok(Interaction::Content(at))
+      }
+    }
+  }
+
+  fn moved(&mut self, bar: Option<Scrollbar>, at: Point<f64>) -> Result<Interaction, Never> {
+    match (*self, bar) {
+      (Self::Holding(grab), Some(track)) => track.position(at, grab).map(Interaction::ScrollTo),
+      (Self::Idle, _) | (Self::Holding(_), None) => {
+        *self = Self::Idle;
+        Ok(Interaction::Ignore)
+      }
+    }
+  }
 }
 
 pub struct Press {
@@ -215,9 +281,8 @@ impl Scrollbar {
 mod tests {
   use super::*;
 
-  #[test]
-  fn the_scrollbar_tracks_the_pointer_and_reaches_both_ends() -> std::io::Result<()> {
-    let bar = Scrollbar {
+  fn fixture() -> Result<Scrollbar, Never> {
+    Ok(Scrollbar {
       track: Area {
         origin: Point { x: 340, y: 100 },
         size: Size {
@@ -234,7 +299,60 @@ mod tests {
       },
       maximum: 600,
       scroll: 0,
-    };
+    })
+  }
+
+  #[test]
+  fn releasing_or_losing_the_bar_ends_a_drag() {
+    let Ok(bar) = fixture();
+    let mut frame = crate::canvas::Frame::<()>::default();
+    let mut drag = Drag::Idle;
+    let down = PointerEvent::Down { at: (347.0, 120.0) };
+    let moved = PointerEvent::Moved { at: (347.0, 195.0) };
+
+    for event in [
+      PointerEvent::Up,
+      PointerEvent::Left,
+      PointerEvent::Cancelled,
+      PointerEvent::Pinched { by: 1.0 },
+    ] {
+      frame.scrollbar = Some(bar);
+      assert_eq!(drag.pointer(&frame, 0, down), Ok(Interaction::Ignore));
+      assert_eq!(
+        drag.pointer(&frame, 0, moved),
+        Ok(Interaction::ScrollTo(300))
+      );
+      assert_eq!(drag.pointer(&frame, 300, event), Ok(Interaction::Ignore));
+      assert_eq!(drag.pointer(&frame, 300, moved), Ok(Interaction::Ignore));
+    }
+
+    assert_eq!(drag.pointer(&frame, 0, down), Ok(Interaction::Ignore));
+    frame.scrollbar = None;
+    assert_eq!(drag.pointer(&frame, 0, moved), Ok(Interaction::Ignore));
+    frame.scrollbar = Some(bar);
+    assert_eq!(drag.pointer(&frame, 0, moved), Ok(Interaction::Ignore));
+  }
+
+  #[test]
+  fn wheel_clamps_and_only_emits_a_change() {
+    let mut frame = crate::canvas::Frame::<()>::default();
+    frame.max_scroll = 90;
+    let mut drag = Drag::Idle;
+    let wheel = PointerEvent::Scrolled { by: 200.0 };
+    assert_eq!(
+      drag.pointer(&frame, 10, wheel),
+      Ok(Interaction::ScrollTo(90))
+    );
+    assert_eq!(drag.pointer(&frame, 90, wheel), Ok(Interaction::Ignore));
+    assert!(matches!(
+      drag.pointer(&frame, 0, PointerEvent::Down { at: (4.0, 7.0) }),
+      Ok(Interaction::Content(_))
+    ));
+  }
+
+  #[test]
+  fn the_scrollbar_tracks_the_pointer_and_reaches_both_ends() -> std::io::Result<()> {
+    let Ok(bar) = fixture();
     let Ok(pressed) = bar.press(Point { x: 347.0, y: 120.0 });
     let thumb =
       pressed.ok_or_else(|| std::io::Error::other("The thumb did not accept the press"))?;

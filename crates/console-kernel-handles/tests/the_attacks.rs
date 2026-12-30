@@ -30,7 +30,6 @@
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
-use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 
 use console_core_never::Never;
@@ -225,12 +224,9 @@ impl Dice {
       1.. => {
         let at = self.below(counted)?;
 
-        Ok(
-          (0..counted)
-            .zip(from)
-            .find(|(place, _)| *place == at)
-            .map(|(_, found)| *found),
-        )
+        let Ok(position) = console_core_number_conversion::index(at);
+
+        Ok(from.get(position).copied())
       }
     }
   }
@@ -273,17 +269,27 @@ fn books(
   })
 }
 
-fn plus(budget: Budget, more: u64) -> Result<Budget, Never> {
+fn plus(budget: Budget, more: u64) -> Result<Budget, HandleError> {
+  let charged = budget
+    .charged
+    .0
+    .checked_add(more)
+    .ok_or(HandleError::OverBudget)?;
   Ok(Budget {
     share: budget.share,
-    charged: ByteCount(budget.charged.0.within_limits_add(more)),
+    charged: ByteCount(charged),
   })
 }
 
-fn minus(budget: Budget, less: u64) -> Result<Budget, Never> {
+fn minus(budget: Budget, less: u64) -> Result<Budget, HandleError> {
+  let charged = budget
+    .charged
+    .0
+    .checked_sub(less)
+    .ok_or(HandleError::BadState)?;
   Ok(Budget {
     share: budget.share,
-    charged: ByteCount(budget.charged.0.within_limits_subtract(less)),
+    charged: ByteCount(charged),
   })
 }
 
@@ -334,7 +340,7 @@ fn founded(seed: u64, rules: Rules) -> Result<World, HandleError> {
   let home: BTreeSet<HandleValue> = born_with.into_iter().collect();
   let lent = kernel.create_memory(root, PAGE)?;
   let mut kept = home.clone();
-  let _fresh = kept.insert(lent);
+  let _ = kept.insert(lent);
   let mut world = World {
     kernel,
     root,
@@ -370,7 +376,7 @@ fn planted(world: &mut World) -> Result<(), HandleError> {
     .create_job(world.root, world.root_job, TOP_SHARE)?;
   let managing = world.kernel.handle_rights(world.root, top)?;
   let _spare = world.kernel.duplicate(world.root, top, managing)?;
-  let _fresh = world.kept.insert(top);
+  let _ = world.kept.insert(top);
 
   world.tops.push(top);
 
@@ -400,8 +406,9 @@ fn joined_up(
   started: CreatedProcess,
 ) -> Result<(), HandleError> {
   let only = bootstrap(&mut world.kernel, started.id)?;
-  let _near = world.pinned.insert((by, started.channel));
-  let _far = world.pinned.insert((started.id, only));
+  world
+    .pinned
+    .extend([(by, started.channel), (started.id, only)]);
 
   world.actors.push(started.id);
 
@@ -423,11 +430,16 @@ fn sorted(
   };
 
   let kept = match Equality::from(by == world.root) {
-    Equality::Equal => world.kept.clone(),
-    Equality::Unequal => BTreeSet::new(),
+    Equality::Equal => Some(&world.kept),
+    Equality::Unequal => None,
   };
 
-  for handle in held.into_iter().reject(|handle| kept.contains(handle)) {
+  for handle in held {
+    match kept.and_then(|set| set.get(&handle)) {
+      Some(_) => continue,
+      None => {}
+    }
+
     let granted = world.kernel.handle_rights(by, handle)?;
     let Ok(found) = kind(granted);
 
@@ -477,23 +489,25 @@ fn carried_movable(
   sorted: &Sorted,
   through: Option<HandleValue>,
 ) -> Result<Vec<HandleValue>, Never> {
-  let fixed = through.map(|end| world.pinned.contains(&(sorted.by, end)));
+  let pinned = through.and_then(|end| world.pinned.get(&(sorted.by, end)));
 
-  let movable: Vec<HandleValue> = match (world.rules.ends, fixed) {
-    (Ends::ThroughBootstrap, Some(true)) => sorted
+  let movable = match (world.rules.ends, pinned) {
+    (Ends::ThroughBootstrap, Some(_)) => sorted
       .free
       .iter()
-      .copied()
-      .reject(|handle| world.pinned.contains(&(sorted.by, *handle)))
+      .flat_map(|handle| match world.pinned.get(&(sorted.by, *handle)) {
+        Some(_) => None,
+        None => Some(*handle),
+      })
       .collect(),
-    (Ends::ThroughBootstrap, Some(false) | None) => {
-      sorted.copies.iter().map(|(handle, _)| *handle).collect()
-    }
+    (Ends::ThroughBootstrap, None) => sorted.copies.iter().map(|(handle, _)| *handle).collect(),
     (Ends::Anywhere, _) => sorted
       .free
       .iter()
-      .copied()
-      .reject(|handle| Some(*handle) == through)
+      .flat_map(|handle| match Equality::from(Some(*handle) == through) {
+        Equality::Equal => None,
+        Equality::Unequal => Some(*handle),
+      })
       .collect(),
   };
   Ok(movable)
@@ -548,7 +562,7 @@ fn from_picked(world: &mut World, hand: &Hand, picked: Option<u64>) -> Result<()
       let above = world.kernel.budget(hand.by, parent)?;
       let _made = world.kernel.create_job(hand.by, parent, ByteCount(share))?;
       let after = world.kernel.budget(hand.by, parent)?;
-      let Ok(least) = plus(above, share);
+      let least = plus(above, share)?;
 
       assert!(
         after.charged >= least.charged,
@@ -794,7 +808,10 @@ fn audited(world: &mut World) -> Result<(), HandleError> {
   for top in world.tops.clone() {
     let budget = world.kernel.budget(world.root, top)?;
 
-    shared = shared.within_limits_add(budget.share.0);
+    let combined = shared
+      .checked_add(budget.share.0)
+      .ok_or(HandleError::OverBudget)?;
+    shared = combined;
   }
 
   assert!(
@@ -856,11 +873,13 @@ fn settled_top(world: &mut World) -> Result<(), HandleError> {
 fn settled_handles(world: &mut World) -> Result<(), HandleError> {
   let held = world.kernel.handles(world.root)?;
 
-  for handle in held
-    .into_iter()
-    .reject(|handle| world.home.contains(handle))
-  {
-    world.kernel.close(world.root, handle)?;
+  for handle in held {
+    match world.home.get(&handle) {
+      Some(_) => {}
+      None => {
+        world.kernel.close(world.root, handle)?;
+      }
+    }
   }
 
   let after = books(&mut world.kernel, world.root, world.root_job)?;
@@ -1046,6 +1065,30 @@ fn a_frame_is_readable_only_between_receipt_and_revocation_in_every_order()
   Ok(())
 }
 
+enum FrameLoan {
+  InTransit,
+  Received(HandleValue),
+  Revoked(Option<HandleValue>),
+}
+
+impl FrameLoan {
+  fn receive(self, handles: &[HandleValue]) -> Result<Self, HandleError> {
+    match (self, handles) {
+      (Self::InTransit, [handle]) => Ok(Self::Received(*handle)),
+      (Self::Revoked(None), []) => Ok(Self::Revoked(None)),
+      (Self::InTransit | Self::Received(_) | Self::Revoked(_), _) => Err(HandleError::BadState),
+    }
+  }
+
+  fn revoke(self) -> Result<Self, HandleError> {
+    match self {
+      Self::InTransit => Ok(Self::Revoked(None)),
+      Self::Received(handle) => Ok(Self::Revoked(Some(handle))),
+      Self::Revoked(_) => Err(HandleError::BadState),
+    }
+  }
+}
+
 #[cfg(test)]
 fn frame_transfer(order: [FrameStep; 3]) -> Result<(), HandleError> {
   let Boot {
@@ -1060,8 +1103,7 @@ fn frame_transfer(order: [FrameStep; 3]) -> Result<(), HandleError> {
   let frame = frame_transfer_create_memory(&mut kernel, renderer)?;
 
   let browser_handles = kernel.handles(root)?;
-  let mut received = None;
-  let mut revoked = false;
+  let mut loan = FrameLoan::InTransit;
 
   for step in order {
     match step {
@@ -1069,31 +1111,33 @@ fn frame_transfer(order: [FrameStep; 3]) -> Result<(), HandleError> {
         let message = kernel.read(root, renderer.channel)?;
 
         assert_eq!(message.bytes, b"frame", "{order:?}");
-        let Ok(count) = console_core_number_conversion::fixed_index(message.handles.len());
-        assert_eq!(count, u64::from(!revoked), "{order:?}");
-
-        received = message.handles.first().copied();
+        let next = loan.receive(message.handles.as_slice())?;
+        loan = next;
       }
-      FrameStep::Access => match (received, revoked) {
-        (Some(handle), false) => {
+      FrameStep::Access => match loan {
+        FrameLoan::Received(handle) => {
           let pixels = kernel.read_memory(root, handle)?;
 
           assert_eq!(u64::try_from(pixels.len()), Ok(PAGE.0), "{order:?}");
-          assert!(pixels.iter().all(|byte| *byte == 0xa5), "{order:?}");
+
+          for byte in pixels {
+            assert_eq!(*byte, 0xa5, "{order:?}");
+          }
+
           assert_eq!(
             kernel.write_memory(root, handle),
             Err(HandleError::AccessDenied(Right::Write)),
             "{order:?}"
           );
         }
-        (Some(handle), true) => {
+        FrameLoan::Revoked(Some(handle)) => {
           assert_eq!(
             kernel.read_memory(root, handle),
             Err(HandleError::BadHandle),
             "{order:?}"
           );
         }
-        (None, _) => {
+        FrameLoan::InTransit | FrameLoan::Revoked(None) => {
           let retained = kernel.handles(root)?;
           assert_eq!(retained, browser_handles, "{order:?}");
         }
@@ -1101,7 +1145,8 @@ fn frame_transfer(order: [FrameStep; 3]) -> Result<(), HandleError> {
       FrameStep::Revoke => {
         kernel.revoke(renderer.id, frame)?;
 
-        revoked = true;
+        let next = loan.revoke()?;
+        loan = next;
       }
     }
   }
@@ -1186,12 +1231,12 @@ fn check_quiet(
     }
   }
 
-  let Ok(most) = plus(
+  let most = plus(
     quiet,
     WINDOW.within_limits_add(
       u64::from(WAITING_MESSAGES_LIMIT).within_limits_multiply(MESSAGE_COST.0),
     ),
-  );
+  )?;
 
   assert_eq!(
     u64::from(WAITING_MESSAGES_LIMIT).within_limits_multiply(u64::from(MESSAGE_BYTES_LIMIT)),
@@ -1226,9 +1271,13 @@ fn a_writer_in_a_small_job_is_stopped_by_its_budget_or_the_window_and_keeps_ever
     let paid = kernel.budget(root, writers)?;
 
     match kernel.write(writer.id, out, &longest, &[memory]) {
-      Ok(()) => accepted = accepted.within_limits_add(1),
+      Ok(()) => {
+        let count = accepted.checked_add(1).ok_or(HandleError::NoResources)?;
+        accepted = count;
+      }
       Err(HandleError::OverBudget) => {
-        over_budget = over_budget.within_limits_add(1);
+        let count = over_budget.checked_add(1).ok_or(HandleError::NoResources)?;
+        over_budget = count;
 
         assert_eq!(kernel.handles(writer.id), Ok(held));
         assert_eq!(kernel.budget(root, writers), Ok(paid));
@@ -1258,7 +1307,7 @@ fn a_reader_that_never_reads_holds_no_more_than_one_window_of_a_dead_writers_par
   let writer = prepare_writer(&mut kernel, root, writers)?;
   let held = check_close(&mut kernel, root, root_job, writer)?;
   let reading = OBJECT_COST.0.within_limits_add(HANDLE_COST.0);
-  let Ok(most) = plus(quiet, WINDOW.within_limits_add(reading));
+  let most = plus(quiet, WINDOW.within_limits_add(reading))?;
 
   assert!(
     held.charged <= most.charged,
@@ -1573,13 +1622,13 @@ fn a_job_killed_with_messages_in_flight_both_ways_leaves_what_it_sent_and_nothin
     kernel.write(outside.id, ours, b"late", &[]),
     Err(HandleError::PeerClosed)
   );
-  let Ok(lighter) = minus(
+  let lighter = minus(
     quiet,
     HANDLE_COST
       .0
       .within_limits_add(OBJECT_COST.0)
       .within_limits_add(PAGE.0),
-  );
+  )?;
   assert_eq!(kernel.budget(root, beside), Ok(lighter));
   let owed = OBJECT_COST
     .0
@@ -1828,8 +1877,9 @@ fn a_child_can_be_given_everything_its_parent_has_left_and_not_a_byte_more()
   let left = before
     .share
     .0
-    .within_limits_subtract(before.charged.0)
-    .within_limits_subtract(making);
+    .checked_sub(before.charged.0)
+    .and_then(|remaining| remaining.checked_sub(making))
+    .ok_or(HandleError::BadState)?;
 
   assert_eq!(
     kernel.create_job(root, root_job, ByteCount(left.within_limits_add(1))),
@@ -1997,7 +2047,7 @@ fn prepare_lighter(
     .within_limits_add(OBJECT_COST.0)
     .within_limits_add(8)
     .within_limits_add(MESSAGE_COST.0);
-  let Ok(lighter) = minus(paying, dropped);
+  let lighter = minus(paying, dropped)?;
   Ok(lighter)
 }
 

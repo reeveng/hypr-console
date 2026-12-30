@@ -20,54 +20,72 @@ use console_bluetooth_client::adapter::Power;
 use console_bluetooth_client::cards::Card;
 use console_core_never::Never;
 
-use crate::errors::Error;
+use crate::errors::{DeviceFailure, Error, Failure, PairingFailure, ServiceFailure};
 
 pub fn card(error: &Error) -> Result<Card, Never> {
+  match Failure::from(error) {
+    Failure::ServiceFailure(fault) => service_card(fault),
+    Failure::PairingFailure(fault) => pairing_card(fault),
+    Failure::DeviceFailure(fault) => device_card(fault),
+  }
+}
+
+fn service_card(error: ServiceFailure<'_>) -> Result<Card, Never> {
   Ok(match error {
-    Error::Unreachable(why) => Card {
+    ServiceFailure::Unreachable(why) => Card {
       summary: "Bluetooth is not answering".to_string(),
       body: why.clone(),
     },
-    Error::Pair { name, reason } => Card {
-      summary: format!("Couldn't pair with {name}"),
-      body: reason.to_string(),
-    },
-    Error::Trust { name, reason } => Card {
-      summary: format!("{name} paired, and will be a stranger again after a restart"),
-      body: reason.to_string(),
-    },
-    Error::PairedNotConnected { name, reason } => Card {
-      summary: format!("{name} paired, and did not connect"),
-      body: reason.to_string(),
-    },
-    Error::Connect { name, reason } => Card {
-      summary: format!("Couldn't connect to {name}"),
-      body: reason.to_string(),
-    },
-    Error::Disconnect { name, reason } => Card {
-      summary: format!("Couldn't disconnect {name}"),
-      body: reason.to_string(),
-    },
-    Error::Forget { name, reason } => Card {
-      summary: format!("Couldn't forget {name}"),
-      body: reason.to_string(),
-    },
-    Error::Power {
+    ServiceFailure::Power {
       power: Power::On,
       reason,
     } => Card {
       summary: "Couldn't turn Bluetooth on".to_string(),
       body: reason.to_string(),
     },
-    Error::Power {
+    ServiceFailure::Power {
       power: Power::Off,
       reason,
     } => Card {
       summary: "Couldn't turn Bluetooth off".to_string(),
       body: reason.to_string(),
     },
-    Error::Search { reason } => Card {
+    ServiceFailure::Search { reason } => Card {
       summary: "Couldn't search for devices".to_string(),
+      body: reason.to_string(),
+    },
+  })
+}
+
+fn pairing_card(error: PairingFailure<'_>) -> Result<Card, Never> {
+  Ok(match error {
+    PairingFailure::Pair { name, reason } => Card {
+      summary: format!("Couldn't pair with {name}"),
+      body: reason.to_string(),
+    },
+    PairingFailure::Trust { name, reason } => Card {
+      summary: format!("{name} paired, and will be a stranger again after a restart"),
+      body: reason.to_string(),
+    },
+    PairingFailure::PairedNotConnected { name, reason } => Card {
+      summary: format!("{name} paired, and did not connect"),
+      body: reason.to_string(),
+    },
+  })
+}
+
+fn device_card(error: DeviceFailure<'_>) -> Result<Card, Never> {
+  Ok(match error {
+    DeviceFailure::Connect { name, reason } => Card {
+      summary: format!("Couldn't connect to {name}"),
+      body: reason.to_string(),
+    },
+    DeviceFailure::Disconnect { name, reason } => Card {
+      summary: format!("Couldn't disconnect {name}"),
+      body: reason.to_string(),
+    },
+    DeviceFailure::Forget { name, reason } => Card {
+      summary: format!("Couldn't forget {name}"),
       body: reason.to_string(),
     },
   })

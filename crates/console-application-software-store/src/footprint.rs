@@ -1,8 +1,8 @@
-//! Reads sizes for the selected package with one worker and one current selection.
+//! Reads sizes for one selection with separate workers for estimates and installed sizes.
 
 use console_core_arithmetic::{WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_computer_concepts::Equality;
-use console_core_operation_slots::{InsertError, OperationSlot};
+use console_core_operation_slots::{InsertError, ReplyStatus, SerialOperation};
+use console_core_schema::{Equivalence, Identity, Schema};
 use std::io;
 use std::path::PathBuf;
 
@@ -21,6 +21,16 @@ pub enum Query {
 }
 
 impl Query {
+  fn description(&self, outcome: Option<String>) -> Result<String, Never> {
+    Ok(match outcome {
+      Some(text) => text,
+      None => {
+        let Ok(message) = self.unavailable();
+        message.to_owned()
+      }
+    })
+  }
+
   fn kind(&self) -> Result<Lookup, Never> {
     Ok(match self {
       Self::Estimate(_) => Lookup::Estimate,
@@ -88,25 +98,24 @@ fn estimate_for_pacman(package: &str) -> io::Result<Option<String>> {
 fn installed(source: &Source) -> io::Result<Option<String>> {
   let size = match source {
     Source::Pacman(package) | Source::Aur(package) => {
-      system::LocalPacman::run(system::applications::installed_size(package))?
+      system::LocalPacman::run(system::applications::installed_size(package))
     }
     Source::Flatpak(reference) => {
-      console_package_manager::flatpak::LocalPrograms::run(reference.installed_size())?
+      console_package_manager::flatpak::LocalPrograms::run(reference.installed_size())
     }
     Source::Mise {
       tool,
       version: Some(version),
-    } => {
-      let count = tools::LocalTools::run(tools::applications::installed_size(
-        tool,
-        tools::applications::Version(version),
-      ))?;
-      let Ok(size) = formatted(count);
-      size
-    }
+    } => installed_tool(tool, tools::applications::Version(version)),
     Source::Nix(_) | Source::Mise { version: None, .. } => return Ok(None),
   };
-  Ok(Some(format!("Installed package size  {size}")))
+  size.map(|formatted| Some(format!("Installed package size  {formatted}")))
+}
+
+fn installed_tool(tool: &str, version: tools::applications::Version<'_>) -> io::Result<String> {
+  let count = tools::LocalTools::run(tools::applications::installed_size(tool, version))?;
+  let Ok(size) = formatted(count);
+  Ok(size)
 }
 
 fn package_estimate(installed: &str, download: Option<&str>) -> Result<String, Never> {
@@ -149,29 +158,45 @@ enum Display {
   Ready(Query, String),
 }
 
+#[derive(Default)]
 pub struct State {
   display: Display,
-  estimate: OperationSlot<Query>,
-  installed: OperationSlot<Query>,
+  workers: Workers,
 }
 
-impl Default for State {
-  fn default() -> Self {
-    let Ok(estimate) = OperationSlot::vacant((), 0);
-    let Ok(installed) = OperationSlot::vacant((), 0);
-
-    Self {
-      display: Display::Closed,
-      estimate,
-      installed,
-    }
-  }
+#[derive(Default)]
+struct Workers {
+  estimate: SerialOperation,
+  installed: SerialOperation,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Lookup {
   Estimate,
   Installed,
+}
+
+impl Workers {
+  fn slot(&mut self, lookup: Lookup) -> Result<&mut SerialOperation, Never> {
+    Ok(match lookup {
+      Lookup::Estimate => &mut self.estimate,
+      Lookup::Installed => &mut self.installed,
+    })
+  }
+}
+
+impl Display {
+  fn finish(&mut self, outcome: Option<String>) -> Result<(), Never> {
+    *self = match std::mem::take(self) {
+      Self::Looking(query) => {
+        let Ok(text) = query.description(outcome);
+        Self::Ready(query, text)
+      }
+      settled @ (Self::Closed | Self::Ready(_, _)) => settled,
+    };
+
+    Ok(())
+  }
 }
 
 impl State {
@@ -186,9 +211,13 @@ impl State {
   fn select(&mut self, selection: Option<Query>) -> Result<(), Never> {
     let Ok(current) = self.select_display();
 
-    match Equality::from(current == selection.as_ref()) {
-      Equality::Equal => {}
-      Equality::Unequal => {
+    let Ok(same) = Identity::SCHEMA.equivalent(&current, &selection.as_ref());
+
+    match same {
+      Equivalence::Equal => {}
+      Equivalence::Different => {
+        let Ok(()) = self.workers.estimate.supersede();
+        let Ok(()) = self.workers.installed.supersede();
         self.display = match selection {
           Some(query) => Display::Looking(query),
           None => Display::Closed,
@@ -212,16 +241,12 @@ impl State {
       Display::Closed | Display::Ready(_, _) => return Ok(None),
     };
     let Ok(lookup) = query.kind();
-    let worker = match lookup {
-      Lookup::Estimate => &mut self.estimate,
-      Lookup::Installed => &mut self.installed,
-    };
-    let generation = match worker.insert_with(|_generation| query.clone()) {
+    let Ok(worker) = self.workers.slot(lookup);
+    let generation = match worker.begin() {
       Ok(generation) => generation,
       Err(InsertError::Occupied) => return Ok(None),
       Err(InsertError::Exhausted) => {
-        let Ok(unavailable) = query.unavailable();
-        self.display = Display::Ready(query.clone(), unavailable.to_owned());
+        let Ok(()) = self.display.finish(None);
 
         return Ok(None);
       }
@@ -234,39 +259,13 @@ impl State {
   }
 
   fn finished(&mut self, ticket: Ticket, outcome: Option<String>) -> Result<(), Never> {
-    let Ok(finished) = self.finished_worker(ticket);
-    let completed = match finished {
-      Some(query) => query,
-      None => return Ok(()),
-    };
+    let Ok(worker) = self.workers.slot(ticket.lookup);
+    let Ok(finished) = worker.complete(ticket.generation);
 
-    match &self.display {
-      Display::Looking(wanted) => match Equality::from(*wanted == completed) {
-        Equality::Equal => {
-          let text = match outcome {
-            Some(text) => text,
-            None => {
-              let Ok(unavailable) = completed.unavailable();
-              unavailable.to_owned()
-            }
-          };
-          self.display = Display::Ready(completed, text);
-        }
-        Equality::Unequal => {}
-      },
-      Display::Closed | Display::Ready(_, _) => {}
+    match finished {
+      Some(ReplyStatus::Current) => self.display.finish(outcome),
+      Some(ReplyStatus::Stale) | None => Ok(()),
     }
-
-    Ok(())
-  }
-
-  fn finished_worker(&mut self, ticket: Ticket) -> Result<Option<Query>, Never> {
-    let worker = match ticket.lookup {
-      Lookup::Estimate => &mut self.estimate,
-      Lookup::Installed => &mut self.installed,
-    };
-    let Ok(finished) = worker.remove(ticket.generation, ());
-    Ok(finished)
   }
 }
 
@@ -288,6 +287,15 @@ pub enum Request {
 
 pub struct Footprint;
 
+#[doc = "Owner = Store detail panel"]
+#[doc = "Lifetime = 1 package size tracking session"]
+#[doc = "Cost = 1 read per transition at most, with one outstanding read per lookup kind."]
+#[doc = "Failure = Missing size data leaves the value unavailable."]
+#[doc = "Recovery = A selection or completion can start the next required read."]
+#[doc = "Late events = Changing or closing the selection revokes publication. Only the matching reply releases its worker."]
+#[doc = "Authorize Initialize by detail panel -> none"]
+#[doc = "Authorize Select by package selection -> Read"]
+#[doc = "Authorize Finished by size worker -> Read"]
 impl SingleEffectMachine for Footprint {
   type Input = ();
   type State = State;
@@ -317,6 +325,37 @@ impl SingleEffectMachine for Footprint {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn reopening_the_same_package_waits_for_a_fresh_size() -> io::Result<()> {
+    let query = Query::Estimate(Source::Pacman(String::from("obs-studio")));
+    let mut state = State::default();
+    let select = || Request::Select(Some(query.clone()));
+    let Ok(started) = Footprint::apply_to(&mut state, select());
+    let old = started.ok_or_else(|| io::Error::other("Estimate did not start"))?;
+    let Ok(closed) = Footprint::apply_to(&mut state, Request::Select(None));
+    assert!(closed.is_none());
+    assert_eq!(state.text(), Ok(""));
+    let Ok(reopened) = Footprint::apply_to(&mut state, select());
+    assert!(reopened.is_none());
+
+    let late = Request::Finished(old.ticket, Some(String::from("Old size")));
+    let Ok(replacement) = Footprint::apply_to(&mut state, late);
+    assert_eq!(state.text(), Ok("Checking package size…"));
+    let current = replacement.ok_or_else(|| io::Error::other("Missing fresh estimate"))?;
+    assert!(current.ticket != old.ticket);
+    let Ok(duplicate) = Footprint::apply_to(&mut state, Request::Finished(old.ticket, None));
+    assert!(duplicate.is_none());
+    assert_eq!(state.text(), Ok("Checking package size…"));
+
+    let Ok(repeated) = Footprint::apply_to(&mut state, select());
+    assert!(repeated.is_none());
+    let answer = Request::Finished(current.ticket, Some(String::from("Fresh size")));
+    let Ok(done) = Footprint::apply_to(&mut state, answer);
+    assert!(done.is_none());
+    assert_eq!(state.text(), Ok("Fresh size"));
+    Ok(())
+  }
 
   #[test]
   fn switching_packages_checks_only_the_latest_selection() -> io::Result<()> {

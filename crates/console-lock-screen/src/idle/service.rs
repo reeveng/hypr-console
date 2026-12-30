@@ -5,9 +5,12 @@ use std::fmt;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_state_machine::portable;
-use console_core_state_machine::{Machine, Transition};
+use console_core_state_machine::{MultiEffectMachine, Transition};
 
-use super::policy::{Display, Effect, Idle, Input, Request, Session, Sleep, State};
+use super::policy::{
+  Delivery, Display, Effect, Idle, Input, Report, Request, Scheduled, Session, Sleep, State,
+  Timing,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Work {
@@ -160,40 +163,71 @@ fn perform<Dependency: Host>(
   host: &mut Dependency,
 ) -> Result<State, Dependency::Error> {
   for effect in turn.effects {
-    match effect {
-      Effect::Display(next) => host.schedule(Work::Display(next))?,
-      Effect::StartLock => host.schedule(Work::StartLock)?,
-      Effect::Suspend => host.schedule(Work::Suspend)?,
-      Effect::HoldSleepDelay => match host.hold_sleep_delay() {
-        Ok(()) => {}
-        Err(fault) => {
-          console_core_logging::warn!("Could not delay suspend until the session locks: {fault}")
-        }
-      },
-      Effect::ReleaseSleepDelay => {
-        let Ok(()) = host.release_sleep_delay();
-      }
-      Effect::ResetTimers => host.reset_timers()?,
-      Effect::ReportSession(session) => {
-        match session {
-          Session::Locked => console_core_logging::info!("Session locked"),
-          Session::Unlocked => console_core_logging::info!("Session unlocked"),
-          Session::Securing => continue,
-        }
-
-        host.report_login(session)?;
-        host.report_screen_saver(session)?;
-      }
-      Effect::ReportSleep(Sleep::Preparing | Sleep::AwaitingLock) => {
-        console_core_logging::info!("System preparing to sleep");
-      }
-      Effect::ReportSleep(Sleep::Active) => {
-        console_core_logging::info!("System resumed from sleep");
-      }
-    }
+    deliver(Delivery::from(effect), host)?;
   }
 
   Ok(turn.state)
+}
+
+fn deliver<H: Host>(delivery: Delivery, host: &mut H) -> Result<(), H::Error> {
+  match delivery {
+    Delivery::Scheduled(job) => {
+      let Ok(work) = scheduled(job);
+      host.schedule(work)
+    }
+    Delivery::Timing(action) => timing(action, host),
+    Delivery::Report(event) => report(event, host),
+  }
+}
+
+fn scheduled(job: Scheduled) -> Result<Work, Never> {
+  Ok(match job {
+    Scheduled::Display(display) => Work::Display(display),
+    Scheduled::StartLock => Work::StartLock,
+    Scheduled::Suspend => Work::Suspend,
+  })
+}
+
+fn timing<H: Host>(action: Timing, host: &mut H) -> Result<(), H::Error> {
+  match action {
+    Timing::HoldSleepDelay => match host.hold_sleep_delay() {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::warn!("Could not delay suspend until the session locks: {fault}")
+      }
+    },
+    Timing::ReleaseSleepDelay => {
+      let Ok(()) = host.release_sleep_delay();
+    }
+    Timing::ResetTimers => return host.reset_timers(),
+  }
+
+  Ok(())
+}
+
+fn report<H: Host>(event: Report, host: &mut H) -> Result<(), H::Error> {
+  match event {
+    Report::ReportSession(session) => return report_session(session, host),
+    Report::ReportSleep(Sleep::Preparing | Sleep::AwaitingLock) => {
+      console_core_logging::info!("System preparing to sleep");
+    }
+    Report::ReportSleep(Sleep::Active) => {
+      console_core_logging::info!("System resumed from sleep")
+    }
+  }
+
+  Ok(())
+}
+
+fn report_session<H: Host>(session: Session, host: &mut H) -> Result<(), H::Error> {
+  match session {
+    Session::Locked => console_core_logging::info!("Session locked"),
+    Session::Unlocked => console_core_logging::info!("Session unlocked"),
+    Session::Securing => return Ok(()),
+  }
+
+  host.report_login(session)?;
+  host.report_screen_saver(session)
 }
 
 #[cfg(test)]

@@ -1,0 +1,10 @@
+warning: name the instant through the clock that supplies it
+  --> $DIR/group.rs:6:1
+   |
+LL | pub use std::time::{Instant as Stamp, SystemTime};
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: use the hosted clock's instant: `pub use {::console_waiting::clock::Instant as Stamp, std::time::SystemTime};`
+   |
+   = note: `#[warn(explicit123_owned_instant)]` on by default
+
+warning: 1 warning emitted
+

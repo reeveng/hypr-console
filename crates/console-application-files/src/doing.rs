@@ -525,9 +525,11 @@ mod tests {
   #[test]
   fn the_question_asks_in_the_word_the_row_that_raised_it_said() {
     let Ok(says) = FileAction::Delete.says();
+    let Ok(action) = console_core_search::Query::new(&says);
 
-    assert!(
-      SURE.to_lowercase().contains(&says.to_lowercase()),
+    assert_eq!(
+      action.matches_text(SURE),
+      Ok(console_core_search::Match::Found),
       "{SURE:?} asks about something the row called {says:?}"
     );
   }

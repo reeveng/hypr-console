@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" color="#b7e6b4">
+  <title>Console OS swallow</title>
+  <g fill="currentColor">
+    <!-- The rising wing and the two points of the tail stay open at icon size. -->
+    <path d="M37 18C74 54 150 55 175 122C123 78 57 98 37 18Z"/>
+    <path d="M45 77C81 106 133 94 166 130C111 114 66 138 45 77Z"/>
+    <path d="M65 122C95 142 132 123 161 141C121 145 95 173 65 122Z"/>
+    <path fill-rule="evenodd" d="M4 139L114 166C171 166 170 110 205 110C220 110 224 118 232 124L252 130C211 136 208 174 158 186L113 193L28 234L79 181Z
+      M212 127a6 6 0 1 1-12 0a6 6 0 1 1 12 0Z"/>
+  </g>
+</svg>

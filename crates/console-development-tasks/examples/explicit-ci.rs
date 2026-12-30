@@ -717,6 +717,16 @@ effect_services! {
   }
 }
 
+#[doc = "Owner = the CI job owns its baseline and head reports"]
+#[doc = "Lifetime = 1 turn per build report"]
+#[doc = "Cost = 1 build or comparison per turn"]
+#[doc = "Failure = stop on preparation or baseline failure"]
+#[doc = "Recovery = recompute scope on a new invocation"]
+#[doc = "Late events = accept only reports from the expected build phase"]
+#[doc = "Authorize Initialize by CI driver -> Prepare"]
+#[doc = "Authorize Baseline by baseline builder -> Compare"]
+#[doc = "Authorize Compared by report comparator -> none"]
+#[doc = "Authorize Prepared by scope resolver -> Baseline, Compare"]
 impl SingleEffectMachine for Audit {
   type Input = ();
   type State = State;

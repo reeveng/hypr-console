@@ -22,6 +22,8 @@ console-core-arithmetic.workspace = true
 console-core-file-uniform-resource-locators.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
+console-core-operation-slots.workspace = true
+console-core-synchronization.workspace = true
 console-core-words.workspace = true
 console-music-library.workspace = true
 

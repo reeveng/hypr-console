@@ -230,19 +230,10 @@ pub(crate) struct OverlayBehavior {
   pub(crate) keycode: crate::Keycode,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub(crate) enum RadioSelection {
   Optional,
   Required,
-}
-
-impl From<bool> for RadioSelection {
-  fn from(allow_none: bool) -> Self {
-    match allow_none {
-      true => Self::Optional,
-      false => Self::Required,
-    }
-  }
 }
 
 #[derive(Clone, Debug, PartialEq)]

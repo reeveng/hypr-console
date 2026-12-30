@@ -17,8 +17,8 @@ use core::sync::atomic::{Ordering, compiler_fence};
 
 use console_core_never::Never;
 use console_kernel::amd_vi_tables::{
-  Completion, CompletionSequence, CompletionStatus, DMA_READ_WRITE, DmaWindow, PAGE_BYTES,
-  PHYSICAL_PAGE_MASK, PhysicalPages,
+  Completion, CompletionSequence, DMA_READ_WRITE, DmaWindow, PAGE_BYTES, PHYSICAL_PAGE_MASK,
+  PhysicalPages, Poll, Timestamp,
 };
 
 use crate::ivrs::{Requester, Unit};
@@ -252,16 +252,18 @@ impl Remapper {
     let Ok(()) = self.write(COMMAND_TAIL, self.tail);
     let Ok(start) = timestamp();
 
+    let Ok(mut wait) = completion.wait(start, WAIT_CYCLES);
+
     for _poll in 0..WAIT_CYCLES {
       let Ok(stored) = Word(self.completion).read();
-      let Ok(status) = completion.observe(stored);
       let Ok(now) = timestamp();
-
-      match (status, now.wrapping_sub(start) >= WAIT_CYCLES) {
-        (CompletionStatus::Complete, _) => return Ok(()),
-        (CompletionStatus::Pending, true) => return Err(Error::Timeout),
-        (CompletionStatus::Pending, false) => core::hint::spin_loop(),
-      }
+      let Ok(result) = wait.sample(stored, now);
+      wait = match result {
+        Poll::Complete => return Ok(()),
+        Poll::TimedOut => return Err(Error::Timeout),
+        Poll::Pending(pending) => pending,
+      };
+      core::hint::spin_loop();
     }
 
     Err(Error::Timeout)
@@ -357,6 +359,7 @@ pub(super) fn reserve(bytes: u64) -> Result<u64, Error> {
   let layout = aligned?;
 
   // SAFETY: the layout is nonempty for all callers, and these pages remain reserved while either firmware or a device might retain an address.
+  // SAFETY REVIEW: owner=DMA arena allocator | bounds=validated nonzero page-aligned layout | lifetime=kept reserved for device use | synchronization=zeroed before exposing the address
   let memory = unsafe { alloc_zeroed(layout) };
   let physical = u64::try_from(memory.expose_provenance()).map_err(|_too_wide| Error::Allocation);
   let address = physical?;
@@ -388,6 +391,7 @@ impl Word {
     let base = usize::from_le_bytes(self.0.to_le_bytes());
 
     // SAFETY: callers hold the AMD-Vi unit's firmware-declared MMIO window or a word in its reserved coherent memory.
+    // SAFETY REVIEW: owner=AMD-Vi controller | bounds=one aligned 64-bit MMIO register | lifetime=while the register window is mapped | synchronization=volatile read by controller driver
     Ok(unsafe { ptr::with_exposed_provenance::<u64>(base).read_volatile() })
   }
 
@@ -409,6 +413,7 @@ impl Word {
     let base = usize::from_le_bytes(self.0.to_le_bytes());
 
     // SAFETY: callers hold the AMD-Vi unit's firmware-declared MMIO window or a word in its reserved coherent memory.
+    // SAFETY REVIEW: owner=AMD-Vi controller | bounds=one aligned 64-bit MMIO register | lifetime=while the register window is mapped | synchronization=volatile write by controller driver
     unsafe { ptr::with_exposed_provenance_mut::<u64>(base).write_volatile(value) };
 
     Ok(())
@@ -422,7 +427,8 @@ impl Word {
     reason = "this samples the boot CPU TSC for the finite hardware deadline"
   )
 )]
-fn timestamp() -> Result<u64, Never> {
+fn timestamp() -> Result<Timestamp, Never> {
   // SAFETY: x86-64 supplies the TSC, and the boot task remains on its one processor.
-  Ok(unsafe { _rdtsc() })
+  // SAFETY REVIEW: owner=polling CPU | bounds=one 64-bit counter sample | lifetime=current timeout check | synchronization=read-only local TSC
+  Ok(Timestamp(unsafe { _rdtsc() }))
 }

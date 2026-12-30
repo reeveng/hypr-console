@@ -13,17 +13,17 @@
 //! row no one can read on a screen this size, and a person changing what a key
 //! does is not thinking about the pad while they do it.
 
-use console_core_iteration::reject::*;
+use console_core_schema::{Effect, Equivalence, Schema, first_by_key};
 use std::collections::BTreeMap;
 
 use console_compositor::DispatchResult;
 use console_core_never::Never;
-use console_input_bindings::bound::{Binding, Input, Played};
+use console_input_bindings::bound::{Binding, Input, Played, Shortcut};
 use console_input_controller::actions::{Action, ButtonPress, MappedAction, Table};
-use console_input_controller::effect::Effect;
+use console_input_controller::effect;
 use console_input_gamepad::devices::Has;
 use console_input_gamepad::front::Front;
-use console_input_gamepad::vocabulary::{self, Names, button_name, spoken_for};
+use console_input_gamepad::vocabulary::spoken_for;
 use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Row};
 
 pub const NOWHERE: &str = "Not available";
@@ -73,7 +73,11 @@ pub struct Part {
   pub does: String,
   pub on: Input,
   pub plays: Vec<Plays>,
-  pub moved: bool,
+  pub compared_to_defaults: Equivalence,
+}
+
+pub fn by_slug<'a>(parts: &'a [Part], slug: &str) -> Result<Option<&'a Part>, Never> {
+  first_by_key(parts, slug, |part| part.slug.as_str()).run(&mut ())
 }
 
 impl Part {
@@ -94,16 +98,14 @@ impl Part {
   }
 
   pub fn here(&self) -> Result<Has, Never> {
-    let present = self
-      .plays
-      .iter()
-      .map(|one| one.here)
-      .find(|has| *has == Has::Yes);
+    for one in &self.plays {
+      match one.here {
+        Has::Yes => return Ok(Has::Yes),
+        Has::No => {}
+      }
+    }
 
-    Ok(match present {
-      Some(has) => has,
-      None => Has::No,
-    })
+    Ok(Has::No)
   }
 
   pub fn unplayed(&self) -> Result<&'static str, Never> {
@@ -131,11 +133,12 @@ impl Part {
       _ => self
         .plays
         .iter()
-        .reject(|one| one.here != Has::Yes)
-        .map(|one| {
-          let Ok(said) = aloud(&one.binding);
-
-          said
+        .flat_map(|one| match one.here {
+          Has::Yes => {
+            let Ok(said) = aloud(&one.binding);
+            Some(said)
+          }
+          Has::No => None,
         })
         .collect::<Vec<String>>()
         .join(" or "),
@@ -165,18 +168,11 @@ pub fn parts(table: &Table, front: &Front, on: Input) -> Result<Vec<Part>, Never
   let mut parts: Vec<Part> = every
     .map(|(job, bound)| {
       let Ok(defaults) = job.defaults();
-      let mine: Vec<&Binding> = bound.iter().reject(|one| one.on != on).collect();
+      let Ok(mine) = Shortcut.for_input(bound, on);
+      let Ok(usual) = Shortcut.for_input(&defaults, on);
+      let Ok(compared_to_defaults) = Shortcut.equivalence_of_valid_sequence(mine.clone(), usual);
       let Ok(says) = job.action.says();
       let Ok(does) = capitalised(&says);
-      let moved = mine
-        .iter()
-        .map(|one| (*one).clone())
-        .collect::<Vec<Binding>>()
-        != defaults
-          .iter()
-          .reject(|one| one.on != on)
-          .cloned()
-          .collect::<Vec<Binding>>();
 
       Part {
         slug: job.slug.to_string(),
@@ -184,9 +180,8 @@ pub fn parts(table: &Table, front: &Front, on: Input) -> Result<Vec<Part>, Never
         does,
         on,
         plays: mine
-          .into_iter()
           .map(|one| {
-            let Ok(here) = has(front, one);
+            let Ok(here) = Shortcut.available_on(one, front);
 
             Plays {
               here,
@@ -194,7 +189,7 @@ pub fn parts(table: &Table, front: &Front, on: Input) -> Result<Vec<Part>, Never
             }
           })
           .collect(),
-        moved,
+        compared_to_defaults,
       }
     })
     .collect();
@@ -213,50 +208,6 @@ pub fn parts(table: &Table, front: &Front, on: Input) -> Result<Vec<Part>, Never
   Ok(parts)
 }
 
-fn has(front: &Front, binding: &Binding) -> Result<Has, Never> {
-  match binding.on {
-    Input::Keyboard => Ok(Has::Yes),
-    Input::Pad => pad_sends(front, binding),
-  }
-}
-
-fn pad_sends(front: &Front, binding: &Binding) -> Result<Has, Never> {
-  let mut wanted: Vec<&str> = binding.held.iter().map(String::as_str).collect();
-
-  wanted.push(&binding.pressed);
-
-  for button in wanted {
-    let Ok(sends) = sends_button(front, button);
-
-    match sends {
-      Has::No => return Ok(Has::No),
-      Has::Yes => {}
-    }
-  }
-
-  Ok(Has::Yes)
-}
-
-fn sends_button(front: &Front, button: &str) -> Result<Has, Never> {
-  let Ok(trigger) = vocabulary::is_trigger(button);
-
-  match trigger {
-    Names::ATrigger => Ok(Has::Yes),
-    Names::AButton => named_sends(front, button),
-  }
-}
-
-fn named_sends(front: &Front, button: &str) -> Result<Has, Never> {
-  match button_name(button) {
-    Ok(named) => {
-      let sends = front.can_send(named)?;
-
-      Ok(sends)
-    }
-    Err(_unnamed) => Ok(Has::No),
-  }
-}
-
 pub fn every(table: &Table) -> Result<BTreeMap<String, Vec<Binding>>, Never> {
   let Ok(every) = table.every();
 
@@ -271,7 +222,7 @@ pub fn button_label(button: &str) -> Result<String, Never> {
   let Ok(spoken) = spoken_for(button);
 
   spoken
-    .find(|letter: char| letter.is_uppercase())
+    .find(char::is_uppercase)
     .map_or_else(|| Ok(spoken.replace('-', " ")), |_| split(spoken))
 }
 
@@ -279,9 +230,11 @@ fn split(named: &str) -> Result<String, Never> {
   let mut said = String::new();
 
   for letter in named.chars() {
-    let seam = (letter.is_uppercase() || letter.is_ascii_digit()) && !said.is_empty();
+    match (said.len(), letter.is_uppercase(), letter.is_ascii_digit()) {
+      (1.., true, _) | (1.., _, true) => said.push(' '),
+      _ => {}
+    }
 
-    said.extend(seam.then_some(' '));
     said.extend(letter.to_lowercase());
   }
 
@@ -293,10 +246,14 @@ pub fn rows(
   made: impl Fn(&Part) -> Row,
   putting_back: Handler,
 ) -> Result<Vec<Row>, Never> {
-  let Ok(back) = parts
+  let changed = parts
     .iter()
-    .any(|part| part.moved)
-    .then(|| Row::new(PUT_BACK, Aside(PUT_BACK_ASIDE), putting_back))
+    .find_map(|part| match part.compared_to_defaults {
+      Equivalence::Equal => None,
+      Equivalence::Different => Some(()),
+    });
+  let Ok(back) = changed
+    .map(|()| Row::new(PUT_BACK, Aside(PUT_BACK_ASIDE), putting_back))
     .transpose();
 
   Ok(back.into_iter().chain(parts.iter().map(made)).collect())
@@ -307,8 +264,10 @@ pub fn row(part: &Part) -> Result<Row, Never> {
   let Ok(doing) = row_effect(&part.action);
 
   match doing {
-    Some(Effect::Run(arguments)) => Row::new(&part.does, Aside(&aside), Handler::Run(arguments)),
-    Some(Effect::Dispatch(action)) => {
+    Some(effect::Effect::Run(arguments)) => {
+      Row::new(&part.does, Aside(&aside), Handler::Run(arguments))
+    }
+    Some(effect::Effect::Dispatch(action)) => {
       let Ok(handler) = Handler::call(move |_| {
         let Ok(result) = console_compositor::LocalCompositor::run(action.dispatch());
 
@@ -326,13 +285,12 @@ pub fn row(part: &Part) -> Result<Row, Never> {
 
       Row::new(&part.does, Aside(&aside), handler)
     }
-    Some(Effect::Frame(_) | Effect::Tell(_) | Effect::Input(_)) | None => {
-      Row::text(&part.does, Aside(&aside))
-    }
+    Some(effect::Effect::Frame(_) | effect::Effect::Tell(_) | effect::Effect::Input(_))
+    | None => Row::text(&part.does, Aside(&aside)),
   }
 }
 
-fn row_effect(action: &MappedAction) -> Result<Option<Effect>, Never> {
+fn row_effect(action: &MappedAction) -> Result<Option<effect::Effect>, Never> {
   match action {
     MappedAction::Builtin(Action::PutAway) => Action::CloseWindow.does(ButtonPress::Down),
     MappedAction::Builtin(_) | MappedAction::SpecialWorkspace(_) => {
@@ -345,10 +303,14 @@ pub fn runs(action: Action) -> Result<Option<Vec<String>>, Never> {
   let Ok(doing) = row_effect(&MappedAction::Builtin(action));
 
   Ok(match doing {
-    Some(Effect::Run(arguments)) => Some(arguments),
-    Some(Effect::Dispatch(_) | Effect::Frame(_) | Effect::Tell(_) | Effect::Input(_)) | None => {
-      None
-    }
+    Some(effect::Effect::Run(arguments)) => Some(arguments),
+    Some(
+      effect::Effect::Dispatch(_)
+      | effect::Effect::Frame(_)
+      | effect::Effect::Tell(_)
+      | effect::Effect::Input(_),
+    )
+    | None => None,
   })
 }
 
@@ -484,12 +446,9 @@ mod tests {
   }
 
   fn find_part<'a>(parts: &'a [Part], slug: &str) -> Result<&'a Part, Failure> {
-    let found = parts
-      .iter()
-      .find(|part| part.slug == slug)
-      .ok_or(format!("no job named {slug}"))?;
-
-    Ok(found)
+    let Ok(found) = by_slug(parts, slug);
+    let part = found.ok_or_else(|| format!("no job named {slug}"))?;
+    Ok(part)
   }
 
   #[test]
@@ -500,7 +459,7 @@ mod tests {
 
     assert_eq!(menu.does, "Open the menu");
     assert_eq!(menu.aside(), Ok("left paddle top".to_string()));
-    assert!(!menu.moved);
+    assert_eq!(menu.compared_to_defaults, Equivalence::Equal);
 
     Ok(())
   }
@@ -608,7 +567,7 @@ mod tests {
     let menu = find_part(&parts, "menu")?;
 
     assert_eq!(menu.here(), Ok(Has::Yes));
-    assert!(menu.moved);
+    assert_eq!(menu.compared_to_defaults, Equivalence::Different);
     assert_eq!(menu.aside(), Ok("r2 + a".to_string()));
 
     Ok(())
@@ -648,13 +607,17 @@ mod tests {
       Some(&(Played::ByAPress, Has::Yes)),
       "{order:?}"
     );
-    assert!(
-      order
-        .iter()
-        .skip_while(|one| one.0 != Played::ByNothing)
-        .all(|one| *one != (Played::ByAPress, Has::No)),
-      "{order:?}"
-    );
+    let available = (Played::ByAPress, Has::Yes);
+    let missing = (Played::ByAPress, Has::No);
+
+    for pair in order.windows(2) {
+      match pair {
+        [(Played::ByNothing, _), next] => assert_eq!(next.0, Played::ByNothing, "{order:?}"),
+        [first, next] if *first == missing => assert_ne!(*next, available, "{order:?}"),
+        _ => {}
+      }
+    }
+
     assert_eq!(order.last().map(|one| one.0), Some(Played::ByNothing));
   }
 
@@ -690,7 +653,9 @@ mod tests {
     );
     assert_eq!(
       put_away,
-      Some(Effect::Dispatch(console_compositor::Action::CloseWindow))
+      Some(effect::Effect::Dispatch(
+        console_compositor::Action::CloseWindow
+      ))
     );
     assert!(matches!(paddle_row.does, Some(Handler::Call(_))));
     assert!(files_row.does.is_some());
@@ -733,11 +698,16 @@ mod tests {
     let Ok(table) = Table::ours();
     let Ok(parts) = on_the_pad(&table, &Front::default());
 
-    assert!(
-      parts
-        .iter()
-        .all(|part| part.here() == Ok(Has::Yes) || part.played() == Ok(Played::ByNothing))
-    );
+    for part in parts {
+      assert!(
+        matches!(
+          (part.here(), part.played()),
+          (Ok(Has::Yes), _) | (_, Ok(Played::ByNothing))
+        ),
+        "{}",
+        part.slug
+      );
+    }
   }
 
   #[test]
@@ -820,9 +790,21 @@ mod tests {
     let menu = find_part(&parts, "menu")?;
 
     assert_eq!(menu.played(), Ok(Played::ByNothing));
-    assert!(menu.moved);
+    assert_eq!(menu.compared_to_defaults, Equivalence::Different);
     assert_eq!(menu.aside(), Ok(UNPLAYED_ON_THE_PAD.to_string()));
 
+    Ok(())
+  }
+
+  #[test]
+  fn reordering_modifiers_does_not_offer_a_reset() -> Result<(), Failure> {
+    let table = moved("[jobs]\nfullscreen = 'keyboard: shift + super + f'")?;
+    let Ok(front) = ordinary();
+    let Ok(parts) = on_a_keyboard(&table, &front);
+    let fullscreen = find_part(&parts, "fullscreen")?;
+    assert_eq!(fullscreen.compared_to_defaults, Equivalence::Equal);
+    let Ok(rows) = laid_out(&parts);
+    assert_ne!(rows.first().map(|row| row.says.as_str()), Some(PUT_BACK));
     Ok(())
   }
 
@@ -842,19 +824,21 @@ mod tests {
   }
 
   #[test]
-  fn a_move_is_worked_out_against_every_job_on_every_input() {
+  fn a_move_is_worked_out_against_every_job_on_every_input() -> Result<(), Failure> {
     let Ok(table) = Table::ours();
     let Ok(every) = every(&table);
     let Ok(on) = Binding::pad("left-paddle-top");
     let Ok(key) = Binding::chord(Input::Keyboard, &["super"], "i");
 
-    assert!(every.get("menu").is_some_and(|bound| bound.contains(&on)));
-    assert!(
-      every
-        .get("settings")
-        .is_some_and(|bound| bound.contains(&key)),
-      "a key taken by a move has to be findable to be taken"
-    );
+    for (job, wanted) in [("menu", on), ("settings", key)] {
+      let bindings = every.get(job).ok_or_else(|| format!("missing {job}"))?;
+      let found = Shortcut
+        .first_by_key(bindings, &wanted, |binding| binding)
+        .run(&mut ())?;
+      assert_eq!(found, Some(&wanted), "{job}");
+    }
+
+    Ok(())
   }
 
   #[test]
@@ -866,10 +850,12 @@ mod tests {
       "{PUT_BACK_YES:?} is a sentence where a verb was wanted"
     );
 
-    for standing in ["it", "them", "this", "that", "these", "those"] {
+    let pronouns = ["it", "them", "this", "that", "these", "those"];
+
+    for word in words {
       assert!(
-        !words.iter().any(|word| word.to_lowercase() == standing),
-        "{PUT_BACK_YES:?} says {standing:?} where the question already said the thing"
+        !pronouns.contains(&word.to_lowercase().as_str()),
+        "{PUT_BACK_YES:?}"
       );
     }
   }

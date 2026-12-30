@@ -953,24 +953,14 @@ impl<'a> LayoutTable<'a> {
     )
   }
 
-  #[doc = " Returns true + index and tag of the first found script tag in the given GSUB or GPOS table"]
-  #[doc = " or false + index and tag if falling back to a default script."]
+  #[doc = "Select the requested script or the table's fallback with its index and tag."]
   #[must_use]
   pub(crate) fn select_script(
     &self,
     script_tags: &[Tag],
-  ) -> Result<Option<(bool, u16, Tag)>, Never> {
-    let selected = match (match self.script_list() {
-      Ok(Some(explicit_value)) => explicit_value,
-      Ok(None) => return Ok(None),
-    })
-    .select(script_tags)
-    {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-
-    Ok(Some((!selected.is_fallback, selected.index, selected.tag)))
+  ) -> Result<Option<console_core_font_reading::tables::layout::SelectedScript>, Never> {
+    let Ok(scripts) = self.script_list();
+    Ok(scripts.and_then(|list| list.select(script_tags)))
   }
 
   #[doc = " Returns the index of the first found language tag in the given GSUB or GPOS table,"]

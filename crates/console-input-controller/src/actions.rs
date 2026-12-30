@@ -82,7 +82,7 @@
 //! to. The `button-contract.md` note in Orbit carries the rest of that argument
 //! and what it now rests on instead.
 
-use console_core_iteration::reject::*;
+use console_core_computer_concepts::Equality;
 use std::borrow::Cow;
 
 use console_input_event_devices::{KeyCode, RelativeAxisCode};
@@ -93,6 +93,9 @@ use console_core_internal_programs::{
 use console_core_never::Never;
 use console_input_bindings::bound::{Binding, Fits, Input};
 use console_input_bindings::moved::Tasks;
+use console_input_configuration::bindings::{
+  self, FOCUS_DOWN, FOCUS_LEFT, FOCUS_RIGHT, FOCUS_UP, Job, KeyConfiguration,
+};
 use console_onscreen::PadInput;
 
 use crate::effect::{
@@ -100,7 +103,7 @@ use crate::effect::{
 };
 use crate::mode::Mode;
 pub use console_compositor::native::{LockBehavior, RepeatMode};
-use console_compositor::{TileChange, TileColumn, TileEdge};
+use console_compositor::{ResizeScope, TileChange, TileColumn, TileEdge};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -187,29 +190,28 @@ pub enum Availability {
   Unavailable,
 }
 
-impl From<bool> for Availability {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::Available,
-      false => Self::Unavailable,
-    }
-  }
-}
-
 impl Context {
   pub fn availability(self, mode: Mode) -> Result<Availability, Never> {
-    let fit = match self {
-      Context::Anywhere => true,
-      Context::OnTheDesktop => matches!(
-        mode,
-        Mode::Desktop | Mode::App | Mode::HomeScreen | Mode::Standing
-      ),
-      Context::OnTheHomeScreen => matches!(mode, Mode::HomeScreen | Mode::Standing),
-      Context::StandingOnASquare => mode == Mode::Standing,
-      Context::WithAPanelOrApp => matches!(mode, Mode::Tabs | Mode::App),
-    };
-
-    Ok(Availability::from(fit))
+    Ok(match (self, mode) {
+      (Self::Anywhere, _)
+      | (Self::OnTheDesktop, Mode::Desktop | Mode::App | Mode::HomeScreen | Mode::Standing)
+      | (Self::OnTheHomeScreen, Mode::HomeScreen | Mode::Standing)
+      | (Self::StandingOnASquare, Mode::Standing)
+      | (Self::WithAPanelOrApp, Mode::Tabs | Mode::App) => Availability::Available,
+      (Self::OnTheDesktop, Mode::Tabs | Mode::Keyboard | Mode::Prompt)
+      | (
+        Self::OnTheHomeScreen,
+        Mode::Desktop | Mode::Tabs | Mode::App | Mode::Keyboard | Mode::Prompt,
+      )
+      | (
+        Self::StandingOnASquare,
+        Mode::Desktop | Mode::Tabs | Mode::App | Mode::HomeScreen | Mode::Keyboard | Mode::Prompt,
+      )
+      | (
+        Self::WithAPanelOrApp,
+        Mode::Desktop | Mode::HomeScreen | Mode::Standing | Mode::Keyboard | Mode::Prompt,
+      ) => Availability::Unavailable,
+    })
   }
 
   fn rank(self) -> Result<u8, Never> {
@@ -236,7 +238,7 @@ impl Context {
   }
 }
 
-pub type Bound = (Input, &'static [&'static str], &'static str);
+pub use console_input_configuration::bindings::Bound;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Task {
@@ -244,6 +246,15 @@ pub struct Task {
   pub action: Action,
   pub context: Context,
   pub bound: &'static [Bound],
+}
+
+impl Task {
+  pub fn defaults_on(
+    &self,
+    input: Input,
+  ) -> Result<impl Iterator<Item = &'static Bound> + use<>, Never> {
+    input.select(self.bound, |row| row.0)
+  }
 }
 
 const PAD: Input = Input::Pad;
@@ -254,9 +265,10 @@ const L2: &[&str] = &["l2"];
 const L2_R2: &[&str] = &["l2", "r2"];
 const SUPER: &[&str] = &["super"];
 const SUPER_CONTROL: &[&str] = &["super", "ctrl"];
+const SUPER_CONTROL_SHIFT: &[&str] = &["super", "ctrl", "shift"];
 const SUPER_SHIFT: &[&str] = &["super", "shift"];
 
-pub const JOBS: [Task; 103] = [
+pub const JOBS: [Task; 107] = [
   Task {
     slug: "menu",
     action: Action::Menu,
@@ -556,28 +568,28 @@ pub const JOBS: [Task; 103] = [
     bound: &[(KEYS, SUPER_SHIFT, "f")],
   },
   Task {
-    slug: "focus-left",
+    slug: FOCUS_LEFT.slug,
     action: Action::Focus(RequestedDirection::Left),
     context: Context::OnTheDesktop,
-    bound: &[(KEYS, SUPER, "left"), (KEYS, SUPER, "h")],
+    bound: FOCUS_LEFT.defaults,
   },
   Task {
-    slug: "focus-right",
+    slug: FOCUS_RIGHT.slug,
     action: Action::Focus(RequestedDirection::Right),
     context: Context::OnTheDesktop,
-    bound: &[(KEYS, SUPER, "right"), (KEYS, SUPER, "l")],
+    bound: FOCUS_RIGHT.defaults,
   },
   Task {
-    slug: "focus-up",
+    slug: FOCUS_UP.slug,
     action: Action::Focus(RequestedDirection::Up),
     context: Context::OnTheDesktop,
-    bound: &[(KEYS, SUPER, "up"), (KEYS, SUPER, "k")],
+    bound: FOCUS_UP.defaults,
   },
   Task {
-    slug: "focus-down",
+    slug: FOCUS_DOWN.slug,
     action: Action::Focus(RequestedDirection::Down),
     context: Context::OnTheDesktop,
-    bound: &[(KEYS, SUPER, "down"), (KEYS, SUPER, "j")],
+    bound: FOCUS_DOWN.defaults,
   },
   Task {
     slug: "swap-window-left",
@@ -590,9 +602,12 @@ pub const JOBS: [Task; 103] = [
   },
   Task {
     slug: "resize-window-left",
-    action: Action::Tile(TileChange::Resize(RequestedDirection::Left)),
+    action: Action::Tile(TileChange::Resize(
+      ResizeScope::Window,
+      RequestedDirection::Left,
+    )),
     context: Context::OnTheDesktop,
-    bound: &[(KEYS, SUPER_CONTROL, "h"), (KEYS, SUPER, "minus")],
+    bound: &[(KEYS, SUPER_CONTROL, "h")],
   },
   Task {
     slug: "swap-window-down",
@@ -602,7 +617,10 @@ pub const JOBS: [Task; 103] = [
   },
   Task {
     slug: "resize-window-down",
-    action: Action::Tile(TileChange::Resize(RequestedDirection::Down)),
+    action: Action::Tile(TileChange::Resize(
+      ResizeScope::Window,
+      RequestedDirection::Down,
+    )),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER_CONTROL, "j")],
   },
@@ -614,7 +632,10 @@ pub const JOBS: [Task; 103] = [
   },
   Task {
     slug: "resize-window-up",
-    action: Action::Tile(TileChange::Resize(RequestedDirection::Up)),
+    action: Action::Tile(TileChange::Resize(
+      ResizeScope::Window,
+      RequestedDirection::Up,
+    )),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER_CONTROL, "k")],
   },
@@ -629,13 +650,48 @@ pub const JOBS: [Task; 103] = [
   },
   Task {
     slug: "resize-window-right",
-    action: Action::Tile(TileChange::Resize(RequestedDirection::Right)),
+    action: Action::Tile(TileChange::Resize(
+      ResizeScope::Window,
+      RequestedDirection::Right,
+    )),
     context: Context::OnTheDesktop,
-    bound: &[
-      (KEYS, SUPER_CONTROL, "l"),
-      (KEYS, SUPER, "equal"),
-      (KEYS, SUPER_SHIFT, "equal"),
-    ],
+    bound: &[(KEYS, SUPER_CONTROL, "l")],
+  },
+  Task {
+    slug: "resize-column-narrower",
+    action: Action::Tile(TileChange::Resize(
+      ResizeScope::Aligned,
+      RequestedDirection::Left,
+    )),
+    context: Context::OnTheDesktop,
+    bound: &[(KEYS, SUPER_CONTROL_SHIFT, "h")],
+  },
+  Task {
+    slug: "resize-row-taller",
+    action: Action::Tile(TileChange::Resize(
+      ResizeScope::Aligned,
+      RequestedDirection::Down,
+    )),
+    context: Context::OnTheDesktop,
+    bound: &[(KEYS, SUPER_CONTROL_SHIFT, "j")],
+  },
+  Task {
+    slug: "resize-row-shorter",
+    action: Action::Tile(TileChange::Resize(
+      ResizeScope::Aligned,
+      RequestedDirection::Up,
+    )),
+    context: Context::OnTheDesktop,
+    bound: &[(KEYS, SUPER_CONTROL_SHIFT, "k")],
+  },
+  Task {
+    slug: "resize-column-wider",
+    action: Action::Tile(TileChange::Resize(
+      ResizeScope::Aligned,
+      RequestedDirection::Right,
+    )),
+    context: Context::OnTheDesktop,
+    bound: &[(KEYS, SUPER_CONTROL_SHIFT, "l")],
   },
   Task {
     slug: "tile-above-left",
@@ -914,9 +970,14 @@ pub const JOBS: [Task; 103] = [
 ];
 
 pub fn job(slug: &str) -> Result<Option<&'static Task>, Never> {
-  let Ok(mut every) = every();
-
-  Ok(every.find(|job| job.slug == slug))
+  Ok(
+    JOBS
+      .iter()
+      .find_map(|task| match Equality::from(task.slug == slug) {
+        Equality::Equal => Some(task),
+        Equality::Unequal => None,
+      }),
+  )
 }
 
 pub fn every() -> Result<impl Iterator<Item = &'static Task>, Never> {
@@ -1067,36 +1128,85 @@ actions! {
 }
 
 impl Action {
-  pub fn repeats(self) -> Result<RepeatMode, Never> {
-    let goes_on = matches!(
-      self,
-      Action::Brighter
-        | Action::Dimmer
-        | Action::Louder
-        | Action::Quieter
-        | Action::ScrollDown
-        | Action::Tile(TileChange::Resize(_))
-        | Action::Tell(PadInput::Up | PadInput::Down | PadInput::Left | PadInput::Right)
-    );
+  fn key_behavior(self) -> Result<(RepeatMode, LockBehavior), Never> {
+    Ok(match self {
+      Self::Brighter | Self::Dimmer | Self::Louder | Self::Quieter => {
+        (RepeatMode::WhileHeld, LockBehavior::EvenThen)
+      }
+      Self::Mute | Self::MicMute | Self::Media(_) | Self::Touchpad | Self::Wake => {
+        (RepeatMode::Once, LockBehavior::EvenThen)
+      }
+      Self::ScrollDown
+      | Self::Tile(TileChange::Resize(..))
+      | Self::Tell(PadInput::Up | PadInput::Down | PadInput::Left | PadInput::Right) => {
+        (RepeatMode::WhileHeld, LockBehavior::Unlocked)
+      }
+      Self::Menu
+      | Self::Dictate
+      | Self::PutAway
+      | Self::Screenshot
+      | Self::ScreenshotArea
+      | Self::Settings
+      | Self::SettingsAt(_)
+      | Self::PowerProfile
+      | Self::GameMode
+      | Self::Browser
+      | Self::ButtonGuide
+      | Self::Keyboard
+      | Self::Language(_)
+      | Self::Terminal
+      | Self::Files
+      | Self::Music
+      | Self::QuickWorkspace
+      | Self::Downloads
+      | Self::Notifications
+      | Self::Clipboard
+      | Self::TaskManager
+      | Self::FocusBar
+      | Self::FocusPopups
+      | Self::CloseWindow
+      | Self::Fullscreen
+      | Self::Focus(_)
+      | Self::Tile(
+        TileChange::Swap(_)
+        | TileChange::Place { .. }
+        | TileChange::MoveToRoot
+        | TileChange::ToggleSplit,
+      )
+      | Self::Workspace(_)
+      | Self::Place(_)
+      | Self::Payload(_)
+      | Self::CarryTo(_)
+      | Self::Overview
+      | Self::Click
+      | Self::MoreOptions
+      | Self::Back
+      | Self::Up
+      | Self::Down
+      | Self::Left
+      | Self::Right
+      | Self::Tell(
+        PadInput::Pressed
+        | PadInput::More
+        | PadInput::Back
+        | PadInput::Again
+        | PadInput::Payload
+        | PadInput::Off,
+      )
+      | Self::Choose
+      | Self::More
+      | Self::Tab(_) => (RepeatMode::Once, LockBehavior::Unlocked),
+    })
+  }
 
-    Ok(RepeatMode::from(goes_on))
+  pub fn repeats(self) -> Result<RepeatMode, Never> {
+    let Ok((repeat, _)) = self.key_behavior();
+    Ok(repeat)
   }
 
   pub fn locked(self) -> Result<LockBehavior, Never> {
-    let in_the_dark = matches!(
-      self,
-      Action::Brighter
-        | Action::Dimmer
-        | Action::Louder
-        | Action::Quieter
-        | Action::Mute
-        | Action::MicMute
-        | Action::Media(_)
-        | Action::Touchpad
-        | Action::Wake
-    );
-
-    Ok(LockBehavior::from(in_the_dark))
+    let Ok((_, lock)) = self.key_behavior();
+    Ok(lock)
   }
 }
 
@@ -1206,11 +1316,20 @@ fn says_carry_last(number: i64) -> Result<&'static str, Never> {
 fn says_tile(change: TileChange) -> Result<&'static str, Never> {
   match change {
     TileChange::Swap(way) => says_swap(way),
-    TileChange::Resize(way) => says_resize(way),
+    TileChange::Resize(scope, way) => says_resize(scope, way),
     TileChange::Place { column, edge } => says_stack(column, edge),
     TileChange::MoveToRoot => Ok("move the window out of its stack"),
     TileChange::ToggleSplit => Ok("switch between side-by-side and stacked tiles"),
   }
+}
+
+fn says_aligned_resize(way: RequestedDirection) -> Result<&'static str, Never> {
+  Ok(match way {
+    RequestedDirection::Left => "make the aligned column narrower",
+    RequestedDirection::Right => "make the aligned column wider",
+    RequestedDirection::Up => "make the aligned row shorter",
+    RequestedDirection::Down => "make the aligned row taller",
+  })
 }
 
 fn says_swap(way: RequestedDirection) -> Result<&'static str, Never> {
@@ -1222,7 +1341,14 @@ fn says_swap(way: RequestedDirection) -> Result<&'static str, Never> {
   })
 }
 
-fn says_resize(way: RequestedDirection) -> Result<&'static str, Never> {
+fn says_resize(scope: ResizeScope, way: RequestedDirection) -> Result<&'static str, Never> {
+  match scope {
+    ResizeScope::Aligned => says_aligned_resize(way),
+    ResizeScope::Window => says_window_resize(way),
+  }
+}
+
+fn says_window_resize(way: RequestedDirection) -> Result<&'static str, Never> {
   Ok(match way {
     RequestedDirection::Left => "make the window narrower",
     RequestedDirection::Right => "make the window wider",
@@ -1380,9 +1506,10 @@ const SPECIAL_WORKSPACE_PREFIX: &str = "special-workspace-";
 
 fn special_name(name: &str) -> Result<Option<&str>, Never> {
   Ok(bool::then_some(
-    !name.is_empty()
-      && name != console_compositor::quick_workspace::NAME
-      && !name.chars().any(char::is_control),
+    match name {
+      "" | console_compositor::quick_workspace::NAME => false,
+      _ => !name.chars().any(char::is_control),
+    },
     name,
   ))
 }
@@ -1408,7 +1535,7 @@ pub struct MappedTask {
 
 impl MappedTask {
   pub fn defaults(&self) -> Result<Vec<Binding>, Never> {
-    bindings_of(self.defaults)
+    bindings::defaults(self.defaults)
   }
 }
 
@@ -1436,16 +1563,10 @@ impl Table {
     let Ok(jobs) = every();
 
     let builtin = jobs.map(|job| {
-      let Ok(given) = said.bound(job.slug);
-
-      let bound = match given {
-        Some(moved) => moved.to_vec(),
-        None => {
-          let Ok(ours) = ours(job);
-
-          ours
-        }
-      };
+      let Ok(bound) = said.bindings(Job {
+        slug: job.slug,
+        defaults: job.bound,
+      });
 
       (
         MappedTask {
@@ -1480,13 +1601,14 @@ impl Table {
   }
 
   pub fn bindings(&self, slug: &str) -> Result<&[Binding], Never> {
-    Ok(
-      self
-        .bound
-        .iter()
-        .find(|(job, _)| job.slug == slug)
-        .map_or(&[], |(_, bound)| bound.as_slice()),
-    )
+    for (job, bindings) in &self.bound {
+      match Equality::from(job.slug == slug) {
+        Equality::Equal => return Ok(bindings.as_slice()),
+        Equality::Unequal => {}
+      }
+    }
+
+    Ok(&[])
   }
 
   pub fn every(&self) -> Result<impl Iterator<Item = (&MappedTask, &[Binding])>, Never> {
@@ -1585,20 +1707,7 @@ fn keep_better<'a>(
 }
 
 pub fn ours(job: &Task) -> Result<Vec<Binding>, Never> {
-  bindings_of(job.bound)
-}
-
-fn bindings_of(bound: &[Bound]) -> Result<Vec<Binding>, Never> {
-  Ok(
-    bound
-      .iter()
-      .map(|(on, held, pressed)| {
-        let Ok(binding) = Binding::chord(*on, held, pressed);
-
-        binding
-      })
-      .collect(),
-  )
+  bindings::defaults(job.bound)
 }
 
 fn deepest(
@@ -1610,15 +1719,12 @@ fn deepest(
   Ok(
     bound
       .iter()
-      .reject(|one| {
-        let Ok(fits) = one.fits(on, held, pressed);
-
-        fits != Fits::Yes
-      })
-      .map(|one| {
-        let Ok(depth) = one.depth();
-
-        depth
+      .flat_map(|binding| match binding.fits(on, held, pressed) {
+        Ok(Fits::No) => None,
+        Ok(Fits::Yes) => {
+          let Ok(depth) = binding.depth();
+          Some(depth)
+        }
       })
       .max(),
   )
@@ -1702,8 +1808,13 @@ mod tests {
     let mut places: Vec<String> = Vec::new();
     let Ok(every) = every();
 
-    for job in every.reject(|job| job.context.availability(mode) != Ok(Availability::Available)) {
-      let Ok(()) = note_places(job, &mut places);
+    for job in every {
+      match job.context.availability(mode) {
+        Ok(Availability::Available) => {
+          let Ok(()) = note_places(job, &mut places);
+        }
+        Ok(Availability::Unavailable) => {}
+      }
     }
 
     Ok(places)
@@ -1754,7 +1865,9 @@ mod tests {
     let Ok(every) = every();
 
     for job in every {
-      for (_, _, pressed) in job.bound.iter().reject(|(on, _, _)| *on != Input::Pad) {
+      let Ok(pad) = job.defaults_on(Input::Pad);
+
+      for (_, _, pressed) in pad {
         let named = button_name(pressed)?;
 
         assert_ne!(
@@ -1773,12 +1886,14 @@ mod tests {
   fn every_keyboard_job_can_be_bound_by_the_compositor() {
     let Ok(every) = every();
 
-    let on_a_key = every
-      .flat_map(|job| job.bound.iter().map(move |(on, _, _)| (job, on)))
-      .reject(|(_, on)| **on != Input::Keyboard)
-      .map(|(job, _)| job);
+    for job in every {
+      let Ok(mut keys) = job.defaults_on(Input::Keyboard);
 
-    for job in on_a_key {
+      match keys.next() {
+        Some(_) => {}
+        None => continue,
+      }
+
       let Ok(does) = job.action.does(ButtonPress::Down);
 
       assert!(
@@ -1795,12 +1910,10 @@ mod tests {
 
     for job in every {
       assert_ne!(job.action.says(), Ok(""), "{} says nothing", job.slug);
-      assert!(
-        job
-          .slug
-          .chars()
-          .all(|letter| matches!(letter, 'a'..='z' | '-'))
-      );
+
+      for letter in job.slug.chars() {
+        assert!(matches!(letter, 'a'..='z' | '-'), "{}", job.slug);
+      }
     }
   }
 

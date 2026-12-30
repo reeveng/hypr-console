@@ -1112,8 +1112,9 @@ pub(crate) fn render_mindmap_diagram_svg_model_with_config(
                 _ => points,
             }
         };
-        let data_points = base64::engine::general_purpose::STANDARD
-            .encode(json_stringify_points(&points_for_data_points));
+        let Ok(data_points) = console_core_bytes::base64::encode(
+            json_stringify_points(&points_for_data_points),
+        );
 
         let d = if backend == crate::mindmap::MindmapLayoutBackend::Swimlane {
             curve::curve_rounded_path_d_and_bounds(&points_for_data_points, 10.0, false, None).0

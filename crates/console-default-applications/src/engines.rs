@@ -7,14 +7,15 @@
 //! address may include a port, a local host, or spaces in its path. Reject
 //! malformed web addresses instead of searching for their contents.
 
-use console_core_iteration::reject::*;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
 
 use console_core_atomic_writes::Effect;
 use console_core_never::Never;
+use console_core_schema::{Catalog, Identity, Schema, Text};
 pub use console_defaults::LocalDefaults;
-use console_defaults::Store;
+use console_defaults::{Preference, Store};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Known {
   pub called: &'static str,
   pub registration: Registration,
@@ -26,6 +27,7 @@ pub enum Registration {
   AddViaPolicy,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Engine {
   pub key: &'static str,
   pub says: &'static str,
@@ -34,20 +36,22 @@ pub struct Engine {
   pub librewolf: Known,
 }
 
-pub const EVERY: [Engine; 3] = [
-  Engine {
-    key: "duckduckgo",
-    says: "DuckDuckGo",
-    asks: "https://duckduckgo.com/?q={}",
-    firefox: Known {
-      called: "DuckDuckGo",
-      registration: Registration::BuiltIn,
-    },
-    librewolf: Known {
-      called: "DuckDuckGo No-AI",
-      registration: Registration::BuiltIn,
-    },
+const DEFAULT: Engine = Engine {
+  key: "duckduckgo",
+  says: "DuckDuckGo",
+  asks: "https://duckduckgo.com/?q={}",
+  firefox: Known {
+    called: "DuckDuckGo",
+    registration: Registration::BuiltIn,
   },
+  librewolf: Known {
+    called: "DuckDuckGo No-AI",
+    registration: Registration::BuiltIn,
+  },
+};
+
+pub const EVERY: [Engine; 3] = [
+  DEFAULT,
   Engine {
     key: "startpage",
     says: "Startpage",
@@ -82,27 +86,30 @@ impl Engine {
   }
 }
 
-pub const UNLESS_TOLD: &str = "duckduckgo";
+pub const UNLESS_TOLD: &str = DEFAULT.key;
 
-#[must_use = "this effect does nothing until it is run"]
+pub const SEARCH: Preference<Catalog<Engine>> = Preference {
+  key: "search",
+  fallback: &DEFAULT,
+  schema: Catalog {
+    entries: &EVERY,
+    key: |engine| engine.key,
+    label: |engine| engine.says,
+  },
+};
+
+#[must_use = "read the registered search engine"]
 pub fn current<SettingsStore: Store>() -> impl Effect<String, Never, SettingsStore> {
-  console_defaults::current_value(console_defaults::Choice {
-    setting: "search",
-    unless_told: UNLESS_TOLD,
-    known: one,
-  })
+  SEARCH.current().map(|engine| engine.key.to_owned())
 }
 
 pub fn one(key: &str) -> Result<Option<&'static Engine>, Never> {
-  Ok(EVERY.iter().find(|engine| engine.key == key))
+  SEARCH.schema.entry(key)
 }
 
-#[must_use = "this effect does nothing until it is run"]
+#[must_use = "persist a registered search engine"]
 pub fn choose<SettingsStore: Store>(key: &str) -> impl Effect<(), Never, SettingsStore> {
-  console_defaults::set(console_defaults::Setting {
-    key: "search",
-    value: key,
-  })
+  SEARCH.choose_encoded(key)
 }
 
 pub fn address(said: &str, engine: &Engine) -> Result<Option<String>, Never> {
@@ -128,24 +135,70 @@ enum Typed {
   Invalid,
 }
 
-impl From<bool> for Typed {
-  fn from(site: bool) -> Self {
-    match site {
-      true => Self::ASite,
-      false => Self::AQuestion,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scheme {
+  Web,
+  File,
+  Reserved,
+  Other,
+}
+
+struct InvalidScheme;
+
+const SCHEME: Text<InvalidScheme> = Text(|name| {
+  let mut letters = name.bytes();
+
+  match letters.next() {
+    Some(b'a'..=b'z' | b'A'..=b'Z') => {}
+    None | Some(_) => return Err(InvalidScheme),
+  }
+
+  for byte in letters {
+    match byte {
+      b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'+' | b'-' | b'.' => {}
+      _ => return Err(InvalidScheme),
     }
+  }
+
+  Ok(())
+});
+
+impl Scheme {
+  #[doc = "Classify the part before the colon. Only the scheme is case-insensitive."]
+  fn parse(name: &str) -> Result<Option<Self>, Never> {
+    let checked = match SCHEME.validate_str(name) {
+      Ok(valid) => valid,
+      Err(InvalidScheme) => return Ok(None),
+    };
+
+    let class = match checked.len() {
+      1..=10 => match checked.to_ascii_lowercase().as_str() {
+        "http" | "https" => Self::Web,
+        "file" => Self::File,
+        "mailto" | "data" | "javascript" | "about" | "blob" | "tel" => Self::Reserved,
+        _ => Self::Other,
+      },
+      _ => Self::Other,
+    };
+    Ok(Some(class))
+  }
+
+  #[doc = "Return the original suffix when the prefix names the expected scheme."]
+  pub fn suffix(self, address: &str) -> Result<Option<&str>, Never> {
+    let (name, rest) = match address.split_once(':') {
+      Some(parts) => parts,
+      None => return Ok(None),
+    };
+    let Ok(class) = Self::parse(name);
+    Identity::SCHEMA.when_equivalent(&class, &Some(self), || rest)
   }
 }
 
 fn destination(input: &str) -> Result<Typed, Never> {
-  let supplied = input
-    .split_once("://")
-    .reject(|(scheme, _)| !scheme.starts_with(|letter: char| letter.is_ascii_alphabetic()))
-    .reject(|(scheme, _)| {
-      !scheme
-        .chars()
-        .all(|letter| matches!(letter, 'a'..='z' | 'A'..='Z' | '0'..='9' | '+' | '-' | '.'))
-    });
+  let supplied = input.split_once("://").and_then(|(name, rest)| {
+    let Ok(scheme) = Scheme::parse(name);
+    scheme.map(|kind| (kind, rest))
+  });
 
   match (input, supplied) {
     ("", _) => Ok(Typed::Invalid),
@@ -164,45 +217,34 @@ fn authority(rest: &str) -> Result<&str, Never> {
   })
 }
 
-fn explicit_site((scheme, rest): (&str, &str)) -> Result<Typed, Never> {
+fn explicit_site((scheme, rest): (Scheme, &str)) -> Result<Typed, Never> {
   let Ok(site) = authority(rest);
-  let web = ["https", "http"]
-    .into_iter()
-    .any(|candidate| scheme.eq_ignore_ascii_case(candidate));
-  let malformed = site
-    .as_bytes()
-    .first()
-    .is_none_or(|_| site.contains(char::is_whitespace));
-  Ok(match (web, malformed) {
-    (true, true) => Typed::Invalid,
-    _ => Typed::Address,
+  Ok(match scheme {
+    Scheme::File | Scheme::Reserved | Scheme::Other => Typed::Address,
+    Scheme::Web => match (site, site.find(char::is_whitespace)) {
+      ("", _) | (_, Some(_)) => Typed::Invalid,
+      (_, None) => Typed::Address,
+    },
   })
 }
 
 fn implicit_site(site: &str) -> Result<Typed, Never> {
-  const RESERVED: &[&str] = &[
-    "http",
-    "https",
-    "file",
-    "mailto",
-    "data",
-    "javascript",
-    "about",
-    "blob",
-    "tel",
-  ];
-  let scheme = site.split_once(':').map(|(name, _)| name);
-  let protected =
-    scheme.reject(|name| !RESERVED.iter().any(|key| key.eq_ignore_ascii_case(name)));
+  let scheme = site.split_once(':').and_then(|(name, _)| {
+    let Ok(kind) = Scheme::parse(name);
+    kind
+  });
 
-  match (
-    protected,
-    site.rsplit_once('@'),
-    site.contains(char::is_whitespace),
-  ) {
-    (Some(_), _, _) | (None, Some(_), true) => Ok(Typed::Invalid),
-    (None, Some((_, name)), false) => host_and_port(name),
-    (None, None, _) => host_and_port(site),
+  match scheme {
+    Some(Scheme::Web | Scheme::File | Scheme::Reserved) => return Ok(Typed::Invalid),
+    Some(Scheme::Other) | None => {}
+  }
+
+  match site.rsplit_once('@') {
+    Some((_, name)) => match site.find(char::is_whitespace) {
+      Some(_) => Ok(Typed::Invalid),
+      None => host_and_port(name),
+    },
+    None => host_and_port(site),
   }
 }
 
@@ -227,18 +269,36 @@ fn ipv6((host, rest): (&str, &str)) -> Result<Typed, Never> {
   })
 }
 
+struct InvalidHost;
+
+const SHORT_NAME: Text<InvalidHost> = Text(|name| {
+  name.find(char::is_alphabetic).ok_or(InvalidHost)?;
+
+  for letter in name.chars() {
+    match letter {
+      '-' => continue,
+      _ => letter.is_alphanumeric().then_some(()).ok_or(InvalidHost)?,
+    }
+  }
+
+  Ok(())
+});
+
 fn site_with_port((name, port): (&str, &str)) -> Result<Typed, Never> {
   let Ok(host) = a_host(name);
-  let short_name = name.contains(char::is_alphabetic)
-    && name
-      .chars()
-      .all(|letter| letter.is_alphanumeric() || letter == '-');
-  let numeric = port.starts_with(|digit: char| digit.is_ascii_digit());
 
-  match (host, short_name, numeric) {
-    (Typed::ASite, _, false) => Ok(Typed::Invalid),
-    (Typed::ASite, _, true) | (_, true, true) => numbered_port(port),
-    _ => Ok(Typed::AQuestion),
+  match port.as_bytes().first() {
+    Some(b'0'..=b'9') => match host {
+      Typed::ASite => numbered_port(port),
+      Typed::Address | Typed::Invalid | Typed::AQuestion => match SHORT_NAME.validate_str(name) {
+        Ok(_) => numbered_port(port),
+        Err(InvalidHost) => Ok(Typed::AQuestion),
+      },
+    },
+    Some(_) | None => Ok(match host {
+      Typed::ASite => Typed::Invalid,
+      Typed::Address | Typed::Invalid | Typed::AQuestion => Typed::AQuestion,
+    }),
   }
 }
 
@@ -261,28 +321,39 @@ fn a_host(said: &str) -> Result<Typed, Never> {
   }
 }
 
+const DOMAIN: Text<InvalidHost> = Text(|host| {
+  let (_, last) = host.rsplit_once('.').ok_or(InvalidHost)?;
+
+  match last.as_bytes() {
+    [] | [_] => return Err(InvalidHost),
+    _ => {}
+  }
+
+  for letter in last.chars() {
+    letter.is_alphabetic().then_some(()).ok_or(InvalidHost)?;
+  }
+
+  for label in host.split('.') {
+    match (label, label.find(char::is_whitespace)) {
+      ("", _) | (_, Some(_)) => return Err(InvalidHost),
+      (_, None) => {}
+    }
+  }
+
+  Ok(())
+});
+
 fn domain(host: &str) -> Result<Typed, Never> {
-  let named = host
-    .rsplit_once('.')
-    .reject(|(_, last)| last.len() <= 1)
-    .reject(|(_, last)| !last.chars().all(char::is_alphabetic))
-    .is_some_and(|_| {
-      host.split('.').all(|label| {
-        label
-          .as_bytes()
-          .first()
-          .is_some_and(|_| !label.contains(char::is_whitespace))
-      })
-    });
-  Ok(
-    match host
+  Ok(match DOMAIN.validate_str(host) {
+    Ok(_) => Typed::ASite,
+    Err(InvalidHost) => match host
       .eq_ignore_ascii_case("localhost")
       .then_some(Typed::ASite)
     {
       Some(local) => local,
-      None => Typed::from(named),
+      None => Typed::AQuestion,
     },
-  )
+  })
 }
 
 fn encoded(said: &str) -> Result<String, Never> {
@@ -303,6 +374,16 @@ fn encoded(said: &str) -> Result<String, Never> {
 mod tests {
   use super::*;
   use std::error::Error;
+
+  #[test]
+  fn every_registered_engine_round_trips() {
+    for engine in &EVERY {
+      assert_eq!(
+        console_core_schema::laws::round_trip(&SEARCH.schema, &engine),
+        Ok(())
+      );
+    }
+  }
 
   fn duck() -> Result<&'static Engine, Box<dyn Error>> {
     let Ok(one) = one(UNLESS_TOLD);
@@ -378,6 +459,28 @@ mod tests {
     );
 
     Ok(())
+  }
+
+  #[test]
+  fn schemes_are_case_insensitive_and_unknown_protocols_keep_their_spelling() {
+    for (input, expected) in [
+      ("hTtPS", Some(Scheme::Web)),
+      ("FiLe", Some(Scheme::File)),
+      ("JaVaScRiPt", Some(Scheme::Reserved)),
+      ("git+ssh", Some(Scheme::Other)),
+      ("x.-9", Some(Scheme::Other)),
+      ("", None),
+      ("9ftp", None),
+      ("not a scheme", None),
+      ("file/path", None),
+    ] {
+      assert_eq!(Scheme::parse(input), Ok(expected));
+    }
+
+    let custom = "Git+SSH://machine/Path";
+    assert_eq!(address(custom, &DEFAULT), Ok(Some(custom.to_owned())));
+    assert_eq!(address("HtTpS://two words/key", &DEFAULT), Ok(None));
+    assert_eq!(address("FiLe:/private/file", &DEFAULT), Ok(None));
   }
 
   #[test]
@@ -466,8 +569,8 @@ mod tests {
 
   #[test]
   fn the_one_used_when_nothing_has_been_chosen_is_one_of_them() {
-    assert_eq!(one(UNLESS_TOLD).map(|found| found.is_some()), Ok(true));
-    assert_eq!(one("askjeeves").map(|found| found.is_none()), Ok(true));
+    assert!(matches!(one(UNLESS_TOLD), Ok(Some(_))));
+    assert_eq!(one("askjeeves"), Ok(None));
   }
 
   #[test]

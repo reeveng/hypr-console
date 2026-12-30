@@ -61,8 +61,8 @@ use crate::xkb::kccgst::expr::eval_type_field;
 use crate::xkb::kccgst::expr::ident_to_real_mod_index;
 use crate::xkb::keymap::RadioSelection;
 use crate::xkb::level::Level;
-use crate::xkb::meaning::Meaning;
 use crate::xkb::meaning::MeaningCache;
+use crate::xkb::meaning::{Keywords, Meaning};
 use crate::xkb::modmap::Vmodmap;
 use crate::xkb::resolved::BuiltInKeytype;
 use crate::xkb::resolved::Filter;
@@ -77,7 +77,6 @@ use crate::xkb::resolved::KeyTypeRef;
 use crate::xkb::resolved::ModMapEntryWithKey;
 use crate::xkb::resolved::ModMapField;
 use crate::xkb::resolved::Predicate;
-use crate::xkb::resolved::Reachability;
 use crate::xkb::resolved::Resolved;
 use crate::xkb::resolved::ResolvedAction;
 use crate::xkb::resolved::ResolvedCompat;
@@ -94,13 +93,14 @@ use crate::xkb::resolved::SymbolsKeyGroup;
 use crate::xkb::resolved::SymbolsKeyLevel;
 use crate::xkb::resolved::SymbolsKeyWithKey;
 use crate::xkb::resolved::Written;
+use crate::xkb::resolved::{Reachability, RepeatSetting};
+use crate::xkb::resolved::{level_contents, without_trailing};
 use crate::xkb::span::Span;
 use crate::xkb::span::SpanExt;
 use crate::xkb::span::Spanned;
 use crate::xkb::string_cooker::StringCooker;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
-use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
@@ -269,7 +269,7 @@ fn fix_resolved_keycodes(
 struct Aliasing<'a> {
   pending: &'a mut HashMap<Interned, ResolvedKey>,
   resolved: &'a mut HashMap<Interned, ResolvedKey>,
-  ready: Vec<(Interned, ResolvedKey)>,
+  ready: Vec<Interned>,
 }
 
 impl Iterator for Aliasing<'_> {
@@ -279,9 +279,9 @@ impl Iterator for Aliasing<'_> {
     let resolved = &*self.resolved;
     self
       .ready
-      .extend(self.pending.extract_if(|_, v| match v.kind {
-        ResolvedKeyKind::Real(_) => true,
-        ResolvedKeyKind::Alias(a, _, _) => resolved.contains_key(&a.val),
+      .extend(self.pending.iter().flat_map(|(name, key)| match key.kind {
+        ResolvedKeyKind::Real(_) => Some(*name),
+        ResolvedKeyKind::Alias(alias, _, _) => resolved.get(&alias.val).map(|_| *name),
       }));
 
     match self.ready.len() {
@@ -297,7 +297,11 @@ impl Iterator for Aliasing<'_> {
 
 impl Aliasing<'_> {
   fn next_key(&mut self) -> Result<(), Never> {
-    for (name, key) in self.ready.drain(..) {
+    for name in self.ready.drain(..) {
+      let key = match self.pending.remove(&name) {
+        Some(ready) => ready,
+        None => continue,
+      };
       let Ok(aliased) = aliased(self.resolved, key);
 
       match aliased {
@@ -419,11 +423,17 @@ fn fix_resolved_compat_resolver(
   compat: &mut ResolvedCompat,
   used: &mut u32,
 ) -> Result<(), Never> {
-  for indicator in compat
-    .indicator_maps
-    .values_mut()
-    .reject(|map| map.indicator_map.slot.is_some())
-  {
+  let mut assigned = 0_u32;
+
+  for indicator in compat.indicator_maps.values_mut() {
+    match indicator.indicator_map.slot {
+      Some(_) => {
+        assigned = assigned.within_limits_add(1);
+        continue;
+      }
+      None => {}
+    }
+
     let Ok(free) = IndicatorIdx::new((!*used).trailing_zeros().within_limits_add(1));
 
     match free {
@@ -431,6 +441,7 @@ fn fix_resolved_compat_resolver(
         let Ok(bit) = indicator_bit(idx);
         *used |= bit;
         indicator.indicator_map.slot = Some(IndicatorSlot::Virtual(idx));
+        assigned = assigned.within_limits_add(1);
       }
       None => {
         let Ok(()) = resolver.diag(
@@ -441,9 +452,24 @@ fn fix_resolved_compat_resolver(
     }
   }
 
-  compat
-    .indicator_maps
-    .retain(|_, indicator| indicator.indicator_map.slot.is_some());
+  let Ok(count) = fitted::<_, u32>(compat.indicator_maps.len());
+
+  match Equality::from(assigned == count) {
+    Equality::Equal => {}
+    Equality::Unequal => {
+      let maps = std::mem::take(&mut compat.indicator_maps);
+      compat
+        .indicator_maps
+        .extend(
+          maps
+            .into_iter()
+            .flat_map(|(name, map)| match map.indicator_map.slot {
+              Some(_) => Some((name, map)),
+              None => None,
+            }),
+        );
+    }
+  }
 
   Ok(())
 }
@@ -493,16 +519,12 @@ fn fix_resolved_symbols_mod_map_keys(
 ) -> Result<HashMap<Keycode, ()>, Never> {
   let mut mod_map_keys = HashMap::new();
 
-  for entry in symbols
-    .mod_map_entries
-    .values()
-    .reject(|entry| entry.modifier.is_none())
-  {
-    match entry.key.val {
-      ModMapField::Keycode(keycode) => {
+  for entry in symbols.mod_map_entries.values() {
+    match (&entry.modifier, entry.key.val) {
+      (Some(_), ModMapField::Keycode(keycode)) => {
         mod_map_keys.insert(keycode, ());
       }
-      ModMapField::Keysym(_, _) => {}
+      (None, _) | (Some(_), ModMapField::Keysym(_, _)) => {}
     }
   }
 
@@ -607,11 +629,7 @@ fn first_with_each(symbols: &ResolvedSymbols) -> Result<HashMap<Keysym, Placed>,
 
   for key in symbols.keys.values() {
     for (group, group_at) in key.key.groups.iter().zip(0_u32..) {
-      let reachable = group
-        .levels
-        .iter()
-        .zip(0_u32..)
-        .take_while(|(_, at)| *at < group.reachable_levels);
+      let reachable = group.levels.iter().zip(0_u32..group.reachable_levels);
 
       for (level, level_at) in reachable {
         let placed = Placed {
@@ -707,7 +725,7 @@ fn infer_key_type(group: &SymbolsKeyGroup) -> Result<BuiltInKeytype, Never> {
     .levels
     .iter()
     .skip(4)
-    .find(|level| !level.symbols.is_empty())
+    .find_map(|level| level.symbols.first())
     .map_or(LevelExtent::AtMostFour, |_| LevelExtent::AboveFour);
 
   match first {
@@ -878,15 +896,14 @@ impl<'a> Interps<'a> {
       specific
         .iter()
         .chain(&self.any_keysym)
-        .find(|(at, interp)| {
+        .find_map(|(at, interp)| {
           let Ok(fit) = filter_fits(interp, modmap, level_at);
 
-          match fit {
-            Fit::Fitting => !used.contains(at),
-            Fit::Unfitting => false,
+          match (fit, used.get(at)) {
+            (Fit::Fitting, None) => Some((*at, *interp)),
+            (Fit::Unfitting, _) | (_, Some(_)) => None,
           }
-        })
-        .copied(),
+        }),
     )
   }
 }
@@ -895,15 +912,6 @@ impl<'a> Interps<'a> {
 enum Fit {
   Fitting,
   Unfitting,
-}
-
-impl From<bool> for Fit {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::Fitting,
-      false => Self::Unfitting,
-    }
-  }
 }
 
 fn filter_fits(
@@ -919,15 +927,22 @@ fn filter_fits(
   let Ok(held) = filter_fits_reach(modmap, level_at, reach);
   let wanted = filter.val.mask.val.0;
 
-  let fitting = match filter.val.predicate {
-    Predicate::NoneOf => wanted & held == 0,
-    Predicate::AnyOfOrNone => held == 0 || wanted & held != 0,
-    Predicate::AnyOf => wanted & held != 0,
-    Predicate::AllOf => wanted & held == wanted,
-    Predicate::Exactly => wanted == held,
-  };
+  let shared = held & wanted;
 
-  Ok(Fit::from(fitting))
+  Ok(match (filter.val.predicate, shared, held) {
+    (Predicate::NoneOf, 0, _) | (Predicate::AnyOfOrNone, _, 0) => Fit::Fitting,
+    (Predicate::NoneOf, 1.., _) => Fit::Unfitting,
+    (Predicate::AnyOf | Predicate::AnyOfOrNone, 0, _) => Fit::Unfitting,
+    (Predicate::AnyOf | Predicate::AnyOfOrNone, 1.., _) => Fit::Fitting,
+    (Predicate::AllOf, _, _) => match Equality::from(shared == wanted) {
+      Equality::Equal => Fit::Fitting,
+      Equality::Unequal => Fit::Unfitting,
+    },
+    (Predicate::Exactly, _, _) => match Equality::from(held == wanted) {
+      Equality::Equal => Fit::Fitting,
+      Equality::Unequal => Fit::Unfitting,
+    },
+  })
 }
 
 fn filter_fits_reach(
@@ -956,23 +971,17 @@ enum Slot {
   Later,
 }
 
-impl From<bool> for Slot {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::First,
-      false => Self::Later,
-    }
-  }
-}
-
 impl At {
   fn slot(self) -> Result<Slot, Never> {
-    Ok(Slot::from(matches!((self.group, self.level), (0, 0))))
+    Ok(match (self.group, self.level) {
+      (0, 0) => Slot::First,
+      _ => Slot::Later,
+    })
   }
 }
 
 struct Interpreted<'k> {
-  repeating: &'k mut Option<Spanned<Option<bool>>>,
+  repeating: &'k mut Option<Spanned<RepeatSetting>>,
   behavior: &'k mut Option<Spanned<SymbolsKeyBehavior>>,
   modmap: ModifierMask,
   name: Span,
@@ -1030,7 +1039,7 @@ impl Interpreted<'_> {
 
       match found {
         None => {
-          let Ok(()) = self.repeat(at, true.spanned2(self.name));
+          let Ok(()) = self.repeat(at, RepeatSetting::Enabled.spanned2(self.name));
         }
         Some((position, interp)) => {
           used.insert(position);
@@ -1109,13 +1118,12 @@ impl Interpreted<'_> {
     Ok(())
   }
 
-  fn repeat(&mut self, at: At, repeat: Spanned<bool>) -> Result<(), Never> {
+  fn repeat(&mut self, at: At, repeat: Spanned<RepeatSetting>) -> Result<(), Never> {
     let Ok(slot) = at.slot();
 
     match (slot, self.repeating.is_none()) {
       (Slot::First, true) => {
-        let Ok(repeating) = repeat.map(Some);
-        *self.repeating = Some(repeating);
+        *self.repeating = Some(repeat);
       }
       (Slot::First, false) | (Slot::Later, true | false) => {}
     }
@@ -1585,14 +1593,19 @@ impl VmodResolver<'_, '_, '_, '_> {
     };
 
     let Ok(merging) = Merging::of(mm);
-    let clashing = vmod.def.get().is_some_and(|_| vmod.def.get() != value);
+    let previous = vmod.def.get();
+    let redefinition = match (merging, previous) {
+      (Merging::Override, _) | (Merging::Augment, None) => Redefinition::Applied,
+      (Merging::Augment, Some(_)) => match Equality::from(previous == value) {
+        Equality::Equal => Redefinition::Applied,
+        Equality::Unequal => Redefinition::Ignored,
+      },
+    };
 
-    match (merging, clashing, value) {
-      (Merging::Override, _, Some(defined)) | (Merging::Augment, false, Some(defined)) => {
-        vmod.def.set(Some(defined));
-      }
-      (Merging::Override, _, None) | (Merging::Augment, false, None) => {}
-      (Merging::Augment, true, _) => {
+    match (redefinition, value) {
+      (Redefinition::Applied, Some(defined)) => vmod.def.set(Some(defined)),
+      (Redefinition::Applied, None) => {}
+      (Redefinition::Ignored, _) => {
         let Ok(()) = self.r.diag(
           DiagnosticKind::IgnoringVmodRedefinition,
           ad_hoc_display!("ignoring redefinition of virtual modifier").spanned2(name.span),
@@ -1711,16 +1724,13 @@ impl KeycodesResolver<'_, '_, '_, '_> {
     ty: ResolvedKeyKind,
   ) -> Result<(), Never> {
     let Ok(code) = Self::handle_code(ty);
-    let code_taken = match code {
-      Some(given) => self.data.keycode_to_name.contains_key(&given),
-      None => false,
-    };
-    let name_taken = self.data.name_to_key.contains_key(&name.val);
+    let existing_code = code.and_then(|given| self.data.keycode_to_name.get(&given));
+    let existing_name = self.data.name_to_key.get(&name.val);
     let Ok(merging) = Merging::of(mm);
 
-    match (merging, code_taken || name_taken) {
-      (Merging::Augment, true) => {}
-      (Merging::Augment, false) | (Merging::Override, true | false) => {
+    match (merging, existing_code, existing_name) {
+      (Merging::Augment, Some(_), _) | (Merging::Augment, _, Some(_)) => {}
+      (Merging::Augment, None, None) | (Merging::Override, _, _) => {
         let Ok(()) = self.forget_key(name.val, code);
 
         let Ok(()) = self.handle_key_for_code(name, code);
@@ -1810,9 +1820,15 @@ impl KeycodesResolver<'_, '_, '_, '_> {
   ) -> Result<(), Never> {
     let Ok(merging) = Merging::of(mm);
     let indicators = &mut self.data.indicators;
-    let mut clashing = (0_u32..)
-      .zip(indicators.iter_mut())
-      .reject(|(_, old)| old.idx != idx && old.name != name);
+    let mut clashing = (0_u32..).zip(indicators.iter_mut()).flat_map(|(at, old)| {
+      match (
+        Equality::from(old.idx == idx),
+        Equality::from(old.name == name),
+      ) {
+        (Equality::Equal, _) | (_, Equality::Equal) => Some((at, old)),
+        (Equality::Unequal, Equality::Unequal) => None,
+      }
+    });
 
     match clashing.next() {
       None => {
@@ -2132,8 +2148,8 @@ impl Interp {
       InterpField::Repeat(r) => {
         self.repeat = Some(r.spanned2(field.span));
       }
-      InterpField::LevelOneOnly(u) => {
-        self.level_one_only = Some(u.spanned2(field.span));
+      InterpField::Reachability(u) => {
+        self.reachability = Some(u.spanned2(field.span));
       }
       InterpField::Locking(e) => {
         self.locking = Some(e.spanned2(field.span));
@@ -2180,7 +2196,7 @@ fn merge_interp(
   let Ok(()) = ignored_interp_field(r, virtual_modifier, "virtual_modifier");
   let Ok(repeat) = merged(merging, &mut old.repeat, new.repeat);
   let Ok(()) = ignored_interp_field(r, repeat, "repeat");
-  let Ok(level_one_only) = merged(merging, &mut old.level_one_only, new.level_one_only);
+  let Ok(level_one_only) = merged(merging, &mut old.reachability, new.reachability);
 
   ignored_interp_field(r, level_one_only, "level_one_only")
 }
@@ -2707,18 +2723,10 @@ impl SymbolsKeyGroup {
   }
 
   fn trim(&mut self) -> Result<(), Never> {
-    self.levels.truncate(
-      self.levels.len().within_limits_subtract(
-        self
-          .levels
-          .iter()
-          .rev()
-          .take_while(|level| matches!((level.symbols.len(), level.actions.len()), (0, 0)))
-          .count(),
-      ),
-    );
-
-    Ok(())
+    without_trailing(&mut self.levels, |level| {
+      let Ok(contents) = level_contents(&level.symbols, &level.actions);
+      contents
+    })
   }
 }
 
@@ -2809,14 +2817,7 @@ impl SymbolsKey {
         self.virtualmodifiers = Some(e.spanned2(f.span));
       }
       SymbolsField::Repeating(repeating) => {
-        use super::expr::KeyRepeat;
-
-        let setting = match repeating {
-          KeyRepeat::LayoutDefault => None,
-          KeyRepeat::Enabled => Some(true),
-          KeyRepeat::Disabled => Some(false),
-        };
-        self.repeating = Some(setting.spanned2(f.span));
+        self.repeating = Some(repeating.spanned2(f.span));
       }
       SymbolsField::Locks(e) => {
         self.behavior = Some(SymbolsKeyBehavior::Locks(e).spanned2(f.span));
@@ -2833,15 +2834,18 @@ impl SymbolsKey {
       SymbolsField::Overlay(e) => {
         self.behavior = Some(SymbolsKeyBehavior::Overlay(e).spanned2(f.span))
       }
-      SymbolsField::AllowNone(allow, mask) => match RadioSelection::from(allow) {
+      SymbolsField::AllowNone(allow, mask) => match allow {
         RadioSelection::Optional => self.allow_none |= mask,
         RadioSelection::Required => self.allow_none &= !mask,
       },
       SymbolsField::RadioGroup(rg) => {
         self.behavior = rg.map(|radio_group| {
           let Ok(mask) = radio_group.to_mask();
-          let allow_none = self.allow_none & mask != 0;
-          SymbolsKeyBehavior::RadioGroup(allow_none, radio_group).spanned2(f.span)
+          let selection = match self.allow_none & mask {
+            0 => RadioSelection::Required,
+            _ => RadioSelection::Optional,
+          };
+          SymbolsKeyBehavior::RadioGroup(selection, radio_group).spanned2(f.span)
         });
       }
     }
@@ -3042,25 +3046,21 @@ enum SymbolsVariable {
   Action,
 }
 
-impl From<bool> for SymbolsVariable {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::GroupName,
-      false => Self::Action,
-    }
-  }
-}
-
 impl SymbolsVariable {
+  const NAMES: Keywords<Self> = Keywords {
+    words: &[
+      (Meaning::Key, Self::Key),
+      (Meaning::Allownone, Self::AllowNone),
+      (Meaning::Name, Self::GroupName),
+      (Meaning::Groupname, Self::GroupName),
+    ],
+  };
+
   fn of(meaning: Meaning) -> Result<Self, Never> {
-    Ok(match Equality::from(meaning == Meaning::Key) {
-      Equality::Equal => SymbolsVariable::Key,
-      Equality::Unequal => match Equality::from(meaning == Meaning::Allownone) {
-        Equality::Equal => SymbolsVariable::AllowNone,
-        Equality::Unequal => {
-          SymbolsVariable::from(matches!(meaning, Meaning::Name | Meaning::Groupname))
-        }
-      },
+    let Ok(kind) = Self::NAMES.get(meaning);
+    Ok(match kind {
+      Some(named) => named,
+      None => Self::Action,
     })
   }
 }

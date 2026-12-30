@@ -341,7 +341,7 @@ mod tests {
         let relative_path_bounds = |svg: &str| {
             use kurbo::Shape as _;
 
-            let document = roxmltree::Document::parse(svg).unwrap();
+            let document = crate::xml_dom::Document::parse(svg).unwrap();
             let mut viewport = document
                 .root_element()
                 .attribute("viewBox")
@@ -450,7 +450,7 @@ mod tests {
         ] {
             let rendered = assert_same_metric_viewport(latex, katex);
             assert_eq!(rendered.width_em, parent_width, "{latex}");
-            let document = roxmltree::Document::parse(&rendered.svg).unwrap();
+            let document = crate::xml_dom::Document::parse(&rendered.svg).unwrap();
             assert!(
                 document
                     .descendants()
@@ -478,8 +478,8 @@ mod tests {
             "</svg>",
         );
         let owned = own_primitive_paint(input).expect("fixed backend vocabulary");
-        let before = roxmltree::Document::parse(input).unwrap();
-        let after = roxmltree::Document::parse(&owned).unwrap();
+        let before = crate::xml_dom::Document::parse(input).unwrap();
+        let after = crate::xml_dom::Document::parse(&owned).unwrap();
         let children: Vec<_> = after
             .root_element()
             .children()
@@ -566,7 +566,7 @@ mod tests {
             "a zero-width root recovers actual horizontal ink"
         );
         for result in [normal, zero] {
-            let document = roxmltree::Document::parse(&result.svg).unwrap();
+            let document = crate::xml_dom::Document::parse(&result.svg).unwrap();
             let viewport: Vec<f64> = document
                 .root_element()
                 .attribute("viewBox")
@@ -616,7 +616,7 @@ mod tests {
             };
             let rendered = render(&list, list.width).unwrap();
             let svg = rendered.svg;
-            let document = roxmltree::Document::parse(&svg).unwrap();
+            let document = crate::xml_dom::Document::parse(&svg).unwrap();
             let root = document.root_element();
             if !root
                 .children()

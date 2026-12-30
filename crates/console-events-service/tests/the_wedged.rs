@@ -142,18 +142,11 @@ fn publish_with_attempted(pending: Offer, attempted: Outcome) -> std::io::Result
 }
 
 #[test]
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the publisher sends a fixed number of messages and abandons the run if one reaches its send deadline"
-  )
-)]
 fn a_program_that_stopped_reading_does_not_stop_the_words_reaching_anyone_else()
 -> Result<(), Failure> {
   let at = socket("wedged")?;
   let handed = serve_at(&at)?;
-  let mut wedged = deaf(&at)?;
+  let wedged = deaf(&at)?;
 
   let Ok(subscriber) = console_events_client::subscription::LocalSubscriptions::run(connect_at(
     &at,
@@ -166,68 +159,81 @@ fn a_program_that_stopped_reading_does_not_stop_the_words_reaching_anyone_else()
 
   assert_eq!(heard.recv_timeout(BEFORE_LONG), Ok(Received::Connected));
 
-  let Ok(long) = index(LONG);
-  let long_2 = "a".repeat(long);
+  measure_delivery(saying, heard)?;
+  verify_disconnect(wedged, &at)
+}
+
+fn measure_delivery(saying: Publisher, heard: &Receiver<Received>) -> Result<(), Failure> {
   let (probed, samples) = sync_channel(2);
-  let delivered = std::thread::scope(|scope| -> Result<(), Failure> {
-    let sending = scope.spawn(move || -> std::io::Result<()> {
-      for word in 0..WORDS {
-        let Ok(said) = change(&format!("{word} {long}", long = long_2));
-        publish(&saying, said)?;
-
-        match word {
-          120 => {
-            let Ok(probe) = change(PROBE);
-            probed
-              .send({
-                let Ok(now) = console_waiting::clock::SystemMonotonicClock::run(
-                  console_core_time::monotonic_time(),
-                );
-                now
-              })
-              .map_err(|_closed| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
-            publish(&saying, probe)?;
-          }
-          _ => {}
-        }
-      }
-
-      let Ok(last) = change(LAST);
-      probed
-        .send({
-          let Ok(now) = console_waiting::clock::SystemMonotonicClock::run(
-            console_core_time::monotonic_time(),
-          );
-          now
-        })
-        .map_err(|_closed| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
-      publish(&saying, last)?;
-
-      Ok(())
-    });
-
-    for marker in [PROBE, LAST] {
-      let Ok(delivered) = until_word(heard, marker);
-      let began = samples.recv_timeout(BEFORE_LONG)?;
-      let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(began);
-      assert_eq!(
-        delivered,
-        Delivered::TheLastWord,
-        "healthy subscriber missed {marker}"
-      );
-      assert!(
-        elapsed <= HEALTHY_LATENCY,
-        "healthy subscriber took {elapsed:?} for {marker}"
-      );
-    }
-
-    let map_err = sending.join().map_err(|_| "publication worker panicked")?;
-    map_err?;
-
+  std::thread::scope(|scope| -> Result<(), Failure> {
+    let sending = scope.spawn(move || send_burst(&saying, &probed));
+    check_latency(heard, &samples)?;
+    let sent = console_program_lifetime::threads::join_scoped_within(sending, BEFORE_LONG)
+      .map_err(|_| "publication worker panicked")?;
+    sent?;
     Ok(())
-  });
-  delivered?;
+  })
+}
 
+#[cfg(test)]
+fn check_latency(
+  heard: &Receiver<Received>,
+  samples: &Receiver<console_waiting::clock::Instant>,
+) -> Result<(), Failure> {
+  for marker in [PROBE, LAST] {
+    let Ok(delivered) = until_word(heard, marker);
+    let began = samples.recv_timeout(BEFORE_LONG)?;
+    let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(began);
+    assert_eq!(
+      delivered,
+      Delivered::TheLastWord,
+      "healthy subscriber missed {marker}"
+    );
+    assert!(
+      elapsed <= HEALTHY_LATENCY,
+      "healthy subscriber took {elapsed:?} for {marker}"
+    );
+  }
+
+  Ok(())
+}
+
+fn send_burst(
+  saying: &Publisher,
+  probed: &std::sync::mpsc::SyncSender<console_waiting::clock::Instant>,
+) -> std::io::Result<()> {
+  let Ok(length) = index(LONG);
+  let long = "a".repeat(length);
+
+  for word in 0..WORDS {
+    let Ok(said) = change(&format!("{word} {long}"));
+    publish(saying, said)?;
+
+    match word {
+      120 => send_marker(saying, probed, PROBE)?,
+      _ => {}
+    }
+  }
+
+  send_marker(saying, probed, LAST)
+}
+
+fn send_marker(
+  saying: &Publisher,
+  probed: &std::sync::mpsc::SyncSender<console_waiting::clock::Instant>,
+  marker: &str,
+) -> std::io::Result<()> {
+  let Ok(word) = change(marker);
+  let Ok(now) =
+    console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+  probed
+    .send(now)
+    .map_err(|_closed| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
+  publish(saying, word)
+}
+
+#[cfg(test)]
+fn verify_disconnect(mut wedged: UnixStream, at: &Path) -> Result<(), Failure> {
   wedged.set_read_timeout(Some(BEFORE_LONG))?;
 
   assert_eq!(
@@ -238,7 +244,7 @@ fn a_program_that_stopped_reading_does_not_stop_the_words_reaching_anyone_else()
   );
 
   console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(&at),
+    console_core_atomic_writes::filesystem::remove_file(at),
   )?;
 
   Ok(())

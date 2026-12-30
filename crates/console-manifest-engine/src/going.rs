@@ -79,18 +79,13 @@
 //! a minute of one core for each of them -- and are given a small weight on the
 //! same argument.
 
-use console_core_arithmetic::WithinLimitsAdd;
-use console_core_time::Duration;
-
+mod apply;
+use apply::{Apply, Event, Output};
 use console_core_never::Never;
-use console_core_number_conversion::{fitted, toward_zero_u16};
-use console_terminal_progress::{Bar, Now, Progress};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Reachability {
-  start: u16,
-  weight: u16,
-}
+use console_core_number_conversion::fitted;
+use console_core_state_machine::{MultiEffectMachine, Queue};
+use console_core_time::Duration;
+use console_terminal_progress::{Progress, Watched};
 
 use console_notifications_client::updating;
 
@@ -202,8 +197,8 @@ fn tell(permille: u16, label: &str) -> Result<(), Never> {
 
 #[derive(Debug)]
 pub struct Going {
-  done: u16,
-  bar: Bar,
+  apply: Apply,
+  effects: Queue<Output>,
   told: Audience,
   took: Vec<(&'static str, Duration)>,
 }
@@ -219,22 +214,11 @@ pub struct StageFraction(pub f64);
 
 pub struct Moving<'a> {
   going: &'a mut Going,
-  label: &'static str,
-  start: u16,
-  weight: u16,
 }
 
 impl Moving<'_> {
   pub fn far(&mut self, far: StageFraction, now: &str) -> Result<(), Never> {
-    self.going.inside(
-      self.label,
-      Reachability {
-        start: self.start,
-        weight: self.weight,
-      },
-      far,
-      Now(now),
-    )
+    self.going.dispatch(Event::Report(far, now.to_owned()))
   }
 
   pub fn at(&mut self, far: Progress, now: &str) -> Result<(), Never> {
@@ -251,28 +235,27 @@ impl Moving<'_> {
 
 impl Going {
   pub fn starting() -> Result<Self, Never> {
-    let Ok(many) = fitted::<_, u32>(STAGES.len());
-    let Ok(bar) = Bar::of(many);
-
-    Ok(Going {
-      done: 0,
-      bar,
-      told: Audience::Bar,
-      took: Vec::new(),
-    })
+    let Ok(watched) = console_terminal_progress::detect_terminal();
+    Self::new(watched, Audience::Bar)
   }
 
   #[cfg(test)]
   pub fn quiet() -> Result<Self, Never> {
-    let Ok(many) = fitted::<_, u32>(STAGES.len());
-    let Ok(bar) = Bar::without_terminal(many);
+    Self::new(Watched::Not, Audience::NoOne)
+  }
 
-    Ok(Going {
-      done: 0,
-      bar,
-      told: Audience::NoOne,
+  fn new(watched: Watched, told: Audience) -> Result<Self, Never> {
+    let Ok(many) = fitted::<_, u32>(STAGES.len());
+    let Ok(mut effects) = Queue::with_capacity(2);
+    let Ok(apply) = Apply::initialize(&(watched, many), None, &mut effects);
+    let mut going = Self {
+      apply,
+      effects,
+      told,
       took: Vec::new(),
-    })
+    };
+    let Ok(()) = going.flush();
+    Ok(going)
   }
 
   pub fn through<T>(
@@ -289,16 +272,7 @@ impl Going {
     handed: &mut M,
     work: impl FnOnce(&mut M) -> T,
   ) -> Result<T, Never> {
-    let Ok(()) = self.bar.on(label);
-    let Ok(started) = LocalConfirmation::run(confirmation::started());
-    let done = work(handed);
-    let Ok(took) = LocalConfirmation::run(confirmation::ended(label, started));
-
-    self.took.push((label, took));
-
-    let Ok(()) = self.arrived(label);
-
-    Ok(done)
+    self.during_handed(label, handed, |item, _moving| work(item))
   }
 
   pub fn during<T>(
@@ -315,99 +289,54 @@ impl Going {
     handed: &mut M,
     work: impl FnOnce(&mut M, &mut Moving) -> T,
   ) -> Result<T, Never> {
-    let Ok(()) = self.bar.on(label);
-
-    let start = self.done;
-    let Ok(weight) = weight_of(label);
+    let Ok(()) = self.dispatch(Event::Begin(label));
     let Ok(started) = LocalConfirmation::run(confirmation::started());
-
-    let done = {
-      let mut moving = Moving {
-        going: &mut *self,
-        label,
-        start,
-        weight,
-      };
-
-      work(handed, &mut moving)
-    };
-
+    let done = work(handed, &mut Moving { going: self });
     let Ok(took) = LocalConfirmation::run(confirmation::ended(label, started));
-
     self.took.push((label, took));
-    self.done = start;
-
-    let Ok(()) = self.arrived(label);
-
+    let Ok(()) = self.dispatch(Event::Complete);
     Ok(done)
   }
 
-  fn inside(
-    &mut self,
-    label: &str,
-    reach: Reachability,
-    far: StageFraction,
-    now: Now<'_>,
-  ) -> Result<(), Never> {
-    let far_2 = far.0.clamp(0.0, 1.0);
-    let Ok(into) = console_terminal_progress::percent(far_2);
-    let Ok(inside) = toward_zero_u16(f64::from(reach.weight) * far_2);
-    let reached = reach.start.within_limits_add(inside).min(WHOLE);
-
-    let Ok(()) = self.bar.set_progress(into, now.0);
-
-    match reached.cmp(&self.done) {
-      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => return Ok(()),
-      std::cmp::Ordering::Greater => {}
-    }
-
-    self.done = reached;
-
-    let Ok(far_3) = self.far();
-    let Ok(said) = console_terminal_progress::caption(label, now);
-
-    match self.told {
-      Audience::Bar => {
-        let Ok(()) = tell(far_3, &said);
-      }
-      #[cfg(test)]
-      Audience::NoOne => {}
-    }
-
-    Ok(())
+  fn dispatch(&mut self, event: Event) -> Result<(), Never> {
+    let Ok(next) = Apply::handle(std::mem::take(&mut self.apply), event, &mut self.effects);
+    self.apply = next;
+    self.flush()
   }
 
-  pub fn arrived(&mut self, label: &'static str) -> Result<(), Never> {
-    let Ok(weight) = weight_of(label);
+  fn flush(&mut self) -> Result<(), Never> {
+    let Ok(effects) = self.effects.drain();
 
-    self.done = self.done.within_limits_add(weight).min(WHOLE);
-
-    let Ok(()) = self.bar.stays(label);
-    let Ok(far) = self.far();
-
-    match self.told {
-      Audience::Bar => {
-        let Ok(()) = tell(far, label);
+    for effect in effects {
+      match effect {
+        Output::Present(ending) => {
+          let Ok(()) = self.apply.bar.present(Some(ending));
+        }
+        Output::Notify(permille) => match self.told {
+          Audience::Bar => {
+            let Ok(label) = self.apply.bar.caption();
+            let Ok(()) = tell(permille, &label);
+          }
+          #[cfg(test)]
+          Audience::NoOne => {}
+        },
       }
-      #[cfg(test)]
-      Audience::NoOne => {}
     }
 
     Ok(())
   }
 
   pub fn say(&self, line: &str) -> Result<(), Never> {
-    self.bar.say(line)
+    self.apply.bar.say(line)
   }
 
+  #[cfg(test)]
   pub fn far(&self) -> Result<u16, Never> {
-    Ok(self.done)
+    self.apply.far()
   }
 
-  pub fn finish(mut self) -> Result<Vec<(&'static str, Duration)>, Never> {
-    self.done = WHOLE;
-
-    let Ok(()) = self.bar.wiped();
+  pub fn finish(self) -> Result<Vec<(&'static str, Duration)>, Never> {
+    let Ok(()) = self.apply.bar.wiped();
 
     match self.told {
       Audience::Bar => {
@@ -422,19 +351,20 @@ impl Going {
 }
 
 fn weight_of(label: &str) -> Result<u16, Never> {
-  Ok(
-    STAGES
-      .iter()
-      .find(|stage| stage.label == label)
-      .map_or(0, |stage| stage.weight),
-  )
+  for stage in STAGES {
+    match stage.label.cmp(label) {
+      std::cmp::Ordering::Equal => return Ok(stage.weight),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
+    }
+  }
+
+  Ok(0)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
   use console_core_arithmetic::WithinLimitsAdd;
-  use console_core_iteration::reject::*;
   use std::cell::Cell;
   use std::collections::BTreeSet;
 
@@ -469,71 +399,36 @@ mod tests {
   #[test]
   fn what_a_stage_says_on_the_way_stays_inside_its_own_weight() {
     let Ok(mut going) = Going::quiet();
-    let Ok(()) = going.inside(
-      BUILDING,
-      Reachability {
-        start: 10,
-        weight: 60,
-      },
-      StageFraction(0.5),
-      Now(""),
-    );
-    assert_eq!(going.far(), Ok(40));
-    let Ok(()) = going.inside(
-      BUILDING,
-      Reachability {
-        start: 10,
-        weight: 60,
-      },
-      StageFraction(2.0),
-      Now(""),
-    );
-    assert_eq!(
-      going.far(),
-      Ok(70),
-      "a stage reported past its end went past it"
-    );
+    let Ok(()) = going.through(READING, || ());
+    let Ok(()) = going.during(PACKAGES, |moving| {
+      let Ok(()) = moving.far(StageFraction(0.5), "fetching");
+      assert_eq!(moving.going.far(), Ok(40));
+      let Ok(()) = moving.far(StageFraction(2.0), "installed");
+      assert_eq!(moving.going.far(), Ok(70));
+    });
+    assert_eq!(going.far(), Ok(70));
   }
 
   #[test]
   fn a_stage_that_says_it_has_gone_backwards_moves_nothing() {
     let Ok(mut going) = Going::quiet();
-    let Ok(()) = going.inside(
-      BUILDING,
-      Reachability {
-        start: 10,
-        weight: 60,
-      },
-      StageFraction(0.5),
-      Now(""),
-    );
-    let Ok(()) = going.inside(
-      BUILDING,
-      Reachability {
-        start: 10,
-        weight: 60,
-      },
-      StageFraction(0.1),
-      Now(""),
-    );
-    let Ok(()) = going.inside(
-      BUILDING,
-      Reachability {
-        start: 10,
-        weight: 60,
-      },
-      StageFraction(-1.0),
-      Now(""),
-    );
-    assert_eq!(going.far(), Ok(40));
+    let Ok(()) = going.through(READING, || ());
+    let Ok(()) = going.during(PACKAGES, |moving| {
+      for fraction in [0.5, 0.1, -1.0] {
+        let Ok(()) = moving.far(StageFraction(fraction), "fetching");
+        assert_eq!(moving.going.far(), Ok(40));
+      }
+    });
+    assert_eq!(going.far(), Ok(70));
   }
 
   #[test]
+
   fn a_count_out_of_a_total_names_the_thing_and_says_how_many_are_left() {
     let Ok(mut going) = Going::quiet();
     let Ok(said) = going.during(FILES, |moving| {
       let Ok(()) = moving.at(Progress { done: 1, many: 4 }, "console/palette.css");
-      let Ok(drawn) = moving.going.bar.line();
+      let Ok(drawn) = moving.going.apply.bar.line();
 
       drawn
     });
@@ -550,7 +445,7 @@ mod tests {
 
       for done in [0_u32, 1, 2, 1, 4] {
         let Ok(()) = moving.at(Progress { done, many: 4 }, "console-panel");
-        let Ok(drawn) = moving.going.bar.line();
+        let Ok(drawn) = moving.going.apply.bar.line();
 
         seen.push(drawn);
       }
@@ -560,7 +455,7 @@ mod tests {
     let filled: Vec<u32> = seen
       .iter()
       .map(|line| {
-        let Ok(filled) = fitted::<_, u32>(line.chars().reject(|one| *one != '#').count());
+        let Ok(filled) = fitted::<_, u32>(line.matches('#').count());
 
         filled
       })
@@ -571,7 +466,7 @@ mod tests {
 
     assert_eq!(filled, sorted, "the line went backwards: {filled:?}");
     assert!(
-      filled.iter().any(|full| *full > 0),
+      matches!(filled.last(), Some(1..)),
       "the line never filled: {filled:?}"
     );
   }
@@ -580,7 +475,7 @@ mod tests {
   fn the_line_is_shaped_the_way_pacman_shapes_one() {
     let Ok(mut going) = Going::quiet();
     let Ok(()) = going.through(READING, || ());
-    let Ok(said) = going.bar.line();
+    let Ok(said) = going.apply.bar.line();
 
     assert!(
       said.starts_with(&format!("( 1/{}) ", STAGES.len())),
@@ -643,7 +538,7 @@ mod tests {
       let Ok(()) = going.through(stage.label, || ());
     }
 
-    let Ok(said) = going.bar.line();
+    let Ok(said) = going.apply.bar.line();
 
     assert!(
       said.starts_with(&format!("({0}/{0})", STAGES.len())),
@@ -655,7 +550,12 @@ mod tests {
   fn a_skipped_stage_still_ends_at_the_end() {
     let Ok(mut going) = Going::quiet();
 
-    for stage in STAGES.iter().reject(|stage| stage.label == PACKAGES) {
+    for stage in STAGES {
+      match stage.label {
+        PACKAGES => continue,
+        _ => {}
+      }
+
       let Ok(()) = going.through(stage.label, || ());
     }
 
@@ -697,7 +597,7 @@ mod tests {
 
     for _ in 0..4 {
       for stage in STAGES {
-        let Ok(()) = going.arrived(stage.label);
+        let Ok(()) = going.through(stage.label, || ());
       }
     }
 

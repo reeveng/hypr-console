@@ -1,5 +1,5 @@
 //! The browser's native downloads view. Search uses the current snapshot
-//! while a replacement catalog is built on the scanner thread.
+//! while a replacement catalogue is built on the scanner thread.
 
 use console_core_arithmetic::{
   SignedChange, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
@@ -10,20 +10,22 @@ use std::path::PathBuf;
 use console_core_color::palette::Wearing;
 use console_core_fonts::Font;
 use console_core_geometry::{Point, Rectangle, Size};
-use console_core_highlight::under;
+use console_core_highlight::{Heading, under};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, toward_zero_u32};
-use console_input_key_symbols::Keysym;
+use console_core_schema::{Equivalence, Identity, Schema};
 use console_input_text::{TextField, Typed};
 use console_panel_user_interface::field::menu;
+use console_panel_user_interface::ui::browsing::{self, Control, Tool, WindowInput};
 use console_panel_user_interface::ui::painting::{self, Frame};
 use console_panel_user_interface::ui::shapes::{Clip, Edge, Line, Shape};
 use console_panel_user_interface::ui::surface::KeyPress;
 
-use crate::download_catalog::{Catalog, FileAction, Matches, Record};
+use crate::download_catalogue::{Catalogue, FileAction, Matches, Record};
 use crate::downloads::{self, Id};
+use crate::presentation::Redraw;
 use crate::settings::{Alignment, label_at};
-use crate::toolbar::{self, CONTROL, CONTROL_SHIFT, SHIFT, edit_press, measured, panel, words};
+use crate::toolbar::{self, measured, panel, words};
 
 const SEARCH_LIMIT: u64 = 256;
 const ROW_TOP: i32 = 119;
@@ -72,12 +74,6 @@ pub(crate) enum Visibility {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Drawing {
-  Pending,
-  Current,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Availability {
   Ready,
   Pending,
@@ -93,15 +89,16 @@ pub(crate) enum FileProgress {
 enum Window {
   #[default]
   Hidden,
-  Visible(Drawing),
+  Visible(Redraw),
 }
 
-type CatalogState = console_core_state_machine::observation::Observation<Catalog, &'static str>;
+type CatalogueState =
+  console_core_state_machine::observation::Observation<Catalogue, &'static str>;
 
 #[derive(Default)]
 pub(crate) struct View {
   window: Window,
-  catalog: CatalogState,
+  catalogue: CatalogueState,
   matches: Matches,
   search: TextField,
   focus: Focus,
@@ -135,7 +132,7 @@ impl Focus {
 
 impl View {
   pub(crate) fn open(&mut self) -> Result<(), Never> {
-    self.window = Window::Visible(Drawing::Pending);
+    self.window = Window::Visible(Redraw::Requested);
     self.focus = Focus::Search;
     let Ok(caret) = self.search.caret();
     let Ok(_) = self.search.moved_to(caret);
@@ -147,7 +144,7 @@ impl View {
   }
 
   pub(crate) fn begin(&mut self) -> Result<(), Never> {
-    let Ok(()) = self.catalog.begin();
+    let Ok(()) = self.catalogue.begin();
     let Ok(()) = self.invalidate();
 
     Ok(())
@@ -155,10 +152,10 @@ impl View {
 
   pub(crate) fn replace(
     &mut self,
-    catalog: Catalog,
+    catalogue: Catalogue,
   ) -> core::result::Result<(), console_core_never::Never> {
     {
-      let Ok(previous) = self.catalog.snapshot();
+      let Ok(previous) = self.catalogue.snapshot();
       let selected = previous
         .and_then(|old| {
           let Ok(row) = old.row(&self.matches, self.selected);
@@ -166,14 +163,14 @@ impl View {
           row
         })
         .map(|record| record.id.clone());
-      let Ok(()) = self.catalog.resolve(Ok(catalog));
+      let Ok(()) = self.catalogue.resolve(Ok(catalogue));
       let Ok(()) = self.find();
-      let Ok(current) = self.catalog.snapshot();
+      let Ok(current) = self.catalogue.snapshot();
       let position = selected.as_ref().and_then(|id| {
         let recorded = current?;
-        let Ok(catalog_position) = recorded.position(&self.matches, id);
+        let Ok(catalogue_position) = recorded.position(&self.matches, id);
 
-        catalog_position
+        catalogue_position
       });
 
       match (position, self.focus) {
@@ -190,7 +187,7 @@ impl View {
   }
 
   pub(crate) fn report(&mut self, message: &'static str) -> Result<(), Never> {
-    let Ok(()) = self.catalog.resolve(Err(message));
+    let Ok(()) = self.catalogue.resolve(Err(message));
     let Ok(()) = self.invalidate();
 
     Ok(())
@@ -245,10 +242,10 @@ impl View {
   }
 
   pub(crate) fn file(&self, id: &Id) -> io::Result<PathBuf> {
-    let Ok(current) = self.catalog.snapshot();
+    let Ok(current) = self.catalogue.snapshot();
 
     match current {
-      Some(catalog) => Self::catalog_file(catalog, id),
+      Some(catalogue) => Self::catalogue_file(catalogue, id),
       None => {
         let root = downloads::LocalDownloads::run(downloads::folder())?;
         downloads::LocalDownloads::run(downloads::locate(&root, id))
@@ -256,12 +253,12 @@ impl View {
     }
   }
 
-  fn catalog_file(catalog: &Catalog, id: &Id) -> io::Result<PathBuf> {
-    match console_core_atomic_writes::LocalFiles::run(catalog.file(id)) {
+  fn catalogue_file(catalogue: &Catalogue, id: &Id) -> io::Result<PathBuf> {
+    match console_core_atomic_writes::LocalFiles::run(catalogue.file(id)) {
       Ok(path) => Ok(path),
       Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
         std::cmp::Ordering::Equal => {
-          downloads::LocalDownloads::run(downloads::locate(&catalog.root, id))
+          downloads::LocalDownloads::run(downloads::locate(&catalogue.root, id))
         }
         std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
       },
@@ -270,14 +267,14 @@ impl View {
 
   #[must_use]
   pub(crate) fn availability(&self) -> Result<Availability, Never> {
-    Ok(match self.catalog {
-      CatalogState::Ready(_)
-      | CatalogState::Failed {
+    Ok(match self.catalogue {
+      CatalogueState::Ready(_)
+      | CatalogueState::Failed {
         previous: Some(_), ..
       } => Availability::Ready,
-      CatalogState::Empty
-      | CatalogState::Reading(_)
-      | CatalogState::Failed { previous: None, .. } => Availability::Pending,
+      CatalogueState::Empty
+      | CatalogueState::Reading(_)
+      | CatalogueState::Failed { previous: None, .. } => Availability::Pending,
     })
   }
 
@@ -288,9 +285,9 @@ impl View {
     })
   }
 
-  pub(crate) fn drawing(&self) -> Result<Drawing, Never> {
+  pub(crate) fn drawing(&self) -> Result<Redraw, Never> {
     Ok(match self.window {
-      Window::Hidden => Drawing::Current,
+      Window::Hidden => Redraw::Current,
       Window::Visible(drawing) => drawing,
     })
   }
@@ -303,22 +300,43 @@ impl View {
   fn invalidate(&mut self) -> Result<(), Never> {
     match self.window {
       Window::Hidden => {}
-      Window::Visible(_) => self.window = Window::Visible(Drawing::Pending),
+      Window::Visible(_) => self.window = Window::Visible(Redraw::Requested),
     }
 
     Ok(())
   }
 
-  pub(crate) fn key(&mut self, key: Keysym, mods: u32) -> Result<Action, Never> {
+  pub(crate) fn target(&self) -> Result<browsing::Target, Never> {
+    Ok(match (&self.menu, self.focus) {
+      (Some(_), _) => browsing::Target::Menu,
+      (None, Focus::Search) => browsing::Target::Search,
+      (None, Focus::Rows | Focus::Folder | Focus::Refresh) => browsing::Target::Downloads,
+    })
+  }
+
+  pub(crate) fn input(&mut self, input: WindowInput) -> Result<Action, Never> {
     let Ok(()) = self.invalidate();
 
-    match (mods, key) {
-      (0, Keysym::Escape) => self.escape(),
-      (0, Keysym::F6 | Keysym::F18 | Keysym::XF86Launch9) | (CONTROL, Keysym::j | Keysym::w) => {
-        Ok(Action::Dismiss)
+    match input {
+      WindowInput::Control(command) => self.control(command),
+      WindowInput::Tool(Tool::Refresh) => Ok(Action::Refresh),
+      WindowInput::Tool(Tool::Menu) => self.row_heading(Heading::Right),
+      WindowInput::Edit(press) => {
+        let Ok(()) = self.edit(press);
+        Ok(Action::Handled)
       }
-      (CONTROL, Keysym::r) | (0, Keysym::F5) => Ok(Action::Refresh),
-      _ => self.focused_key(key, mods),
+      WindowInput::Tool(Tool::DarkReader | Tool::DesktopReader | Tool::Scale(_))
+      | WindowInput::Pass
+      | WindowInput::Ignore => Ok(Action::Handled),
+    }
+  }
+
+  fn control(&mut self, command: Control) -> Result<Action, Never> {
+    match (command, &self.menu) {
+      (Control::Cancel, _) => self.escape(),
+      (Control::Toggle, _) => Ok(Action::Dismiss),
+      (_, Some(menu)) => self.menu_key(command, menu.focus),
+      (_, None) => self.focused_key(command),
     }
   }
 
@@ -335,66 +353,49 @@ impl View {
     })
   }
 
-  fn focused_key(&mut self, key: Keysym, mods: u32) -> Result<Action, Never> {
-    match (self.menu.as_ref(), mods, key) {
-      (Some(menu), _, _) => self.menu_key(key, mods, menu.focus),
-      (None, 0, Keysym::Tab) => {
+  fn focused_key(&mut self, command: Control) -> Result<Action, Never> {
+    match command {
+      Control::Activate => self.activate(),
+      Control::Toward(heading) => self.row_heading(heading),
+      Control::PageUp => {
+        let Ok(page) = self.page_rows();
+        self.move_rows(page.wrapping_neg())
+      }
+      Control::PageDown => {
+        let Ok(page) = self.page_rows();
+        self.move_rows(page)
+      }
+      Control::Cancel | Control::Toggle => Ok(Action::Handled),
+    }
+  }
+
+  fn row_heading(&mut self, heading: Heading) -> Result<Action, Never> {
+    match heading {
+      Heading::Next => {
         let Ok(next) = self.focus.next();
-        self.focus = next;
-        Ok(Action::Handled)
+        self.move_focus(next)
       }
-      (None, SHIFT, Keysym::Tab | Keysym::ISO_Left_Tab) => {
+      Heading::Previous => {
         let Ok(previous) = self.focus.previous();
-        self.focus = previous;
-        Ok(Action::Handled)
+        self.move_focus(previous)
       }
-      (None, 0, Keysym::Return | Keysym::KP_Enter) => self.activate(),
-      (None, _, _) => self.row_key(key, mods),
+      Heading::Down => self.move_rows(1),
+      Heading::Up | Heading::Right | Heading::Left => self.row_edge(heading),
     }
   }
 
-  fn row_key(&mut self, key: Keysym, mods: u32) -> Result<Action, Never> {
-    match (self.focus, mods, key, self.selected) {
-      (Focus::Rows, SHIFT, Keysym::F10, _)
-      | (Focus::Rows, 0, Keysym::Menu | Keysym::Right, _) => self.selected_menu(),
-      (Focus::Rows, 0, Keysym::Up, 0) => {
-        self.focus = Focus::Search;
-        Ok(Action::Handled)
-      }
-      (_, 0, Keysym::Down | Keysym::Up | Keysym::Page_Down | Keysym::Page_Up, _) => {
-        self.move_by_key(key)
-      }
-      (Focus::Search, _, _, _) => self.search_key(key, mods),
-      _ => Ok(Action::Handled),
-    }
-  }
-
-  fn move_by_key(&mut self, key: Keysym) -> Result<Action, Never> {
-    let Ok(page) = self.page_rows();
-
-    match key {
-      Keysym::Down => self.move_rows(1),
-      Keysym::Up => self.move_rows(-1),
-      Keysym::Page_Down => self.move_rows(page),
-      Keysym::Page_Up => self.move_rows(page.wrapping_neg()),
-      _ => Ok(Action::Handled),
-    }
-  }
-
-  fn search_key(&mut self, key: Keysym, mods: u32) -> Result<Action, Never> {
-    match (mods, key) {
-      (CONTROL, Keysym::a) => {
-        let Ok(press) = edit_press(key, mods);
-        let Ok(_) = self.search.typed_press(press);
-      }
-      (0 | SHIFT, _) | (CONTROL | CONTROL_SHIFT, Keysym::BackSpace) => {
-        let Ok(press) = edit_press(key, mods);
-        let Ok(()) = self.edit(press);
-      }
-      _ => {}
-    }
-
+  fn move_focus(&mut self, next: Focus) -> Result<Action, Never> {
+    self.focus = next;
     Ok(Action::Handled)
+  }
+
+  fn row_edge(&mut self, heading: Heading) -> Result<Action, Never> {
+    match (self.focus, heading, self.selected) {
+      (Focus::Rows, Heading::Right, _) => self.selected_menu(),
+      (Focus::Rows, Heading::Up, 0) => self.move_focus(Focus::Search),
+      (_, Heading::Up, _) => self.move_rows(-1),
+      _ => Ok(Action::Handled),
+    }
   }
 
   fn activate(&mut self) -> Result<Action, Never> {
@@ -418,18 +419,20 @@ impl View {
     })
   }
 
-  fn menu_key(&mut self, key: Keysym, mods: u32, focused: FileAction) -> Result<Action, Never> {
-    match (mods, key) {
-      (0, Keysym::Return | Keysym::KP_Enter | Keysym::space) => self.choose_file_action(focused),
-      (0, Keysym::Up) | (SHIFT, Keysym::Tab | Keysym::ISO_Left_Tab) => {
-        self.focus_action(FileAction::Reveal)
-      }
-      (0, Keysym::Down | Keysym::Tab) => self.focus_action(FileAction::Trash),
-      (0, Keysym::Left) => {
+  fn menu_key(&mut self, command: Control, focused: FileAction) -> Result<Action, Never> {
+    match command {
+      Control::Activate => self.choose_file_action(focused),
+      Control::Toward(Heading::Up | Heading::Previous) => self.focus_action(FileAction::Reveal),
+      Control::Toward(Heading::Down | Heading::Next) => self.focus_action(FileAction::Trash),
+      Control::Toward(Heading::Left) => {
         self.menu = None;
         Ok(Action::Handled)
       }
-      _ => Ok(Action::Handled),
+      Control::Toward(Heading::Right)
+      | Control::Toggle
+      | Control::Cancel
+      | Control::PageUp
+      | Control::PageDown => Ok(Action::Handled),
     }
   }
 
@@ -448,9 +451,9 @@ impl View {
       ::core::option::Option::None => return Ok(Action::Handled),
     };
 
-    let Ok(snapshot) = self.catalog.snapshot();
-    let record = match snapshot.and_then(|catalog| {
-      let Ok(row) = catalog.row(&self.matches, self.selected);
+    let Ok(snapshot) = self.catalogue.snapshot();
+    let record = match snapshot.and_then(|catalogue| {
+      let Ok(row) = catalogue.row(&self.matches, self.selected);
 
       row
     }) {
@@ -573,7 +576,7 @@ impl View {
   fn find(&mut self) -> core::result::Result<(), console_core_never::Never> {
     {
       let Ok(query) = self.search.text();
-      let Ok(snapshot) = self.catalog.snapshot();
+      let Ok(snapshot) = self.catalogue.snapshot();
       self.matches = snapshot.map_or(Matches::All, |index| {
         let Ok(search) = index.search(query);
 
@@ -641,9 +644,9 @@ impl View {
   fn row_click(&mut self, at: Point<i32>, layout: Layout) -> Result<Action, Never> {
     let Ok(in_rows) = under(at, &[layout.rows]);
 
-    match RowHit::from(in_rows.is_some()) {
-      RowHit::Inside => {}
-      RowHit::Outside => return Ok(Action::Handled),
+    match in_rows {
+      Some(_) => {}
+      None => return Ok(Action::Handled),
     }
 
     let delta = at.y.within_limits_subtract(ROW_TOP).div_euclid(ROW_HEIGHT);
@@ -671,16 +674,16 @@ impl View {
     let Ok(action) = actions_button(row);
     let Ok(on_actions) = under(at, &[action]);
 
-    match RowPart::from(on_actions.is_some()) {
-      RowPart::Actions => self.show_row_menu(id, y),
-      RowPart::File => Ok(Action::Open(Target::File(id))),
+    match on_actions {
+      Some(_) => self.show_row_menu(id, y),
+      None => Ok(Action::Open(Target::File(id))),
     }
   }
 
   fn show_row_menu(&mut self, id: Id, y: i32) -> Result<Action, Never> {
-    let Ok(snapshot) = self.catalog.snapshot();
-    let position = snapshot.and_then(|catalog| {
-      let Ok(visible_row) = catalog.position(&self.matches, &id);
+    let Ok(snapshot) = self.catalogue.snapshot();
+    let position = snapshot.and_then(|catalogue| {
+      let Ok(visible_row) = catalogue.position(&self.matches, &id);
       visible_row
     });
 
@@ -702,13 +705,13 @@ impl View {
 
   #[must_use]
   fn open_row(&self, row: u64) -> core::result::Result<Action, console_core_never::Never> {
-    let Ok(snapshot) = self.catalog.snapshot();
+    let Ok(snapshot) = self.catalogue.snapshot();
     Ok(
       snapshot
-        .and_then(|catalog| {
-          let Ok(catalog_row) = catalog.row(&self.matches, row);
+        .and_then(|catalogue| {
+          let Ok(catalogue_row) = catalogue.row(&self.matches, row);
 
-          catalog_row
+          catalogue_row
         })
         .map_or(Action::Handled, |record| {
           Action::Open(Target::File(record.id.clone()))
@@ -718,9 +721,9 @@ impl View {
 
   #[must_use]
   pub(crate) fn count(&self) -> core::result::Result<u64, console_core_never::Never> {
-    let Ok(snapshot) = self.catalog.snapshot();
+    let Ok(snapshot) = self.catalogue.snapshot();
     Ok(
-      snapshot.map_or(0, |catalog| match catalog.count(&self.matches) {
+      snapshot.map_or(0, |catalogue| match catalogue.count(&self.matches) {
         ::core::result::Result::Ok(count) => count,
       }),
     )
@@ -838,7 +841,7 @@ impl View {
 
     match self.window {
       Window::Hidden => {}
-      Window::Visible(_) => self.window = Window::Visible(Drawing::Current),
+      Window::Visible(_) => self.window = Window::Visible(Redraw::Current),
     }
 
     Ok(())
@@ -854,7 +857,8 @@ impl View {
       (layout.folder, "Open folder", Focus::Folder),
       (layout.refresh, "Refresh", Focus::Refresh),
     ] {
-      let Ok(border) = edge(Highlight::from(self.focus == focus), palette);
+      let Ok(focused) = Identity::SCHEMA.equivalent(&self.focus, &focus);
+      let Ok(border) = edge(Highlight::from(focused), palette);
       let Ok(background) = panel(area, 6, palette.fill, border);
       shapes.push(background);
       let Ok(()) = label_at(shapes, area, name, (font, palette.text), Alignment::Center);
@@ -881,11 +885,9 @@ impl View {
     font: &Font,
   ) -> core::result::Result<(), console_core_never::Never> {
     {
-      let focused = self.focus == Focus::Search;
-      let Ok(field) = panel(area, 8, palette.night, {
-        let Ok(explicit_value) = edge(Highlight::from(focused), palette);
-        explicit_value
-      });
+      let Ok(focused) = Identity::SCHEMA.equivalent(&self.focus, &Focus::Search);
+      let Ok(border) = edge(Highlight::from(focused), palette);
+      let Ok(field) = panel(area, 8, palette.night, border);
       shapes.push(field);
       let Ok(query) = self.search.text();
       let Ok((selection_paint, caret_paint)) = self.search_selection();
@@ -971,7 +973,7 @@ impl View {
     Ok(())
   }
 
-  fn paint_catalog_status(
+  fn paint_catalogue_status(
     &self,
     shapes: &mut Vec<Shape>,
     area: Rectangle<i32>,
@@ -980,10 +982,10 @@ impl View {
   ) -> Result<(), Never> {
     let Ok(count) = self.count();
     let Ok(query) = self.search.text();
-    let status = match &self.catalog {
-      CatalogState::Failed { error: message, .. } => String::from(*message),
-      CatalogState::Reading(_) => String::from("Indexing downloads…"),
-      CatalogState::Empty | CatalogState::Ready(_) => {
+    let status = match &self.catalogue {
+      CatalogueState::Failed { error: message, .. } => String::from(*message),
+      CatalogueState::Reading(_) => String::from("Indexing downloads…"),
+      CatalogueState::Empty | CatalogueState::Ready(_) => {
         let Ok(summary) = result_count(count, query);
         summary
       }
@@ -1007,13 +1009,13 @@ impl View {
   ) -> core::result::Result<(), console_core_never::Never> {
     {
       self.drawn_rows.clear();
-      let Ok(()) = self.paint_catalog_status(shapes, layout.status, palette, font);
+      let Ok(()) = self.paint_catalogue_status(shapes, layout.status, palette, font);
 
-      let catalog = {
-        let Ok(optional_catalog) = self.catalog.snapshot();
+      let catalogue = {
+        let Ok(optional_catalogue) = self.catalogue.snapshot();
 
-        match optional_catalog {
-          Some(matched_catalog) => matched_catalog,
+        match optional_catalogue {
+          Some(matched_catalogue) => matched_catalogue,
           ::core::option::Option::None => return Ok(()),
         }
       };
@@ -1027,11 +1029,12 @@ impl View {
       let Ok(visible_rows) = layout.visible_rows();
       let last = self.first.within_limits_add(u64::from(visible_rows));
 
-      let selected_row = (self.focus == Focus::Rows).then_some(self.selected);
+      let Ok(selected_row) =
+        Identity::SCHEMA.when_equivalent(&self.focus, &Focus::Rows, || self.selected);
 
       for position in self.first..last {
         let record = {
-          let Ok(optional_record) = catalog.row(&self.matches, position);
+          let Ok(optional_record) = catalogue.row(&self.matches, position);
 
           match optional_record {
             Some(matched_record) => matched_record,
@@ -1040,7 +1043,7 @@ impl View {
         };
 
         self.drawn_rows.push(record.id.clone());
-        let focused = selected_row == Some(position);
+        let Ok(focused) = Identity::SCHEMA.equivalent(&selected_row, &Some(position));
         let Ok(row) = layout.row(y);
         let style = DownloadRow {
           palette,
@@ -1081,15 +1084,15 @@ impl View {
         (reveal, FileAction::Reveal, "Reveal in Folder", palette.text),
         (trash, FileAction::Trash, "Move to Trash", palette.coral),
       ] {
-        match MenuRow::from(menu.focus == action) {
-          MenuRow::Focused => {
-            let Ok(selected) = panel(area, 5, palette.fill, {
-              let Ok(explicit_value) = edge(Highlight::Focused, palette);
-              explicit_value
-            });
+        let Ok(focused) = Identity::SCHEMA.equivalent(&menu.focus, &action);
+
+        match focused {
+          Equivalence::Equal => {
+            let Ok(border) = edge(Highlight::Focused, palette);
+            let Ok(selected) = panel(area, 5, palette.fill, border);
             shapes.push(selected);
           }
-          MenuRow::Ready => {}
+          Equivalence::Different => {}
         }
 
         let Ok(()) = label_at(shapes, area, label, (font, ink), Alignment::Start);
@@ -1369,11 +1372,11 @@ enum Highlight {
   Normal,
 }
 
-impl From<bool> for Highlight {
-  fn from(focused: bool) -> Self {
+impl From<Equivalence> for Highlight {
+  fn from(focused: Equivalence) -> Self {
     match focused {
-      true => Self::Focused,
-      false => Self::Normal,
+      Equivalence::Equal => Self::Focused,
+      Equivalence::Different => Self::Normal,
     }
   }
 }
@@ -1390,34 +1393,6 @@ fn edge(
       Highlight::Normal => palette.edge,
     },
   })
-}
-
-enum RowHit {
-  Inside,
-  Outside,
-}
-
-impl From<bool> for RowHit {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Inside,
-      false => Self::Outside,
-    }
-  }
-}
-
-enum RowPart {
-  Actions,
-  File,
-}
-
-impl From<bool> for RowPart {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Actions,
-      false => Self::File,
-    }
-  }
 }
 
 fn search_label<'a>(
@@ -1449,20 +1424,6 @@ enum CaretPaint {
   Hidden,
 }
 
-enum MenuRow {
-  Focused,
-  Ready,
-}
-
-impl From<bool> for MenuRow {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Focused,
-      false => Self::Ready,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1479,7 +1440,7 @@ mod tests {
     assert_eq!(view.context_search(layout.folder.origin), Ok(None));
     assert_eq!(view.context_search(layout.search.origin), Ok(Some(())));
     let Ok(()) = view.paste("report");
-    let Ok(_) = view.key(Keysym::a, CONTROL);
+    let Ok(_) = view.menu_action(menu::Effect::Edit(menu::Edit::SelectAll));
     assert_eq!(
       view.menu_action(menu::Effect::Cut),
       Ok(toolbar::Action::Edit(toolbar::Edit::Copy(
@@ -1500,8 +1461,14 @@ mod tests {
     let Ok(query) = TextField::holding("report");
     view.search = query;
 
-    assert!(matches!(view.key(Keysym::Escape, 0), Ok(Action::Handled)));
+    assert!(matches!(
+      view.input(WindowInput::Control(Control::Cancel)),
+      Ok(Action::Handled)
+    ));
     assert_eq!(view.search.text(), Ok("report"));
-    assert!(matches!(view.key(Keysym::Escape, 0), Ok(Action::Dismiss)));
+    assert!(matches!(
+      view.input(WindowInput::Control(Control::Cancel)),
+      Ok(Action::Dismiss)
+    ));
   }
 }

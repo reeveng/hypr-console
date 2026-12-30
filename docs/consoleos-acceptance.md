@@ -138,6 +138,13 @@ transmit, `just kernel-input-iommu` for DMA revocation and
 `just kernel-hibernation` for one cooperative task restored in a fresh
 guest. A successful single-task restore leaves the whole-session test open.
 
+The next [protection-domain test](../os_design.md#native-protection-domain-separation)
+combines A1 with a live local transfer. Stall the storage driver or filesystem
+service and check that the transfer advances. Stall the network driver or
+protocol service and check that the save advances. The existing recipes
+still run disk or network code in the supervisor, so passing them leaves
+this test open.
+
 For Linux comparisons use `just desktop-checks`, `just panel-checks` and
 `just browser-check`. The [existing checks](../crates/console-test-checks/src/lib.rs)
 include restore (370–380), music (280–284), typing (400–420) and controller
@@ -149,10 +156,13 @@ For fast feedback before booting a guest, run the grant, publication,
 service replacement and interrupted I/O tests on the host.
 
 ```sh
-cargo test --locked -p console-kernel \
-  --test the_document_channel --test the_publication --test the_supervised_route
+cargo test --locked -p console-kernel --test the_supervised_route
+cargo test --locked -p console-operating-system-consoleos-interprocess-communication \
+  --test the_document_channel --test the_publication
+cargo test --locked -p console-kernel-paravirtual-devices -p console-network-service
 cargo test --locked -p console-operating-system-unified-extensible-firmware-interface \
-  --test the_network_restart --test the_durable_record
+  --features virtio-block-recovery \
+  --test the_network_restart --test the_durable_record --test the_recovery_queue
 ```
 
 ## Installed QEMU run on 28 December 2026

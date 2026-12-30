@@ -92,13 +92,8 @@ fn controlled_hash_icon_scope_parts(
 
 #[cfg(test)]
 pub(in crate::svg) fn icon_id_scope_for_test(value: &str) -> IconIdScope {
-    let hash = value
-        .as_bytes()
-        .iter()
-        .fold(ICON_ID_SCOPE_HASH_OFFSET, |mut hash, byte| {
-            hash ^= u64::from(*byte);
-            hash.wrapping_mul(ICON_ID_SCOPE_HASH_PRIME)
-        });
+    let Ok(hash) = fnv1a::of64(value.as_bytes());
+
     IconIdScope(hash)
 }
 

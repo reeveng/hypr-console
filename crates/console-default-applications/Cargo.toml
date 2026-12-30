@@ -25,6 +25,7 @@ name = "console-open"
 path = "src/bin/console-open.rs"
 
 [dependencies]
+console-core-schema.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-content-types.workspace = true
@@ -38,6 +39,7 @@ console-core-places.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-never.workspace = true
 console-core-time.workspace = true
+console-waiting.workspace = true
 console-defaults.workspace = true
 console-core-words.workspace = true
 console-program-lifetime.workspace = true

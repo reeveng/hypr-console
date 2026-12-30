@@ -17,7 +17,6 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
-use console_core_iteration::reject::*;
 use core::cmp::Ordering;
 
 use alloc::collections::VecDeque;
@@ -36,6 +35,41 @@ pub struct TextField {
   caret: u32,
   anchor: Option<u32>,
   history: History,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum TextKind {
+  Line,
+  Paragraphs,
+}
+
+impl TextKind {
+  fn character(self, letter: char) -> Result<Option<char>, Never> {
+    Ok(match (self, letter) {
+      (Self::Paragraphs, '\n' | '\t') => Some(letter),
+      (Self::Line | Self::Paragraphs, _) => (!letter.is_control()).then_some(letter),
+    })
+  }
+
+  pub(crate) fn cleaned(self, text: &str) -> Result<String, Never> {
+    let mut inserted = String::new();
+    let mut previous = None;
+
+    for letter in text.chars() {
+      match (self, previous, letter) {
+        (Self::Paragraphs, Some('\r'), '\n') => {}
+        (Self::Paragraphs, _, '\r') => inserted.push('\n'),
+        (Self::Line | Self::Paragraphs, _, _) => {
+          let Ok(allowed) = self.character(letter);
+          inserted.extend(allowed);
+        }
+      }
+
+      previous = Some(letter);
+    }
+
+    Ok(inserted)
+  }
 }
 
 const HISTORY_LIMIT: u32 = 64;
@@ -151,89 +185,102 @@ impl TextField {
   }
 
   pub fn typed(&mut self, key: Keysym) -> Result<Typed, Never> {
-    let Ok(last) = self.letters();
-    let Ok(selection) = self.selection();
-
-    match (key, selection) {
-      (Keysym::BackSpace | Keysym::Delete, Some(range)) => return self.remove(range),
-      (Keysym::Left, Some(range)) => return self.moved_to(range.start),
-      (Keysym::Right, Some(range)) => return self.moved_to(range.end),
-      _ => {}
-    }
-
-    match key {
-      Keysym::BackSpace => {
-        return self.typed_for_back_space();
-      }
-      Keysym::Delete => {
-        return Ok(
-          match ::core::cmp::PartialOrd::partial_cmp(&(self.caret), &(last)) {
-            Some(::core::cmp::Ordering::Less) => {
-              let Ok(edited) = self.remove(self.caret..self.caret.within_limits_add(1));
-
-              edited
-            }
-            Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-              Typed::None
-            }
-          },
-        );
-      }
-      Keysym::Left => return self.moved_to(self.caret.within_limits_subtract(1)),
-      Keysym::Right => return self.moved_to(self.caret.within_limits_add(1).min(last)),
-      Keysym::Home => return self.moved_to(0),
-      Keysym::End => return self.moved_to(last),
-      _ => {}
-    }
-
-    self.typed_char(key)
+    self.edit(key, Movement::Place)
   }
 
-  fn typed_for_back_space(&mut self) -> Result<Typed, Never> {
-    Ok(match self.caret.checked_sub(1) {
-      Some(before) => {
-        let Ok(edited) = self.remove(before..self.caret);
-
-        edited
+  fn edit(&mut self, key: Keysym, movement: Movement) -> Result<Typed, Never> {
+    match key {
+      Keysym::BackSpace | Keysym::Delete => self.erase(key),
+      Keysym::Left | Keysym::Right => self.horizontal(key, movement),
+      Keysym::Home => self.move_caret(0, movement),
+      Keysym::End => {
+        let Ok(last) = self.letters();
+        self.move_caret(last, movement)
       }
-      None => Typed::None,
-    })
+      _ => self.typed_char(key),
+    }
+  }
+
+  fn horizontal(&mut self, key: Keysym, movement: Movement) -> Result<Typed, Never> {
+    let Ok(selection) = self.selection();
+    let target = match (key, movement, selection) {
+      (Keysym::Left, Movement::Place, Some(range)) => range.start,
+      (Keysym::Right, Movement::Place, Some(range)) => range.end,
+      (Keysym::Left, _, _) => self.caret.within_limits_subtract(1),
+      (Keysym::Right, _, _) => self.caret.within_limits_add(1),
+      _ => return Ok(Typed::None),
+    };
+    self.move_caret(target, movement)
+  }
+
+  fn erase(&mut self, key: Keysym) -> Result<Typed, Never> {
+    let Ok(selection) = self.selection();
+
+    match (selection, key) {
+      (Some(range), _) => self.remove(range),
+      (None, Keysym::BackSpace) => self.erase_before(),
+      (None, Keysym::Delete) => self.erase_after(),
+      (None, _) => Ok(Typed::None),
+    }
+  }
+
+  fn erase_before(&mut self) -> Result<Typed, Never> {
+    match self.caret.checked_sub(1) {
+      Some(before) => self.remove(before..self.caret),
+      None => Ok(Typed::None),
+    }
+  }
+
+  fn erase_after(&mut self) -> Result<Typed, Never> {
+    let Ok(last) = self.letters();
+
+    match self.caret.cmp(&last) {
+      Ordering::Less => self.remove(self.caret..self.caret.within_limits_add(1)),
+      Ordering::Equal | Ordering::Greater => Ok(Typed::None),
+    }
   }
 
   fn typed_char(&mut self, key: Keysym) -> Result<Typed, Never> {
     let Ok(written) = key.char();
 
-    match written.reject(|letter| letter.is_control()) {
+    let allowed = written.and_then(|letter| {
+      let Ok(allowed) = TextKind::Line.character(letter);
+      allowed
+    });
+
+    match allowed {
       Some(letter) => self.insert(letter),
       None => Ok(Typed::None),
     }
   }
 
   pub fn typed_press(&mut self, press: KeyPress) -> Result<Typed, Never> {
-    match (
-      press.key,
-      press.modifiers & COMMAND,
-      press.modifiers & SHIFT,
-    ) {
-      (Keysym::a | Keysym::A, KeyPress::CONTROL, 0) => self.select_all(),
-      (Keysym::z | Keysym::Z, KeyPress::CONTROL, 0) => self.replay(HistoryDirection::Undo),
-      (Keysym::z | Keysym::Z, KeyPress::CONTROL, SHIFT)
-      | (Keysym::y | Keysym::Y, KeyPress::CONTROL, 0) => self.replay(HistoryDirection::Redo),
-      (Keysym::BackSpace, KeyPress::CONTROL, _) => self.delete_previous_word(),
-      (Keysym::Left | Keysym::Right, KeyPress::CONTROL, _) => self.move_word(press),
-      (Keysym::Left, 0, SHIFT) => {
-        self.move_caret(self.caret.within_limits_subtract(1), Movement::Extend)
+    match press.modifiers & COMMAND {
+      KeyPress::CONTROL => self.control(press),
+      0 => {
+        let Ok(movement) = Movement::from_press(press);
+        self.edit(press.key, movement)
       }
-      (Keysym::Right, 0, SHIFT) => {
-        self.move_caret(self.caret.within_limits_add(1), Movement::Extend)
+      _ => Ok(Typed::None),
+    }
+  }
+
+  fn control(&mut self, press: KeyPress) -> Result<Typed, Never> {
+    match press.key {
+      Keysym::BackSpace => self.delete_previous_word(),
+      Keysym::Left | Keysym::Right => self.move_word(press),
+      _ => self.shortcut(press),
+    }
+  }
+
+  fn shortcut(&mut self, press: KeyPress) -> Result<Typed, Never> {
+    match (press.key, press.modifiers & SHIFT) {
+      (Keysym::a | Keysym::A, 0) => self.select_all(),
+      (Keysym::z | Keysym::Z, 0) => self.replay(HistoryDirection::Undo),
+      (Keysym::z | Keysym::Z, SHIFT) | (Keysym::y | Keysym::Y, 0) => {
+        self.replay(HistoryDirection::Redo)
       }
-      (Keysym::Home, 0, SHIFT) => self.move_caret(0, Movement::Extend),
-      (Keysym::End, 0, SHIFT) => {
-        let Ok(last) = self.letters();
-        self.move_caret(last, Movement::Extend)
-      }
-      (key, 0, _) => self.typed(key),
-      (_, _, _) => Ok(Typed::None),
+      _ => Ok(Typed::None),
     }
   }
 
@@ -338,8 +385,11 @@ impl TextField {
       Err(DeletionError::Span) => cursor..cursor,
       Err(DeletionError::Caret) => return Ok(Typed::None),
     };
-    let mut inserted = String::new();
-    inserted.extend(committed.chars().reject(|letter| letter.is_control()));
+    let Ok(inserted) = TextKind::Line.cleaned(committed);
+    self.commit(deletion, &inserted)
+  }
+
+  fn commit(&mut self, deletion: core::ops::Range<u64>, inserted: &str) -> Result<Typed, Never> {
     let Ok(selection) = self.selection_bytes();
     let range = match (selection, inserted.is_empty(), deletion.is_empty()) {
       (Some(selected), false, _) | (Some(selected), _, false) => {
@@ -350,7 +400,7 @@ impl TextField {
 
     match (range.start.cmp(&range.end), inserted.as_bytes()) {
       (Ordering::Less, _) | (Ordering::Equal | Ordering::Greater, [_, ..]) => {
-        self.replace_bytes(range, &inserted)
+        self.replace_bytes(range, inserted)
       }
       (Ordering::Equal | Ordering::Greater, []) => Ok(Typed::None),
     }
@@ -388,7 +438,7 @@ impl TextField {
   }
 
   fn set_caret(&mut self, caret: u32, anchor: Option<u32>) -> Result<Typed, Never> {
-    let selection_start = anchor.reject(|from| *from == caret);
+    let selection_start = anchor.and_then(|from| (from != caret).then_some(from));
 
     Ok(
       match Equality::from((caret, selection_start) == (self.caret, self.anchor)) {
@@ -511,6 +561,24 @@ mod tests {
     assert_eq!(field.selected_text(), Ok(Some("Cafe\u{301} 👩‍👩‍👧‍👦")));
     assert_eq!(field.typed(Keysym::x), Ok(Typed::Edited));
     assert_eq!(field.text(), Ok("x"));
+    assert_eq!(field.selection(), Ok(None));
+  }
+
+  #[test]
+  fn plain_arrows_collapse_a_selection_and_shift_extends_from_the_same_anchor() {
+    let Ok(mut field) = TextField::holding("abc");
+    let Ok(left) = KeyPress::with_modifiers(Keysym::Left, SHIFT);
+    let Ok(right) = KeyPress::with_modifiers(Keysym::Right, SHIFT);
+    assert_eq!(field.typed_press(left), Ok(Typed::Moved));
+    assert_eq!(field.typed_press(left), Ok(Typed::Moved));
+    assert_eq!(field.selected_text(), Ok(Some("bc")));
+    assert_eq!(field.typed(Keysym::Left), Ok(Typed::Moved));
+    assert_eq!(field.caret(), Ok(1));
+    assert_eq!(field.selection(), Ok(None));
+    assert_eq!(field.typed_press(right), Ok(Typed::Moved));
+    assert_eq!(field.selected_text(), Ok(Some("b")));
+    assert_eq!(field.typed(Keysym::Right), Ok(Typed::Moved));
+    assert_eq!(field.caret(), Ok(2));
     assert_eq!(field.selection(), Ok(None));
   }
 

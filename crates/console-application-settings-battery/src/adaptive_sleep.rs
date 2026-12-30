@@ -22,6 +22,7 @@ const DEFAULT: &str = "/etc/systemd/sleep.conf.d/60-console.conf";
 const CHOICE: &str = "/etc/systemd/sleep.conf.d/70-console-choice.conf";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Words)]
+#[schema(instance)]
 pub enum Delay {
   #[words(
     instance = "off",
@@ -170,25 +171,31 @@ fn unavailable(swaps: &str) -> Result<Capability, Never> {
 
 fn zram_partition(line: &str) -> Result<Option<&str>, Never> {
   let mut fields = line.split_whitespace();
-  let zram = fields
-    .next()
-    .and_then(
-      |path| match std::path::Path::new(path).strip_prefix("/dev") {
-        Ok(name) => Some(name),
-        Err(_other_device) => None,
-      },
-    )
-    .and_then(|name| name.to_str())
-    .and_then(|name| name.strip_prefix("zram"))
-    .reject(|number| match number.as_bytes() {
-      [] => true,
-      _ => !number.bytes().all(|byte| byte.is_ascii_digit()),
-    });
+  let zram = fields.next().and_then(|path| {
+    let Ok(number) = zram_number(std::path::Path::new(path));
+    number
+  });
 
   Ok(match (zram, fields.next()) {
     (Some(number), Some("partition")) => Some(number),
     _ => None,
   })
+}
+
+fn zram_number(device: &std::path::Path) -> Result<Option<&str>, Never> {
+  let name = match device.strip_prefix("/dev") {
+    Ok(path) => path,
+    Err(_other_device) => return Ok(None),
+  };
+  Ok(
+    name
+      .to_str()
+      .and_then(|file| file.strip_prefix("zram"))
+      .reject(|number| match number.as_bytes() {
+        [] => true,
+        _ => !number.bytes().all(|byte| byte.is_ascii_digit()),
+      }),
+  )
 }
 
 fn probe(method: &str) -> Result<Capability, Never> {

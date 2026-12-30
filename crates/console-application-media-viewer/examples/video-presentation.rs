@@ -4,17 +4,17 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsS
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
+use console_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use console_concurrency::Cores;
 use console_core_geometry::Point;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_film_decoding::{Effect, Picture, Pictures, Seconds};
+use console_film_decoding::{Effect, Film, Picture, Pictures, Seconds};
 use console_operating_system::program_runtime::compute::Vulkan;
 use console_panel_user_interface::ui::painting::{Frame, over_picture};
 use console_panel_user_interface::ui::surface::standing::DmaBufSupport;
@@ -40,34 +40,7 @@ impl Backend<'_> {
     cores: Cores,
   ) -> Result<(), Failure> {
     let visible = match self {
-      Self::Cpu => {
-        let Ok(bitmap) = picture.color_pixels_at(part.size, cores);
-        let Ok(pixels) = bitmap.into_strided();
-        let mut painted = Ok(());
-        let visible = surface.perform(Surface::draw_layer_with(
-          part,
-          &mut painted,
-          |result, bytes, device, _| {
-            let Ok(image) = console_panel_user_interface::ui::shapes::Picture::rectangular(
-              Point::default(),
-              part.size,
-              &pixels,
-            );
-            *result = over_picture(
-              bytes,
-              Frame {
-                points: part.size,
-                device,
-              },
-              image,
-              &[],
-            );
-            Ok(())
-          },
-        ))?;
-        painted?;
-        visible
-      }
+      Self::Cpu => Self::cpu(surface, part, picture, cores)?,
       Self::Vulkan(worker, shader) => {
         let frame = picture.export_pixels_at(part.size, cores, worker, shader)?;
 
@@ -83,6 +56,40 @@ impl Backend<'_> {
     };
 
     Self::submit_with_visible(visible)
+  }
+
+  fn cpu(
+    surface: &mut Surface,
+    part: Part,
+    picture: &Picture,
+    cores: Cores,
+  ) -> Result<Visible, Failure> {
+    let Ok(bitmap) = picture.color_pixels_at(part.size, cores);
+    let Ok(pixels) = bitmap.into_strided();
+    let mut painted = Ok(());
+    let visible = surface.perform(Surface::draw_layer_with(
+      part,
+      &mut painted,
+      |result, bytes, device, _| {
+        let Ok(image) = console_panel_user_interface::ui::shapes::Picture::rectangular(
+          Point::default(),
+          part.size,
+          &pixels,
+        );
+        *result = over_picture(
+          bytes,
+          Frame {
+            points: part.size,
+            device,
+          },
+          image,
+          &[],
+        );
+        Ok(())
+      },
+    ))?;
+    painted?;
+    Ok(visible)
   }
 
   fn submit_with_visible(visible: Visible) -> Result<(), Failure> {
@@ -118,11 +125,16 @@ fn wait_until(surface: &mut Surface, until: Instant) -> Result<(), Failure> {
   })?
 }
 
-struct Presentation<'a> {
+#[derive(Clone, Copy)]
+struct Output<'a> {
   part: Part,
   backend: Backend<'a>,
   cores: Cores,
   frame: Duration,
+}
+
+struct Presentation<'a> {
+  output: Output<'a>,
   start: Instant,
   first: Seconds,
 }
@@ -140,32 +152,17 @@ impl Presentation<'_> {
     picture: &Picture,
     measurement: &mut Measurement,
   ) -> Result<(), Failure> {
-    let Ok(at) = picture.at();
-    let delay = Duration::try_from_secs_f64((at - self.first.0).max(0.0))?;
-    let due = deadline(self.start, delay)?;
-    let before = match due.checked_sub(self.frame / 2) {
-      Some(before) => before,
-      None => self.start,
-    };
-    wait_until(surface, before)?;
-    let grace = deadline(due, self.frame.within_limits_multiply(2))?;
+    let grace = self.wait_for_frame(surface, picture)?;
+    let Ok(now) = SystemMonotonicClock::observe();
 
-    match {
-      let Ok(now) =
-        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
-      now
-    }
-    .cmp(&grace)
-    {
+    match now.cmp(&grace) {
       Ordering::Greater => {
         measurement.skipped = measurement.skipped.within_limits_add(1);
       }
       Ordering::Less | Ordering::Equal => {
         let Ok(preparing) =
           console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
-        self
-          .backend
-          .submit(surface, self.part, picture, self.cores)?;
+        self.output.submit(surface, picture)?;
         measurement.ready.push({
           let Ok(elapsed) =
             console_waiting::clock::SystemMonotonicClock::elapsed_since(preparing);
@@ -176,125 +173,186 @@ impl Presentation<'_> {
 
     Ok(())
   }
+
+  fn wait_for_frame(&self, surface: &mut Surface, picture: &Picture) -> Result<Instant, Failure> {
+    let Ok(at) = picture.at();
+    let delay = Duration::try_from_secs_f64((at - self.first.0).max(0.0))?;
+    let due = deadline(self.start, delay)?;
+    let before = match due.checked_sub(self.output.frame / 2) {
+      Some(before) => before,
+      None => self.start,
+    };
+    wait_until(surface, before)?;
+    deadline(due, self.output.frame.within_limits_multiply(2))
+  }
 }
 
-fn warm_up(
-  surface: &mut Surface,
-  pictures: &mut Pictures,
-  part: Part,
-  backend: Backend<'_>,
-  cores: Cores,
-  frame: Duration,
-) -> Result<(), Failure> {
-  for _ in 0..24_u8 {
-    warm_up_next_picture(surface, pictures, part, backend, cores)?;
-    let Ok(now) = SystemMonotonicClock::observe();
-    let until = deadline(now, frame)?;
-    wait_until(surface, until)?;
+impl Output<'_> {
+  fn submit(&self, surface: &mut Surface, picture: &Picture) -> Result<(), Failure> {
+    let Ok(caller) = Cores::one();
+    self.backend.submit(surface, self.part, picture, caller)
   }
 
+  fn warm_up(&self, surface: &mut Surface, pictures: &mut Pictures) -> Result<(), Failure> {
+    for _ in 0..24_u8 {
+      self.warm_up_next_picture(surface, pictures)?;
+      let Ok(now) = SystemMonotonicClock::observe();
+      let until = deadline(now, self.frame)?;
+      wait_until(surface, until)?;
+    }
+
+    let Ok(now) = SystemMonotonicClock::observe();
+    let settle = deadline(now, self.frame.within_limits_multiply(4))?;
+    wait_until(surface, settle)
+  }
+
+  fn warm_up_next_picture(
+    &self,
+    surface: &mut Surface,
+    pictures: &mut Pictures,
+  ) -> Result<(), Failure> {
+    let next = Pictures::next_picture().run(pictures)?;
+    let picture = next.ok_or("clip is too short to warm up")?;
+    self.submit(surface, &picture)
+  }
+}
+
+impl Output<'_> {
+  fn run(self, surface: &mut Surface, film: &Film) -> Result<(), Failure> {
+    let video = film.pictures(Seconds(0.0), &self.cores)?;
+    let mut pictures = video.ok_or("clip has no video")?;
+    let measured = self.measure(surface, &mut pictures);
+    let Ok(()) = console_film_decoding::run_shared(pictures.close(), &self.cores);
+    let (measurement, before) = measured?;
+    settle(surface)?;
+    let Ok(after) = surface.presentations();
+    let committed = after.committed.within_limits_subtract(before.committed);
+    let presented = after.presented.within_limits_subtract(before.presented);
+    let discarded = after.discarded.within_limits_subtract(before.discarded);
+    let counts = Counts {
+      committed,
+      presented,
+      discarded,
+    };
+    let Ok(unconfirmed) = counts.unconfirmed();
+    let Measurement { mut ready, skipped } = measurement;
+    let (median, p95) = percentiles(&mut ready)?;
+    let Ok(name) = run_backend(self.backend);
+    println!(
+      "{name:<21} ready p50 {:6.2} ms  p95 {:6.2} ms  scheduled {:3}  presented {:3}  late {:3}  discarded {:3}  unconfirmed {:3}",
+      median.as_secs_f64() * 1000.0,
+      p95.as_secs_f64() * 1000.0,
+      committed.within_limits_add(skipped),
+      presented,
+      skipped,
+      discarded,
+      unconfirmed
+    );
+
+    counts.confirmed()
+  }
+
+  fn measure(
+    self,
+    surface: &mut Surface,
+    pictures: &mut Pictures<'_>,
+  ) -> Result<(Measurement, Counts), Failure> {
+    self.warm_up(surface, pictures)?;
+    let Ok(before) = surface.presentations();
+    let baseline = Counts {
+      committed: before.committed,
+      presented: before.presented,
+      discarded: before.discarded,
+    };
+    let next = Pictures::next_picture().run(pictures)?;
+    let first_picture = next.ok_or("empty measurement")?;
+    let Ok(first) = first_picture.at();
+    let Ok(start) = SystemMonotonicClock::observe();
+    let presentation = Presentation {
+      output: self,
+      start,
+      first: Seconds(first),
+    };
+    let mut measurement = Measurement::default();
+    presentation.sample(surface, &first_picture, &mut measurement)?;
+
+    let result = presentation.remaining(surface, pictures, measurement)?;
+    Ok((result, baseline))
+  }
+}
+
+struct Counts {
+  committed: u64,
+  presented: u64,
+  discarded: u64,
+}
+
+impl Presentation<'_> {
+  fn next_sample(
+    &self,
+    surface: &mut Surface,
+    pictures: &mut Pictures<'_>,
+    measurement: &mut Measurement,
+  ) -> Result<Step<(), ()>, Failure> {
+    let next = Pictures::next_picture().run(pictures)?;
+
+    match next {
+      Some(picture) => {
+        self.sample(surface, &picture, measurement)?;
+        Ok(Step::Again(()))
+      }
+      None => Ok(Step::Halt(())),
+    }
+  }
+
+  fn remaining(
+    &self,
+    surface: &mut Surface,
+    pictures: &mut Pictures<'_>,
+    measurement: Measurement,
+  ) -> Result<Measurement, Failure> {
+    iterate(
+      (surface, pictures, measurement),
+      |(surface_2, pictures_2, mut measurement_2)| -> Result<_, Never> {
+        Ok(
+          match self.next_sample(surface_2, pictures_2, &mut measurement_2) {
+            Ok(Step::Again(())) => Step::Again((surface_2, pictures_2, measurement_2)),
+            Ok(Step::Halt(())) => Step::Halt(Ok(measurement_2)),
+            Err(fault) => Step::Halt(Err(fault)),
+          },
+        )
+      },
+    )?
+  }
+}
+
+fn settle(surface: &mut Surface) -> Result<(), Failure> {
   let Ok(now) = SystemMonotonicClock::observe();
-  let settle = deadline(now, frame.within_limits_multiply(4))?;
-  wait_until(surface, settle)
+  let until = deadline(now, Duration::from_millis(250))?;
+  wait_until(surface, until)
 }
 
-fn warm_up_next_picture(
-  surface: &mut Surface,
-  pictures: &mut Pictures,
-  part: Part,
-  backend: Backend<'_>,
-  cores: Cores,
-) -> Result<(), Failure> {
-  let next = Pictures::next_picture().run(pictures)?;
-  let picture = next.ok_or("clip is too short to warm up")?;
-  backend.submit(surface, part, &picture, cores)?;
-  Ok(())
-}
+impl Counts {
+  fn unconfirmed(&self) -> Result<u64, Never> {
+    Ok(
+      self
+        .committed
+        .within_limits_subtract(self.presented.within_limits_add(self.discarded)),
+    )
+  }
 
-fn run(
-  surface: &mut Surface,
-  clip: &Path,
-  part: Part,
-  backend: Backend<'_>,
-) -> Result<(), Failure> {
-  let (film, facts) = run_film(clip)?;
-  let frame = Duration::try_from_secs_f64(1.0 / facts.rate.0)?;
-  let Ok(cores) = SystemProcessorBudget::run(cores());
-  let video = film.pictures(Seconds(0.0), &cores)?;
-  let mut pictures = video.ok_or("clip has no video")?;
+  fn confirmed(&self) -> Result<(), Failure> {
+    let Ok(unconfirmed) = self.unconfirmed();
 
-  warm_up(surface, &mut pictures, part, backend, cores, frame)?;
-  let Ok(before) = surface.presentations();
-  let next = Pictures::next_picture().run(&mut pictures)?;
-  let first_picture = next.ok_or("empty measurement")?;
-  let Ok(first) = first_picture.at();
-  let Ok(start) = SystemMonotonicClock::observe();
-  let presentation = Presentation {
-    part,
-    backend,
-    cores,
-    frame,
-    start,
-    first: Seconds(first),
-  };
-  let mut measurement = Measurement::default();
-  presentation.sample(surface, &first_picture, &mut measurement)?;
-
-  let measured = iterate(
-    (&mut *surface, &mut pictures, measurement),
-    |(surface_2, pictures_2, mut measurement_2)| -> Result<_, Never> {
-      let picture = match Pictures::next_picture().run(&mut *pictures_2) {
-        Ok(Some(picture)) => picture,
-        Ok(None) => return Ok(Step::Halt(Ok(measurement_2))),
-        Err(fault) => return Ok(Step::Halt(Err(Failure::from(fault)))),
-      };
-
-      Ok(
-        match presentation.sample(surface_2, &picture, &mut measurement_2) {
-          Ok(()) => Step::Again((surface_2, pictures_2, measurement_2)),
-          Err(fault) => Step::Halt(Err(fault)),
-        },
-      )
-    },
-  )?;
-  let Ok(()) = console_film_decoding::run_shared(pictures.close(), &cores);
-  let Measurement { mut ready, skipped } = measured?;
-
-  let settle_2 = deadline(
-    {
-      let Ok(now) =
-        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
-      now
-    },
-    Duration::from_millis(250),
-  )?;
-  wait_until(surface, settle_2)?;
-  let Ok(after) = surface.presentations();
-  let committed = after.committed.within_limits_subtract(before.committed);
-  let presented = after.presented.within_limits_subtract(before.presented);
-  let discarded = after.discarded.within_limits_subtract(before.discarded);
-  let unconfirmed = committed.within_limits_subtract(presented.within_limits_add(discarded));
-  let (median, p95) = percentiles(&mut ready)?;
-  let Ok(name) = run_backend(backend);
-  println!(
-    "{name:<21} ready p50 {:6.2} ms  p95 {:6.2} ms  scheduled {:3}  presented {:3}  late {:3}  discarded {:3}  unconfirmed {:3}",
-    median.as_secs_f64() * 1000.0,
-    p95.as_secs_f64() * 1000.0,
-    committed.within_limits_add(skipped),
-    presented,
-    skipped,
-    discarded,
-    unconfirmed
-  );
-
-  match (committed, unconfirmed, presented) {
-    (0, _, _) | (_, _, 0) => Err(Failure::from(
-      "the compositor did not confirm the measurement",
-    )),
-    (_, 0, _) => Ok(()),
-    (_, _, _) => Err(Failure::from(
-      "the compositor left presentation feedback pending",
-    )),
+    match (self.committed, unconfirmed, self.presented) {
+      (0, _, _) | (_, _, 0) => Err(Failure::from(
+        "the compositor did not confirm the measurement",
+      )),
+      (_, 0, _) => Ok(()),
+      (_, _, _) => Err(Failure::from(
+        "the compositor left presentation feedback pending",
+      )),
+    }
   }
 }
 
@@ -334,9 +392,7 @@ fn main() -> Result<(), Failure> {
   let (clip, worker, shader) = match args.as_slice() {
     [switch] => match switch.to_str() {
       Some("--emit-shader") => {
-        let glsl = console_film_decoding::colour_glsl()?;
-        print!("{glsl}");
-        return Ok(());
+        return emit_shader();
       }
       Some(_) | None => return Err(Failure::from(USAGE)),
     },
@@ -347,12 +403,19 @@ fn main() -> Result<(), Failure> {
   main_with_clip_path(worker, shader, clip_path)
 }
 
+fn emit_shader() -> Result<(), Failure> {
+  let glsl = console_film_decoding::colour_glsl()?;
+  print!("{glsl}");
+  Ok(())
+}
+
 fn main_with_clip_path(
   worker: &std::ffi::OsString,
   shader: &std::ffi::OsString,
   clip_path: &Path,
 ) -> Result<(), Failure> {
-  let (facts, mut surface) = main_facts(clip_path)?;
+  let (film, facts) = run_film(clip_path)?;
+  let mut surface = benchmark_surface(facts.size)?;
   surface.perform(Surface::draw(|pixels, _, _| {
     pixels.fill(0);
     Ok(())
@@ -367,26 +430,32 @@ fn main_with_clip_path(
   let Ok(device) = Vulkan::new(PathBuf::from(worker));
   let gpu = Backend::Vulkan(&device, Path::new(shader));
 
-  main_with_gpu(clip_path, &mut surface, part, gpu)
+  let frame = Duration::try_from_secs_f64(1.0 / facts.rate.0)?;
+  let Ok(cores) = SystemProcessorBudget::run(cores());
+  for backend in [Backend::Cpu, gpu, gpu, Backend::Cpu] {
+    let output = Output {
+      part,
+      backend,
+      cores,
+      frame,
+    };
+    output.run(&mut surface, &film)?;
+  }
+  Ok(())
 }
 
-fn main_facts(clip_path: &Path) -> Result<(console_film_decoding::Facts, Surface), Failure> {
-  let opened =
-    console_film_decoding::LocalFilmFiles::run(console_film_decoding::open(clip_path))?;
-  let film = opened.ok_or("unsupported clip")?;
-  let Ok(timing) = film.facts();
-  let facts = timing.ok_or("clip has no video facts")?;
+fn benchmark_surface(size: console_core_geometry::Size<u32>) -> Result<Surface, Failure> {
   let mut surface = Surface::run(Surface::connect())?;
   surface.perform(Surface::show(&Wanted {
     namespace: String::from("org.console.VideoBenchmark"),
     anchor: Anchor::Whole,
-    size: facts.size,
+    size,
     margin: Margin::default(),
     keyboard: Keyboard::Declines,
     room: Room::Over,
     under: Under::None,
   }))?;
-  Ok((facts, surface))
+  Ok(surface)
 }
 
 fn main_part(
@@ -432,19 +501,6 @@ fn main_wait_until(surface: &mut Surface) -> Result<(), Failure> {
         "the compositor does not advertise linear RGBA DMA-BUF",
       ));
     }
-  }
-
-  Ok(())
-}
-
-fn main_with_gpu(
-  clip_path: &Path,
-  surface: &mut Surface,
-  part: Part,
-  gpu: Backend<'_>,
-) -> Result<(), Failure> {
-  for backend in [Backend::Cpu, gpu, gpu, Backend::Cpu] {
-    run(surface, clip_path, part, backend)?;
   }
 
   Ok(())

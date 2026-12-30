@@ -32,6 +32,16 @@ impl EffectDependencies for Work {
   }
 }
 
+#[doc = "Owner = The mount watcher owns the latest snapshot and one outstanding read."]
+#[doc = "Lifetime = 1 watcher session until the stop notification."]
+#[doc = "Cost = 1 read, wait or publication followed by a wait per observation."]
+#[doc = "Failure = Keep the last snapshot on read failure and wait for another wakeup."]
+#[doc = "Recovery = A mount change or interruption requests a fresh read."]
+#[doc = "Late events = Stopped watchers ignore all observations and duplicate results cannot publish."]
+#[doc = "Authorize Initialize by the Files window -> Read"]
+#[doc = "Authorize Read by the mount reader -> Wait, PublishAndWait"]
+#[doc = "Authorize Failed by the mount reader -> Wait"]
+#[doc = "Authorize Woke by the event monitor -> Read"]
 impl SingleEffectMachine for Monitor {
   type Input = ();
   type State = Self;
@@ -105,13 +115,13 @@ fn accept(mut cache: Snapshot, mounted: Vec<Mount>) -> Result<(Monitor, Option<W
     MountChange::Unchanged => Work::Wait,
     MountChange::Modified => Work::PublishAndWait(mounted.clone()),
   };
-  let _resolved = cache.resolve(Ok(mounted))?;
+  cache.resolve(Ok(mounted))?;
 
   Ok((Monitor::Watching(cache), Some(work)))
 }
 
 fn fail(mut cache: Snapshot) -> Result<(Monitor, Option<Work>), Never> {
-  let _resolved = cache.resolve(Err(()))?;
+  cache.resolve(Err(()))?;
 
   Ok((Monitor::Watching(cache), Some(Work::Wait)))
 }
@@ -119,7 +129,7 @@ fn fail(mut cache: Snapshot) -> Result<(Monitor, Option<Work>), Never> {
 fn wake(mut cache: Snapshot, change: Change) -> Result<(Monitor, Option<Work>), Never> {
   match change {
     Change::Mounts | Change::Interrupted => {
-      let _begun = cache.begin()?;
+      cache.begin()?;
 
       Ok((Monitor::Watching(cache), Some(Work::Read)))
     }

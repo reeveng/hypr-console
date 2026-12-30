@@ -96,7 +96,7 @@ impl Atom for StsdAtom {
 }
 
 impl StsdAtom {
-  fn read_stsd_atom<B: ReadBytes>(reader: &mut B) -> Result<Self> {
+  pub(crate) fn read_stsd_atom<B: ReadBytes>(reader: &mut B) -> Result<Self> {
     let entry_header = AtomHeader::read(reader)?;
     let sample_entry = match entry_header.kind {
       MP4_AUDIO | APPLE_LOSSLESS | FLAC | OPUS | MP3 | LINEAR_PCM | QUICKTIME_WAVE | A_LAW

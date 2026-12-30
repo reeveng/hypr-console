@@ -3,7 +3,7 @@
 //! The panel used to hold this in an actor whose whole job was to be reachable
 //! from every closure that draws a row. What it holds is one of two things, so
 //! the actor was the shape rather than the state, and it is here as a
-//! `console_core_state_machine::Machine`: a press goes in, a place and a list of
+//! `console_core_state_machine::MultiEffectMachine`: a press goes in, a place and a list of
 //! effects comes out, and none of it needs a daemon or a screen.
 //!
 //! Dismissing goes back to the list before the row it dismissed has gone. The
@@ -17,8 +17,10 @@
 //! opinion about what this desktop's own daemon is called.
 
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
-use console_program_contract::{Effect, Event};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, Transition,
+};
+use console_program_contract::Command;
 
 pub const UP: u32 = 0;
 
@@ -39,8 +41,9 @@ pub enum NotificationsEvent {
   ClearAll,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotificationsEffect {
+  Run(Command),
   Replace(u32),
   Refresh,
 }
@@ -48,6 +51,7 @@ pub enum NotificationsEffect {
 impl EffectDependencies for NotificationsEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
+      Self::Run(_) => &[Service::Process],
       Self::Replace(_) | Self::Refresh => &[Service::Panels],
     })
   }
@@ -61,16 +65,28 @@ pub enum Closes {
 
 pub struct Notifications;
 
-impl Machine for Notifications {
+#[doc = "Owner = Notifications panel"]
+#[doc = "Lifetime = 1 open panel"]
+#[doc = "Cost = 1 selected destination and up to two effects per press"]
+#[doc = "Failure = An unavailable daemon can leave the inbox unchanged."]
+#[doc = "Recovery = Use the next inbox snapshot to refresh the list after a command."]
+#[doc = "Late events = Commands return no state updates. Opening uses both notification id and raise time."]
+#[doc = "Authorize Initialize by panel service -> none"]
+#[doc = "Authorize Chosen by panel navigation -> Replace"]
+#[doc = "Authorize Back by panel navigation -> Replace"]
+#[doc = "Authorize Open by selected notification -> Run"]
+#[doc = "Authorize Dismissed by notification row -> Run, Replace"]
+#[doc = "Authorize ClearAll by list controls -> Run, Refresh"]
+impl MultiEffectMachine for Notifications {
   type Input = ();
   type State = Destination;
-  type Request = Event<NotificationsEvent>;
-  type Effect = Effect<NotificationsEffect>;
+  type Request = NotificationsEvent;
+  type Effect = NotificationsEffect;
 
   fn initialize(
     _input: &(),
     _previous: Option<Destination>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Destination, Never> {
     let Ok(opening) = initial();
 
@@ -79,8 +95,8 @@ impl Machine for Notifications {
 
   fn handle(
     state: Destination,
-    event: Event<NotificationsEvent>,
-    effects: &mut Effects,
+    event: NotificationsEvent,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Destination, Never> {
     let Ok(decided) = decide(&state, &event);
 
@@ -88,9 +104,7 @@ impl Machine for Notifications {
   }
 }
 
-type Effects = Queue<Effect<NotificationsEffect>>;
-
-fn initial() -> Result<Transition<Destination, Effect<NotificationsEffect>>, Never> {
+fn initial() -> Result<Transition<Destination, NotificationsEffect>, Never> {
   let Ok(opening) = Transition::without_effects(Destination::List);
 
   Ok(opening)
@@ -98,37 +112,18 @@ fn initial() -> Result<Transition<Destination, Effect<NotificationsEffect>>, Nev
 
 fn decide(
   state: &Destination,
-  event: &Event<NotificationsEvent>,
-) -> Result<Transition<Destination, Effect<NotificationsEffect>>, Never> {
-  let Ok(turn) = match event {
-    Event::Custom(custom) => custom_turn(state, custom),
-
-    Event::Opened
-    | Event::Modified(_)
-    | Event::Tick(_, _)
-    | Event::Replied(_)
-    | Event::Written(_)
-    | Event::Chosen(_)
-    | Event::Stopping => Transition::without_effects(*state),
-  };
-
-  Ok(turn)
-}
-
-fn custom_turn(
-  state: &Destination,
   event: &NotificationsEvent,
-) -> Result<Transition<Destination, Effect<NotificationsEffect>>, Never> {
+) -> Result<Transition<Destination, NotificationsEffect>, Never> {
   match event {
     NotificationsEvent::Chosen(id) => Transition::new(
       Destination::One(*id),
-      vec![Effect::Custom(NotificationsEffect::Replace(DEEPER))],
+      vec![NotificationsEffect::Replace(DEEPER)],
     ),
 
     NotificationsEvent::Open { id, raised } => {
       let Ok(open) = crate::requests::opening_one(*id, *raised);
 
-      Transition::new(Destination::List, vec![Effect::Run(open)])
+      Transition::new(Destination::List, vec![NotificationsEffect::Run(open)])
     }
 
     NotificationsEvent::Back => back(state),
@@ -139,8 +134,8 @@ fn custom_turn(
       Transition::new(
         Destination::List,
         vec![
-          Effect::Run(dismiss),
-          Effect::Custom(NotificationsEffect::Replace(UP)),
+          NotificationsEffect::Run(dismiss),
+          NotificationsEffect::Replace(UP),
         ],
       )
     }
@@ -151,22 +146,19 @@ fn custom_turn(
       Transition::new(
         Destination::List,
         vec![
-          Effect::Run(clear),
-          Effect::Custom(NotificationsEffect::Refresh),
+          NotificationsEffect::Run(clear),
+          NotificationsEffect::Refresh,
         ],
       )
     }
   }
 }
 
-fn back(
-  state: &Destination,
-) -> Result<Transition<Destination, Effect<NotificationsEffect>>, Never> {
+fn back(state: &Destination) -> Result<Transition<Destination, NotificationsEffect>, Never> {
   match state {
-    Destination::One(_) => Transition::new(
-      Destination::List,
-      vec![Effect::Custom(NotificationsEffect::Replace(UP))],
-    ),
+    Destination::One(_) => {
+      Transition::new(Destination::List, vec![NotificationsEffect::Replace(UP)])
+    }
     Destination::List => Transition::without_effects(*state),
   }
 }
@@ -184,22 +176,20 @@ mod tests {
 
   use super::*;
 
-  fn dismissing(id: u32) -> Result<Effect<NotificationsEffect>, Never> {
+  fn dismissing(id: u32) -> Result<NotificationsEffect, Never> {
     let Ok(runs) = crate::requests::closing_one(id);
 
-    Ok(Effect::Run(runs))
+    Ok(NotificationsEffect::Run(runs))
   }
 
   #[test]
   fn a_row_opens_onto_the_notification_it_names() {
-    let Ok(said) = run::<Notifications>(&(), &[Event::Custom(NotificationsEvent::Chosen(7))]);
+    let Ok(said) = run::<Notifications>(&(), &[NotificationsEvent::Chosen(7)]);
 
     assert_eq!(said.state, Destination::One(7));
     assert_eq!(
       said.on(0),
-      Ok(Some(
-        [Effect::Custom(NotificationsEffect::Replace(DEEPER))].as_slice()
-      ))
+      Ok(Some([NotificationsEffect::Replace(DEEPER)].as_slice()))
     );
   }
 
@@ -207,21 +197,28 @@ mod tests {
   fn back_out_of_a_notification_is_the_list_and_back_out_of_the_list_is_the_way_out() {
     let Ok(one) = run::<Notifications>(
       &(),
-      &[
-        Event::Custom(NotificationsEvent::Chosen(7)),
-        Event::Custom(NotificationsEvent::Back),
-      ],
+      &[NotificationsEvent::Chosen(7), NotificationsEvent::Back],
     );
 
     assert_eq!(one.state, Destination::List);
     assert_eq!(
       one.on(1),
-      Ok(Some(
-        [Effect::Custom(NotificationsEffect::Replace(UP))].as_slice()
-      ))
+      Ok(Some([NotificationsEffect::Replace(UP)].as_slice()))
     );
     assert_eq!(closes(&one.state), Ok(Closes::Yes));
     assert_eq!(closes(&Destination::One(7)), Ok(Closes::No));
+  }
+
+  #[test]
+  fn opening_a_notification_uses_the_selected_instance() {
+    let Ok(said) = run::<Notifications>(&(), &[NotificationsEvent::Open { id: 7, raised: 123 }]);
+    let Ok(open) = crate::requests::opening_one(7, 123);
+
+    assert_eq!(said.state, Destination::List);
+    assert_eq!(
+      said.on(0),
+      Ok(Some([NotificationsEffect::Run(open)].as_slice()))
+    );
   }
 
   #[test]
@@ -229,8 +226,8 @@ mod tests {
     let Ok(said) = run::<Notifications>(
       &(),
       &[
-        Event::Custom(NotificationsEvent::Chosen(7)),
-        Event::Custom(NotificationsEvent::Dismissed(7)),
+        NotificationsEvent::Chosen(7),
+        NotificationsEvent::Dismissed(7),
       ],
     );
 
@@ -240,22 +237,22 @@ mod tests {
     assert_eq!(
       said.on(1),
       Ok(Some(
-        [dismissing, Effect::Custom(NotificationsEffect::Replace(UP))].as_slice()
+        [dismissing, NotificationsEffect::Replace(UP)].as_slice()
       ))
     );
   }
 
   #[test]
   fn clearing_them_all_stays_where_it_is_and_draws_again() {
-    let Ok(said) = run::<Notifications>(&(), &[Event::Custom(NotificationsEvent::ClearAll)]);
+    let Ok(said) = run::<Notifications>(&(), &[NotificationsEvent::ClearAll]);
     let Ok(clear) = crate::requests::clear_all();
 
     assert_eq!(
       said.on(0),
       Ok(Some(
         [
-          Effect::Run(clear),
-          Effect::Custom(NotificationsEffect::Refresh)
+          NotificationsEffect::Run(clear),
+          NotificationsEffect::Refresh
         ]
         .as_slice()
       ))

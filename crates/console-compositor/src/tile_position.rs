@@ -348,6 +348,15 @@ impl EffectDependencies for Effect {
   }
 }
 
+#[doc = "Owner = tile placement command"]
+#[doc = "Lifetime = 1 snapshot through move reply"]
+#[doc = "Cost = 1 snapshot read or move per turn"]
+#[doc = "Failure = Retain the read or move error"]
+#[doc = "Recovery = Read a fresh snapshot for another command"]
+#[doc = "Late events = Accept moves only while moving"]
+#[doc = "Authorize Initialize by command caller -> Read"]
+#[doc = "Authorize Moved by compositor -> none"]
+#[doc = "Authorize Read by workspace provider -> Move"]
 impl SingleEffectMachine for Position {
   type Input = Placement;
   type State = State;

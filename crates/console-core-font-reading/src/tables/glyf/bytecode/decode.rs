@@ -159,7 +159,6 @@ pub fn decode_all(
 #[cfg(test)]
 mod tests {
   use super::{Opcode, OperandEncoding};
-  use console_core_iteration::reject::*;
 
   #[test]
   fn mixed_ops() -> Result<(), crate::test_support::Failure> {
@@ -219,11 +218,9 @@ mod tests {
   #[test]
   fn non_push_ops() -> Result<(), super::DecodeError> {
     let non_push_ops: Vec<_> = (0..=255)
-      .reject(|b| {
-        !matches!(
-          Opcode::from_byte(*b).operand_encoding(),
-          OperandEncoding::NoInlineOperands
-        )
+      .flat_map(|byte| match Opcode::from_byte(byte).operand_encoding() {
+        OperandEncoding::NoInlineOperands => Some(byte),
+        OperandEncoding::Bytes | OperandEncoding::WordArray => None,
       })
       .collect();
     let decoded: Vec<_> = super::decode_all(&non_push_ops, 0)
@@ -297,14 +294,18 @@ mod tests {
         Word,
       }
 
-      let encoding = match crate::Presence::from(
-        values
-          .iter()
-          .all(|value| (0..=i16::from(u8::MAX)).contains(value)),
-      ) {
-        crate::Presence::Present => PushWidth::Byte,
-        crate::Presence::Absent => PushWidth::Word,
-      };
+      let mut encoding = PushWidth::Byte;
+
+      for value in values {
+        match *value {
+          0..=255 => {}
+          _word => {
+            encoding = PushWidth::Word;
+            break;
+          }
+        }
+      }
+
       let opcode = match (encoding, count) {
         (PushWidth::Byte, 1..=8) => Opcode::PUSHB000,
         (PushWidth::Word, 1..=8) => Opcode::PUSHW000,

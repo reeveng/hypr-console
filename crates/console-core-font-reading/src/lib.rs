@@ -177,10 +177,7 @@ pub use directory::{TTCHeader, TableDirectory, TableRecord};
 pub use font::{CollectionRef, FileRef, FontRef};
 
 impl<'a> TableProvider<'a> for FontRef<'a> {
-  fn data_for_tag(
-    &self,
-    tag: console_core_font_types::Tag,
-  ) -> Result<Option<FontData<'a>>, ReadError> {
+  fn data_for_tag(&self, tag: Tag) -> Result<Option<FontData<'a>>, ReadError> {
     self.table_data(tag)
   }
 }

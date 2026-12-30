@@ -247,13 +247,18 @@ fn subscribes(facts: &[Fact], target: &Target) -> Result<Subscribes, Never> {
       .whose(target)
       .is_ok_and(|whose| whose == Ownership::Its)
   };
-  let linked = |fact: &&Fact| fact.target == LIBRARY && reach.contains(&fact.package);
+  let linked = |fact: &&Fact| {
+    matches!(
+      (fact.target == LIBRARY, reach.contains(&fact.package)),
+      (true, true)
+    )
+  };
 
   Ok(Subscribes::from(
     facts
       .iter()
       .reject(|fact| fact.kind != Kind::Subscribes)
-      .any(|fact| own(&fact) || linked(&fact)),
+      .any(|fact| !matches!((own(&fact), linked(&fact)), (false, false))),
   ))
 }
 
@@ -344,9 +349,14 @@ fn units_compared(architecture: &Architecture, seen: &Seen) -> Result<Vec<Differ
   }
 
   for unit in architecture.units.iter().reject(|unit| {
-    !unit.name.ends_with(SERVICE_SUFFIX)
-      || !enabled.contains(&unit.name)
-      || seen.units.contains(&unit.name)
+    !matches!(
+      (
+        unit.name.ends_with(SERVICE_SUFFIX),
+        enabled.contains(&unit.name),
+        seen.units.contains(&unit.name)
+      ),
+      (true, true, false)
+    )
   }) {
     let Ok(declines) = field(&unit.text, SERVICE, DECLINES);
 

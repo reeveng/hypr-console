@@ -14,18 +14,18 @@
 //! has to be timed rather than only answered, and a recording that one press
 //! begins and the next one ends.
 
-use console_core_external_programs::LocalPrograms;
+use console_core_external_programs::{LocalPrograms, Programs};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
 use console_audio_streams::{Effect, LocalAudio, Recording};
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::{Stored, read};
+use console_core_atomic_writes::{LocalFiles, Reader, Stored, filesystem, read};
 use console_core_never::Never;
+use console_core_time::{ElapsedTime, MonotonicClock, monotonic_time};
 use console_input_dictation::comparing::{
-  COMMAND, Candidate, CommandPath, Compare, CompareEffect, CompareEvent, Comparison, Found, Task,
-  Timing, Where,
+  COMMAND, Candidate, CommandPath, Compare, CompareEffect, CompareEvent, Comparison, Found,
+  NonTextPath, Task, Timing, Where,
 };
 use console_input_dictation::{RECORDING_FORMAT, RECORDING_STOP_TIMEOUT};
 
@@ -33,13 +33,12 @@ use console_operating_system::program_runtime::commands::{COMMAND_BUDGET, captur
 use console_operating_system::program_runtime::{Clock, Interpreter};
 use console_program_contract::Event;
 
-const NOTHING_TIMED: u128 = 0;
-
-const TRIES: [u8; 3] = [1, 2, 3];
+const TRIES: u32 = 3;
 
 const NAMED: &str = "/proc/sys/kernel/hostname";
 
-struct Machine {
+struct Machine<Files> {
+  files: Files,
   recording: Option<Clip>,
 }
 
@@ -108,7 +107,7 @@ impl Clip {
   }
 }
 
-impl Interpreter for Machine {
+impl<Files: filesystem::FileSystem> Interpreter for Machine<Files> {
   type Event = CompareEvent;
   type Effect = CompareEffect;
   type Error = RecordingError;
@@ -116,52 +115,9 @@ impl Interpreter for Machine {
   fn interpret(
     &mut self,
     acts: &CompareEffect,
-    _clock: &Clock,
+    clock: &Clock,
   ) -> Result<Vec<Event<CompareEvent>>, RecordingError> {
-    let event = match acts {
-      CompareEffect::Look(every) => {
-        let seen = every
-          .iter()
-          .map(|at| {
-            let Ok(found) = probe(at.as_ref());
-
-            Candidate {
-              at: at.clone(),
-              is: found,
-            }
-          })
-          .collect();
-
-        CompareEvent::Looked(seen)
-      }
-
-      CompareEffect::Ran(arguments) => {
-        let Ok(said) = run_stderr(arguments);
-
-        CompareEvent::Output(said)
-      }
-
-      CompareEffect::Timed(arguments) => {
-        let Ok(took) = timed(arguments);
-
-        CompareEvent::Timed(took)
-      }
-
-      CompareEffect::StartRecording(into) => {
-        let started = self.interpret_for_start_recording(into)?;
-        self.recording = Some(started);
-
-        CompareEvent::RecordingStarted
-      }
-
-      CompareEffect::StopRecording => {
-        let recording = self.recording.take().ok_or(RecordingError::Inactive)?;
-        recording.stop()?;
-
-        CompareEvent::RecordingStopped
-      }
-    };
-
+    let event = self.perform(acts, clock)?;
     Ok(vec![Event::Custom(event)])
   }
 
@@ -173,31 +129,72 @@ impl Interpreter for Machine {
   }
 }
 
-impl Machine {
-  fn interpret_for_start_recording(&mut self, into: &PathBuf) -> Result<Clip, RecordingError> {
+impl<Files: filesystem::FileSystem> Machine<Files> {
+  fn perform(
+    &mut self,
+    acts: &CompareEffect,
+    clock: &Clock,
+  ) -> Result<CompareEvent, RecordingError> {
+    match acts {
+      CompareEffect::Look(every) => {
+        let mut seen = Vec::with_capacity(every.len());
+
+        for at in every {
+          let Ok(found) = probe(at.as_ref()).run(&mut self.files);
+          seen.push(Candidate {
+            at: at.clone(),
+            is: found,
+          });
+        }
+
+        Ok(CompareEvent::Looked(seen))
+      }
+      CompareEffect::Ran(arguments) => {
+        let Ok(said) = run_stderr(arguments);
+        Ok(CompareEvent::Output(said))
+      }
+      CompareEffect::Timed(arguments) => {
+        let Ok(took) = timed::<Clock>(|| transcribe(arguments)).run(&mut &*clock);
+        Ok(CompareEvent::Timed(took))
+      }
+      CompareEffect::StartRecording(into) => self.start_recording(into),
+      CompareEffect::StopRecording => self.stop_recording(),
+    }
+  }
+
+  fn start_recording(&mut self, into: &Path) -> Result<CompareEvent, RecordingError> {
     match &self.recording {
       Some(recording) => return Err(RecordingError::Active(recording.path.clone())),
       None => {}
     }
 
-    Clip::start(into)
+    let started = Clip::start(into)?;
+    self.recording = Some(started);
+
+    Ok(CompareEvent::RecordingStarted)
+  }
+
+  fn stop_recording(&mut self) -> Result<CompareEvent, RecordingError> {
+    let recording = self.recording.take().ok_or(RecordingError::Inactive)?;
+    recording.stop()?;
+
+    Ok(CompareEvent::RecordingStopped)
   }
 }
 
-fn probe(at: &std::path::Path) -> Result<Found, Never> {
+#[must_use = "run the probe with the comparison filesystem"]
+fn probe<Files: filesystem::FileSystem>(at: &Path) -> impl Effect<Found, Never, Files> {
   use std::os::unix::fs::PermissionsExt;
 
-  Ok(
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(at),
-    ) {
+  move |files: &mut Files| {
+    Ok(match filesystem::metadata(at).run(files) {
       Err(_not_there) => Found::Absent,
       Ok(what) => match (what.is_file(), what.permissions().mode() & 0o111) {
         (true, 0) | (false, _) => Found::There,
         (true, _) => Found::Runnable,
       },
-    },
-  )
+    })
+  }
 }
 
 fn starting(arguments: &[String]) -> Result<Option<Command>, Never> {
@@ -232,64 +229,45 @@ fn run_stderr(arguments: &[String]) -> Result<String, Never> {
   })
 }
 
-fn timed(arguments: &[String]) -> Result<Timing, Never> {
-  let mut first = None;
-  let mut best = None;
-  let mut heard = String::new();
+fn transcribe(arguments: &[String]) -> Result<String, Never> {
+  let Ok(command) = starting(arguments);
+  let mut engine = match command {
+    None => return Ok(String::new()),
+    Some(engine) => engine,
+  };
 
-  for _ in TRIES {
-    let Ok(began) = console_waiting::clock::SystemMonotonicClock::observe();
-
-    let Ok(starting) = starting(arguments);
-
-    heard = match starting {
-      None => String::new(),
-      Some(mut starting_2) => match Effect::run(
-        capture_stdout(COMMAND_BUDGET),
-        starting_2.stdin(Stdio::null()),
-      ) {
-        Err(_would_not_start) => String::new(),
-        Ok(done) => {
-          let Ok(stdout) = output_text(done.stdout, "stdout");
-
-          stdout
-        }
-      },
-    };
-
-    let took = {
-      let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(began);
-      elapsed
-    }
-    .as_millis();
-
-    first = first.or(Some(took));
-    best = Some(best.map_or(took, |best_2: u128| best_2.min(took)));
+  match capture_stdout(COMMAND_BUDGET).run(engine.stdin(Stdio::null())) {
+    Err(_would_not_start) => Ok(String::new()),
+    Ok(done) => output_text(done.stdout, "stdout"),
   }
-
-  timed_with_heard(first, best, heard)
 }
 
-fn timed_with_heard(
-  first: Option<u128>,
-  best: Option<u128>,
-  heard: String,
-) -> Result<Timing, Never> {
-  let first_3 = match first {
-    Some(first_2) => first_2,
-    None => NOTHING_TIMED,
-  };
+#[must_use = "run the trials with the comparison clock"]
+fn timed<'clock, Source: MonotonicClock<Instant: ElapsedTime> + 'clock>(
+  mut transcribe: impl FnMut() -> Result<String, Never>,
+) -> impl Effect<Timing, Never, &'clock Source> {
+  move |clock: &mut &'clock Source| {
+    let Ok((first, mut said)) = trial(*clock, &mut transcribe);
+    let mut best = first;
 
-  let best_4 = match best {
-    Some(best_3) => best_3,
-    None => NOTHING_TIMED,
-  };
+    for _ in 1..TRIES {
+      let Ok((elapsed, words)) = trial(*clock, &mut transcribe);
+      best = best.min(elapsed);
+      said = words;
+    }
 
-  Ok(Timing {
-    first: first_3,
-    best: best_4,
-    said: heard,
-  })
+    Ok(Timing { first, best, said })
+  }
+}
+
+fn trial<Source: MonotonicClock<Instant: ElapsedTime>>(
+  mut clock: &Source,
+  transcribe: &mut impl FnMut() -> Result<String, Never>,
+) -> Result<(u128, String), Never> {
+  let Ok(start) = monotonic_time::<Source>().run(&mut clock);
+  let Ok(said) = transcribe();
+  let Ok(end) = monotonic_time::<Source>().run(&mut clock);
+  Ok((end.time_since_or_zero(start).as_millis(), said))
 }
 
 fn output_text(bytes: Vec<u8>, stream: &str) -> Result<String, Never> {
@@ -303,8 +281,8 @@ fn output_text(bytes: Vec<u8>, stream: &str) -> Result<String, Never> {
   })
 }
 
-fn here() -> Result<String, Never> {
-  let Ok(held) = LocalFiles::run(read(std::path::Path::new(NAMED)));
+fn here(files: &mut impl Reader) -> Result<String, Never> {
+  let Ok(held) = read(Path::new(NAMED)).run(files);
 
   Ok(match held {
     Stored::Text(said) => said.trim().to_string(),
@@ -317,11 +295,11 @@ fn here() -> Result<String, Never> {
   })
 }
 
-fn stamped() -> Result<String, Never> {
+fn stamped(programs: &mut impl Programs) -> Result<String, Never> {
   let Ok(asking) = console_core_external_programs::Program::Date.arguments(&["+%Y-%m-%d-%H%M"]);
 
   Ok(
-    match LocalPrograms::run(console_core_external_programs::capture_output(&asking)) {
+    match console_core_external_programs::capture_output(&asking).run(programs) {
       Ok(said) => said.trim().to_string(),
       Err(_unprinted) => String::new(),
     },
@@ -351,29 +329,82 @@ fn main() -> ExitCode {
       return ExitCode::from(code);
     }
   };
-  let Ok(host) = here();
-  let Ok(stamp) = stamped();
-  let directory = match CommandPath::new(kept_3) {
-    Ok(directory) => directory,
+  let mut machine = Machine {
+    recording: None,
+    files: LocalFiles,
+  };
+  let input = match comparison(kept_3, job).run(&mut (LocalFiles, LocalPrograms)) {
+    Ok(input) => input,
     Err(fault) => {
       eprintln!("voice-compare: {fault}");
-
       return ExitCode::FAILURE;
     }
   };
-  let comparison = Comparison {
-    at: Where {
-      kept: directory,
-      host,
-      stamp,
-    },
-    job,
-  };
-  let mut machine = Machine { recording: None };
-  let Ok(code) = console_operating_system::Effect::run(
-    console_operating_system::program_runtime::run::<Compare, Machine>(COMMAND.name, &comparison),
-    &mut machine,
-  );
 
+  let Ok(code) =
+    console_operating_system::program_runtime::run::<Compare, _>(COMMAND.name, &input)
+      .run(&mut machine);
   code
+}
+
+#[must_use = "prepare the comparison with the supplied hostname and timestamp providers"]
+fn comparison<Files: Reader, Commands: Programs>(
+  kept: PathBuf,
+  job: Task,
+) -> impl Effect<Comparison, NonTextPath, (Files, Commands)> {
+  move |(files, commands): &mut (Files, Commands)| {
+    let directory = CommandPath::new(kept)?;
+    let Ok(host) = here(files);
+    let Ok(stamp) = stamped(commands);
+    Ok(Comparison {
+      at: Where {
+        kept: directory,
+        host,
+        stamp,
+      },
+      job,
+    })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_core_time::Duration;
+  use std::cell::Cell;
+
+  struct ManualClock(Cell<Duration>);
+
+  impl MonotonicClock for ManualClock {
+    type Instant = Duration;
+
+    fn now(&self) -> Result<Duration, Never> {
+      Ok(self.0.get())
+    }
+  }
+
+  #[test]
+  fn trials_are_deferred_and_report_the_first_fastest_and_final_transcript() {
+    let clock = ManualClock(Cell::new(Duration::ZERO));
+    let mut trials = [(9, "first"), (12, "second"), (18, "last")].into_iter();
+    let elapsed = &clock.0;
+    let run = timed::<ManualClock>(move || match trials.next() {
+      Some((at, answer)) => {
+        elapsed.set(Duration::from_millis(at));
+        Ok(answer.to_owned())
+      }
+      None => Ok(String::new()),
+    });
+
+    assert_eq!(clock.0.get(), Duration::ZERO);
+    let Ok(result) = run.run(&mut &clock);
+    assert_eq!(
+      result,
+      Timing {
+        first: 9,
+        best: 3,
+        said: "last".to_owned()
+      }
+    );
+  }
 }

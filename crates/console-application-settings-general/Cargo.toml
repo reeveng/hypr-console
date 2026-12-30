@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-schema.workspace = true
+console-events-client.workspace = true
+console-launcher-search.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-content-types.workspace = true

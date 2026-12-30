@@ -63,6 +63,17 @@ impl Submission {
 }
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = The Vulkan queue owner holds the fence and submitted resources."]
+#[doc = "Lifetime = 1 in-flight submission through completion or device loss"]
+#[doc = "Cost = 1 fence and at most one fence action per request"]
+#[doc = "Failure = Device loss makes the submission unusable and pending observations retain ownership."]
+#[doc = "Recovery = Only completed work returns to idle for reuse."]
+#[doc = "Late events = Completion while idle or lost cannot authorize new work."]
+#[doc = "Authorize Initialize by queue owner -> none"]
+#[doc = "Authorize Queued by queue submitter -> Wait"]
+#[doc = "Authorize Check by fence owner -> Probe"]
+#[doc = "Authorize Drain by fence owner -> Drain"]
+#[doc = "Authorize Observed by fence driver -> none"]
 impl SingleEffectMachine for Submission {
   type Input = ();
   type State = Self;

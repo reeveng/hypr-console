@@ -1,0 +1,35 @@
+error: boolean return value is forbidden
+  --> $DIR/current_outcomes.rs:6:14
+   |
+LL | fn pair() -> (u32, Flag) { (0, false) }
+   |              ^^^^^^^^^^^
+   |
+   = help: name both outcomes in an enum, including inside an `Option` or `Result`
+   = note: `#[deny(explicit007_no_bool_return)]` on by default
+
+error: boolean return value is forbidden
+  --> $DIR/current_outcomes.rs:7:16
+   |
+LL | fn nested() -> Result<Option<[Flag; 2]>, ()> { Ok(None) }
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: name both outcomes in an enum, including inside an `Option` or `Result`
+
+error: boolean closure result is forbidden
+  --> $DIR/current_outcomes.rs:16:13
+   |
+LL |     let _ = |count: u32| count > 0;
+   |             ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: return the current state as an enum with the data each variant needs
+
+error: boolean closure result is forbidden
+  --> $DIR/current_outcomes.rs:17:13
+   |
+LL |     let _ = || { return Some(true); };
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: return the current state as an enum with the data each variant needs
+
+error: aborting due to 4 previous errors
+

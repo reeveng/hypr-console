@@ -21,6 +21,7 @@ use std::process::{Command, ExitCode};
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::whole;
+use console_core_finite_numbers::FiniteF64;
 use console_core_number_conversion::{Float, whole_u64};
 use console_core_places::Base;
 use console_core_places::LocalPlaces;
@@ -107,12 +108,26 @@ fn now<'clock, Dependency: WallClock + ?Sized>()
 }
 
 fn seconds(minutes: &str) -> Result<u64> {
-  let parsed = minutes.parse::<f64>()?;
-  let minutes_2 = console_core_arithmetic::checked_in(parsed, 0.25..=10.0)
+  let parsed = minutes.parse::<FiniteF64>()?;
+  let interval = console_core_arithmetic::checked_in(f64::from(parsed), 0.25..=10.0)
     .map_err(|_| "choose an interval between 0.25 and 10 minutes")?;
 
-  let Ok(seconds) = whole_u64(minutes_2 * 60.0);
+  let Ok(seconds) = whole_u64(interval * 60.0);
   Ok(seconds)
+}
+
+#[test]
+fn recording_intervals_are_finite_and_include_both_endpoints() -> Result<()> {
+  let minimum = seconds("0.25")?;
+  let maximum = seconds("10")?;
+  assert_eq!(minimum, 15);
+  assert_eq!(maximum, 600);
+
+  for invalid in ["NaN", "inf", "1e999", "0.24", "10.1"] {
+    assert!(matches!(seconds(invalid), Err(_)));
+  }
+
+  Ok(())
 }
 
 fn run(arguments: &[String]) -> Result<()> {
@@ -127,28 +142,28 @@ fn run(arguments: &[String]) -> Result<()> {
   }
 
   let paths = Paths::new()?;
+  dispatch(&paths, &args)
+}
 
-  match args.as_slice() {
+fn dispatch(paths: &Paths, args: &[&str]) -> Result<()> {
+  match args {
     [] | ["open"] => {
-      setup::open(&paths).run(&mut (setup::LocalLauncher, dashboard::LocalDashboard))
+      setup::open(paths).run(&mut (setup::LocalLauncher, dashboard::LocalDashboard))
     }
-    ["record"] => activity::record(&paths).run(&mut activity::LocalRecorder),
-    ["interval"] => {
-      let paths_interval = LocalFiles::run(paths.interval())?;
-      let Ok(seconds) = paths_interval.float();
-      println!("{} minute(s)", seconds / 60.0);
-      Ok(())
-    }
-    ["interval", minutes] => run_minutes(&paths, minutes),
-    ["export"] => report::export(&paths, 24),
-    ["export", written] => {
-      let hours = written.parse()?;
-      report::export(&paths, hours)
-    }
-    ["browser-setup", name] => browser::setup(&paths, name),
-    ["install"] => setup::install(&paths),
+    ["record"] => activity::record(paths).run(&mut activity::LocalRecorder),
+    ["interval"] => show_interval(paths),
+    ["interval", minutes] => run_minutes(paths, minutes),
+    rest => configure_or_export(paths, rest),
+  }
+}
+
+fn configure_or_export(paths: &Paths, args: &[&str]) -> Result<()> {
+  match args {
+    ["export", hours @ ..] => export_hours(paths, hours),
+    ["browser-setup", name] => browser::setup(paths, name),
+    ["install"] => setup::install(paths),
     ["native-messaging", ..] => console_operating_system::Effect::run(
-      browser::host(&paths),
+      browser::host(paths),
       &mut (
         std::io::stdin(),
         console_operating_system::unix_datagram::LocalDatagrams,
@@ -158,7 +173,25 @@ fn run(arguments: &[String]) -> Result<()> {
   }
 }
 
-fn run_minutes(paths: &Paths, minutes: &&str) -> Result<()> {
+fn export_hours(paths: &Paths, hours: &[&str]) -> Result<()> {
+  match hours {
+    [] => report::export(paths, 24),
+    [written] => {
+      let count = written.parse()?;
+      report::export(paths, count)
+    }
+    _ => Err(Box::from(format!("unknown arguments\n\n{USAGE}"))),
+  }
+}
+
+fn show_interval(paths: &Paths) -> Result<()> {
+  let interval = LocalFiles::run(paths.interval())?;
+  let Ok(seconds) = interval.float();
+  println!("{} minute(s)", seconds / 60.0);
+  Ok(())
+}
+
+fn run_minutes(paths: &Paths, minutes: &str) -> Result<()> {
   let interval = seconds(minutes)?;
   LocalFiles::run(filesystem::create_private_folders(&paths.state))?;
   LocalFiles::run(whole(

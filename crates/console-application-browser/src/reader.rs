@@ -2,13 +2,15 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimit
 use console_core_atomic_writes::Effect;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_color::Oklch;
+use console_core_finite_numbers::FiniteF64;
 use console_core_fonts::{Font, TextStyle, Weight};
 use console_core_geometry::{Point, Size};
 use console_core_initialization_files::{Key, Under, field};
 use console_core_never::Never;
 use console_core_places::Base;
 use console_core_places::Locations;
-use console_input_key_symbols::Keysym;
+use console_core_schema::{Equivalence, Identity, Schema};
+use console_panel_user_interface::ui::browsing::{Movement, ReaderAction};
 use console_panel_user_interface::ui::painting::{self, Frame, Run};
 use console_panel_user_interface::ui::shapes::{Edge, Panel, Round, Shape, Text};
 
@@ -36,6 +38,8 @@ pub enum Mode {
 }
 
 impl Mode {
+  pub(crate) const SELECTION: Identity<Option<Self>> = Identity::SCHEMA;
+
   pub fn colors(self, (ground, text): (Oklch, Oklch)) -> Result<(Oklch, Oklch), Never> {
     Ok(match (self, ground.lightness.total_cmp(&text.lightness)) {
       (Self::Dark, std::cmp::Ordering::Greater) => (text, ground),
@@ -128,14 +132,14 @@ fn interface_font(name: &str) -> Result<Option<Font>, Never> {
 }
 
 fn font_height(text: &str) -> Result<Option<u32>, Never> {
-  let points = match text.parse::<f64>() {
-    Ok(value) => value,
+  let points = match text.parse::<FiniteF64>() {
+    Ok(value) => f64::from(value),
     Err(_invalid_size) => return Ok(None),
   };
 
-  match (points.is_finite(), points > 0.0) {
-    (true, true) => {}
-    _ => return Ok(None),
+  match points.total_cmp(&0.0) {
+    std::cmp::Ordering::Greater => {}
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => return Ok(None),
   }
 
   let Ok(height) = console_core_number_conversion::toward_zero_u32(
@@ -144,28 +148,9 @@ fn font_height(text: &str) -> Result<Option<u32>, Never> {
   Ok(Some(height))
 }
 
-#[derive(Default)]
 pub enum Reader {
-  #[default]
   Hidden,
-  Pending {
-    id: u64,
-    mode: Mode,
-  },
-  Open {
-    mode: Mode,
-    article: Article,
-  },
-}
-
-impl Reader {
-  #[must_use]
-  pub fn mode(&self) -> core::result::Result<Option<Mode>, console_core_never::Never> {
-    Ok(match self {
-      Self::Hidden => None,
-      Self::Pending { mode, .. } | Self::Open { mode, .. } => Some(*mode),
-    })
-  }
+  Open { mode: Mode, article: Article },
 }
 
 pub(crate) struct ReaderText {
@@ -208,18 +193,20 @@ impl Article {
       .width
       .within_limits_subtract(MARGIN.within_limits_multiply(2))
       .clamp(1, 700);
-    let changed =
-      (width, family, text_size) != (self.width, self.font.family.as_str(), self.font.height);
+    let Ok(layout) = Identity::SCHEMA.equivalent(
+      &(width, family, text_size),
+      &(self.width, self.font.family.as_str(), self.font.height),
+    );
 
-    match ReaderLayout::from(changed) {
-      ReaderLayout::Modified => {
+    match layout {
+      Equivalence::Different => {
         self.width = width;
         self.font.family = family.to_owned();
         self.font.height = text_size;
         let Ok(rows) = self.wrap_rows();
         self.rows = rows;
       }
-      ReaderLayout::Current => {}
+      Equivalence::Equal => {}
     }
 
     let Ok(last) = self.end(viewport.height);
@@ -288,36 +275,33 @@ impl Article {
     );
     let count = u64::from(rows.unsigned_abs());
     let Ok(last) = self.end(height);
-    self.first = match ScrollDirection::from(delta.is_sign_negative()) {
-      ScrollDirection::Backward => self.first.within_limits_subtract(count),
-      ScrollDirection::Forward => self.first.within_limits_add(count).min(last),
+    self.first = match delta.is_sign_negative() {
+      true => self.first.within_limits_subtract(count),
+      false => self.first.within_limits_add(count).min(last),
     };
     Ok(())
   }
 
-  pub fn key(&mut self, key: Keysym, height: u32) -> Result<(), console_core_never::Never> {
+  pub fn navigate(&mut self, action: ReaderAction, height: u32) -> Result<(), Never> {
     let Ok(end) = self.end(height);
-    self.first = match key {
-      Keysym::Home => 0,
-      Keysym::End => end,
-      _ => {
-        let Ok(next) = self.scrolled(key, height);
+    self.first = match action {
+      ReaderAction::Start => 0,
+      ReaderAction::End => end,
+      ReaderAction::Move(step) => {
+        let Ok(page) = self.page(height);
+        let Ok(next) = self.scrolled(step, (page, end));
         next
       }
     };
     Ok(())
   }
 
-  fn scrolled(&self, key: Keysym, height: u32) -> Result<u64, Never> {
-    let Ok(page) = self.page(height);
-    let Ok(end) = self.end(height);
-
-    Ok(match key {
-      Keysym::Up => self.first.within_limits_subtract(1),
-      Keysym::Down => self.first.within_limits_add(1).min(end),
-      Keysym::Page_Up => self.first.within_limits_subtract(page),
-      Keysym::Page_Down | Keysym::space => self.first.within_limits_add(page).min(end),
-      _ => self.first,
+  fn scrolled(&self, step: Movement, (page, end): (u64, u64)) -> Result<u64, Never> {
+    Ok(match step {
+      Movement::Up => self.first.within_limits_subtract(1),
+      Movement::Down => self.first.within_limits_add(1).min(end),
+      Movement::PageUp => self.first.within_limits_subtract(page),
+      Movement::PageDown => self.first.within_limits_add(page).min(end),
     })
   }
 
@@ -367,34 +351,6 @@ impl Article {
   }
 }
 
-enum ReaderLayout {
-  Modified,
-  Current,
-}
-
-impl From<bool> for ReaderLayout {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Modified,
-      false => Self::Current,
-    }
-  }
-}
-
-enum ScrollDirection {
-  Backward,
-  Forward,
-}
-
-impl From<bool> for ScrollDirection {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Backward,
-      false => Self::Forward,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -419,5 +375,7 @@ mod tests {
     );
     assert_eq!(interface_font("Noto Sans invalid"), Ok(None));
     assert_eq!(interface_font("Noto Sans NaN"), Ok(None));
+    assert_eq!(interface_font("Noto Sans 1e999"), Ok(None));
+    assert_eq!(interface_font("Noto Sans 0"), Ok(None));
   }
 }

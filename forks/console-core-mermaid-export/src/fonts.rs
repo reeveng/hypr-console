@@ -408,7 +408,7 @@ impl NativeFontContext {
         #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
         if let Some(discovery) = &self.0.discovery {
             return discovery
-                .catalog_face_count()
+                .catalogue_face_count()
                 .unwrap_or_else(|| self.0.sources.admitted_faces());
         }
         self.0.database.faces().count()
@@ -618,11 +618,11 @@ impl FontLoader {
         let platform = if system_fonts && platform_requested {
             let mut explicit = loader.database.clone();
             loader.selection.configure_generics(&mut explicit);
-            let catalog = platform::PlatformCatalog::new(control)?;
+            let catalogue = platform::PlatformCatalogue::new(control)?;
             if loader.database.faces().next().is_none() {
-                loader.file(&catalog.default_path(control)?)?;
+                loader.file(&catalogue.default_path(control)?)?;
             }
-            Some((Arc::new(catalog), Arc::new(explicit)))
+            Some((Arc::new(catalogue), Arc::new(explicit)))
         } else {
             None
         };
@@ -648,14 +648,14 @@ impl FontLoader {
         let initial_system_faces = BTreeSet::new();
         #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
         let system = if system_fonts && !platform_requested {
-            Some(system::SystemCatalog::discover(&loader, control)?)
+            Some(system::SystemCatalogue::discover(&loader, control)?)
         } else {
             None
         };
         #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
         let metadata = system
             .as_ref()
-            .map_or(&loader.database, |catalog| catalog.database.as_ref());
+            .map_or(&loader.database, |catalogue| catalogue.database.as_ref());
         #[cfg(not(all(feature = "system-fonts", not(target_family = "wasm"))))]
         let metadata = &loader.database;
         if metadata.faces().next().is_none() {
@@ -664,7 +664,7 @@ impl FontLoader {
         #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
         let selection = system
             .as_ref()
-            .map_or(&loader.selection, |catalog| &catalog.selection);
+            .map_or(&loader.selection, |catalogue| &catalogue.selection);
         #[cfg(not(all(feature = "system-fonts", not(target_family = "wasm"))))]
         let selection = &loader.selection;
         let default_family = selection.default_family(metadata).unwrap_or_default();
@@ -677,8 +677,8 @@ impl FontLoader {
             let Ok(()) = loader.hash.update(b"platform-query/fontique-0.12.0/v2");
         }
         #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
-        if let Some(catalog) = &system {
-            let Ok(()) = loader.hash.update(&catalog.identity);
+        if let Some(catalogue) = &system {
+            let Ok(()) = loader.hash.update(&catalogue.identity);
         }
         let Ok(digest) = loader.hash.finalize();
         let identity = digest
@@ -688,13 +688,13 @@ impl FontLoader {
         control.terminal_checkpoint_at(OperationPhase::Admission)?;
         #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
         let discovery =
-            system.map(|catalog| resolver::DiscoveryProvider::Bounded(Arc::new(catalog)));
+            system.map(|catalogue| resolver::DiscoveryProvider::Bounded(Arc::new(catalogue)));
         #[cfg(all(
             feature = "experimental-system-font-query",
             not(target_family = "wasm")
         ))]
         let discovery = platform
-            .map(|(catalog, explicit)| resolver::DiscoveryProvider::Platform { catalog, explicit })
+            .map(|(catalogue, explicit)| resolver::DiscoveryProvider::Platform { catalogue, explicit })
             .or(discovery);
         #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
         let sources = registry::FontSourceRegistry::new(

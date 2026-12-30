@@ -32,7 +32,7 @@ console-core-localization.workspace = true
 console-core-walking.workspace = true
 console-core-words.workspace = true
 console-program-contract.workspace = true
-console-film-decoding = { workspace = true, features = ["hosted-compute"] }
+console-film-decoding = { workspace = true, features = ["hosted-compute", "soundtrack"] }
 console-operating-system.workspace = true
 console-concurrency.workspace = true
 console-core-subtitle-files.workspace = true
@@ -42,7 +42,6 @@ console-panel-user-interface.workspace = true
 console-content-types.workspace = true
 console-pictures.workspace = true
 console-music-playback.workspace = true
-console-program-lifetime.workspace = true
 console-core-state-machine.workspace = true
 console-core-time.workspace = true
 console-waiting.workspace = true

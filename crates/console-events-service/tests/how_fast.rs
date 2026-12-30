@@ -23,6 +23,7 @@ use console_waiting::clock::SystemMonotonicClock;
 use console_waiting::{Outcome, Ready, Schedule};
 use pool::{BEFORE_LONG, Failure, serve_at, socket};
 
+const SEQUENTIALLY_CONSISTENT: Ordering = Ordering::SeqCst;
 const A_WHILE: Duration = Duration::from_secs(120);
 
 const EVERY_SO_OFTEN: Duration = Duration::from_millis(5);
@@ -73,15 +74,30 @@ fn subscribed(at: &Path, counted: &Counted) -> Result<(), Never> {
   for word in heard {
     match word {
       Received::Event(_) => {
-        let _ = counted.taken.fetch_add(1, Ordering::SeqCst);
+        let _ = counted.taken.fetch_add(1, SEQUENTIALLY_CONSISTENT);
       }
       Received::Connected => {
-        let _ = counted.again.fetch_add(1, Ordering::SeqCst);
+        let _ = counted.again.fetch_add(1, SEQUENTIALLY_CONSISTENT);
       }
     }
   }
 
   Ok(())
+}
+
+fn bytes_only(at: &Path, counted: &Counted) -> Result<(), Failure> {
+  let (stream, asked) = bytes_only_stream(at)?;
+  let mut asking = stream.try_clone()?;
+
+  asking.write_all(format!("{asked}\n").as_bytes())?;
+
+  let _ = counted.again.fetch_add(1, SEQUENTIALLY_CONSISTENT);
+  let read = count_lines(stream, counted);
+
+  match read {
+    Ok(read_2) => read_2,
+    Err(Endless) => Ok(()),
+  }
 }
 
 #[cfg_attr(
@@ -91,16 +107,13 @@ fn subscribed(at: &Path, counted: &Counted) -> Result<(), Never> {
     reason = "the benchmark sets a socket read timeout to its measurement window before reading"
   )
 )]
-fn bytes_only(at: &Path, counted: &Counted) -> Result<(), Failure> {
-  let (stream, asked) = bytes_only_stream(at)?;
-  let mut asking = stream.try_clone()?;
-
-  asking.write_all(format!("{asked}\n").as_bytes())?;
-
-  let _ = counted.again.fetch_add(1, Ordering::SeqCst);
+fn count_lines(
+  stream: std::os::unix::net::UnixStream,
+  counted: &Counted,
+) -> Result<Result<(), Failure>, Endless> {
   let buffer = Box::new([0; 1 << 16]);
 
-  let read = iterate((stream, buffer), |(mut stream_2, mut buffer_2)| {
+  iterate((stream, buffer), |(mut stream_2, mut buffer_2)| {
     let got = match stream_2.read(buffer_2.as_mut_slice()) {
       Ok(0) => return Ok(Step::Halt(Ok(()))),
       Ok(read) => match buffer_2.get(..read) {
@@ -114,15 +127,10 @@ fn bytes_only(at: &Path, counted: &Counted) -> Result<(), Failure> {
       Err(fault) => return Ok(Step::Halt(Err(Failure::from(fault)))),
     };
     let Ok(lines) = fitted::<_, u64>(got.iter().reject(|byte| **byte != b'\n').count());
-    let _ = counted.taken.fetch_add(lines, Ordering::SeqCst);
+    let _ = counted.taken.fetch_add(lines, SEQUENTIALLY_CONSISTENT);
 
     Ok(Step::Again((stream_2, buffer_2)))
-  });
-
-  match read {
-    Ok(read_2) => read_2,
-    Err(Endless) => Ok(()),
-  }
+  })
 }
 
 fn bytes_only_stream(
@@ -145,7 +153,7 @@ fn until_counted(
   let Ok(schedule) = Schedule::asking_every(patience, EVERY_SO_OFTEN);
 
   console_waiting::clock::LiveClock::run(console_waiting::until(schedule, || {
-    Ok(match count.load(Ordering::SeqCst).cmp(&wanted) {
+    Ok(match count.load(SEQUENTIALLY_CONSISTENT).cmp(&wanted) {
       std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Ready::Yes,
       std::cmp::Ordering::Less => Ready::NotYet,
     })
@@ -221,14 +229,14 @@ fn time_delivery(
   let Ok(_all_out) = until_counted(&counted.taken, (wanted, A_WHILE));
   let Ok(done_at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
   let took = done_at.time_since_or_zero(began).as_secs_f64();
-  let taken = counted.taken.load(Ordering::SeqCst);
+  let taken = counted.taken.load(SEQUENTIALLY_CONSISTENT);
   let Ok(words_said) = words.float();
   let Ok(lines_out) = taken.float();
 
   println!(
     "{who} listeners, {words} words: handed over in {sent:?}, {taken} of {wanted} \
          lines out in {took:.3}s, {} subscriptions made -- {:.0} words/s, {:.0} lines/s",
-    counted.again.load(Ordering::SeqCst),
+    counted.again.load(SEQUENTIALLY_CONSISTENT),
     words_said / took,
     lines_out / took
   );

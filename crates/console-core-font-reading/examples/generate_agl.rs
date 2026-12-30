@@ -1,7 +1,7 @@
 //! Packs the Adobe Glyph List into the trie read by `ps::agl`.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
-use console_core_iteration::reject::*;
+use console_core_schema::Text;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::io;
@@ -220,23 +220,31 @@ impl Trie {
   }
 }
 
+struct InvalidGlyphName;
+
+const GLYPH_NAME: Text<InvalidGlyphName> = Text(|name| match name.len() {
+  0 => Err(InvalidGlyphName),
+  1.. => name.bytes().try_for_each(|byte| match byte {
+    b'!'..=b'~' => Ok(()),
+    _other => Err(InvalidGlyphName),
+  }),
+});
+
 fn generate(glyphs: &str) -> Result<String, Failure> {
   let Ok(mut trie) = Trie::new();
   let mut multis = BTreeMap::new();
   let mut max_length = 0_u32;
 
-  for line in glyphs
-    .lines()
-    .reject(|line| matches!(line.as_bytes(), [] | [b'#', ..]))
-  {
-    let (name, points) = line.split_once(';').ok_or("missing glyph-list separator")?;
+  for line in glyphs.lines() {
+    match line.as_bytes() {
+      [] | [b'#', ..] => continue,
+      _entry => {}
+    }
 
-    name
-      .bytes()
-      .next()
-      .is_some_and(|_| name.bytes().all(|letter| letter.is_ascii_graphic()))
-      .then_some(())
-      .ok_or_else(|| Failure::from(format!("invalid glyph name {name:?}")))?;
+    let (name, points) = line.split_once(';').ok_or("missing glyph-list separator")?;
+    GLYPH_NAME
+      .validate_str(name)
+      .map_err(|InvalidGlyphName| Failure::from(format!("invalid glyph name {name:?}")))?;
 
     let length = u32::try_from(name.len())?;
     max_length = max_length.max(length);

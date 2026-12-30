@@ -337,6 +337,20 @@ fn run(
     if lock_held {
         command.env("CARGO_DYLINT_LOCK_HELD", "1");
     }
+    if matches!(label, "rules" | "default-rules")
+        && lint_config.is_some()
+        && env::var_os("RUSTC_WRAPPER").is_none()
+        && env::var_os("CARGO_BUILD_RUSTC_WRAPPER").is_none()
+        && arguments.iter().any(|arg| {
+            ["explicit108_owned_host_operations", "explicit109_owned_duration", "explicit123_owned_instant"]
+                .iter()
+                .any(|rule| arg.contains(rule))
+        })
+    {
+        command
+            .env("RUSTC_WRAPPER", env::current_exe()?)
+            .env("EXPLICIT_BATCH_PROVIDER_COMPILER", "1");
+    }
     if label == "fork-rules" {
         // Cargo's workspace wrapper is skipped for selected nonmembers.
         // Keep these compilations apart from Cargo's unlinted fork artifacts.
@@ -668,6 +682,8 @@ fn lint_settings(root: &Path) -> Outcome<Value> {
         "RUSTFLAGS",
         "CARGO_ENCODED_RUSTFLAGS",
         "CARGO_BUILD_TARGET",
+        "RUSTC_WRAPPER",
+        "CARGO_BUILD_RUSTC_WRAPPER",
         "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
         "CARGO_TARGET_X86_64_UNKNOWN_UEFI_RUSTFLAGS",
     ]
@@ -1251,6 +1267,43 @@ fn main_run() -> Outcome<i32> {
     })
 }
 
+// Rustc normally skips the metadata of unused --extern entries. A migration
+// introducing the first provider call still needs to check its exports and
+// enabled features. Only load the exact artifacts Cargo supplied to Dylint.
+fn load_providers(args: &mut Vec<std::ffi::OsString>) {
+    let mut changed = false;
+    for index in 1..args.len() {
+        if args[index - 1] != "--extern" {
+            continue;
+        }
+        let Some((name, path)) = args[index].to_str().and_then(|arg| arg.split_once('=')) else {
+            continue;
+        };
+        if matches!(name, "console_core_time" | "console_waiting" | "console_core_atomic_writes")
+            && !path.is_empty()
+        {
+            args[index] = format!("force:{name}={path}").into();
+            changed = true;
+        }
+    }
+    if changed {
+        args.push("-Zunstable-options".into());
+    }
+}
+
+fn provider_compiler() -> Outcome<i32> {
+    let mut supplied = env::args_os().skip(1);
+    let compiler = supplied.next().ok_or("Cargo did not supply a compiler")?;
+    let mut args: Vec<_> = supplied.collect();
+    if Path::new(&compiler).file_stem().is_some_and(|name| name == "dylint-driver")
+        && env::var_os("CARGO_PRIMARY_PACKAGE").is_some()
+        && env::var_os("DYLINT_LIBS").is_some()
+    {
+        load_providers(&mut args);
+    }
+    Ok(Command::new(compiler).args(args).status()?.code().unwrap_or(1))
+}
+
 fn fork_compiler() -> Outcome<i32> {
     let mut args = env::args_os().skip(1);
     let compiler = args.next().ok_or("Cargo did not supply a compiler")?;
@@ -1272,6 +1325,8 @@ fn fork_compiler() -> Outcome<i32> {
 fn main() {
     let result = if env::var_os("EXPLICIT_BATCH_FORK_COMPILER").is_some() {
         fork_compiler()
+    } else if env::var_os("EXPLICIT_BATCH_PROVIDER_COMPILER").is_some() {
+        provider_compiler()
     } else {
         main_run()
     };
@@ -1291,6 +1346,28 @@ mod lint_configuration;
 #[cfg(test)]
 mod scope_tests {
     use super::*;
+
+    #[test]
+    fn provider_lookup_only_loads_existing_named_cargo_artifacts() {
+        use std::ffi::OsString;
+        let mut args = vec![
+            "rustc", "--extern", "other=/x", "--extern", "noprelude:console_core_time=/y",
+            "--extern", "console_waiting", "--cfg", "console_waiting=/z",
+        ].into_iter().map(OsString::from).collect::<Vec<_>>();
+        let original = args.clone();
+        load_providers(&mut args);
+        assert_eq!(args, original);
+        for name in ["console_core_time", "console_waiting", "console_core_atomic_writes"] {
+            args.push("--extern".into());
+            args.push(format!("{name}=/build with spaces/lib={name}.rmeta").into());
+        }
+        load_providers(&mut args);
+        assert_eq!(args[..original.len()], original);
+        assert_eq!(args[10], "force:console_core_time=/build with spaces/lib=console_core_time.rmeta");
+        assert_eq!(args[12], "force:console_waiting=/build with spaces/lib=console_waiting.rmeta");
+        assert_eq!(args[14], "force:console_core_atomic_writes=/build with spaces/lib=console_core_atomic_writes.rmeta");
+        assert_eq!(args[15], "-Zunstable-options");
+    }
 
     #[test]
     fn passes_load_exactly_the_built_libraries_without_rebuilding() {

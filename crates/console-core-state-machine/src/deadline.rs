@@ -38,6 +38,18 @@ impl<At, Work> Deadline<At, Work> {
   }
 }
 
+#[doc = "Owner = The parent owns a single replaceable timed action."]
+#[doc = "Lifetime = 1 arm until delivery, replacement, cancellation or stop"]
+#[doc = "Cost = 1 clock comparison and at most one action per request"]
+#[doc = "Failure = Cancellation drops pending work and stop permanently prevents rearming."]
+#[doc = "Recovery = Resume saved state only on the same clock."]
+#[doc = "Late events = An earlier wake can release only the current action after its own deadline."]
+#[doc = "Authorize Initialize by timer owner -> none"]
+#[doc = "Authorize Arm by timer owner -> none"]
+#[doc = "Authorize Cancel by timer owner -> none"]
+#[doc = "Authorize Poll by clock driver -> Effect"]
+#[doc = "Authorize Flush by timer owner -> Effect"]
+#[doc = "Authorize Stop by timer owner -> none"]
 impl<At: Ord, Work: EffectDependencies> SingleEffectMachine for Deadline<At, Work> {
   type Input = ();
   type State = Self;

@@ -15,17 +15,16 @@ use console_panel_user_interface::ui::strip::{self, Button, Header};
 use console_panel_user_interface::ui::surface::{Surface, SurfaceError};
 use console_panel_user_interface::ui::theme;
 
-use super::Camera;
+use super::{Camera, Preview};
 
 const MARGIN: u32 = strip::WINDOW_INSET.unsigned_abs();
 const GAP: u32 = strip::GAP.unsigned_abs();
 const ROW: u32 = strip::HEIGHT.unsigned_abs();
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
   Source(u32),
-  Previous,
-  Next,
+  Step(i32),
   Take,
   Retry,
   Close,
@@ -36,7 +35,7 @@ impl Action {
     Ok(match self {
       Self::Take => "Take Photo",
       Self::Retry => "Retry",
-      Self::Source(_) | Self::Previous | Self::Next | Self::Close => "",
+      Self::Source(_) | Self::Step(_) | Self::Close => "",
     })
   }
 }
@@ -148,10 +147,10 @@ pub(super) fn capture_action(camera: &Camera) -> Result<Option<Action>, Infallib
 }
 
 fn capture_button(camera: &Camera) -> Result<Button<Action>, Infallible> {
-  Ok(match (&camera.stream, &camera.frame) {
-    (None, _) => Button::Primary(Action::Retry),
-    (Some(_), Some(_)) => Button::Primary(Action::Take),
-    (Some(_), None) => Button::Loading,
+  Ok(match camera.preview {
+    Preview::Opening | Preview::Unavailable(_) => Button::Primary(Action::Retry),
+    Preview::Waiting(_) | Preview::Closed => Button::Loading,
+    Preview::Live { .. } => Button::Primary(Action::Take),
   })
 }
 
@@ -188,8 +187,8 @@ fn header(
       tabs,
       selected,
       select: Action::Source,
-      previous: Action::Previous,
-      next: Action::Next,
+      previous: Action::Step(-1),
+      next: Action::Step(1),
       close: Action::Close,
     },
     colors,
@@ -217,6 +216,60 @@ pub(super) fn paint(
       ..layout.preview
     }),
   ];
+  let Ok(mut controls) = capture_control(layout, camera, wearing);
+  let Ok(current) = camera.preview.frame();
+  let Ok(picture) = preview_picture(layout.preview, current);
+  let Ok(notice) = camera.preview.message();
+
+  let Ok(()) = decorate(
+    &mut controls,
+    layout,
+    (notice, picture.as_ref()),
+    wearing,
+    hover,
+  );
+
+  surface.perform(Surface::redraw(|pixels, device, _scale| {
+    let frame = Frame { points, device };
+    let painted = paint_frame(
+      pixels,
+      frame,
+      &background,
+      picture,
+      (&layout.header.shapes, &controls),
+    );
+
+    match painted {
+      Err(fault) => console_core_logging::warn!("drawing camera: {fault}"),
+      Ok(()) => {}
+    }
+
+    Ok(())
+  }))
+}
+
+fn paint_frame(
+  pixels: &mut [u8],
+  frame: Frame,
+  background: &[Shape],
+  picture: Option<Picture<&Pixels>>,
+  (header, controls): (&[Shape], &[Shape]),
+) -> Result<(), painting::Cannot> {
+  painting::onto(pixels, frame, background)?;
+
+  match picture {
+    Some(preview) => painting::over_picture(pixels, frame, preview, header)?,
+    None => painting::over(pixels, frame, header)?,
+  }
+
+  painting::over(pixels, frame, controls)
+}
+
+fn capture_control(
+  layout: &Layout,
+  camera: &Camera,
+  wearing: &Wearing,
+) -> Result<Vec<Shape>, Infallible> {
   let Ok(button) = capture_button(camera);
   let Ok(action) = button.action();
   let mut controls = Vec::new();
@@ -226,24 +279,23 @@ pub(super) fn paint(
     None => Ok("Starting camera…"),
   };
   let Ok(()) = strip::paint_control(&mut controls, layout.capture, title, state, wearing);
+  Ok(controls)
+}
 
-  let Ok(picture) = preview_picture(layout.preview, camera.frame.as_ref());
-
-  match CameraMessage::from(!camera.message.is_empty()) {
-    CameraMessage::Present => {
-      let (area, lines) = picture
-        .as_ref()
-        .map_or((layout.preview, 3), |_| (layout.status, 1));
-      let Ok(message) = label(
-        area,
-        &camera.message,
-        TextStyle::Callout,
-        wearing.text,
-        lines,
-      );
+fn decorate(
+  controls: &mut Vec<Shape>,
+  layout: &Layout,
+  (notice, picture): (Option<&str>, Option<&Picture<&Pixels>>),
+  wearing: &Wearing,
+  hover: Option<Area>,
+) -> Result<(), Infallible> {
+  match notice {
+    Some(text) => {
+      let (area, lines) = picture.map_or((layout.preview, 3), |_| (layout.status, 1));
+      let Ok(message) = label(area, text, TextStyle::Callout, wearing.text, lines);
       controls.push(message);
     }
-    CameraMessage::Empty => {}
+    None => {}
   }
 
   match hover {
@@ -255,30 +307,7 @@ pub(super) fn paint(
     None => {}
   }
 
-  surface.perform(Surface::redraw(|pixels, device, _scale| {
-    let frame = Frame { points, device };
-    let painted = match painting::onto(pixels, frame, &background) {
-      Ok(()) => match picture {
-        Some(preview) => painting::over_picture(pixels, frame, preview, &layout.header.shapes),
-        None => painting::over(pixels, frame, &layout.header.shapes),
-      },
-      Err(fault) => Err(fault),
-    };
-
-    let painted_controls = match painted {
-      Ok(()) => painting::over(pixels, frame, &controls),
-      Err(fault) => Err(fault),
-    };
-
-    match painted_controls {
-      Err(fault) => {
-        console_core_logging::warn!("drawing camera: {fault}");
-      }
-      ::core::result::Result::Ok(_) => {}
-    }
-
-    Ok(())
-  }))
+  Ok(())
 }
 
 fn preview_picture(
@@ -381,20 +410,6 @@ fn label(
   }))
 }
 
-enum CameraMessage {
-  Present,
-  Empty,
-}
-
-impl From<bool> for CameraMessage {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Present,
-      false => Self::Empty,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -406,13 +421,7 @@ mod tests {
       "../../../../../files/usr/local/lib/console/palette.sh"
     ));
     let colors = Wearing::out_of(&palette)?;
-    let camera = Camera {
-      sources: Vec::new(),
-      selected: 0,
-      stream: None,
-      frame: None,
-      message: String::new(),
-    };
+    let camera = Camera::default();
     let Ok(layout) = Layout::with_sources(
       Size {
         width: 780,
@@ -444,7 +453,7 @@ mod tests {
     ));
     assert!(matches!(
       layout.action((690.0, 32.0), &camera),
-      Ok(Some(Action::Next))
+      Ok(Some(Action::Step(1)))
     ));
     assert!(matches!(
       layout.action((745.0, 32.0), &camera),

@@ -151,10 +151,10 @@ impl<'a> Context<'a> {
     nesting_depth: u32,
   ) -> Result<Self, Never> {
     let Ok(root) = xref.root_id();
-    let Ok(catalog) = xref.get::<Dict<'_>>(root);
-    let mut ocg_state = match catalog {
-      Some(catalog_2) => {
-        let Ok(state_2) = OcgState::from_catalog(&catalog_2);
+    let Ok(catalogue) = xref.get::<Dict<'_>>(root);
+    let mut ocg_state = match catalogue {
+      Some(catalogue_2) => {
+        let Ok(state_2) = OcgState::from_catalogue(&catalogue_2);
 
         state_2
       }

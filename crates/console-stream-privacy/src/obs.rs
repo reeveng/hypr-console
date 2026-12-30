@@ -1,7 +1,7 @@
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_iteration::reject::*;
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -93,7 +93,7 @@ impl Logs {
 
     for process in processes_2.flatten() {
       let path = process.path();
-      let Ok(kind) = process_kind(&path, user, files.files());
+      let Ok(kind) = process_kind(&path, user).run(files.files());
 
       let Ok(observed) = match kind {
         Process::Obs => self.read_process(&path, &mut previous, files),
@@ -142,30 +142,53 @@ impl Logs {
     let mut reading = None;
 
     for fd in fds.flatten() {
-      let (file, metadata) = match open_log(&fd.path(), files) {
-        Ok(Some(log)) => log,
-        Ok(None) => continue,
-        Err(_descriptor_unavailable) => continue,
-      };
+      let Ok(observation) = self.read_descriptor(&fd.path(), previous, files);
 
-      let Ok(key) = self.read_process_on_fd(&file, &metadata);
-
-      let progress = match self.progress.entry(key) {
-        Entry::Occupied(entry) => entry.into_mut(),
-        Entry::Vacant(entry) => {
-          let Ok(saved_progress) = Self::read_vacant(previous, key);
-          entry.insert(saved_progress)
+      match observation {
+        Some(observed) => {
+          let Ok(combined) = Self::read_fd(reading, observed);
+          reading = Some(combined);
         }
-      };
-      let observed = match progress.read(file, metadata.len()) {
-        Ok(observed) => observed,
-        Err(_log_unreadable) => Obs::UNREADABLE,
-      };
-      let Ok(combined) = Self::read_fd(reading, observed);
-      reading = Some(combined);
+        None => {}
+      }
     }
 
     Self::read_process_with_reading(reading)
+  }
+
+  fn read_descriptor(
+    &mut self,
+    path: &Path,
+    previous: &mut BTreeMap<(u64, u64), Progress>,
+    files: &mut impl LogFiles,
+  ) -> Result<Option<Obs>, Never> {
+    let (file, metadata) = match open_log(path, files) {
+      Ok(Some(log)) => log,
+      Ok(None) => return Ok(None),
+      Err(_descriptor_unavailable) => return Ok(None),
+    };
+    let Ok(key) = self.read_process_on_fd(&file, &metadata);
+    let Ok(progress) = self.progress_for(previous, key);
+    Ok(Some(match progress.read(file, metadata.len()) {
+      Ok(observed) => observed,
+      Err(_log_unreadable) => Obs::UNREADABLE,
+    }))
+  }
+
+  fn progress_for(
+    &mut self,
+    previous: &mut BTreeMap<(u64, u64), Progress>,
+    key: (u64, u64),
+  ) -> Result<&mut Progress, Never> {
+    use std::collections::btree_map::Entry;
+
+    Ok(match self.progress.entry(key) {
+      Entry::Occupied(known) => known.into_mut(),
+      Entry::Vacant(slot) => {
+        let Ok(saved) = Self::read_vacant(previous, key);
+        slot.insert(saved)
+      }
+    })
   }
 
   fn read_process_on_fd(
@@ -246,25 +269,46 @@ impl From<bool> for Process {
   }
 }
 
-fn process_kind(
-  process: &Path,
-  user: u32,
-  files: &mut impl FileSystem,
-) -> Result<Process, Never> {
-  let is_obs = process
-    .file_name()
-    .is_some_and(|name| name.as_bytes().iter().all(u8::is_ascii_digit))
-    && filesystem::metadata(process)
-      .run(files)
-      .is_ok_and(|metadata| metadata.uid() == user)
-    && process_record(&process.join("comm"), files).is_ok_and(|name| name == b"obs\n")
-    && process_record(&process.join("stat"), files).is_ok_and(|stat| {
-      stat.rsplit(|byte| *byte == b')').next().is_some_and(
-        |tail| matches!(tail.get(1), Some(state) if !matches!(state, b'Z' | b'X' | b'x')),
-      )
-    });
+#[must_use]
+fn process_kind<F: FileSystem>(process: &Path, user: u32) -> impl Effect<Process, Never, F> {
+  move |files: &mut F| {
+    let numeric = process
+      .file_name()
+      .is_some_and(|name| name.as_bytes().iter().all(u8::is_ascii_digit));
 
-  Ok(Process::from(is_obs))
+    match Equality::from(numeric) {
+      Equality::Unequal => return Ok(Process::Other),
+      Equality::Equal => {}
+    }
+
+    let owned = filesystem::metadata(process)
+      .run(files)
+      .is_ok_and(|metadata| metadata.uid() == user);
+
+    match Equality::from(owned) {
+      Equality::Unequal => Ok(Process::Other),
+      Equality::Equal => identify_process(process, files),
+    }
+  }
+}
+
+fn identify_process(process: &Path, files: &mut impl FileSystem) -> Result<Process, Never> {
+  let name = process_record(&process.join("comm"), files);
+
+  match name.as_deref() {
+    Ok(b"obs\n") => {}
+    Ok(_) => return Ok(Process::Other),
+    Err(_name_unavailable) => return Ok(Process::Other),
+  }
+
+  let live = process_record(&process.join("stat"), files).is_ok_and(|stat| {
+    stat
+      .rsplit(|byte| *byte == b')')
+      .next()
+      .and_then(|tail| tail.get(1))
+      .is_some_and(|state| !matches!(state, b'Z' | b'X' | b'x'))
+  });
+  Ok(Process::from(live))
 }
 
 fn process_record(at: &Path, files: &mut impl FileSystem) -> io::Result<Vec<u8>> {
@@ -292,6 +336,13 @@ fn open_log(fd: &Path, files: &mut impl LogFiles) -> io::Result<Option<(File, Me
     (None, _) | (Some(_), _) => return Ok(None),
   }
 
+  open_writable_log(fd, files)
+}
+
+fn open_writable_log(
+  fd: &Path,
+  files: &mut impl LogFiles,
+) -> io::Result<Option<(File, Metadata)>> {
   let link = filesystem::link_metadata(fd).run(files.files())?;
 
   match link.mode() & 0o200 {
@@ -360,15 +411,24 @@ impl Progress {
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
     }
 
+    let bytes = self.read_chunk(&mut file)?;
+    self.consume(&bytes)
+  }
+
+  fn read_chunk(&self, file: &mut (impl Read + Seek)) -> io::Result<Vec<u8>> {
     file.seek(SeekFrom::Start(self.offset))?;
     let limit = u32::try_from(READ_LIMIT).map_err(io::Error::other)?;
     let bytes = console_core_bounded_reads::run(
       file.take(READ_LIMIT),
       console_core_bounded_reads::bytes(limit),
     )?;
+    Ok(bytes)
+  }
+
+  fn consume(&mut self, bytes: &[u8]) -> io::Result<Obs> {
     let read = u64::try_from(bytes.len()).map_err(io::Error::other)?;
 
-    let complete_bytes = self.read_complete_bytes(&bytes)?;
+    let complete_bytes = self.read_complete_bytes(bytes)?;
 
     let advance = match (read, complete_bytes) {
       (READ_LIMIT, 0) => {
@@ -472,7 +532,7 @@ mod tests {
   use std::io::Cursor;
 
   #[test]
-  fn complete_markers_track_each_output_independently() -> io::Result<()> {
+  fn output_markers_track_each_stream_independently() -> io::Result<()> {
     let mut log = Progress::default();
     let mut bytes = b"00:00:00.000: ==== Recording Start ======\n".to_vec();
     let read = |log_2: &mut Progress, bytes_2: &[u8]| {

@@ -523,7 +523,12 @@ impl Window {
       candidate = previous;
     }
 
-    Ok(best.reject(|best_2| best_2.length <= SHORTEST && best_2.distance > TOO_FAR))
+    Ok(best.reject(|best_2| {
+      matches!(
+        (best_2.length <= SHORTEST, best_2.distance > TOO_FAR),
+        (true, true)
+      )
+    }))
   }
 
   fn longest_candidate(&self, hash: Option<u32>) -> Result<Option<u32>, Never> {

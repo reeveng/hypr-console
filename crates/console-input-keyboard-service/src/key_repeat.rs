@@ -25,7 +25,7 @@ pub enum RepeatMode {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::time::Instant;
+  use console_waiting::clock::Instant;
 
   type Failure = Box<dyn std::error::Error>;
 

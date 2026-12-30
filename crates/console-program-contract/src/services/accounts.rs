@@ -4,6 +4,7 @@
 
 use super::startup::Login;
 use console_core_effect::portable::Effect;
+pub use console_core_effect::random::{Randomness, random_bytes};
 use console_core_state_machine::identity::{Context, Grant, Operation, Session, User};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -114,25 +115,25 @@ pub fn end_session<P: Accounts>(session: Session) -> impl Effect<(), Fault, P> {
   move |provider: &mut P| provider.end_session(session)
 }
 
-pub trait Secrets {
-  fn random_bytes(&mut self, output: &mut [u8]) -> Result<(), Fault>;
-
+pub trait CredentialAccess {
   fn credential(&mut self, owner: Grant, service: &str) -> Result<Grant, Fault>;
+}
 
+pub trait CredentialManagement {
   fn forget_credential(&mut self, credential: Grant) -> Result<(), Fault>;
 }
 
-#[must_use = "fill the entire buffer from the system entropy source"]
-pub fn random_bytes<P: Secrets>(output: &mut [u8]) -> impl Effect<(), Fault, P> {
-  move |provider: &mut P| provider.random_bytes(output)
-}
-
 #[must_use = "obtain permission to use the scoped credential"]
-pub fn credential<P: Secrets>(owner: Grant, service: &str) -> impl Effect<Grant, Fault, P> {
+pub fn credential<P: CredentialAccess>(
+  owner: Grant,
+  service: &str,
+) -> impl Effect<Grant, Fault, P> {
   move |provider: &mut P| provider.credential(owner, service)
 }
 
 #[must_use = "retire the selected credential"]
-pub fn forget_credential<P: Secrets>(credential: Grant) -> impl Effect<(), Fault, P> {
+pub fn forget_credential<P: CredentialManagement>(
+  credential: Grant,
+) -> impl Effect<(), Fault, P> {
   move |provider: &mut P| provider.forget_credential(credential)
 }

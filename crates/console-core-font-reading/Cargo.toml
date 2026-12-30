@@ -35,6 +35,7 @@ console-core-application-programming-interface-compatibility.workspace = true
 console-core-checksums = { path = "../console-core-checksums" }
 console-core-integer-sets = { workspace = true, features = ["font-types"] }
 console-core-never.workspace = true
+console-core-schema.workspace = true
 console-core-number-conversion.workspace = true
 console-core-font-types = { path = "../console-core-font-types", features = ["bytemuck"] }
 bytemuck = "1.13.1"

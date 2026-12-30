@@ -14,11 +14,15 @@ path = "src/main.rs"
 test = false
 
 [features]
-consoleos = ["virtio-block-recovery", "native-network", "native-task-scheduling"]
-consoleos-test = ["consoleos"]
+# Distribution entry points only compose capabilities.
+consoleos = ["installed-generation"]
+consoleos-test = ["consoleos", "test-program"]
+installed-generation = ["virtio-block-recovery", "native-network", "desktop-clients"]
+desktop-clients = ["native-task-scheduling", "dep:console-program-contract"]
+test-program = ["installed-generation"]
 effect-smoke = ["dep:console-core-effect"]
 native-network = ["virtio-block-smoke", "dep:console-core-networking", "dep:console-network-service"]
-native-session = ["native-task-scheduling", "virtio-block-recovery", "console-kernel/native-session"]
+native-session = ["native-task-scheduling", "virtio-block-recovery"]
 native-ipc-benchmark = ["native-task-scheduling"]
 native-hibernation = ["native-task-scheduling", "virtio-block-recovery", "dep:console-operating-system-sleep"]
 native-task-scheduling = ["dep:console-concurrency", "dep:console-core-effect"]
@@ -31,15 +35,18 @@ console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-kernel = { path = "../console-kernel" }
 
+[target.'cfg(not(target_os = "uefi"))'.dependencies]
+console-browser-site-isolation = { path = "../console-browser-site-isolation" }
+
 [target.'cfg(target_os = "uefi")'.dependencies]
-console-operating-system-consoleos = { path = "../console-operating-system-consoleos" }
+console-operating-system-consoleos = { path = "../console-operating-system-consoleos", default-features = false }
 console-core-networking = { workspace = true, optional = true }
 console-network-service = { path = "../console-network-service", optional = true }
 console-operating-system-sleep = { workspace = true, optional = true }
 console-application-calculator-configuration.workspace = true
+console-application-native-launcher.workspace = true
 console-concurrency = { path = "../console-concurrency", default-features = false, optional = true }
 console-core-bitmap-font.workspace = true
-console-core-checksums.workspace = true
 console-core-effect = { workspace = true, optional = true }
 console-program-contract = { path = "../console-program-contract", default-features = false, optional = true }
 console-core-geometry.workspace = true
@@ -50,13 +57,15 @@ console-core-time.workspace = true
 console-program-runtime = { path = "../console-program-runtime", default-features = false }
 
 [dev-dependencies]
+console-core-atomic-writes.workspace = true
+console-core-external-programs.workspace = true
+console-program-lifetime.workspace = true
 console-core-geometry.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
-console-operating-system-consoleos = { path = "../console-operating-system-consoleos" }
+console-operating-system-consoleos = { path = "../console-operating-system-consoleos", default-features = false }
 console-program-contract = { path = "../console-program-contract", default-features = false }
 console-core-time.workspace = true
 console-core-effect.workspace = true
-console-core-checksums.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 
@@ -65,6 +74,7 @@ console-core-arithmetic.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-external-programs.workspace = true
+console-core-number-conversion.workspace = true
 console-operating-system-files-local.workspace = true
 console-program-lifetime.workspace = true
 

@@ -367,6 +367,7 @@ fn held_boot(login: &Login<'_>, root: &Path) -> Result<(), Failure> {
 
 fn start_with(options: &[OsString], places: &mut LocalPlaces) -> Result<(), Failure> {
   let mut login = Login::read(options)?;
+  let Ok(_reported) = super::migrate_defaults();
   let Ok(fallback) = read_fallback(login.card);
 
   let Ok(()) = apply_fallback(&mut login, fallback.as_deref());
@@ -490,6 +491,17 @@ impl EffectDependencies for Launch {
   }
 }
 
+#[doc = "Owner = the launcher owns the active backend"]
+#[doc = "Lifetime = 1 turn per session end"]
+#[doc = "Cost = 1 launch per turn"]
+#[doc = "Failure = recover a failed console startup"]
+#[doc = "Recovery = launch the fallback backend"]
+#[doc = "Late events = finished sessions never relaunch"]
+#[doc = "Authorize Initialize by launcher -> Start"]
+#[doc = "Authorize Exited by backend monitor -> RecoverAfterExit"]
+#[doc = "Authorize Logout by session driver -> none"]
+#[doc = "Authorize Switch by session driver -> Start"]
+#[doc = "Authorize Unavailable by launcher -> RecoverAfterFailure"]
 impl SingleEffectMachine for Session {
   type Input = Backend;
   type State = Self;
@@ -579,13 +591,26 @@ fn launch<Host: DesktopHost>(work: Launch) -> impl Effect<SessionEnd, Failure, H
   }
 }
 
-fn bound_switch(login: &Login<'_>, runtime: &Path) -> Result<Option<Switch>, Never> {
-  match login.card.map(filesystem::metadata) {
-    Some(probe) => match LocalFiles::run(probe) {
-      Ok(_available_card) => bound_or_warn(runtime),
-      Err(_unavailable_card) => Ok(None),
+#[doc = "Before spawning, Hyprland can start without the Console card because no Console session is active yet."]
+fn bound_switch(
+  login: &Login<'_>,
+  backend: Backend,
+  runtime: &Path,
+) -> io::Result<Option<Switch>> {
+  let card = match login.card {
+    Some(card) => card,
+    None => return Ok(None),
+  };
+
+  match LocalFiles::run(filesystem::metadata(card)) {
+    Ok(_available_card) => {
+      let Ok(request) = bound_or_warn(runtime);
+      Ok(request)
+    }
+    Err(fault) => match (backend, fault.kind().cmp(&io::ErrorKind::NotFound)) {
+      (Backend::Console, Ordering::Equal) => Err(fault),
+      (Backend::Hyprland, _) | (Backend::Console, Ordering::Less | Ordering::Greater) => Ok(None),
     },
-    None => Ok(None),
   }
 }
 
@@ -651,7 +676,10 @@ fn run_backend(
   runtime: &Path,
   stop: BorrowedFd<'_>,
 ) -> Result<SessionEnd, Failure> {
-  let Ok(request) = bound_switch(login, runtime);
+  let request = match bound_switch(login, backend, runtime) {
+    Ok(request) => request,
+    Err(fault) => return Ok(SessionEnd::Unavailable(fault)),
+  };
   let mut command = login.command(backend)?;
 
   command.stdin(Stdio::null());
@@ -976,6 +1004,37 @@ mod tests {
     assert_eq!(unspecified, None);
     assert_eq!(specified, None);
 
+    Ok(())
+  }
+
+  #[test]
+  fn a_missing_card_allows_recovery_before_the_console_child_starts() -> Result<(), Failure> {
+    use console_core_temporary_directories::private;
+
+    let root = LocalTemporaryDirectories::run(private("missing-card"))?;
+    let Ok(runtime) = TemporaryPath::directory(root, |_, fault| {
+      console_core_logging::warn!("removing test runtime: {fault}")
+    });
+    let card = runtime.join("card0");
+    let login = Login {
+      hyprland: Path::new("/hyprland.lua"),
+      card: Some(&card),
+      initial: Backend::Console,
+    };
+    let missing = match bound_switch(&login, login.initial, &runtime) {
+      Err(fault) => fault,
+      Ok(_) => return Err(Failure::from("Console launch accepted a missing DRM card")),
+    };
+    assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+    let Ok(first) = Session::initialize(&login.initial, None);
+    let Ok(recovery) = Session::handle(first.state, SessionEnd::Unavailable(missing));
+    assert!(matches!(recovery.state, Session::Active(Backend::Hyprland)));
+    assert!(matches!(
+      recovery.effect,
+      Some(Launch::RecoverAfterFailure(_))
+    ));
+    let switch = bound_switch(&login, Backend::Hyprland, &runtime)?;
+    assert!(switch.is_none());
     Ok(())
   }
 

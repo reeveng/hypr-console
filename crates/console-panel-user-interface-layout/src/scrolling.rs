@@ -17,7 +17,7 @@ enum Offset {
   Ready,
   BetweenPixels {
     at: i32,
-    fraction: f64,
+    fraction: LogicalPixels,
   },
 }
 
@@ -28,7 +28,23 @@ enum Offset {
     reason = "wheel input distances are in logical pixels"
   )
 )]
+#[derive(Clone, Copy)]
 pub struct LogicalPixels(pub f64);
+
+impl Position {
+  fn remainder(self, at: i32) -> Result<LogicalPixels, Never> {
+    Ok(match self.0 {
+      Offset::Ready => LogicalPixels(0.0),
+      Offset::BetweenPixels {
+        at: previous,
+        fraction,
+      } => match previous.cmp(&at) {
+        core::cmp::Ordering::Equal => fraction,
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => LogicalPixels(0.0),
+      },
+    })
+  }
+}
 
 pub struct Motion {
   pub at: i32,
@@ -45,6 +61,14 @@ impl EffectDependencies for ScrollTo {
   }
 }
 
+#[doc = "Owner = Scrollable view"]
+#[doc = "Lifetime = 1 scroll position"]
+#[doc = "Cost = 1 fractional offset per view"]
+#[doc = "Failure = Ignore nonfinite wheel input."]
+#[doc = "Recovery = Clamp to the visible range and restart the fraction after external movement."]
+#[doc = "Late events = Only reuse the fraction when the view is still at its recorded offset."]
+#[doc = "Authorize Initialize by view host -> none"]
+#[doc = "Authorize Motion by pointer dispatcher -> ScrollTo"]
 impl SingleEffectMachine for Wheel {
   type Input = ();
   type State = Position;
@@ -69,7 +93,7 @@ impl SingleEffectMachine for Wheel {
       limit,
     }: Motion,
   ) -> Result<SingleTransition<Position, ScrollTo>, Never> {
-    match (by).classify() {
+    match by.classify() {
       ::core::num::FpCategory::Normal
       | ::core::num::FpCategory::Subnormal
       | ::core::num::FpCategory::Zero => {}
@@ -81,19 +105,7 @@ impl SingleEffectMachine for Wheel {
       }
     }
 
-    let fraction = match state.0 {
-      Offset::BetweenPixels {
-        at: previous,
-        fraction,
-      } => match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(previous),
-        &::core::convert::identity(at),
-      ) {
-        ::core::cmp::Ordering::Equal => fraction,
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => 0.0,
-      },
-      Offset::Ready => 0.0,
-    };
+    let Ok(LogicalPixels(fraction)) = state.remainder(at);
     let next = (f64::from(at) + (fraction + by))
       .max(0.0)
       .min(f64::from(limit.max(0)));
@@ -102,7 +114,7 @@ impl SingleEffectMachine for Wheel {
     Ok(SingleTransition {
       state: Position(Offset::BetweenPixels {
         at: y,
-        fraction: next - f64::from(y),
+        fraction: LogicalPixels(next - f64::from(y)),
       }),
       effect: (y != at).then_some(ScrollTo(y)),
     })

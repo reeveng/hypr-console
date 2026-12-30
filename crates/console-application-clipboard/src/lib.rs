@@ -163,18 +163,21 @@ fn rows_clear_history(
   })
 }
 
+#[must_use]
+fn paste_target<Connection: console_compositor::socket::Connection>()
+-> impl Effect<Option<String>, Never, Connection> {
+  |connection: &mut Connection| match console_compositor::ask(ActiveWindow).run(connection) {
+    Ok(window) => Ok(window.map(|active| active.address)),
+    Err(fault) => {
+      console_core_logging::debug!("clipboard paste target unavailable: {fault}");
+      Ok(None)
+    }
+  }
+}
+
 fn restore_row(entry: Preview, paste: SyncSender<String>) -> Result<Row, Never> {
   let Ok(restore) = Handler::call(move |showing| {
-    let target =
-      match console_compositor::LocalCompositor::run(console_compositor::ask(ActiveWindow)) {
-        Ok(Some(window)) => Some(window.address),
-        Ok(None) => None,
-        Err(fault) => {
-          console_core_logging::debug!("clipboard paste target unavailable: {fault}");
-
-          None
-        }
-      };
+    let Ok(target) = console_compositor::LocalCompositor::run(paste_target());
     let Ok(reply) = panel_reply(Request::Restore(entry.id));
 
     match reply {

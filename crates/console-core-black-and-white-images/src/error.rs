@@ -1,4 +1,3 @@
-
 console_core_failures::failure! {
   #[derive(Debug, Clone, Copy, PartialEq, Eq)]
   pub enum DecodeError {

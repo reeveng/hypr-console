@@ -107,7 +107,7 @@ impl<'a> Cvar<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Cvar::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Cvar::MIN_SIZE;
 
 impl Default for Cvar<'_> {
     fn default() -> Self {

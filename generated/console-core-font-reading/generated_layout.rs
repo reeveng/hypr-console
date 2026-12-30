@@ -71,7 +71,7 @@ impl<'a> ScriptList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(ScriptList::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ScriptList::MIN_SIZE;
 
 impl Default for ScriptList<'_> {
     fn default() -> Self {
@@ -121,10 +121,10 @@ pub struct ScriptRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<ScriptRecord>() == 6);
-  assert!(core::mem::align_of::<ScriptRecord>() == 1);
-  assert!(core::mem::offset_of!(ScriptRecord, script_tag) == 0);
-  assert!(core::mem::offset_of!(ScriptRecord, script_offset) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<ScriptRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<ScriptRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(ScriptRecord, script_tag)];
+  let _: [(); 4] = [(); core::mem::offset_of!(ScriptRecord, script_offset)];
 };
 
 impl ScriptRecord {
@@ -252,7 +252,7 @@ impl<'a> Script<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Script::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Script::MIN_SIZE;
 
 impl Default for Script<'_> {
     fn default() -> Self {
@@ -303,10 +303,10 @@ pub struct LangSysRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<LangSysRecord>() == 6);
-  assert!(core::mem::align_of::<LangSysRecord>() == 1);
-  assert!(core::mem::offset_of!(LangSysRecord, lang_sys_tag) == 0);
-  assert!(core::mem::offset_of!(LangSysRecord, lang_sys_offset) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<LangSysRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<LangSysRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(LangSysRecord, lang_sys_tag)];
+  let _: [(); 4] = [(); core::mem::offset_of!(LangSysRecord, lang_sys_offset)];
 };
 
 impl LangSysRecord {
@@ -435,7 +435,7 @@ impl<'a> LangSys<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(LangSys::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - LangSys::MIN_SIZE;
 
 impl Default for LangSys<'_> {
     fn default() -> Self {
@@ -540,7 +540,7 @@ impl<'a> FeatureList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(FeatureList::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - FeatureList::MIN_SIZE;
 
 impl Default for FeatureList<'_> {
     fn default() -> Self {
@@ -590,10 +590,10 @@ pub struct FeatureRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<FeatureRecord>() == 6);
-  assert!(core::mem::align_of::<FeatureRecord>() == 1);
-  assert!(core::mem::offset_of!(FeatureRecord, feature_tag) == 0);
-  assert!(core::mem::offset_of!(FeatureRecord, feature_offset) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<FeatureRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<FeatureRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(FeatureRecord, feature_tag)];
+  let _: [(); 4] = [(); core::mem::offset_of!(FeatureRecord, feature_offset)];
 };
 
 impl FeatureRecord {
@@ -742,7 +742,7 @@ impl<'a> Feature<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Feature::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Feature::MIN_SIZE;
 
 impl Default for Feature<'_> {
     fn default() -> Self {
@@ -866,9 +866,7 @@ impl<'a, T> LookupList<'a, T> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    LookupList::<()>::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - LookupList::<()>::MIN_SIZE;
 
 impl<T> Default for LookupList<'_, T> {
     fn default() -> Self {
@@ -1049,7 +1047,7 @@ impl<'a, T> Lookup<'a, T> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Lookup::<()>::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Lookup::<()>::MIN_SIZE;
 
 impl<T> Default for Lookup<'_, T> {
     fn default() -> Self {
@@ -1188,9 +1186,7 @@ impl<'a> CoverageFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    CoverageFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - CoverageFormat1::MIN_SIZE;
 
 impl Default for CoverageFormat1<'_> {
     fn default() -> Self {
@@ -1353,11 +1349,11 @@ pub struct RangeRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<RangeRecord>() == 6);
-  assert!(core::mem::align_of::<RangeRecord>() == 1);
-  assert!(core::mem::offset_of!(RangeRecord, start_glyph_id) == 0);
-  assert!(core::mem::offset_of!(RangeRecord, end_glyph_id) == 2);
-  assert!(core::mem::offset_of!(RangeRecord, start_coverage_index) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<RangeRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<RangeRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(RangeRecord, start_glyph_id)];
+  let _: [(); 2] = [(); core::mem::offset_of!(RangeRecord, end_glyph_id)];
+  let _: [(); 4] = [(); core::mem::offset_of!(RangeRecord, start_coverage_index)];
 };
 
 impl RangeRecord {
@@ -1591,9 +1587,7 @@ impl<'a> ClassDefFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ClassDefFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ClassDefFormat1::MIN_SIZE;
 
 impl Default for ClassDefFormat1<'_> {
     fn default() -> Self {
@@ -1757,11 +1751,11 @@ pub struct ClassRangeRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<ClassRangeRecord>() == 6);
-  assert!(core::mem::align_of::<ClassRangeRecord>() == 1);
-  assert!(core::mem::offset_of!(ClassRangeRecord, start_glyph_id) == 0);
-  assert!(core::mem::offset_of!(ClassRangeRecord, end_glyph_id) == 2);
-  assert!(core::mem::offset_of!(ClassRangeRecord, class) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<ClassRangeRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<ClassRangeRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(ClassRangeRecord, start_glyph_id)];
+  let _: [(); 2] = [(); core::mem::offset_of!(ClassRangeRecord, end_glyph_id)];
+  let _: [(); 4] = [(); core::mem::offset_of!(ClassRangeRecord, class)];
 };
 
 impl ClassRangeRecord {
@@ -1903,10 +1897,10 @@ pub struct SequenceLookupRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<SequenceLookupRecord>() == 4);
-  assert!(core::mem::align_of::<SequenceLookupRecord>() == 1);
-  assert!(core::mem::offset_of!(SequenceLookupRecord, sequence_index) == 0);
-  assert!(core::mem::offset_of!(SequenceLookupRecord, lookup_list_index) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<SequenceLookupRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<SequenceLookupRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(SequenceLookupRecord, sequence_index)];
+  let _: [(); 2] = [(); core::mem::offset_of!(SequenceLookupRecord, lookup_list_index)];
 };
 
 impl SequenceLookupRecord {
@@ -2051,9 +2045,7 @@ impl<'a> SequenceContextFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    SequenceContextFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - SequenceContextFormat1::MIN_SIZE;
 
 impl Default for SequenceContextFormat1<'_> {
     fn default() -> Self {
@@ -2166,9 +2158,7 @@ impl<'a> SequenceRuleSet<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    SequenceRuleSet::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - SequenceRuleSet::MIN_SIZE;
 
 impl Default for SequenceRuleSet<'_> {
     fn default() -> Self {
@@ -2302,7 +2292,7 @@ impl<'a> SequenceRule<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(SequenceRule::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - SequenceRule::MIN_SIZE;
 
 impl Default for SequenceRule<'_> {
     fn default() -> Self {
@@ -2584,9 +2574,7 @@ impl<'a> ClassSequenceRuleSet<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ClassSequenceRuleSet::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ClassSequenceRuleSet::MIN_SIZE;
 
 impl Default for ClassSequenceRuleSet<'_> {
     fn default() -> Self {
@@ -2721,9 +2709,7 @@ impl<'a> ClassSequenceRule<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ClassSequenceRule::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ClassSequenceRule::MIN_SIZE;
 
 impl Default for ClassSequenceRule<'_> {
     fn default() -> Self {
@@ -3147,9 +3133,7 @@ impl<'a> ChainedSequenceContextFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ChainedSequenceContextFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ChainedSequenceContextFormat1::MIN_SIZE;
 
 impl Default for ChainedSequenceContextFormat1<'_> {
     fn default() -> Self {
@@ -3261,9 +3245,7 @@ impl<'a> ChainedSequenceRuleSet<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ChainedSequenceRuleSet::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ChainedSequenceRuleSet::MIN_SIZE;
 
 impl Default for ChainedSequenceRuleSet<'_> {
     fn default() -> Self {
@@ -3457,9 +3439,7 @@ impl<'a> ChainedSequenceRule<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ChainedSequenceRule::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ChainedSequenceRule::MIN_SIZE;
 
 impl Default for ChainedSequenceRule<'_> {
     fn default() -> Self {
@@ -3800,9 +3780,7 @@ impl<'a> ChainedClassSequenceRuleSet<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ChainedClassSequenceRuleSet::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ChainedClassSequenceRuleSet::MIN_SIZE;
 
 impl Default for ChainedClassSequenceRuleSet<'_> {
     fn default() -> Self {
@@ -3997,9 +3975,7 @@ impl<'a> ChainedClassSequenceRule<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ChainedClassSequenceRule::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ChainedClassSequenceRule::MIN_SIZE;
 
 impl Default for ChainedClassSequenceRule<'_> {
     fn default() -> Self {
@@ -4552,7 +4528,7 @@ impl<'a> Device<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Device::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Device::MIN_SIZE;
 
 impl Default for Device<'_> {
     fn default() -> Self {
@@ -4668,7 +4644,7 @@ impl<'a> VariationIndex<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(VariationIndex::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - VariationIndex::MIN_SIZE;
 
 impl Default for VariationIndex<'_> {
     fn default() -> Self {
@@ -4876,9 +4852,7 @@ impl<'a> FeatureVariations<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    FeatureVariations::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - FeatureVariations::MIN_SIZE;
 
 impl Default for FeatureVariations<'_> {
     fn default() -> Self {
@@ -4929,10 +4903,10 @@ pub struct FeatureVariationRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<FeatureVariationRecord>() == 8);
-  assert!(core::mem::align_of::<FeatureVariationRecord>() == 1);
-  assert!(core::mem::offset_of!(FeatureVariationRecord, condition_set_offset) == 0);
-  assert!(core::mem::offset_of!(FeatureVariationRecord, feature_table_substitution_offset) == 4);
+  let _: [(); 8] = [(); core::mem::size_of::<FeatureVariationRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<FeatureVariationRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(FeatureVariationRecord, condition_set_offset)];
+  let _: [(); 4] = [(); core::mem::offset_of!(FeatureVariationRecord, feature_table_substitution_offset)];
 };
 
 impl FeatureVariationRecord {
@@ -5062,7 +5036,7 @@ impl<'a> ConditionSet<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(ConditionSet::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ConditionSet::MIN_SIZE;
 
 impl Default for ConditionSet<'_> {
     fn default() -> Self {
@@ -5323,9 +5297,7 @@ impl<'a> ConditionFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ConditionFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ConditionFormat1::MIN_SIZE;
 
 impl Default for ConditionFormat1<'_> {
     fn default() -> Self {
@@ -5886,9 +5858,7 @@ impl<'a> FeatureTableSubstitution<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    FeatureTableSubstitution::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - FeatureTableSubstitution::MIN_SIZE;
 
 impl Default for FeatureTableSubstitution<'_> {
     fn default() -> Self {
@@ -5939,10 +5909,10 @@ pub struct FeatureTableSubstitutionRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<FeatureTableSubstitutionRecord>() == 6);
-  assert!(core::mem::align_of::<FeatureTableSubstitutionRecord>() == 1);
-  assert!(core::mem::offset_of!(FeatureTableSubstitutionRecord, feature_index) == 0);
-  assert!(core::mem::offset_of!(FeatureTableSubstitutionRecord, alternate_feature_offset) == 2);
+  let _: [(); 6] = [(); core::mem::size_of::<FeatureTableSubstitutionRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<FeatureTableSubstitutionRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(FeatureTableSubstitutionRecord, feature_index)];
+  let _: [(); 2] = [(); core::mem::offset_of!(FeatureTableSubstitutionRecord, alternate_feature_offset)];
 };
 
 impl FeatureTableSubstitutionRecord {
@@ -6087,7 +6057,7 @@ impl<'a> SizeParams<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(SizeParams::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - SizeParams::MIN_SIZE;
 
 impl Default for SizeParams<'_> {
     fn default() -> Self {
@@ -6191,9 +6161,7 @@ impl<'a> StylisticSetParams<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    StylisticSetParams::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - StylisticSetParams::MIN_SIZE;
 
 impl Default for StylisticSetParams<'_> {
     fn default() -> Self {
@@ -6385,9 +6353,7 @@ impl<'a> CharacterVariantParams<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    CharacterVariantParams::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - CharacterVariantParams::MIN_SIZE;
 
 impl Default for CharacterVariantParams<'_> {
     fn default() -> Self {

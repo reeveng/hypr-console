@@ -100,8 +100,8 @@ use crate::xkb::kccgst::token::Punctuation::Cbracket;
 use crate::xkb::kccgst::token::Punctuation::Cparen;
 use crate::xkb::kccgst::token::Punctuation::Oparen;
 use crate::xkb::kccgst::token::Token;
-use crate::xkb::meaning::Meaning;
 use crate::xkb::meaning::MeaningCache;
+use crate::xkb::meaning::{Keywords, Meaning};
 use crate::xkb::span::Span;
 use crate::xkb::span::SpanExt;
 use crate::xkb::span::SpanResult1;
@@ -249,59 +249,67 @@ const VMOD_DEFS: Listing = Listing {
   terminator_plus_comma: SEMICOLON_OR_COMMA,
 };
 
-const ITEM_TYPES: &[(Meaning, CodeType)] = &[
-  (Meaning::XkbKeymap, CodeType::Keymap),
-  (Meaning::XkbSemantics, CodeType::Keymap),
-  (Meaning::XkbLayout, CodeType::Keymap),
-  (Meaning::XkbKeycodes, CodeType::Keycodes),
-  (Meaning::XkbTypes, CodeType::Types),
-  (Meaning::XkbCompatibilityMap, CodeType::Compat),
-  (Meaning::XkbCompatibility, CodeType::Compat),
-  (Meaning::XkbCompatMap, CodeType::Compat),
-  (Meaning::XkbCompat, CodeType::Compat),
-  (Meaning::XkbSymbols, CodeType::Symbols),
-  (Meaning::XkbGeometry, CodeType::Geometry),
-];
+const ITEM_TYPES: Keywords<CodeType> = Keywords {
+  words: &[
+    (Meaning::XkbKeymap, CodeType::Keymap),
+    (Meaning::XkbSemantics, CodeType::Keymap),
+    (Meaning::XkbLayout, CodeType::Keymap),
+    (Meaning::XkbKeycodes, CodeType::Keycodes),
+    (Meaning::XkbTypes, CodeType::Types),
+    (Meaning::XkbCompatibilityMap, CodeType::Compat),
+    (Meaning::XkbCompatibility, CodeType::Compat),
+    (Meaning::XkbCompatMap, CodeType::Compat),
+    (Meaning::XkbCompat, CodeType::Compat),
+    (Meaning::XkbSymbols, CodeType::Symbols),
+    (Meaning::XkbGeometry, CodeType::Geometry),
+  ],
+};
 
-const FLAG_NAMES: &[(Meaning, Flag)] = &[
-  (Meaning::Partial, Flag::Partial),
-  (Meaning::Default, Flag::Default),
-  (Meaning::Hidden, Flag::Hidden),
-  (Meaning::AlphanumericKeys, Flag::AlphanumericKeys),
-  (Meaning::ModifierKeys, Flag::ModifierKeys),
-  (Meaning::KeypadKeys, Flag::KeypadKeys),
-  (Meaning::FunctionKeys, Flag::FunctionKeys),
-  (Meaning::AlternateGroup, Flag::AlternateGroup),
-];
+const FLAG_NAMES: Keywords<Flag> = Keywords {
+  words: &[
+    (Meaning::Partial, Flag::Partial),
+    (Meaning::Default, Flag::Default),
+    (Meaning::Hidden, Flag::Hidden),
+    (Meaning::AlphanumericKeys, Flag::AlphanumericKeys),
+    (Meaning::ModifierKeys, Flag::ModifierKeys),
+    (Meaning::KeypadKeys, Flag::KeypadKeys),
+    (Meaning::FunctionKeys, Flag::FunctionKeys),
+    (Meaning::AlternateGroup, Flag::AlternateGroup),
+  ],
+};
 
-const MERGE_MODES: &[(Meaning, MergeMode)] = &[
-  (Meaning::Include, MergeMode::Include),
-  (Meaning::Augment, MergeMode::Augment),
-  (Meaning::Override, MergeMode::Override),
-  (Meaning::Replace, MergeMode::Replace),
-  (Meaning::Alternate, MergeMode::Alternate),
-];
+const MERGE_MODES: Keywords<MergeMode> = Keywords {
+  words: &[
+    (Meaning::Include, MergeMode::Include),
+    (Meaning::Augment, MergeMode::Augment),
+    (Meaning::Override, MergeMode::Override),
+    (Meaning::Replace, MergeMode::Replace),
+    (Meaning::Alternate, MergeMode::Alternate),
+  ],
+};
 
-const DECL_WORDS: &[(Meaning, DeclCandidate)] = &[
-  (Meaning::Interpret, DeclCandidate::Interpret),
-  (Meaning::Alias, DeclCandidate::KeyAlias),
-  (Meaning::Type, DeclCandidate::KeyType),
-  (Meaning::Key, DeclCandidate::Symbols),
-  (Meaning::Keys, DeclCandidate::Keys),
-  (Meaning::ModifierMap, DeclCandidate::ModMap),
-  (Meaning::ModMap, DeclCandidate::ModMap),
-  (Meaning::Modmap, DeclCandidate::ModMap),
-  (Meaning::Group, DeclCandidate::GroupCompat),
-  (Meaning::Shape, DeclCandidate::Shape),
-  (Meaning::Section, DeclCandidate::Section),
-  (Meaning::Text, DeclCandidate::Doodad(DoodadType::Text)),
-  (Meaning::Outline, DeclCandidate::Doodad(DoodadType::Outline)),
-  (Meaning::Solid, DeclCandidate::Doodad(DoodadType::Solid)),
-  (Meaning::Logo, DeclCandidate::Doodad(DoodadType::Logo)),
-  (Meaning::VirtualModifiers, DeclCandidate::Vmod),
-  (Meaning::Row, DeclCandidate::Row),
-  (Meaning::Overlay, DeclCandidate::Overlay),
-];
+const DECL_WORDS: Keywords<DeclCandidate> = Keywords {
+  words: &[
+    (Meaning::Interpret, DeclCandidate::Interpret),
+    (Meaning::Alias, DeclCandidate::KeyAlias),
+    (Meaning::Type, DeclCandidate::KeyType),
+    (Meaning::Key, DeclCandidate::Symbols),
+    (Meaning::Keys, DeclCandidate::Keys),
+    (Meaning::ModifierMap, DeclCandidate::ModMap),
+    (Meaning::ModMap, DeclCandidate::ModMap),
+    (Meaning::Modmap, DeclCandidate::ModMap),
+    (Meaning::Group, DeclCandidate::GroupCompat),
+    (Meaning::Shape, DeclCandidate::Shape),
+    (Meaning::Section, DeclCandidate::Section),
+    (Meaning::Text, DeclCandidate::Doodad(DoodadType::Text)),
+    (Meaning::Outline, DeclCandidate::Doodad(DoodadType::Outline)),
+    (Meaning::Solid, DeclCandidate::Doodad(DoodadType::Solid)),
+    (Meaning::Logo, DeclCandidate::Doodad(DoodadType::Logo)),
+    (Meaning::VirtualModifiers, DeclCandidate::Vmod),
+    (Meaning::Row, DeclCandidate::Row),
+    (Meaning::Overlay, DeclCandidate::Overlay),
+  ],
+};
 
 const ITEM_EXPECTED: &[Expected] = &[
   Expected::Nested(FLAGS_EXPECTED),
@@ -438,15 +446,6 @@ enum Next {
   Deliver(Spanned<Expr>),
 }
 
-fn named<T: Copy>(table: &[(Meaning, T)], meaning: Meaning) -> Result<Option<T>, Never> {
-  Ok(
-    table
-      .iter()
-      .find(|(name, _)| *name == meaning)
-      .map(|(_, found)| *found),
-  )
-}
-
 fn path_of(components: Vec<PathComponent>) -> Result<Path, Never> {
   Ok(match components.as_slice() {
     [PathComponent { ident, index: None }] => Path::One(ident.val),
@@ -545,11 +544,13 @@ pub(crate) fn snoop_ty_and_name(
   let default = flags
     .flags
     .iter()
-    .find(|f| f.flag == Flag::Default)
-    .map(|f| f.name.span);
+    .find_map(|f| match Equality::from(f.flag == Flag::Default) {
+      Equality::Equal => Some(f.name.span),
+      Equality::Unequal => None,
+    });
   let i = parser.parse_ident()?;
   let Ok(meaning) = parser.meaning_cache.get_case_insensitive(interner, i.val);
-  let Ok(item_type) = named(ITEM_TYPES, meaning);
+  let Ok(item_type) = ITEM_TYPES.get(meaning);
   let ty = match item_type {
     Some(ty) => ty,
     None => {
@@ -708,7 +709,7 @@ impl Parser<'_, '_, '_> {
     let Ok(meaning) = self
       .meaning_cache
       .get_case_insensitive(self.interner, i.val);
-    let Ok(item_type) = named(ITEM_TYPES, meaning);
+    let Ok(item_type) = ITEM_TYPES.get(meaning);
     Ok(match item_type {
       Some(CodeType::Keymap) => {
         let composite = self.parse_composite_map(i)?;
@@ -804,7 +805,7 @@ impl Parser<'_, '_, '_> {
     let Ok(meaning) = self
       .meaning_cache
       .get_case_insensitive(self.interner, ty.val);
-    let Ok(item_type) = named(ITEM_TYPES, meaning);
+    let Ok(item_type) = ITEM_TYPES.get(meaning);
     let ct = self.parse_config_item_type(ty, item_type)?;
     let lo = match flags.flags.first() {
       Some(f) => f.name.span.lo,
@@ -1121,7 +1122,7 @@ impl Parser<'_, '_, '_> {
     let Ok(meaning) = self
       .meaning_cache
       .get_case_insensitive(self.interner, name.val);
-    let Ok(flag) = named(FLAG_NAMES, meaning);
+    let Ok(flag) = FLAG_NAMES.get(meaning);
 
     Ok(flag.map(|found| (name, found)))
   }
@@ -1696,7 +1697,7 @@ impl Parser<'_, '_, '_> {
     }
 
     let Ok(meaning) = self.meaning_cache.get_case_insensitive(self.interner, i);
-    let Ok(word) = named(DECL_WORDS, meaning);
+    let Ok(word) = DECL_WORDS.get(meaning);
 
     Ok(match word {
       Some(candidate) => candidate,
@@ -2063,7 +2064,7 @@ impl Parser<'_, '_, '_> {
     let Ok(meaning) = self
       .meaning_cache
       .get_case_insensitive(self.interner, name.val);
-    let Ok(found) = named(MERGE_MODES, meaning);
+    let Ok(found) = MERGE_MODES.get(meaning);
 
     Ok(match found {
       Some(mode) => {

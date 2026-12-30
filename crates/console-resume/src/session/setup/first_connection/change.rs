@@ -37,6 +37,15 @@ effect_services! {
   }
 }
 
+#[doc = "Owner = one connection attempt owns the saved and preferred modes"]
+#[doc = "Lifetime = 1 turn per mode reply"]
+#[doc = "Cost = 1 compositor operation per turn"]
+#[doc = "Failure = restore the saved mode when verification fails"]
+#[doc = "Recovery = verify restoration before finishing"]
+#[doc = "Late events = handle only replies expected by the current phase"]
+#[doc = "Authorize Initialize by session driver -> ApplyPreferred"]
+#[doc = "Authorize Applied by compositor -> VerifyPreferred, VerifyRestore"]
+#[doc = "Authorize Ready by mode verifier -> Restore"]
 impl SingleEffectMachine for ModeChange {
   type Input = ();
   type State = State;

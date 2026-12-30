@@ -3,11 +3,13 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_kernel::files::Digest;
-use console_kernel::programs::{DocumentKind, Fault, Lifetime, Session, Started};
+use console_operating_system_consoleos_file_versions::Digest;
+use console_operating_system_consoleos_programs::{
+  DocumentKind, Execution, Fault, Lifetime, Session, Started,
+};
 
 pub fn open<D: Digest + Clone>(
-  session: &mut Session<D>,
+  session: &mut Session<D, Execution>,
   kind: DocumentKind,
 ) -> Result<Started, Fault> {
   let program = session.handler(kind)?;

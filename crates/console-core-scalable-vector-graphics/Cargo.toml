@@ -37,7 +37,7 @@ default = [
     "writer",
 ]
 memmap-fonts = ["console-core-font-database/memmap"]
-svgz = ["flate2", "dep:console-core-bounded-reads"]
+svgz = ["dep:console-core-deflate"]
 system-fonts = [
     "console-core-font-database/fs",
     "console-core-font-database/fontconfig",
@@ -76,15 +76,9 @@ optional = true
 [dependencies.console-core-uniform-resource-locators]
 path = "../console-core-uniform-resource-locators"
 
-[dependencies.console-core-bounded-reads]
-path = "../console-core-bounded-reads"
+[dependencies.console-core-deflate]
+workspace = true
 optional = true
-
-[dependencies.flate2]
-version = "1.1"
-features = ["rust_backend"]
-optional = true
-default-features = false
 
 [dependencies.console-core-font-database]
 path = "../console-core-font-database"
@@ -99,9 +93,8 @@ optional = true
 [dependencies.console-core-picture-sizes]
 path = "../console-core-picture-sizes"
 
-[dependencies.console-core-curve-geometry]
+[dependencies.kurbo]
 workspace = true
-features = ["std"]
 
 [dependencies.console-core-logging]
 workspace = true

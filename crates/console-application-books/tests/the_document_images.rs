@@ -2,7 +2,7 @@
 
 use console_application_books::library::FileName;
 use console_application_books::portable_document::{Scale, opened};
-use console_core_arithmetic::WithinLimitsMultiply;
+
 use console_core_atomic_writes::LocalFiles;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
@@ -54,24 +54,16 @@ fn jbig2_and_jpeg2000_document_images_keep_their_pixels() -> Result<(), Box<dyn 
   let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::fresh("books-mq-images"),
   )?;
-  let jbig2: Vec<u8> =
-    include_bytes!("../../console-core-black-and-white-images/tests/fixtures/template-0.pixels")
-      .iter()
-      .reject(|byte| **byte == b'\n')
-      .map(|byte| match byte {
-        b'1' => 0,
-        _white => 255,
-      })
-      .collect();
-  let jpeg2000: Vec<u8> = (0u8..16)
-    .flat_map(|y| {
-      (0u8..16).map(move |x| {
-        x.wrapping_mul(17)
-          .wrapping_add(y.wrapping_mul(29))
-          .wrapping_add(x.wrapping_mul(y).wrapping_mul(3))
-      })
-    })
-    .collect();
+  let result = check_images(&folder);
+  LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    &folder,
+  ))?;
+  result
+}
+
+fn check_images(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+  let Ok(jbig2) = black_and_white();
+  let Ok(jpeg2000) = grayscale();
 
   for (filter, depth, encoded, expected) in [
     (
@@ -96,17 +88,61 @@ fn jbig2_and_jpeg2000_document_images_keep_their_pixels() -> Result<(), Box<dyn 
 
     LocalFiles::run(console_core_atomic_writes::whole(&at, &bytes))?;
 
-    let document = console_core_atomic_writes::LocalFiles::run(opened(&at))?;
-    let drawn = document.drawn(0, Scale::Tall(16))?;
-    let pixels = drawn.ok_or("the document image was not drawn")?;
-
-    assert_eq!((pixels.width, pixels.height), (16, 16));
-    assert_eq!(pixels.bytes.len(), expected.len().within_limits_multiply(4));
-
-    for (pixel, gray) in pixels.bytes.as_chunks::<4>().0.iter().zip(expected) {
-      assert_eq!(*pixel, [gray, gray, gray, 255], "{filter}");
-    }
+    check_pixels(&at, filter, &expected)?;
   }
 
   Ok(())
+}
+
+fn black_and_white() -> Result<Vec<u8>, Never> {
+  let jbig2: Vec<u8> =
+    include_bytes!("../../console-core-black-and-white-images/tests/fixtures/template-0.pixels")
+      .iter()
+      .reject(|byte| **byte == b'\n')
+      .map(|byte| match byte {
+        b'1' => 0,
+        _white => 255,
+      })
+      .collect();
+  Ok(jbig2)
+}
+
+fn grayscale() -> Result<Vec<u8>, Never> {
+  let jpeg2000: Vec<u8> = (0u8..16)
+    .flat_map(|y| {
+      (0u8..16).map(move |x| {
+        x.wrapping_mul(17)
+          .wrapping_add(y.wrapping_mul(29))
+          .wrapping_add(x.wrapping_mul(y).wrapping_mul(3))
+      })
+    })
+    .collect();
+
+  Ok(jpeg2000)
+}
+
+fn check_pixels(
+  at: &std::path::Path,
+  filter: &str,
+  expected: &[u8],
+) -> Result<(), Box<dyn std::error::Error>> {
+  let document = LocalFiles::run(opened(at))?;
+  let drawn = document.drawn(0, Scale::Tall(16))?;
+  let pixels = drawn.ok_or("the document image was not drawn")?;
+
+  let rgba: Vec<u8> = expected
+    .iter()
+    .flat_map(|&gray| [gray, gray, gray, 255])
+    .collect();
+
+  match (
+    pixels.width,
+    pixels.height,
+    pixels.bytes.as_slice() == rgba.as_slice(),
+  ) {
+    (16, 16, true) => Ok(()),
+    _ => Err(Box::from(format!(
+      "{filter} did not preserve the 16 by 16 grayscale image"
+    ))),
+  }
 }

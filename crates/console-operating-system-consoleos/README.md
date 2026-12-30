@@ -5,6 +5,156 @@ its own memory manager, interrupt handlers, user-mode entry, framebuffer,
 xHCI keyboard and VirtIO block queue. No Linux kernel, shell, libc, rustix,
 display server or init system runs in the guest.
 
+## Native graphical launcher
+
+![ConsoleOS home screen captured at 1280 × 800 in QEMU](../../docs/consoleos-launcher.png)
+
+Tap a tile or use its shortcut. Editor and Reader keep separate text fields.
+Select Save in Editor to review a write. After granting access, select
+Editor in Reader to collect the receipt. Open in Reader asks for a separate
+one-time read grant. The [calculator](../../docs/consoleos-calculator.png)
+accepts taps and keyboard input. Home or Esc returns to the launcher.
+
+The [native launcher](../console-application-native-launcher/src/lib.rs)
+owns the state machine, layout and hit testing. It draws through the
+[`DrawingSurface` contract](../console-program-contract/src/services/desktop.rs).
+The [native display provider](../console-operating-system-consoleos-display/src/drawing.rs)
+binds it to the framebuffer. Firmware selects the installed session or
+the calculator preview at the [boot boundary](../console-operating-system-unified-extensible-firmware-interface/src/generation.rs).
+
+Backtick opens Controls. Use the arrows to select a tile, Enter to open
+it and Esc to return. Moving the selection repaints just the two affected
+tiles. Controls, the keyboard, Move, Game Mode, Audio, Packages and the
+status panels use the launcher's graphics. Navigation acknowledgements go
+to the serial log. Messages and errors appear below the panel. Covered
+launcher buttons ignore taps.
+
+The preview and displays smaller than 640 × 400 use text output.
+Sign-in and the browser have their own views.
+The launcher draws one full-screen view at a time. Independent graphical
+clients would also need buffer ownership, presentation and input routing
+across process boundaries.
+
+### Input delay
+
+Open **Settings → General → ConsoleOS VM → Input delay** on the host.
+Choose 0, 4, 8, 12 or 16 ms. The default is 0 ms. Saved choices including
+16 ms still take precedence. The Wayland viewer
+checks for changes once a second between interactions. Selecting 0 ms
+lets it check for a new frame immediately after a press. Further presses
+in a burst cannot postpone the first scheduled check.
+
+The setting affects the first frame request after a key press or tap.
+It leaves the input transport, key release timing and 1 ms limit unchanged.
+The viewer reads `consoleos-input-delay-ms` from
+[Console defaults](../console-defaults/README.md). Session startup imports the old
+single-value file when the key is missing. The viewer can still read it
+before migration. QEMU's own GTK, SDL and Cocoa windows manage their own
+refresh timing.
+
+### Scheduling
+
+In the two-vCPU Q35 VM, CPU 0 boots the guest and keeps ownership of input,
+foreground dispatch, rendering and presentation. Both virtual processors
+have the same advertised capabilities. Keeping the UI on the boot processor
+avoids transferring device and interrupt state. CPU 1 runs the preemptible
+background worker while a draft reply is pending. If startup times out,
+the guest commits to local idle turns and rejects late worker registration.
+QEMU services the VirtIO disk on a separate I/O thread. The host can move
+either vCPU between physical cores.
+
+The public image can accept keyboard and pointer events through a 64-slot
+queue in the shared display's control page. The runner waits for the guest
+to acknowledge the protocol before using it. Account images and older
+guests retain USB. The guest consumes at most one queued edge per idle
+turn and clears each consumed slot. Physical device reports take priority.
+
+The guest marks the shared framebuffer busy while drawing. It publishes
+the first and exclusive last pixel of the changed span. The runner compares
+and copies that span into the viewer snapshot when it sees consecutive
+generations. It retries an unstable read and takes a full frame after a
+missed update or on older guests. A screen change can still cover the
+entire display. The runner blanks its snapshot on the first frame request
+that observes a seat change or after 250 ms of continuously unstable reads.
+Recovery requires a stable full capture. The Wayland viewer accepts input
+while waiting for its single outstanding frame callback. The runner sends
+the first changed row and the exclusive end row with the shared snapshot.
+When the compositor releases a buffer, the viewer repairs all rows that
+buffer missed and reports only the latest damage to the compositor. A
+new buffer, a resize or expired history requires a complete copy. The
+viewer uses `wp_viewporter` for compositor scaling when available.
+Guest rendering remains software based.
+
+On Linux with a systemd user manager, the VM runner requests a transient
+scope with CPU weight 400 before starting QEMU and the viewer. This gives
+the group a larger share under contention without reserving CPU time.
+If the scope is unavailable, the runner continues with inherited scheduling.
+Set `CONSOLEOS_SCHEDULING=inherit` to skip the request.
+
+### Launch budget
+
+Run `just consoleos-launch-check` on a KVM host. The target is **under
+1 ms** for every measured transition. A single result at or above 1 ms
+fails the run. The same check runs under software emulation when KVM is
+unavailable. At 720 Hz a refresh takes about 1.39 ms. This software
+budget excludes physical input and scanout.
+The [test sequence](../console-development-tasks/examples/kernel-usb/distribution/window/latency.rs)
+uses a fresh copy of the installed image and runs three rounds in one VM.
+It covers keyboard and tablet input, app switches, permission prompts,
+the four status panels, display settings, controls and returns to Home.
+
+The timer starts before the viewer sends input and ends when the final
+changed 1280 × 800 frame is available from shared memory. The runner
+compares the changed pixels and requires a nonblank screen after the
+expected guest message. Each timing includes the configured delay and any CPU
+contention. The runner also reports host input submission, first observed
+change and final capture time. A package change shows a pending message
+while storage verifies the write. Only the final frame counts against the
+limit, even when the pending message appears earlier. The runner reads the
+preference once per run. By default the timer stops at capture.
+
+Add these options to `just consoleos-launch-check`.
+
+- `--usb` forces the USB comparison path. Put it first when combining options.
+- `--wayland` opens the real viewer and extends timing through its next
+  compositor frame callback. Keep the window visible during the test.
+  Boot, physical input and scanout remain outside the timer.
+- `--guest-load` switches to 174 transitions. Approve a save, check that
+  the CPU worker was preempted and resumed while Editor waited, then type,
+  scroll and switch apps for 21 rounds before collecting the receipt.
+  Setup and completion count toward the same limit.
+- `--stress` extends the guest-load sequence to 363 timed transitions.
+  Each round pairs installation with Files and launches Probe alongside
+  Calendar. It checks both acknowledgements, updates and removes the app,
+  and forces a browser allocation failure and renderer replacement.
+  The simultaneous key pairs use USB even when single events use the queue.
+  Combine either workload with `--wayland` to include the compositor.
+
+### Two-vCPU measurements
+
+These QEMU/KVM runs used 256 MiB of guest memory, a 1280 × 800 shared
+framebuffer, CPU weight 400 and a 0 ms viewer delay. The host was also
+compiling Rust crates. Each row represents one run under changing host load.
+All runs exceeded the strict 1 ms budget.
+
+| Workload | Under 1 ms | Median | 99th percentile | Slowest |
+|---|---:|---:|---:|---:|
+| Standard through capture | 25/168 | 10.80 ms | 30.03 ms | 45.37 ms |
+| USB comparison through capture | 0/168 | 13.88 ms | 61.37 ms | 75.59 ms |
+| Stress through capture | 18/363 | 14.15 ms | 113.65 ms | 135.74 ms |
+| Standard through Wayland callback | 0/168 | 34.10 ms | 76.12 ms | 87.13 ms |
+
+The 99th percentile uses nearest rank. Median host input submission was
+0.053 ms with the queue and 4.152 ms with USB. All 168 queue submissions
+took less than 1 ms. During stress, the median first change for 21 removals
+was 0.83 ms and the median final frame took 53.64 ms. The longest stress
+sample was a package update. In the Wayland run the median time from final
+capture to callback was 21.89 ms. These timings include host scheduling
+and QEMU and cannot isolate guest execution time.
+
+The [earlier measurements](../../docs/omarchy-consoleos-vm.md#scheduling-under-contention)
+used a different CPU configuration and budget.
+
 ## Quick test VM
 
 Run these commands from the repository root with Nix (nix-command and flakes),
@@ -23,7 +173,7 @@ The default test launches the selected Probe version, enters `12+34` over
 the USB keyboard, waits for Calculator to display a result and requires a
 clean guest exit. Run `just consoleos-check` to verify the actual digits on
 the framebuffer and check that calculations stay out of the serial log.
-Each run gets a new 33 MiB disk, one virtual CPU, 256 MiB of RAM and no
+Each run gets a new 33 MiB disk, two virtual CPUs, 256 MiB of RAM and no
 network. The window uses the same machine and discards edits on exit.
 Use `just consoleos-boot` below for persistent work.
 
@@ -42,8 +192,10 @@ It checks the disk, memory, QEMU binary, firmware, expected serial messages
 and machine arguments before restoring. An incompatible cache is rebuilt on a normal
 run and refused with `--reuse`. Treat this cache as trusted local build
 output. Never import someone else's VM memory. The runner only captures
-the fresh anonymous launcher before input and checks that boot left the
-disk unchanged. Test disks and serial logs live under `$TMPDIR` for the run.
+the fresh anonymous launcher before input. First boot may initialize the
+two home journals and their selectors. The runner checks the surrounding
+bytes and pairs the resulting disk with that exact memory snapshot.
+Test disks and serial logs live under `$TMPDIR` for the run.
 Failures print the end of the serial log.
 
 ### Configure packages
@@ -135,6 +287,13 @@ but omits expressions and answers, including when a locked session resumes.
 
 ## Persistent sessions and standalone images
 
+Use `just doctor consoleos` to check the build host and native dependency
+graph. `just package consoleos` builds an audited, compressed template.
+For a stopped single-user VM, `just consoleos-update-release` fetches and
+verifies a published build before switching generations. See
+[operating system releases](../../docs/console-releases.md) for the build
+list, prerequisites and rollback commands.
+
 From the repository root, use `just consoleos-image` for a fresh 33 MiB
 `target/consoleos/consoleos.img`. The build needs Rust with
 `x86_64-unknown-uefi` and the x86-64 GNU ELF toolchain. Calculator is a
@@ -185,8 +344,13 @@ This mode has no network adapter. On a Linux host with Wayland and a
 headless build of QEMU, the launcher opens the project's
 [guest display](../console-draw-surface/examples/guest-display.rs).
 Use `CONSOLEOS_DISPLAY=wayland just consoleos-accounts` to select this
-viewer explicitly. It reads frames through a private QEMU monitor pipe
-and anonymous host memory. The guest still draws its own framebuffer.
+viewer explicitly. The launcher supplies a private 4 MiB fixed-size
+memory file through QEMU's `ivshmem-plain` device. The guest draws its
+1280 × 800 framebuffer there after acknowledging the display format.
+Firmware and older guests still use VGA capture. The viewer receives only
+pixel data and sends input over private pipes. Only the runner writes the
+input queue on the host. Rebuild prepared launchers
+after changing the virtual display device.
 This viewer also provides the isolated Ethernet fixture described below.
 Shift+F6 toggles its link. F6 requests a new token. Shift+F9 presses the
 virtual power button on the two-account image. The automated device
@@ -242,9 +406,15 @@ Calculator enters user mode for each evaluation. The HTML renderer runs
 with a separate address space and an allocation budget. The [editor,
 reader and storage process](../console-operating-system-unified-extensible-firmware-interface/src/userspace/scheduled/desktop.rs)
 run in private ring-3 mappings. The supervisor copies bounded requests,
-owns the disk and caches visible text for repainting. Disk I/O is
-synchronous. The reply waits while the reader runs and a busy task is
-preempted. F8 faults and reaps the storage process before replacement.
+owns the disk and caches visible text for repainting. After mount, the
+desktop reads confirmed records from memory. Drafts, package changes,
+directories and settings use one outstanding replacement at a time.
+The session checks one queue completion per turn after input and drawing.
+Only a flushed, verified readback publishes the new record. Concurrent
+writes and reads of the pending record report unavailable. The draft
+reply waits for Editor focus. F8 can replace the storage process once
+the write completes. Boot, test program and removable media reads can
+still wait for devices.
 The terminal, worker and Probe each have a separate address space. The
 terminal runs fixed test programs. A command shell is still missing.
 The separate `just kernel-session`
@@ -253,19 +423,82 @@ service with real preemption, channel credits and process grants. Its
 [serial permission prompts](../../docs/architecture/application-permissions.md#native-kernel-and-user-space)
 are specific to that experiment.
 
+### How the native session saves a document
+
+The [scheduler](../console-operating-system-unified-extensible-firmware-interface/src/userspace/scheduled/storage.rs)
+accepts a mounted service with a permission contract. The standalone
+scheduling check uses a volatile record. A failed mount stops the session.
+The installed desktop uses the separate queue described above.
+
+After permission review the storage process asks to commit a document.
+Each attempt starts a [filesystem](../console-operating-system-unified-extensible-firmware-interface/native-storage/filesystem.rs)
+and a [block driver](../console-operating-system-unified-extensible-firmware-interface/native-storage/block_driver.rs)
+in separate user processes with private page tables and job budgets.
+The [block channel](src/block_channel.rs) permits one request at a time,
+charges for the message and up to one 512-byte sector, and checks both
+endpoints. The driver proposes commands for two volume-relative sectors.
+The supervisor validates each command against the outstanding request and
+owns device registers, DMA buffers, and physical sector translation.
+
+A new publication reads the vacant selector, writes and flushes the body,
+then writes and flushes the selector. Cancellation refunds channel credit.
+A write may already have reached the disk. Recovery checks the selected
+body and confirms it with a flush. The [receipt schema](src/publication/record.rs)
+checks the retained 16 bytes. Replacement verifies the reopened document
+before reconnecting the client. [Channel tests](tests/the_block_channel.rs)
+cover lost replies, backpressure and expired grants.
+
+The [document transfer contract](../console-program-contract/src/services/document_transfer.rs)
+requires explicit consent and a matching reopened revision and payload.
+The QEMU adapter offers one eight-byte echo to its local gateway on a
+subsequent boot. Denial skips network startup. Approval retires storage
+before reusing the two private address spaces for the protocol service and
+link driver. These tasks run on demand with bounded turns. The experiment
+does not establish independent progress during device stalls or physical
+DMA isolation. See [the isolation design notes](isolation.md).
+
+Run `just kernel-session` for the offline cases. To test initial publication,
+approved transfer and refusal on Linux with QEMU and OVMF, run these
+commands in order. Other firmware builds can replace the same EFI file.
+
+```sh
+package=console-operating-system-unified-extensible-firmware-interface
+cargo build --locked --release --target x86_64-unknown-uefi \
+  -p "$package" --features native-session,native-network
+CONSOLE_CONNECTED_EFI="$PWD/target/x86_64-unknown-uefi/release/console-kernel.efi" \
+  TMPDIR="${TMPDIR:-/var/tmp}" \
+  cargo test --locked -p "$package" --test the_connected_session -- --ignored
+```
+
 ## Storage and recovery
 
 The MBR is followed by a seat record and a layout marker. Sectors 8–15
 hold preferences and drafts for two users. Calculator occupies 16–23.
-Probe occupies 24–27, user directories 28–31, display settings 32–35
-and layout checkpoints 36–39. Each account
-has four file slots with 26-byte UTF-8 paths and up to 80 data bytes per
-file. Only a pinned, two-part Unix ar fixture can be extracted. The FAT16 EFI partition starts
-at sector 2048. Each record alternates slots. A sequence and its data
+Probe occupies 24–27, legacy directories 28–31, display settings 32–35
+and layout checkpoints 36–39. The FAT16 EFI partition starts at sector 2048.
+Preferences, drafts, Probe, display and layout use alternating slots. A sequence and its data
 share one checksummed sector. The draft's sequence is the save ID. Its
 single writer may retry the latest exact save. The loader rejects damaged
 records and invalid histories. This assumes sector atomicity and honest
 flush completion. A torn sector may require recovery.
+
+The `APPS0005` layout stores a fresh installation prefix in sector 80,
+mount selectors in 81 and 82, and separate journals in 88–343 and 344–599.
+The prefix and seat number identify a volume. The journal assigns immutable
+item IDs within it. On first boot the loader copies the legacy directories
+and leaves the original sectors intact. An interrupted import resumes before
+login. Once active, each volume replays only its journal. The loader refuses
+damaged or missing selectors beside existing volume data.
+
+The [boot file manager](src/filesystem/folders.rs) accepts four files per
+account, 26-byte UTF-8 paths and 80 bytes per file. Before submitting an
+edit it checks names, available slots and lengths under the current read
+grants. Only a listing needs the compact directory representation. Extraction
+reads and verifies the pinned, two-part Unix ar fixture. The versioned
+filesystem resolves conflicts and applies each edit. Moves retain identity,
+while copies and recreated names get fresh IDs. Each change appends a record
+and consumes journal space. There is no reclamation yet. When full, the
+service refuses further edits.
 
 Rebuilding leaves the session on its installed generation. With QEMU stopped,
 `just consoleos-update` stages a complete new disk, copies the private sectors, checks readback and switches by atomic rename. `just consoleos-rollback`

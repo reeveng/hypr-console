@@ -99,7 +99,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use console_core_time::Duration;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_compositor::events::CompositorEvent;
 use console_compositor::setup::DisplayLock;
@@ -115,7 +115,7 @@ use console_core_external_programs::{LocalPrograms, Programs};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_core_state_machine::Machine;
+use console_core_state_machine::MultiEffectMachine;
 use console_core_time::MonotonicClock;
 use console_events_client::subscription::{LocalSubscriptions, Received, Subscriber};
 use console_program_contract::EventGroup;
@@ -524,10 +524,13 @@ struct WindowWrites {
   signature: Option<u64>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, console_core_words::Words)]
 enum CheckpointReason {
+  #[words(label = "periodic")]
   Periodic,
+  #[words(label = "layout_changed")]
   LayoutChanged,
+  #[words(label = "window_closed")]
   WindowClosed,
 }
 
@@ -542,10 +545,15 @@ pub struct CheckpointObservation {
   content: SnapshotChange,
 }
 
+#[derive(console_core_words::Words)]
 enum SnapshotChange {
+  #[words(label = "first")]
   First,
+  #[words(label = "unchanged")]
   Same,
+  #[words(label = "changed")]
   Different,
+  #[words(label = "unwritten")]
   Unwritten,
 }
 
@@ -562,44 +570,16 @@ impl SnapshotChange {
   }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, console_core_words::Words)]
 enum CheckpointOutcome {
+  #[words(label = "saved")]
   Saved,
+  #[words(label = "no_windows")]
   NoWindows,
+  #[words(label = "ending")]
   Ending,
+  #[words(label = "failed")]
   Failed,
-}
-
-impl CheckpointReason {
-  fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Periodic => "periodic",
-      Self::LayoutChanged => "layout_changed",
-      Self::WindowClosed => "window_closed",
-    })
-  }
-}
-
-impl CheckpointOutcome {
-  fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Saved => "saved",
-      Self::NoWindows => "no_windows",
-      Self::Ending => "ending",
-      Self::Failed => "failed",
-    })
-  }
-}
-
-impl SnapshotChange {
-  fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::First => "first",
-      Self::Same => "unchanged",
-      Self::Different => "changed",
-      Self::Unwritten => "unwritten",
-    })
-  }
 }
 
 fn recorded_checkpoint(

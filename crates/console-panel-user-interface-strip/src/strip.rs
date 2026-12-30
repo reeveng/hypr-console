@@ -147,10 +147,10 @@ impl Control {
   pub fn colors(self, colors: &Wearing) -> Result<(Oklch, Oklch), Never> {
     let Ok(recessed) = Surface::Recessed.color(colors);
     let (fill, role) = match self {
-      Self::Ready => (recessed, Ink::Text),
-      Self::Primary | Self::Focused => (colors.pink, Ink::OnAccent),
-      Self::Unavailable => (recessed, Ink::Disabled),
-      Self::Loading => (colors.fill, Ink::Text),
+      Self::Ready => (recessed, Ink::TEXT),
+      Self::Primary | Self::Focused => (colors.pink, Ink::ON_ACCENT),
+      Self::Unavailable => (recessed, Ink::DISABLED),
+      Self::Loading => (colors.fill, Ink::TEXT),
     };
     let Ok(ink) = role.color(colors);
 
@@ -258,8 +258,7 @@ pub fn centred(
 pub fn control(
   at: Point<i32>,
   size: Size<u32>,
-  said: &str,
-  measured: Size<u32>,
+  (said, measured): (&str, Size<u32>),
   state: Control,
   colors: &Wearing,
 ) -> Result<(Panel, Text), Never> {
@@ -300,7 +299,7 @@ pub fn paint_control(
     },
     &face,
   );
-  let Ok((panel, words)) = control(area.origin, size, &visible, measured, state, colors);
+  let Ok((panel, words)) = control(area.origin, size, (&visible, measured), state, colors);
   shapes.extend([Shape::Panel(panel), Shape::Text(words)]);
   Ok(())
 }
@@ -326,9 +325,7 @@ impl TabFace {
 pub fn tab_shapes(
   shapes: &mut Vec<Shape>,
   cell: Panel,
-  said: &str,
-  measured: Size<u32>,
-  font: Font,
+  (said, measured, font): (&str, Size<u32>, Font),
   state: TabFace,
   colors: &Wearing,
 ) -> Result<(), Never> {
@@ -410,7 +407,7 @@ pub fn paint_tab(
     fill: colors.panel,
     edge: Edge::None,
   };
-  tab_shapes(shapes, panel, &visible, measured, font, state, colors)
+  tab_shapes(shapes, panel, (&visible, measured, font), state, colors)
 }
 
 pub struct Header<'a, A> {
@@ -716,25 +713,31 @@ pub fn switched(tabs: u32, from: Stop, motion: TabMotion) -> Result<Option<u32>,
     Some(many) => many,
     None => return Ok(None),
   };
-  let last = tabs.within_limits_subtract(1);
-  let at = match (from, motion) {
-    (_, TabMotion::Number(number)) => {
-      return Ok(number.checked_sub(1).reject(|index| *index >= tabs));
-    }
-    (Stop::Outside, TabMotion::Next) => last,
-    (Stop::Outside, TabMotion::Previous(_)) => 0,
-    (Stop::Tab(index), TabMotion::Next | TabMotion::Previous(_)) => index.min(last),
-  };
-  let offset = match motion {
-    TabMotion::Next => 1,
-    TabMotion::Previous(count) => tabs.within_limits_subtract(count % many),
-    TabMotion::Number(_) => return Ok(None),
+  let (start, offset) = match motion {
+    TabMotion::Number(number) => return Ok(number.checked_sub(1).reject(|index| *index >= tabs)),
+    TabMotion::Next => (tabs.within_limits_subtract(1), 1),
+    TabMotion::Previous(count) => (0, tabs.within_limits_subtract(count % many)),
   };
 
-  let wrapped =
-    u64::from(at).within_limits_add(u64::from(offset)) % std::num::NonZeroU64::from(many);
-  let Ok(index) = fitted::<u64, u32>(wrapped);
-  Ok(Some(index))
+  from.shift(many, (start, offset))
+}
+
+impl Stop {
+  fn shift(
+    self,
+    many: std::num::NonZeroU32,
+    (start, offset): (u32, u32),
+  ) -> Result<Option<u32>, Never> {
+    let at = match self {
+      Self::Outside => start,
+      Self::Tab(index) => index.min(many.get().within_limits_subtract(1)),
+    };
+
+    let wrapped =
+      u64::from(at).within_limits_add(u64::from(offset)) % std::num::NonZeroU64::from(many);
+    let Ok(index) = fitted::<u64, u32>(wrapped);
+    Ok(Some(index))
+  }
 }
 
 #[cfg(test)]
@@ -755,6 +758,12 @@ mod switching {
     assert_eq!(switched(3, Stop::Tab(1), TabMotion::Number(3)), Ok(Some(2)));
     assert_eq!(switched(3, Stop::Tab(1), TabMotion::Number(4)), Ok(None));
     assert_eq!(switched(0, Stop::Outside, TabMotion::Next), Ok(None));
+    assert_eq!(switched(3, Stop::Outside, TabMotion::Next), Ok(Some(0)));
+    assert_eq!(
+      switched(3, Stop::Outside, TabMotion::Previous(1)),
+      Ok(Some(2))
+    );
+    assert_eq!(switched(3, Stop::Tab(99), TabMotion::Next), Ok(Some(0)));
   }
 }
 
@@ -849,7 +858,7 @@ mod chrome {
       let Ok(()) = paint_tab(&mut shapes, area, "Tab", state, &colors);
       assert!(matches!(
         shapes.as_slice(),
-        [Shape::Panel(panel), Shape::Text(label)] if panel.fill == fill && label.ink == ink
+        [Shape::Panel(panel), Shape::Text(label)] if (panel.fill, label.ink) == (fill, ink)
       ));
     }
 
@@ -871,9 +880,10 @@ mod chrome {
       width: 48,
       height: 18,
     };
-    let Ok((loading, label)) = control(at, size, "Loading…", measured, Control::Loading, &colors);
+    let Ok((loading, label)) =
+      control(at, size, ("Loading…", measured), Control::Loading, &colors);
     let Ok((unavailable, disabled)) =
-      control(at, size, "Open", measured, Control::Unavailable, &colors);
+      control(at, size, ("Open", measured), Control::Unavailable, &colors);
     assert_eq!((loading.fill, label.ink), (colors.fill, colors.text));
     assert_eq!(
       (unavailable.fill, disabled.ink),

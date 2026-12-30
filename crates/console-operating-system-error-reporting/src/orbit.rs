@@ -147,14 +147,20 @@ impl Destination {
   fn parse(dsn: &str) -> io::Result<Self> {
     let parsed = Url::parse(dsn).or_else(|_invalid| invalid_dsn())?;
     let key = parsed.username().to_string();
-    let allowed = parsed.scheme() == "https"
-      && parsed.has_host()
-      && parsed.path().trim_end_matches('/') == "/errors/1"
-      && parsed.password().is_none()
-      && parsed.query().is_none()
-      && parsed.fragment().is_none()
-      && !key.is_empty()
-      && key.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let allowed = match (
+      parsed.scheme(),
+      parsed.has_host(),
+      parsed.path().trim_end_matches('/'),
+      parsed.password(),
+      parsed.query(),
+      parsed.fragment(),
+      key.as_bytes(),
+    ) {
+      ("https", true, "/errors/1", None, None, None, public_key @ [_, ..]) => {
+        public_key.iter().all(u8::is_ascii_hexdigit)
+      }
+      _ => false,
+    };
     let mut endpoint = match allowed.then_some(parsed) {
       Some(verified) => verified,
       None => return invalid_dsn(),
@@ -294,9 +300,10 @@ fn private_directory(directory: &Path) -> io::Result<()> {
     directory,
   ))?;
 
-  let private = metadata.is_dir()
-    && metadata.mode() & 0o077 == 0
-    && metadata.uid() == rustix::process::geteuid().as_raw();
+  let private = match (metadata.is_dir(), metadata.mode() & 0o077) {
+    (true, 0) => metadata.uid() == rustix::process::geteuid().as_raw(),
+    _ => false,
+  };
 
   private.then_some(()).ok_or_else(|| {
     io::Error::new(
@@ -366,7 +373,7 @@ fn save(directory: &Path, envelope: &[u8], services: &mut impl OrbitServices) ->
 )]
 static OUTBOX: OnceLock<Option<Outbox>> = OnceLock::new();
 
-pub(super) fn keep(
+pub fn keep(
   level: super::ReportLevel,
   module: &str,
   message: fmt::Arguments<'_>,

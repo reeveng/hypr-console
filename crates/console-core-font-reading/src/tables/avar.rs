@@ -1,6 +1,7 @@
 //! The [Axis Variations](https://docs.microsoft.com/en-us/typography/opentype/spec/avar) table
 
 use super::variations::{DeltaSetIndexMap, ItemVariationStore};
+use console_core_schema::{Identity, Schema};
 
 include!("../../../../generated/console-core-font-reading/generated_avar.rs");
 
@@ -40,6 +41,14 @@ impl AxisMapping {
     })
   }
 
+  fn duplicate_marker(self, adjacent: Self, limit: Fixed) -> Result<Option<Self>, Never> {
+    Identity::<[Fixed; 3]>::SCHEMA.when_equivalent(
+      &[self.from, self.to, adjacent.from],
+      &[limit; 3],
+      || self,
+    )
+  }
+
   fn extrapolate(self, coordinate: Fixed) -> Result<Fixed, Never> {
     Ok(coordinate - self.from + self.to)
   }
@@ -65,11 +74,10 @@ fn apply_segment_map(maps: &[AxisValueMap], coordinate: Fixed) -> Result<Fixed, 
       };
       let Ok(second_coordinate) = AxisMapping::read(second);
 
-      let duplicates_lower_marker = (&lower.from, &lower.to, &second_coordinate.from)
-        == (&negative_limit, &negative_limit, &negative_limit);
+      let Ok(marker) = lower.duplicate_marker(second_coordinate, negative_limit);
 
-      match duplicates_lower_marker.then_some(lower) {
-        Some(marker) => (Some(marker), rest),
+      match marker {
+        Some(boundary) => (Some(boundary), rest),
         None => (None, maps),
       }
     }
@@ -90,11 +98,10 @@ fn apply_candidates(
       let Ok(upper) = AxisMapping::read(last);
       let Ok(previous_coordinate) = AxisMapping::read(previous);
 
-      let duplicates_upper_marker = (&upper.from, &upper.to, &previous_coordinate.from)
-        == (&positive_limit, &positive_limit, &positive_limit);
+      let Ok(marker) = upper.duplicate_marker(previous_coordinate, positive_limit);
 
-      match duplicates_upper_marker.then_some(rest) {
-        Some(without_upper_marker) => without_upper_marker,
+      match marker {
+        Some(_) => rest,
         None => without_lower_marker,
       }
     }
@@ -116,20 +123,18 @@ fn apply_segment_map_with_candidates(
 }
 
 fn exact_coordinate(maps: &[AxisValueMap], coordinate: Fixed) -> Result<Option<Fixed>, Never> {
-  let matches_coordinate = |mapping: &AxisMapping| mapping.from == coordinate;
-  let mut matching = maps
-    .iter()
-    .map(|record| {
-      let Ok(mapping) = AxisMapping::read(record);
-
-      mapping
-    })
-    .skip_while(|mapping| !matches_coordinate(mapping))
-    .take_while(matches_coordinate);
-  let first = match matching.next() {
-    Some(first) => first,
+  let at_coordinate = |record: &AxisValueMap| {
+    let Ok(mapping) = AxisMapping::read(record);
+    let Ok(found) =
+      Identity::<Fixed>::SCHEMA.when_equivalent(&mapping.from, &coordinate, || mapping);
+    found
+  };
+  let mut records = maps.iter();
+  let first = match records.find_map(at_coordinate) {
+    Some(mapping) => mapping,
     None => return Ok(None),
   };
+  let mut matching = records.map_while(at_coordinate);
   let second = match matching.next() {
     Some(second) => second,
     None => return Ok(Some(first.to)),
@@ -146,14 +151,17 @@ fn exact_coordinate(maps: &[AxisValueMap], coordinate: Fixed) -> Result<Option<F
   };
 
   use core::cmp::Ordering;
-  Ok(Some(match coordinate.cmp(&Fixed::ZERO) {
+  let Ok(direction) = Identity::<Fixed>::SCHEMA.compare(&coordinate, &Fixed::ZERO);
+  Ok(Some(match direction {
     Ordering::Less => last.to,
     Ordering::Greater => first.to,
     Ordering::Equal => {
       let Ok(first_abs) = first.to.abs();
       let Ok(last_abs) = last.to.abs();
 
-      match first_abs.cmp(&last_abs) {
+      let Ok(distance) = Identity::<Fixed>::SCHEMA.compare(&first_abs, &last_abs);
+
+      match distance {
         Ordering::Less => first.to,
         Ordering::Equal | Ordering::Greater => last.to,
       }
@@ -171,7 +179,9 @@ fn interpolate_coordinate(
   for record in maps {
     let Ok(next) = AxisMapping::read(record);
 
-    match coordinate.cmp(&next.from) {
+    let Ok(order) = Identity::<Fixed>::SCHEMA.compare(&coordinate, &next.from);
+
+    match order {
       core::cmp::Ordering::Less => {
         return match preceding {
           Some(before) => before.interpolate(next, coordinate),

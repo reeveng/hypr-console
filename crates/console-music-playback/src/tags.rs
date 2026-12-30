@@ -312,17 +312,21 @@ fn gathered(tag: &Tag, into: &mut Vec<(String, String)>) -> Result<(), Never> {
   for item in &tag.items {
     let Ok(name) = named(item.key);
 
-    let (name_3, said) = match name {
-      Some(name_2) => (name_2, &item.text),
+    let label = match name {
+      Some(label) => label,
       None => continue,
     };
 
-    let said_2 = said.split_whitespace().collect::<Vec<&str>>().join(" ");
+    let text = item.text.split_whitespace().collect::<Vec<_>>().join(" ");
 
-    found.extend(
-      (!said_2.is_empty() && had.insert(name_3.to_string()))
-        .then(|| (name_3.to_string(), said_2)),
-    );
+    match text.as_str() {
+      "" => continue,
+      _ => found.extend(
+        had
+          .insert(label.to_string())
+          .then(|| (label.to_string(), text)),
+      ),
+    }
   }
 
   found.sort();

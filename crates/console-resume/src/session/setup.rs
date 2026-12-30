@@ -2,11 +2,11 @@
 //! identify the current compositor's outputs and never go into the setup file.
 
 use console_core_iteration::reject::*;
-use console_core_time::Duration;
+use console_core_time::{Duration, ElapsedTime};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_compositor::setup::{
   Mode, ModeMatch, Output, OutputFocus, OutputRule, OutputScale, Outputs, RefreshHertz,
@@ -291,13 +291,14 @@ impl Live {
           )
         };
         let serial = output.serial.trim();
-        let unique = !serial.is_empty()
-          && serial != "0"
-          && outputs
+        let unique = match serial {
+          "" | "0" => false,
+          _ => outputs
             .iter()
             .reject(|item| !same_panel(item))
             .nth(1)
-            .is_none();
+            .is_none(),
+        };
         Display {
           make: super::SavedText(output.make.clone()),
           model: super::SavedText(output.model.clone()),
@@ -535,7 +536,7 @@ impl Watcher {
   ) -> Result<(), Unresumed> {
     let since_sample = self
       .last_sample
-      .map_or(SAMPLE_EVERY, |last| now.duration_since(last));
+      .map_or(SAMPLE_EVERY, |last| now.time_since_or_zero(last));
 
     match since_sample.cmp(&SAMPLE_EVERY) {
       Ordering::Less => return Ok(()),
@@ -974,7 +975,13 @@ impl Profile {
 
     match focused {
       Some(output) => {
-        let needs_focus = !operations.is_empty() || output.focused == OutputFocus::Unfocused;
+        let needs_focus = !matches!(
+          (
+            operations.is_empty(),
+            output.focused != OutputFocus::Unfocused
+          ),
+          (true, true)
+        );
         operations
           .extend(needs_focus.then_some(Operation::FocusMonitor(output.connector.as_str())));
       }
@@ -989,12 +996,12 @@ fn mirror_sources<'a>(
   rules: &[OutputRule<'a>],
 ) -> Result<(Vec<OutputRule<'a>>, Vec<OutputRule<'a>>), Never> {
   let duplicated: BTreeSet<_> = rules.iter().flat_map(|rule| rule.mirror).collect();
-  Ok(
-    rules
-      .iter()
-      .copied()
-      .partition(|rule| rule.mirror.is_none() && duplicated.contains(rule.connector)),
-  )
+  Ok(rules.iter().copied().partition(|rule| {
+    matches!(
+      (&rule.mirror, duplicated.contains(rule.connector)),
+      (None, true)
+    )
+  }))
 }
 
 impl Screen {
@@ -1050,7 +1057,7 @@ impl Geometry {
     let dimensions = [self.mode.0, self.mode.1].into_iter().all(|size| size > 0);
     let rates = [f64::from(self.refresh), f64::from(self.scale)]
       .into_iter()
-      .all(|value| value.is_finite() && value > 0.0);
+      .all(|value| matches!((value.is_finite(), value > 0.0), (true, true)));
 
     Ok(match ModeValidity::from(dimensions) {
       ModeValidity::Valid => match ModeValidity::from(rates) {

@@ -209,10 +209,10 @@ fn read_buffer(name: &str, entry: &Passwd, buffer: &[u8]) -> io::Result<Option<P
 }
 
 fn account_path(buffer: &[u8], text: *const c_char) -> io::Result<PathBuf> {
-  match PointerState::from(text.is_null()) {
-    PointerState::Null => Ok(PathBuf::new()),
-    PointerState::NonNull => {
-      let text_bytes = foreign::text_at(buffer, text)?;
+  match std::ptr::NonNull::new(text.cast_mut()) {
+    None => Ok(PathBuf::new()),
+    Some(pointer) => {
+      let text_bytes = foreign::text_at(buffer, pointer.as_ptr())?;
 
       Ok(PathBuf::from(OsStr::from_bytes(text_bytes.to_bytes())))
     }
@@ -464,20 +464,6 @@ fn terminal_request(console: &File, request: TerminalRequest) -> io::Result<()> 
   checked(result)
 }
 
-enum PointerState {
-  Null,
-  NonNull,
-}
-
-impl ::core::convert::From<bool> for PointerState {
-  fn from(null: bool) -> Self {
-    match null {
-      true => Self::Null,
-      false => Self::NonNull,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -486,8 +472,10 @@ mod tests {
   fn account_paths_preserve_the_bytes_that_nss_returned() -> io::Result<()> {
     let bytes = b"/home/name\xff\0";
     let path = account_path(bytes, bytes.as_ptr().cast())?;
+    let absent = account_path(bytes, std::ptr::null())?;
 
     assert_eq!(path.as_os_str().as_bytes(), b"/home/name\xff");
+    assert_eq!(absent, PathBuf::new());
 
     Ok(())
   }

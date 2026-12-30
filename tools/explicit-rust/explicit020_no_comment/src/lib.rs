@@ -183,7 +183,8 @@ fn allowed(run: &Run) -> bool {
     match run.style {
         Some(DocStyle::Inner) => true,
         Some(DocStyle::Outer) => false,
-        None => run.said.starts_with("//") && run.said.contains("SAFETY:"),
+        None => run.said.starts_with("//") && (run.said.contains("SAFETY:")
+            || run.said.starts_with("// SAFETY REVIEW: owner=")),
     }
 }
 
@@ -199,7 +200,7 @@ fn line_comment_fix(text: &str, run: &Run) -> Option<(u32, u32, String)> {
     // Leave legal notices and tool directives intact as well.
     let lower = comments.to_ascii_lowercase();
     if [
-        "safety:", "copyright", "spdx", "license", "licence", "(c)",
+        "safety:", "safety review:", "copyright", "spdx", "license", "licence", "(c)",
         "©", "all rights reserved", "redistribution", "this source code form",
         "permission is hereby granted", "rustfmt",
         "cbindgen", "compiletest", "run-rustfix", "//@", "//~",

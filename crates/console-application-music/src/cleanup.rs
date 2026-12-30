@@ -54,7 +54,7 @@ impl<'a> Reconciliation<'a> {
     )
   }
 
-  pub fn catalog<'b>(
+  pub fn catalogue<'b>(
     &'b self,
     songs: &'b [Song],
   ) -> Result<impl Iterator<Item = &'b Song>, Never> {
@@ -122,15 +122,9 @@ impl<'a> Reconciliation<'a> {
     let Ok(old) = albums::groups(previous);
 
     for album in old {
-      let gone = match retained.get(&album.key) {
-        Some(_retained) => false,
-        None => album
-          .tracks
-          .iter()
-          .all(|song| removed.contains(song.path.as_path())),
-      };
+      let Ok(obsolete) = removed_cover(album, &retained, removed);
 
-      match gone.then_some(album.key) {
+      match obsolete {
         Some(key) => {
           album_art::forget(&key).run(&mut (LocalPlaces, LocalFiles))?;
         }
@@ -140,6 +134,22 @@ impl<'a> Reconciliation<'a> {
 
     Ok(())
   }
+}
+
+fn removed_cover(
+  album: albums::Album<'_>,
+  retained: &BTreeSet<albums::Key>,
+  removed: &BTreeSet<&Path>,
+) -> Result<Option<albums::Key>, Never> {
+  let gone = match retained.get(&album.key) {
+    Some(_retained) => false,
+    None => album
+      .tracks
+      .iter()
+      .all(|song| removed.contains(song.path.as_path())),
+  };
+
+  Ok(gone.then_some(album.key))
 }
 
 #[must_use]

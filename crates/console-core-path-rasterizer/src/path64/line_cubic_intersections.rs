@@ -1,6 +1,6 @@
+use console_core_curve_geometry::bezier;
 use console_core_never::Never;
 use console_core_paths::ScalarProximity;
-use kurbo::bezier;
 
 use super::{
   Scalar64,
@@ -11,10 +11,9 @@ use super::{
 
 pub fn intersect(cubic: &Cubic64, intercept: AxisIntercept) -> Result<Parameters, Never> {
   let Ok(axis) = cubic.axis_coordinates(intercept.axis);
-  let Ok(roots) = unit_roots(bezier::cubic_intercept_coefficients(
-    axis,
-    intercept.position,
-  ));
+  let Ok(coefficients) =
+    bezier::cubic_intercept_coefficients(axis, bezier::Intercept(intercept.position));
+  let Ok(roots) = unit_roots(coefficients);
 
   for &parameter in &roots {
     let Ok(point) = cubic.point_at(parameter);

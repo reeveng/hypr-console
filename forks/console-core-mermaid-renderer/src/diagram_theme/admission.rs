@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::assets::FontCatalog;
+use super::assets::FontCatalogue;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
@@ -105,7 +105,7 @@ impl std::fmt::Display for ThemeCapability {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum TextLayoutCapability {
-    CatalogBinding,
+    CatalogueBinding,
     UnicodeClusterFallback,
     OpenTypeShaping,
     Direction,
@@ -117,7 +117,7 @@ pub enum TextLayoutCapability {
 
 impl TextLayoutCapability {
     pub const ALL: &'static [Self] = &[
-        Self::CatalogBinding,
+        Self::CatalogueBinding,
         Self::UnicodeClusterFallback,
         Self::OpenTypeShaping,
         Self::Direction,
@@ -130,7 +130,7 @@ impl TextLayoutCapability {
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
-            Self::CatalogBinding => "catalog-binding",
+            Self::CatalogueBinding => "catalog-binding",
             Self::UnicodeClusterFallback => "unicode-cluster-fallback",
             Self::OpenTypeShaping => "opentype-shaping",
             Self::Direction => "direction",
@@ -624,7 +624,7 @@ pub(crate) fn resolve_theme_admission(
     font_sources: &FontSourcePolicy,
     portability: ThemePortabilityRequirement,
     requirements: &ThemeRequirements,
-    catalog: &FontCatalog,
+    catalogue: &FontCatalogue,
 ) -> Result<ResolvedThemeAdmission, ThemeAdmissionError> {
     match requirements
         .required_capabilities
@@ -649,7 +649,7 @@ pub(crate) fn resolve_theme_admission(
     Ok(ResolvedThemeAdmission {
         host_allowed_capabilities: requirements.required_capabilities.clone(),
         host_allowed_text_capabilities: requirements.required_text_capabilities.clone(),
-        font_sources: font_sources.restrict_to(catalog.available_sources())?,
+        font_sources: font_sources.restrict_to(catalogue.available_sources())?,
         portability,
         trusted_lanes: admission.trusted_lanes.clone(),
     })
@@ -753,13 +753,13 @@ mod tests {
         admission: &ThemeAdmissionPolicy,
         requirements: &ThemeRequirements,
     ) -> Result<ResolvedThemeAdmission, ThemeAdmissionError> {
-        let catalog = FontCatalog::system_fonts();
+        let catalogue = FontCatalogue::system_fonts();
         resolve_theme_admission(
             admission,
             &FontSourcePolicy::default(),
             ThemePortabilityRequirement::BestEffort,
             requirements,
-            &catalog,
+            &catalogue,
         )
     }
 
@@ -822,13 +822,13 @@ mod tests {
     }
 
     #[test]
-    fn system_font_catalog_resolves_system_sources() {
+    fn system_font_catalogue_resolves_system_sources() {
         let resolved = resolve_theme_admission(
             &ThemeAdmissionPolicy::permissive(),
             &FontSourcePolicy::default(),
             ThemePortabilityRequirement::BestEffort,
             &ThemeRequirements::default(),
-            &FontCatalog::system_fonts(),
+            &FontCatalogue::system_fonts(),
         )
         .unwrap();
 
@@ -853,8 +853,8 @@ mod tests {
                 ThemeCapability::SemanticRules,
             ])
             .with_allowed_text_capabilities([
-                TextLayoutCapability::CatalogBinding,
-                TextLayoutCapability::CatalogBinding,
+                TextLayoutCapability::CatalogueBinding,
+                TextLayoutCapability::CatalogueBinding,
             ])
             .with_trusted_lanes(TrustedThemeLanes::from_allowed([
                 TrustedThemeLane::RawThemeCss,
@@ -871,7 +871,7 @@ mod tests {
         assert_eq!(allowed_text.len(), 1);
         assert_eq!(
             allowed_text.next(),
-            Some(TextLayoutCapability::CatalogBinding)
+            Some(TextLayoutCapability::CatalogueBinding)
         );
         assert_eq!(allowed_text.len(), 0);
         assert_eq!(
@@ -880,7 +880,7 @@ mod tests {
         );
         assert_eq!(
             resolved.allowed_text_capabilities().collect::<Vec<_>>(),
-            vec![TextLayoutCapability::CatalogBinding]
+            vec![TextLayoutCapability::CatalogueBinding]
         );
         assert_eq!(
             resolved.trusted_lanes().allowed().collect::<Vec<_>>(),
@@ -927,14 +927,14 @@ mod tests {
         );
 
         let denied_source = ThemeRequirements::new();
-        let system_catalog = FontCatalog::system_fonts();
+        let system_catalogue = FontCatalogue::system_fonts();
         assert_eq!(
             resolve_theme_admission(
                 &policy,
                 &FontSourcePolicy::embedded_only(),
                 ThemePortabilityRequirement::RequirePortable,
                 &denied_source,
-                &system_catalog,
+                &system_catalogue,
             ),
             Err(ThemeAdmissionError::EmptyFontSourceIntersection)
         );

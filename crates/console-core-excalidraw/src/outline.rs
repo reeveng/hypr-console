@@ -122,11 +122,7 @@ impl Path {
     let Ok(query) = at.map(f64::from);
     let radius = f64::from(self.width) * 0.5 + 7.0;
 
-    for pair in self.points.windows(2) {
-      let [first, last] = match pair {
-        [first, last] => [first, last],
-        _ => continue,
-      };
+    for [first, last] in self.points.array_windows::<2>() {
       let Ok(start) = first.map(f64::from);
       let Ok(end) = last.map(f64::from);
       let Ok(projection) = LineSegment { start, end }.nearest(query);
@@ -142,14 +138,13 @@ impl Path {
       _ => {}
     }
 
+    self.fill_contains(at, query)
+  }
+
+  fn fill_contains(&self, at: Point<i32>, query: Point<f64>) -> Result<Containment, Never> {
     let mut inside = Containment::Outside;
 
-    for pair in self.points.windows(2) {
-      let [first, last] = match pair {
-        [first, last] => [first, last],
-        _ => continue,
-      };
-
+    for [first, last] in self.points.array_windows::<2>() {
       match (first.y > at.y, last.y > at.y) {
         (true, true) | (false, false) => continue,
         _ => {}
@@ -158,14 +153,22 @@ impl Path {
       let dy = f64::from(last.y) - f64::from(first.y);
       let dx = f64::from(last.x) - f64::from(first.x);
       let crossing = f64::from(first.x) + (query.y - f64::from(first.y)) * dx / dy;
-      inside = match (inside, crossing > query.x) {
-        (place, false) => place,
-        (Containment::Inside, true) => Containment::Outside,
-        (Containment::Outside, true) => Containment::Inside,
-      };
+      let Ok(next) = Self::crossing(inside, crossing.partial_cmp(&query.x));
+      inside = next;
     }
 
     Ok(inside)
+  }
+
+  fn crossing(
+    inside: Containment,
+    side: Option<std::cmp::Ordering>,
+  ) -> Result<Containment, Never> {
+    Ok(match (inside, side) {
+      (place, None | Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)) => place,
+      (Containment::Inside, Some(std::cmp::Ordering::Greater)) => Containment::Outside,
+      (Containment::Outside, Some(std::cmp::Ordering::Greater)) => Containment::Inside,
+    })
   }
 
   pub(crate) fn translate(&mut self, [from, to]: [Point<i32>; 2]) -> Result<(), Never> {
@@ -190,10 +193,10 @@ pub(crate) fn outline(
 
   match kind {
     Kind::Freedraw => Ok(vec![a]),
-    Kind::Line => Ok(vec![a, b]),
-    Kind::Arrow => {
+    Kind::Line | Kind::Arrow => {
       let mut points = vec![a, b];
-      let Ok(_) = crate::stroke::decorate(&mut points, Some(crate::Arrowhead::Arrow));
+      let head = (kind == Kind::Arrow).then_some(crate::Arrowhead::Arrow);
+      let Ok(_) = crate::stroke::decorate(&mut points, head);
       Ok(points)
     }
     Kind::Diamond => {

@@ -32,12 +32,13 @@ use console_core_audio_decoding::core::codecs::{
 };
 use console_core_audio_decoding::core::errors::Error;
 use console_core_audio_decoding::core::formats::{
-  FormatOptions, FormatReader, Packet, SeekMode, SeekTo,
+  FormatOptions, FormatReader, Packet, SeekMode, SeekTo, Track,
 };
 use console_core_audio_decoding::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use console_core_audio_decoding::core::meta::MetadataOptions;
 use console_core_audio_decoding::core::probe::{Hint, ProbeResult};
 use console_core_audio_decoding::core::units::{Time, TimeBase};
+use console_core_audio_decoding::soundtrack::{Cursor, Soundtrack};
 use console_core_audio_decoding::{codec_registry, format_probe};
 use console_core_iteration::Step;
 use console_core_never::Never;
@@ -46,6 +47,7 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub enum Undecoded {
@@ -106,12 +108,75 @@ struct SkippedPackets {
 }
 
 pub struct Decoding {
-  reader: Box<dyn FormatReader>,
+  reader: Packets,
   voice: Box<dyn Decoder>,
   track: u32,
   base: Option<TimeBase>,
   start: Start,
   skipped: Option<SkippedPackets>,
+}
+
+enum Packets {
+  Stream(Box<dyn FormatReader>),
+  Movie {
+    source: Arc<dyn Soundtrack>,
+    next: u32,
+  },
+}
+
+impl Packets {
+  fn decoding(mut self, track: Track, from: crate::Seconds) -> Result<Decoding, Undecoded> {
+    let Ok(start) = start_at(from);
+    let voice = voice(&track.codec_params, start)?;
+    match &mut self {
+      Self::Stream(reader) => {
+        sought(reader.as_mut(), track.id, start).map_err(Undecoded::Unseekable)?;
+      }
+      Self::Movie { .. } => {}
+    }
+
+    Ok(Decoding {
+      reader: self,
+      voice,
+      track: track.id,
+      base: track.codec_params.time_base,
+      start,
+      skipped: None,
+    })
+  }
+
+  fn next(&mut self, track: u32) -> Result<Packet, Error> {
+    match self {
+      Self::Stream(reader) => reader.next_packet(),
+      Self::Movie { source, next } => {
+        let packet = source.packet(Cursor {
+          track,
+          sample: *next,
+        })?;
+        *next = next
+          .checked_add(1)
+          .ok_or(Error::LimitError("soundtrack packet count"))?;
+        Ok(packet)
+      }
+    }
+  }
+}
+
+/// Start or resume from the movie index. The music-only path still streams
+/// through its format reader and never pays for a video sample table.
+pub fn soundtrack(
+  source: Arc<dyn Soundtrack>,
+  from: crate::Seconds,
+) -> Result<Decoding, Undecoded> {
+  let selected = source
+    .select(Time::from(from.0))
+    .map_err(Undecoded::Unrecognized)?;
+  let selected = selected.ok_or(Undecoded::Silent)?;
+  let packets = Packets::Movie {
+    source,
+    next: selected.first_sample,
+  };
+  packets.decoding(selected.track, from)
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -161,27 +226,14 @@ fn probe_song(song: &Path, source: MediaSourceStream) -> Result<ProbeResult, Und
 }
 
 fn decode_probed(probed: ProbeResult, from: crate::Seconds) -> Result<Decoding, Undecoded> {
-  let mut reader = probed.format;
+  let reader = probed.format;
   let Ok(tracks) = reader.tracks();
   let track = tracks
     .iter()
-    .find(|track| track.codec_params.codec != CODEC_TYPE_NULL);
-  let (id, params) = track
-    .map(|track_2| (track_2.id, track_2.codec_params.clone()))
+    .find(|track| track.codec_params.codec != CODEC_TYPE_NULL)
+    .cloned()
     .ok_or(Undecoded::Silent)?;
-  let Ok(start) = start_at(from);
-  let voice = voice(&params, start)?;
-
-  sought(reader.as_mut(), id, start).map_err(Undecoded::Unseekable)?;
-
-  Ok(Decoding {
-    reader,
-    voice,
-    track: id,
-    base: params.time_base,
-    start,
-    skipped: None,
-  })
+  Packets::Stream(reader).decoding(track, from)
 }
 
 fn start_at(crate::Seconds(from): crate::Seconds) -> Result<Start, Never> {
@@ -276,7 +328,7 @@ fn remember_skip(decoding: &mut Decoding, fault: Error) -> Result<(), Never> {
 
 impl Decoding {
   fn heard(&mut self) -> Result<Audio, Never> {
-    let packet = match self.reader.next_packet() {
+    let packet = match self.reader.next(self.track) {
       Ok(packet) => packet,
       Err(fault) => return ended(&fault),
     };

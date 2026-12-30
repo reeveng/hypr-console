@@ -28,24 +28,20 @@ pub struct Identity {
   pub product: u16,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, console_core_words::Words)]
+#[schema(as_str, role)]
 pub enum Target {
+  #[words(as_str = "mouse", role = "mouse")]
   Mouse,
+  #[words(as_str = "keyboard", role = "keyboard")]
   Keyboard,
+  #[words(as_str = "xbox-elite", role = "pad")]
   Pad,
 }
 
 pub const ASKED: [Target; 3] = [Target::Mouse, Target::Keyboard, Target::Pad];
 
 impl Target {
-  pub fn as_str(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Target::Mouse => "mouse",
-      Target::Keyboard => "keyboard",
-      Target::Pad => "xbox-elite",
-    })
-  }
-
   pub fn identity(self) -> Result<Identity, Never> {
     Ok(match self {
       Target::Mouse => Identity {
@@ -81,6 +77,30 @@ mod tests {
           "{one:?} and {other:?} cannot be told apart on the machine"
         );
       }
+    }
+  }
+
+  #[test]
+  fn profiles_and_device_roles_name_the_same_targets() {
+    use console_core_schema::Codec;
+
+    for (profile, role) in [
+      ("xbox-elite", "pad"),
+      ("keyboard", "keyboard"),
+      ("mouse", "mouse"),
+    ] {
+      assert_eq!(
+        Target::AS_STR_SCHEMA
+          .translate(profile, &Target::ROLE_SCHEMA)
+          .as_deref(),
+        Ok(role)
+      );
+      assert_eq!(
+        Target::ROLE_SCHEMA
+          .translate(role, &Target::AS_STR_SCHEMA)
+          .as_deref(),
+        Ok(profile)
+      );
     }
   }
 

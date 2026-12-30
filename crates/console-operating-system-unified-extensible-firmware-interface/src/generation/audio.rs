@@ -4,7 +4,7 @@
 use super::{KeyEdge, Machine, Never, Session, SessionFiles, input, line};
 use crate::{
   amd_vi,
-  display::{self, FirmwareDisplay},
+  display::FirmwareDisplay,
   pci::{self, Function, LocalConfiguration, Master, Scope},
   virtio::{Dma, LocalDeviceAccess, Ports, Register},
 };
@@ -72,7 +72,7 @@ impl Device {
       base,
     };
     let Ok(()) = codec.stop();
-    let Ok(()) = initialize(Dma(address), base);
+    initialize(Dma(address), base)?;
     Ok(codec)
   }
 
@@ -131,15 +131,24 @@ impl Output for Device {
   }
 
   fn show(&mut self, status: Status) -> Result<(), Never> {
+    use console_application_native_launcher::{
+      desktop::{Modal, Paint},
+      output::{self, Output},
+    };
+
     match status {
       Status::Deferred => return line(format_args!("Idle sleep deferred during playback")),
       Status::Paused => {}
     }
 
-    let Ok(()) = FirmwareDisplay::run(display::reset());
-    let Ok(()) = line(format_args!(
-      "Space: Play or pause | Left/Right: Volume | M: Mute | S: Idle sleep | Esc: Close"
-    ));
+    let Ok(shown) = FirmwareDisplay.paint(Paint::Modal(Modal::Audio));
+    let Ok(()) = output::notice(
+      &mut FirmwareDisplay,
+      shown,
+      format_args!(
+        "Space: Play or pause | Left/Right: Volume | M: Mute | S: Idle sleep | Esc: Close"
+      ),
+    );
     line(format_args!(
       "Calibration 500 Hz paused. Idle sleep allowed"
     ))
@@ -159,26 +168,32 @@ fn dma_base(address: u64) -> Result<u32, Unavailable> {
 }
 
 #[doc = "One 40 ms calibration signal at 500 Hz, sampled at 48 kHz stereo."]
-fn initialize(mut memory: Dma, base: u32) -> Result<(), Never> {
+fn initialize(mut memory: Dma, base: u32) -> Result<(), Unavailable> {
   for level in [Level::Full, Level::Quiet, Level::Muted] {
     let Ok((slot, peak)) = level.signal();
-    let list = slot.within_limits_multiply(256);
-    let sample = 4096u32.within_limits_add(slot.within_limits_multiply(8192));
+    let list = slot.checked_mul(256).ok_or(Unavailable)?;
+    let offset = slot.checked_mul(8192).ok_or(Unavailable)?;
+    let sample = 4096u32.checked_add(offset).ok_or(Unavailable)?;
+    let address = base.checked_add(sample).ok_or(Unavailable)?;
 
-    for offset in (0u64..256).step_by(8) {
-      let at = u64::from(list).within_limits_add(offset);
-      let Ok(()) = LocalDeviceAccess::run(memory.write(at, base.within_limits_add(sample)));
-      let Ok(()) = LocalDeviceAccess::run(memory.write(at.within_limits_add(4), 3840u32));
+    for descriptor in (0u64..256).step_by(8) {
+      let at = u64::from(list).checked_add(descriptor).ok_or(Unavailable)?;
+      let size = at.checked_add(4).ok_or(Unavailable)?;
+      let Ok(()) = LocalDeviceAccess::run(memory.write(at, address));
+      let Ok(()) = LocalDeviceAccess::run(memory.write(size, 3840u32));
     }
+
+    let trough = peak.checked_neg().ok_or(Unavailable)?;
 
     for frame in 0u64..1920 {
       let value = match frame.rem_euclid(96) {
         0..48 => peak,
-        _ => peak.saturating_neg(),
+        _ => trough,
       };
       let [low, high] = value.to_le_bytes();
       let both = u32::from_le_bytes([low, high, low, high]);
-      let at = u64::from(sample).within_limits_add(frame.within_limits_multiply(4));
+      let position = frame.checked_mul(4).ok_or(Unavailable)?;
+      let at = u64::from(sample).checked_add(position).ok_or(Unavailable)?;
       let Ok(()) = LocalDeviceAccess::run(memory.write(at, both));
     }
   }

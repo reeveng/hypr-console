@@ -1,0 +1,23 @@
+[package]
+name = "console-core-effect-supervisor"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["host"]
+host = ["dep:console-core-effect-runtime"]
+
+[dependencies]
+console-core-failures.workspace = true
+console-core-iteration.workspace = true
+console-core-never.workspace = true
+console-core-effect-reconnect = { path = "../console-core-effect-reconnect" }
+console-core-schedules.workspace = true
+console-core-time.workspace = true
+console-program-lifetime = { path = "../console-program-lifetime", default-features = false }
+console-core-effect-runtime = { path = "../console-core-effect-runtime", optional = true }
+
+[lints]
+workspace = true

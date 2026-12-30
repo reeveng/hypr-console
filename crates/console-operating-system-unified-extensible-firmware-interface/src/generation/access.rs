@@ -1,8 +1,8 @@
 //! Route every input and idle turn through the local seat before an app sees
 //! it. The locked CPU waits for the APIC between polls. This is S0 idle.
 use super::{
-  Action, BACKSPACE, BootReport, Command, ESCAPE, Launcher, Never, Notice, RETURN, Session,
-  SessionFiles, SingleEffectMachine, View, character, input, launcher, line, workspace,
+  Action, BACKSPACE, BootReport, Command, ESCAPE, Never, Notice, RETURN, Session, SessionFiles,
+  View, Worker, character, input, launcher, line, workspace,
 };
 use crate::display::{self, FirmwareDisplay};
 use crate::timer::{LocalInterruptTimer, SchedulingTimer};
@@ -29,7 +29,7 @@ impl Gate {
   pub(super) fn wait(&mut self) -> Result<(), Never> {
     let timer = match &self.timer {
       Some(active) => active,
-      None => match LocalInterruptTimer::run(SchedulingTimer::start()) {
+      None => match LocalInterruptTimer::run(SchedulingTimer::background()) {
         Ok(started) => self.timer.insert(started),
         Err(_timer_unavailable) => return Ok(()),
       },
@@ -92,17 +92,17 @@ impl Gate {
 
 impl<S: SessionFiles> Session<'_, S> {
   pub(super) fn welcome(&mut self) -> Result<(), Never> {
-    let Ok(state) = self.configuration.seat().state();
+    let Ok(state) = self.runtime.configuration.seat().state();
 
     match state {
       State::Public => {
         let Ok(()) = self.restore_appearance();
-        launcher(self.state.calculator)
+        launcher(self.runtime.state.calculator)
       }
       State::SignedOut => prompt(),
       State::Active(_) => {
         let Ok(()) = self.restore_appearance();
-        let Ok(()) = launcher(self.state.calculator);
+        let Ok(()) = launcher(self.runtime.state.calculator);
         line(format_args!("F9: Lock | F12: Sign out"))
       }
       State::Locked(_) => line(format_args!("Locked. Enter your key and press Enter.")),
@@ -126,7 +126,7 @@ impl<S: SessionFiles> Session<'_, S> {
   }
 
   fn seat_turn(&mut self, turn: &input::Turn) -> Result<Option<Action>, Never> {
-    let Ok(state) = self.configuration.seat().state();
+    let Ok(state) = self.runtime.configuration.seat().state();
 
     match (state, turn) {
       (State::SignedOut | State::Locked(_), input::Turn::Idle) => self.park(),
@@ -144,16 +144,25 @@ impl<S: SessionFiles> Session<'_, S> {
   fn idle_turn(&mut self) -> Result<Option<Action>, Never> {
     let Ok(()) = self.player.tick();
     let Ok(pending) = self.workspace.pending();
-    let Ok(idle) = self.browser.idle();
+    let Ok(idle) = self.runtime.browser.idle();
+    let Ok(busy) = self.runtime.configuration.busy();
 
-    match (pending, &self.worker, idle) {
-      (None, None, Some(())) => self.park(),
-      (Some(()), _, _) | (_, Some(_), _) | (_, _, None) => self.forward(),
+    match busy {
+      Some(_record) => return self.forward(),
+      None => {}
+    }
+
+    let Ok(remote) = crate::background::remote(pending);
+
+    match (pending, &self.worker, idle, remote) {
+      (_, Worker::Quarantined { .. }, _, _) => Ok(Some(Action::Exit)),
+      (None, Worker::Idle, Some(()), _) | (_, Worker::Idle, Some(()), Some(())) => self.park(),
+      (Some(()), _, _, _) | (_, Worker::Running(_), _, _) | (_, _, None, _) => self.forward(),
     }
   }
 
   fn park(&mut self) -> Result<Option<Action>, Never> {
-    let Ok(()) = self.access.wait();
+    let Ok(()) = self.wait_for_input();
     Ok(Some(Action::Continue))
   }
 
@@ -194,7 +203,7 @@ impl<S: SessionFiles> Session<'_, S> {
   }
 
   fn lock(&mut self) -> Result<(), Never> {
-    match self.configuration.seat().lock() {
+    match self.runtime.configuration.seat().lock() {
       Err(_refused) => line(format_args!("Lock unavailable")),
       Ok(()) => {
         let Ok(()) = self.cover_session();
@@ -205,6 +214,14 @@ impl<S: SessionFiles> Session<'_, S> {
 
   #[doc = "Return to the internal screen before clearing it because only that screen owns screenshot storage."]
   pub(super) fn cover_session(&mut self) -> Result<(), Never> {
+    match &mut self.viewer {
+      Some(viewer) => {
+        let Ok(()) = viewer.conceal();
+      }
+      None => {}
+    }
+
+    let Ok(_) = crate::background::remote(None);
     let Ok(()) = self.monitor.home();
     let Ok(()) = FirmwareDisplay::run(display::reset());
     let Ok(()) = self.workspace.clear_transfers();
@@ -214,7 +231,7 @@ impl<S: SessionFiles> Session<'_, S> {
   }
 
   fn submit_key(&mut self) -> Result<(), Never> {
-    let Ok(result) = self.configuration.seat().enter(&self.access.token);
+    let Ok(result) = self.runtime.configuration.seat().enter(&self.access.token);
     let Ok(()) = self.access.clear();
 
     match result {
@@ -233,20 +250,19 @@ impl<S: SessionFiles> Session<'_, S> {
   }
 
   pub(super) fn resume(&mut self) -> Result<(), Never> {
-    let Ok(focus) = self.browser.focus();
+    let Ok(focus) = self.runtime.browser.focus();
 
-    match (focus, self.state.view) {
-      (Focus::Browser, _) => self.browser.repaint(),
+    match (focus, self.runtime.state.view) {
+      (Focus::Browser, _) => self.runtime.browser.repaint(),
       (_, View::Calculator(expression)) => {
-        let Ok(()) = super::show_format(self.state.format);
-        expression.show()
+        super::output::resume(&mut FirmwareDisplay, self.runtime.state.format, expression)
       }
       (_, View::Launcher | View::Exited) => self.restore_workspace(),
     }
   }
 
   pub(super) fn child(&mut self, command: Command) -> Result<Action, Never> {
-    let Ok((memory, stack)) = self.browser.execution();
+    let Ok((memory, stack)) = self.runtime.browser.execution();
     let Ok(()) = match self.terminal.apply(command, stack).run(memory) {
       Ok(notice) => child_notice(notice),
       Err(reason) => {
@@ -289,7 +305,8 @@ impl<S: SessionFiles> SessionCleanup for Session<'_, S> {
   fn stop(&mut self, program: Program) -> Result<(), Failure> {
     let Ok(action) = match program {
       Program::Worker => {
-        return super::Worker::stop(&mut self.worker).map_err(|_failed| Failure::Stop(program));
+        return crate::background::stop(&mut self.worker)
+          .map_err(|_failed| Failure::Stop(program));
       }
       Program::Terminal => self.child(Command::Logout),
       Program::Probe => self.close_probe(),
@@ -305,19 +322,20 @@ impl<S: SessionFiles> SessionCleanup for Session<'_, S> {
     let Ok(()) = self.agenda.forget();
     let Ok(()) = self.removable.forget();
     self.download = crate::transfer::Transfer::default();
-    let Ok((memory, _)) = self.browser.execution();
+    let Ok((memory, _)) = self.runtime.browser.execution();
     self
       .clients
       .reset(memory)
       .map_err(|_failed| Failure::Clients)?;
+    self.feedback = super::Feedback::Detached;
     self.workspace = workspace::Workspace::default();
-    let Ok(initial) = Launcher::initialize(&self.state.calculator, None);
-    self.state = initial.state;
+    let Ok(()) = self.runtime.reset_launcher();
     Ok(())
   }
 
   fn release_seat(&mut self) -> Result<(), Failure> {
     self
+      .runtime
       .configuration
       .seat()
       .sign_out()
@@ -325,7 +343,11 @@ impl<S: SessionFiles> SessionCleanup for Session<'_, S> {
   }
 
   fn scrub_browser(&mut self) -> Result<(), Failure> {
-    self.browser.sign_out().map_err(|_failed| Failure::Browser)
+    self
+      .runtime
+      .browser
+      .sign_out()
+      .map_err(|_failed| Failure::Browser)
   }
 
   fn prompt(&mut self) -> Result<(), Never> {

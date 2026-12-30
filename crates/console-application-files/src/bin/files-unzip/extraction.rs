@@ -9,7 +9,9 @@ use std::process::ExitCode;
 use console_application_files::paths::ChildName;
 use console_application_files::places::Is;
 use console_application_files::unzipping::{self, Candidates, Lift};
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service,
+};
 
 pub(super) const CONTENTS: &str = "contents";
 
@@ -87,7 +89,19 @@ pub(super) enum Report {
   Cleaned,
 }
 
-impl<'a> Machine for Extraction<'a> {
+#[doc = "Owner = The extraction driver owns the staging directory and candidate destination names."]
+#[doc = "Lifetime = 1 archive until reservation fails or cleanup is acknowledged."]
+#[doc = "Cost = 1 file operation and at most one failure notification per report."]
+#[doc = "Failure = Report a reservation failure without cleanup and clean any acquired staging directory on later failure."]
+#[doc = "Recovery = Try the next candidate on an occupied destination without overwriting an existing file."]
+#[doc = "Late events = Only reports matching the active phase can advance work and finished extractions ignore reports."]
+#[doc = "Authorize Initialize by the destination owner -> File"]
+#[doc = "Authorize Reserved by the staging allocator -> File, Notify"]
+#[doc = "Authorize Extracted by the archive process driver -> File, Notify"]
+#[doc = "Authorize Inspected by the staging inspector -> File, Notify"]
+#[doc = "Authorize Renamed by the no-replace publisher -> File, Notify"]
+#[doc = "Authorize Cleaned by the staging owner -> none"]
+impl<'a> MultiEffectMachine for Extraction<'a> {
   type Input = Destination<'a>;
   type State = State<'a>;
   type Request = Report;
@@ -96,7 +110,7 @@ impl<'a> Machine for Extraction<'a> {
   fn initialize(
     input: &Destination<'a>,
     _previous: Option<State<'a>>,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<State<'a>, Never> {
     let Ok(remaining) = unzipping::candidates(input.stem);
     let Ok(()) = effects.offer(Effect::File(FileTask::Reserve));
@@ -107,7 +121,7 @@ impl<'a> Machine for Extraction<'a> {
   fn handle(
     state: State<'a>,
     report: Report,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<State<'a>, Never> {
     match state {
       State::Working(work) => advance(work, report, effects),
@@ -127,7 +141,7 @@ pub(super) enum Work<'a> {
 fn advance<'a>(
   work: Work<'a>,
   report: Report,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<State<'a>, Never> {
   match work {
     Work::Reserving(folder, remaining) => reserving(folder, remaining, report, effects),
@@ -141,7 +155,7 @@ fn reserving<'a>(
   folder: &'a Path,
   remaining: Candidates<'a>,
   report: Report,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<State<'a>, Never> {
   match report {
     Report::Reserved(Ok(staging)) => {
@@ -170,7 +184,7 @@ fn reserving<'a>(
 fn extracting<'a>(
   staging: Staging<'a>,
   report: Report,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<State<'a>, Never> {
   match report {
     Report::Extracted(Ok(())) => {
@@ -190,7 +204,7 @@ fn extracting<'a>(
 fn inspecting<'a>(
   staging: Staging<'a>,
   report: Report,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<State<'a>, Never> {
   match report {
     Report::Inspected(entries) => publication(staging, &entries, effects),
@@ -203,7 +217,7 @@ fn inspecting<'a>(
 fn publishing_state<'a>(
   job: Publication<'a>,
   report: Report,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<State<'a>, Never> {
   match report {
     Report::Renamed(Renamed::Occupied) => publish(job, effects),
@@ -229,7 +243,7 @@ fn cleaned_state<'a>(code: ExitCode, report: &Report) -> Result<State<'a>, Never
 fn publication<'a>(
   staging: Staging<'a>,
   entries: &[(OsString, Is)],
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<State<'a>, Never> {
   let Ok(lift) = unzipping::lifting(entries);
   let contents = staging.staging.join(CONTENTS);
@@ -246,7 +260,7 @@ fn publication<'a>(
 
 fn publish<'a>(
   mut job: Publication<'a>,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<State<'a>, Never> {
   let next = job
     .staging
@@ -272,7 +286,7 @@ fn publish<'a>(
 fn failed<'a>(
   staging: PathBuf,
   failure: Failure,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<State<'a>, Never> {
   let Ok(()) = effects.offer(Effect::Notify(failure));
 
@@ -282,7 +296,7 @@ fn failed<'a>(
 fn clean<'a>(
   staging: PathBuf,
   code: ExitCode,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<State<'a>, Never> {
   let Ok(()) = effects.offer(Effect::File(FileTask::Clean(staging)));
 

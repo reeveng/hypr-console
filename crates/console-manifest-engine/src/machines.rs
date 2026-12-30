@@ -43,34 +43,6 @@ use console_core_never::Never;
 
 use crate::unapplied::Unapplied;
 
-enum SectionName {
-  Joined,
-  Single,
-}
-
-impl From<bool> for SectionName {
-  fn from(joined: bool) -> Self {
-    match joined {
-      true => Self::Joined,
-      false => Self::Single,
-    }
-  }
-}
-
-enum SectionHeading {
-  AlreadyWritten,
-  New,
-}
-
-impl From<bool> for SectionHeading {
-  fn from(already_written: bool) -> Self {
-    match already_written {
-      true => Self::AlreadyWritten,
-      false => Self::New,
-    }
-  }
-}
-
 pub const AT: &str = "machines.conf";
 
 pub const MATCHES: &str = "matches";
@@ -94,15 +66,6 @@ pub enum Fits {
   Another,
 }
 
-impl From<bool> for Fits {
-  fn from(fits: bool) -> Self {
-    match fits {
-      true => Self::ThisMachine,
-      false => Self::Another,
-    }
-  }
-}
-
 pub fn every(said: &str) -> Result<Vec<Machine>, Unapplied> {
   let mut every: Vec<Machine> = Vec::new();
 
@@ -114,9 +77,9 @@ pub fn every(said: &str) -> Result<Vec<Machine>, Unapplied> {
       None => continue,
     };
 
-    match SectionName::from(named.contains(JOINED)) {
-      SectionName::Joined => continue,
-      SectionName::Single => {}
+    match named.split_once(JOINED) {
+      Some(_) => continue,
+      None => {}
     }
 
     let Ok(matches) = field(said, Under(named), Key(MATCHES));
@@ -165,9 +128,10 @@ impl Machine {
   pub fn fits(&self, called: &[String]) -> Result<Fits, Never> {
     let wanted = self.matches.trim().to_lowercase();
 
-    Ok(Fits::from(
-      called.iter().any(|called_2| called_2.contains(&wanted)),
-    ))
+    Ok(match called.iter().find_map(|name| name.find(&wanted)) {
+      Some(_) => Fits::ThisMachine,
+      None => Fits::Another,
+    })
   }
 }
 
@@ -187,14 +151,14 @@ pub fn entries(said: &str) -> Result<BTreeMap<String, Vec<(String, String)>>, Ne
       None => {
         let Ok(entry) = console_core_initialization_files::without_a_comment(line);
 
-        match (under.as_ref(), entry.is_empty()) {
-          (Some((machine, section)), false) => {
+        match (under.as_ref(), entry) {
+          (Some(_), "") | (None, _) => {}
+          (Some((machine, section)), _) => {
             held
               .entry(machine.clone())
               .or_default()
               .push((section.clone(), entry.to_owned()));
           }
-          (Some(_), true) | (None, _) => {}
         }
       }
     }
@@ -208,9 +172,9 @@ pub fn said_as_manifest(held: &[(String, String)]) -> Result<String, Never> {
   let mut under: Option<&str> = None;
 
   for (section, entry) in held {
-    match SectionHeading::from(under == Some(section.as_str())) {
-      SectionHeading::AlreadyWritten => {}
-      SectionHeading::New => {
+    match under.cmp(&Some(section.as_str())) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
         out.push_str(&format!("[{section}]\n"));
 
         under = Some(section);

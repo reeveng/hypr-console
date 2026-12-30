@@ -97,9 +97,11 @@ impl From<TextRequest> for Request {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, console_core_words::Words)]
 pub enum FindDirection {
+  #[words(verb = "find")]
   Next,
+  #[words(verb = "find-back")]
   Previous,
 }
 
@@ -113,6 +115,13 @@ pub enum Event {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+  dylint_lib = "explicit116_no_unscoped_completion",
+  expect(
+    explicit116_no_unscoped_completion,
+    reason = "the renderer reports the current page loading indicator on its ordered session, with no pending request to consume"
+  )
+)]
 pub enum LoadEvent {
   Started,
   Finished,
@@ -127,10 +136,13 @@ pub enum PageUpdate {
   FindResult(bool),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, console_core_words::Words)]
 pub enum DownloadState {
+  #[words(verb = "downloading")]
   Started,
+  #[words(verb = "downloaded")]
   Saved,
+  #[words(verb = "download-failed")]
   Failed,
 }
 
@@ -286,6 +298,28 @@ mod tests {
     ] {
       assert_eq!(request_round(&request), Ok(Some(request)));
     }
+  }
+
+  #[test]
+  fn search_and_download_verbs_keep_their_wire_spellings() {
+    for (verb, direction) in [
+      ("find", FindDirection::Next),
+      ("find-back", FindDirection::Previous),
+    ] {
+      assert_eq!(direction.verb(), Ok(verb));
+      assert_eq!(decoded_request(verb), Ok(None));
+    }
+
+    for (verb, state) in [
+      ("downloading", DownloadState::Started),
+      ("downloaded", DownloadState::Saved),
+      ("download-failed", DownloadState::Failed),
+    ] {
+      assert_eq!(state.verb(), Ok(verb));
+    }
+
+    assert_eq!(decoded_request("find-next word"), Ok(None));
+    assert_eq!(decoded_event("download file"), Ok(None));
   }
 
   #[test]

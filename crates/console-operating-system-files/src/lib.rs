@@ -47,3 +47,15 @@ pub fn metadata_stamp<P: FileOptions>(
 pub fn private_directory_builder<P: FileOptions>() -> impl Effect<P::DirectoryBuilder, Never, P> {
   |provider: &mut P| provider.private_directory_builder()
 }
+
+#[doc = "Replace the full range without moving the shared file cursor."]
+pub trait WriteAt {
+  type Error;
+
+  fn write_all_at(&mut self, offset: u64, bytes: &[u8]) -> Result<(), Self::Error>;
+}
+
+#[must_use = "supply a positioned writer to replace the requested range"]
+pub fn write_all_at<P: WriteAt>(offset: u64, bytes: &[u8]) -> impl Effect<(), P::Error, P> {
+  move |writer: &mut P| writer.write_all_at(offset, bytes)
+}

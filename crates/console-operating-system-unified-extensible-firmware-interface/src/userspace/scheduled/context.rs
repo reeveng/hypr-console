@@ -38,6 +38,7 @@ fn read_processor_controls() -> Result<u64, Never> {
   let value: u64;
 
   // SAFETY: this code is running on the bootstrap processor at kernel privilege.
+  // SAFETY REVIEW: owner=scheduled processor | bounds=one CR4 snapshot | lifetime=entry to restricted execution | synchronization=per-processor register read
   unsafe {
     asm!("mov {}, cr4", out(reg) value, options(nostack, preserves_flags));
   }
@@ -64,6 +65,7 @@ impl RestrictedExecution {
 
     // SAFETY: the configured kernel uses baseline floating-point registers and
     // the scheduler runs with the kernel's own page root between task turns.
+    // SAFETY REVIEW: owner=scheduled processor | bounds=only the restricted execution control bits | lifetime=until control guard drops | synchronization=kernel page root active
     unsafe {
       asm!("mov cr4, {}", in(reg) restricted, options(nostack, preserves_flags));
     }
@@ -86,6 +88,7 @@ impl Drop for RestrictedExecution {
   fn drop(&mut self) {
     // SAFETY: the scheduling effect owns this scope until the last turn
     // returns on the kernel page root. The previous value came from this core.
+    // SAFETY REVIEW: owner=control guard | bounds=same CPU and saved CR4 | lifetime=after final user trap | synchronization=restore only on kernel page root
     unsafe {
       asm!("mov cr4, {}", in(reg) self.previous, options(nostack, preserves_flags));
     }
@@ -110,6 +113,36 @@ pub(super) struct Registers {
   pub(super) r13: u64,
   r14: u64,
   r15: u64,
+}
+
+#[cfg(feature = "native-session")]
+impl Context {
+  pub(super) fn supply(&mut self, entry: super::frame::Entry) -> Result<(), Never> {
+    let registers = &mut self.registers;
+    registers.rdi = entry.call.handle;
+    registers.rsi = entry.call.argument;
+    registers.rax = entry.call.action;
+    registers.rdx = entry.call.value;
+    registers.rcx = entry.call.extra;
+    registers.r8 = entry.extension;
+    Ok(())
+  }
+
+  pub(super) fn call(&self) -> Result<super::frame::Call, Never> {
+    let registers = &self.registers;
+    Ok(super::frame::Call {
+      handle: registers.rdi,
+      argument: registers.rsi,
+      action: registers.rax,
+      value: registers.rdx,
+      extra: registers.rcx,
+    })
+  }
+
+  pub(super) fn respond(&mut self, result: u64) -> Result<(), Never> {
+    self.registers.rax = result;
+    Ok(())
+  }
 }
 
 #[repr(C, align(16))]
@@ -197,16 +230,19 @@ impl Context {
     // SAFETY: the owner supplies a prepared supervisor/user root and the installed TSS stack.
     // The control scope is active on this core and the aligned context stays in supervisor
     // memory. System call and interrupt entry restore the kernel page root and register state.
+    // SAFETY REVIEW: owner=dispatched task | bounds=aligned context and reserved trap stack | lifetime=one user turn | synchronization=exclusive context while processor guard is live
     let trap = unsafe { console_resume_user(root, trap_stack.0, self) };
 
     Ok(trap)
   }
 }
 
+// SAFETY REVIEW: owner=kernel image | bounds=one SysV64 resume entry and its declared context pointer | lifetime=image remains resident | synchronization=called with task mappings and control guard installed
 unsafe extern "sysv64" {
   fn console_resume_user(root: u64, trap_stack: u64, context: &mut Context) -> Trap;
 }
 
+// SAFETY REVIEW: owner=scheduled processor | bounds=fixed register offsets and task stack | lifetime=one restore through trap return | synchronization=kernel root restored before Rust resumes
 global_asm!(
   include_str!("context.S"),
   kernel_data = const KERNEL_DATA.0,

@@ -15,6 +15,13 @@ use crate::wire::{
 const MAX_ERROR_PACKET_LEN: u32 = IPV6_MIN_MTU - IPV6_HEADER_LEN;
 
 enum_with_unknown! {
+    #[cfg_attr(
+      dylint_lib = "explicit116_no_unscoped_completion",
+      expect(
+        explicit116_no_unscoped_completion,
+        reason = "this enum encodes only the one-byte ICMP type, with identifiers carried in packet fields"
+      )
+    )]
     pub enum InternetControlMessageProtocolVersion6Message(u8) {
         DstUnreachable  = 0x01,
         PktTooBig       = 0x02,
@@ -913,29 +920,21 @@ impl<'a> InternetControlMessageProtocolVersion6Representation<'a> {
           },
         )
       }
-      (msg_type, 0)
-        if matches!(
-          {
-            let Ok(explicit_value) = msg_type.is_ndisc();
-            explicit_value
-          },
-          crate::explicit_answers::NeighborDiscovery::NeighborDiscovery
-        ) =>
-      {
-        NeighborDiscoveryRepresentation::parse(packet)
-          .map(InternetControlMessageProtocolVersion6Representation::NeighborDiscovery)
-      }
-      (msg_type, 0)
-        if matches!(
-          {
-            let Ok(explicit_value) = msg_type.is_mld();
-            explicit_value
-          },
-          crate::explicit_answers::MulticastListenerDiscovery::MulticastListener
-        ) =>
-      {
-        MulticastListenerDiscoveryRepresentation::parse(packet)
-          .map(InternetControlMessageProtocolVersion6Representation::MulticastListenerDiscovery)
+      (msg_type, 0) => {
+        use crate::explicit_answers::{MulticastListenerDiscovery, NeighborDiscovery};
+        let Ok(neighbor) = msg_type.is_ndisc();
+        let Ok(listener) = msg_type.is_mld();
+
+        match (neighbor, listener) {
+          (NeighborDiscovery::NeighborDiscovery, _) => {
+            NeighborDiscoveryRepresentation::parse(packet).map(Self::NeighborDiscovery)
+          }
+          (NeighborDiscovery::Other, MulticastListenerDiscovery::MulticastListener) => {
+            MulticastListenerDiscoveryRepresentation::parse(packet)
+              .map(Self::MulticastListenerDiscovery)
+          }
+          (NeighborDiscovery::Other, MulticastListenerDiscovery::Other) => Err(Error),
+        }
       }
       _ => Err(Error),
     }

@@ -29,6 +29,7 @@ use console_core_arithmetic::WithinLimitsAdd;
 use std::str::FromStr;
 
 use console_core_never::Never;
+use console_core_schema::{Effect, Identity, Schema, first_by_key};
 use console_input_event_devices::KeyCode;
 
 use crate::Unbound;
@@ -158,39 +159,34 @@ pub fn is_a_modifier(word: &str) -> Result<KeyKind, Never> {
 }
 
 pub fn modifier_of(code: KeyCode) -> Result<Option<&'static str>, Never> {
-  Ok(
-    MODIFIERS
-      .iter()
-      .find(|(_, _, _, left, right)| [&(*left), &(*right)].contains(&&code))
-      .map(|(spoken, _, _, _, _)| *spoken),
-  )
+  Ok(MODIFIERS.iter().find_map(|(spoken, _, _, left, right)| {
+    let Ok(found) = Identity::<KeyCode>::SCHEMA
+      .first_by_key(&[*left, *right], &code, |key| key)
+      .map(|pair| pair.map(|_| *spoken))
+      .run(&mut ());
+    found
+  }))
 }
 
 pub fn held_as(word: &str) -> Result<Option<&'static str>, Never> {
-  Ok(
-    MODIFIERS
-      .iter()
-      .find(|(spoken, _, _, _, _)| *spoken == word)
-      .map(|(_, hyprland, _, _, _)| *hyprland),
-  )
+  first_by_key(&MODIFIERS, word, |row| row.0)
+    .map(|found| found.map(|row| row.1))
+    .run(&mut ())
 }
 
 pub fn code(wanted: &str) -> Result<Option<KeyCode>, Never> {
   let Ok(every) = every();
-  let word = match every
-    .iter()
-    .map(String::as_str)
-    .find(|said| *said == wanted)
-  {
-    Some(word) => word,
-    None => return Ok(None),
-  };
+  let Ok(found) = first_by_key(&every, wanted, String::as_str).run(&mut ());
 
-  let tail = CALLED
-    .iter()
-    .find(|(spoken, _)| *spoken == word)
-    .map_or(word, |(_, kernel)| *kernel);
+  match found {
+    Some(word) => known_code(word),
+    None => Ok(None),
+  }
+}
 
+fn known_code(word: &str) -> Result<Option<KeyCode>, Never> {
+  let Ok(alias) = first_by_key(&CALLED, word, |row| row.0).run(&mut ());
+  let tail = alias.map_or(word, |row| row.1);
   let named = format!("{PREFIX}{}", tail.to_uppercase());
 
   Ok(match KeyCode::from_str(&named) {
@@ -209,11 +205,13 @@ pub fn code(wanted: &str) -> Result<Option<KeyCode>, Never> {
 pub fn key_name(code: KeyCode) -> Result<Option<String>, Never> {
   let Ok(every) = every();
 
-  Ok(every.into_iter().find(|word| {
-    let Ok(found) = self::code(word);
-
-    found == Some(code)
-  }))
+  Identity::<Option<KeyCode>>::SCHEMA
+    .first_by_key(&every, &Some(code), |word| {
+      let Ok(found) = known_code(word);
+      found
+    })
+    .map(|found| found.cloned())
+    .run(&mut ())
 }
 
 pub fn key_named(word: &str) -> Result<KeyCode, Unbound> {
@@ -222,19 +220,17 @@ pub fn key_named(word: &str) -> Result<KeyCode, Unbound> {
   found.ok_or_else(|| Unbound::NoSuchKey(word.to_string()))
 }
 
-fn bound_words(held: &[String]) -> Result<Option<Vec<&str>>, Never> {
-  let mut words: Vec<&str> = Vec::new();
+pub(crate) fn bind_code(held: &[String], code: KeyCode) -> Result<String, Unbound> {
+  let mut words = Vec::with_capacity(held.len());
 
   for word in held {
     let Ok(hyprland) = held_as(word);
-
-    match hyprland {
-      Some(hyprland_2) => words.push(hyprland_2),
-      None => return Ok(None),
-    }
+    let modifier = hyprland.ok_or_else(|| Unbound::AKey(word.clone()))?;
+    words.push(modifier);
   }
 
-  Ok(Some(words))
+  let Ok(text) = join_code(&words, code);
+  Ok(text)
 }
 
 fn join_code(words: &[&str], code: KeyCode) -> Result<String, Never> {
@@ -255,33 +251,32 @@ pub fn bind(held: &[String], pressed: &str) -> Result<Option<String>, Never> {
     Some(key) => key,
     None => return Ok(None),
   };
-  let Ok(words) = bound_words(held);
-
-  match words {
-    Some(words_2) => Ok(Some({
-      let Ok(returned) = join_code(&words_2, key);
-
-      returned
-    })),
-    None => Ok(None),
-  }
+  Ok(match bind_code(held, key) {
+    Ok(text) => Some(text),
+    Err(_invalid_modifier) => None,
+  })
 }
 
 pub fn mask(held: &[String]) -> Result<Option<u64>, Never> {
+  Ok(match modifier_mask(held) {
+    Ok(mask) => Some(mask),
+    Err(_invalid_modifier) => None,
+  })
+}
+
+pub(crate) fn modifier_mask(held: &[String]) -> Result<u64, Unbound> {
   let mut said: u64 = 0;
 
   for word in held {
-    let found = MODIFIERS
-      .iter()
-      .find(|(spoken, _, _, _, _)| *spoken == word);
+    let Ok(found) = first_by_key(&MODIFIERS, word.as_str(), |row| row.0).run(&mut ());
 
     match found {
       Some((_, _, mask, _, _)) => said |= mask,
-      None => return Ok(None),
+      None => return Err(Unbound::AKey(word.clone())),
     }
   }
 
-  Ok(Some(said))
+  Ok(said)
 }
 
 #[cfg(test)]

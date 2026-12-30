@@ -674,7 +674,7 @@ mod structural_font_residual_tests {
     }
 
     fn label_size(svg: &str) -> (f64, f64) {
-        let document = roxmltree::Document::parse(svg).unwrap();
+        let document = crate::xml_dom::Document::parse(svg).unwrap();
         let node = document
             .descendants()
             .find(|node| node.attribute("data-id") == Some("A"))
@@ -736,7 +736,7 @@ mod structural_font_residual_tests {
                             label_size(baseline.svg()),
                             "{layout}, {class}, {property}, base={base}: unresolved source must not measure the typed font"
                         );
-                        let document = roxmltree::Document::parse(rendered.svg()).unwrap();
+                        let document = crate::xml_dom::Document::parse(rendered.svg()).unwrap();
                         let span = document
                             .descendants()
                             .find(|node| {

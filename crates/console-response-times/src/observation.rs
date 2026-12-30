@@ -1,6 +1,7 @@
 //! Context shared by operation records and their presentation feedback.
 
-use console_core_iteration::reject::*;
+use console_core_arithmetic::{OutsideRange, checked_in};
+use console_core_schema::first_by_key;
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -20,6 +21,23 @@ pub struct Context {
   pub(super) notes: Vec<(String, Value)>,
 }
 
+impl Context {
+  fn operation(pid: u32, at: Option<Duration>) -> Result<Self, Never> {
+    let mut notes = vec![("pid".to_owned(), Value::Count(u64::from(pid)))];
+
+    match at {
+      Some(monotonic) => {
+        let Ok(ns) = fitted::<_, u64>(monotonic.as_nanos());
+        notes.push(("monotonic_ns".to_owned(), Value::Count(ns)));
+        notes.push(("operation".to_owned(), Value::Word(format!("{pid}-{ns}"))));
+      }
+      None => {}
+    }
+
+    Ok(Self { notes })
+  }
+}
+
 #[must_use = "this effect does nothing until it is run"]
 pub fn here<Dependency: TimingSources>() -> impl Effect<Context, Never, Dependency> {
   |services: &mut Dependency| {
@@ -34,18 +52,7 @@ pub fn at_time<Dependency: TimingSources>(
   at: Option<Duration>,
 ) -> impl Effect<Context, Never, Dependency> {
   move |services: &mut Dependency| {
-    let pid = std::process::id();
-    let mut notes = vec![("pid".to_owned(), Value::Count(u64::from(pid)))];
-
-    match at {
-      Some(monotonic) => {
-        let Ok(ns) = fitted::<_, u64>(monotonic.as_nanos());
-        notes.push(("monotonic_ns".to_owned(), Value::Count(ns)));
-        notes.push(("operation".to_owned(), Value::Word(format!("{pid}-{ns}"))));
-      }
-      None => {}
-    }
-
+    let Ok(Context { mut notes }) = Context::operation(std::process::id(), at);
     let Ok(revision) = build().run(services);
 
     match revision {
@@ -53,14 +60,9 @@ pub fn at_time<Dependency: TimingSources>(
       None => {}
     }
 
-    let boot = match services.read_text(Path::new("/proc/sys/kernel/random/boot_id")) {
-      Ok(identity) => Some(identity.trim().to_owned()),
-      Err(_unavailable) => None,
-    };
-
-    match boot {
-      Some(identity) => notes.push(("boot".to_owned(), Value::Word(identity))),
-      None => {}
+    match services.read_text(Path::new("/proc/sys/kernel/random/boot_id")) {
+      Ok(identity) => notes.push(("boot".to_owned(), Value::Word(identity.trim().to_owned()))),
+      Err(_boot_id_unavailable) => return Ok(Context { notes }),
     }
 
     Ok(Context { notes })
@@ -78,11 +80,16 @@ pub fn build<Dependency: TimingSources>() -> impl Effect<Option<String>, Never, 
     let release = installed.and_then(|text| {
       let revision = text.lines().nth(1)?;
 
-      revision
-        .as_bytes()
-        .as_array::<40>()
-        .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
-        .then(|| revision.to_owned())
+      let digits = revision.as_bytes().as_array::<40>()?;
+
+      for digit in digits {
+        match digit {
+          b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f' => {}
+          _ => return None,
+        }
+      }
+
+      Some(revision.to_owned())
     });
 
     Ok(release.or_else(|| {
@@ -119,12 +126,10 @@ struct Frame<'a> {
 }
 
 fn detail<'a>(entry: &'a Entry, name: &str) -> Result<Option<&'a Value>, Never> {
-  Ok(
-    entry
-      .notes
-      .iter()
-      .find_map(|(key, value)| (key == name).then_some(value)),
-  )
+  use console_core_schema::Effect;
+
+  let Ok(note) = first_by_key(&entry.notes, name, |row| row.0.as_str()).run(&mut ());
+  Ok(note.map(|(_, value)| value))
 }
 
 fn number(entry: &Entry, name: &str) -> Result<Option<u64>, Never> {
@@ -140,73 +145,109 @@ fn process(entry: &Entry) -> Result<Option<(&str, u64)>, Never> {
   let Ok(boot) = detail(entry, "boot");
   let Ok(pid) = number(entry, "pid");
 
-  Ok(match (boot, pid) {
-    (Some(Value::Word(boot_id)), Some(process_id)) => Some((boot_id.as_str(), process_id)),
-    _ => None,
+  Ok(match boot {
+    Some(Value::Word(boot_id)) => pid.map(|process_id| (boot_id.as_str(), process_id)),
+    Some(Value::Count(_)) | None => None,
   })
 }
 
-pub fn presented_searches(entries: &[Entry]) -> Result<Vec<PresentedSearch<'_>>, Never> {
-  let mut frames: BTreeMap<_, Vec<_>> = BTreeMap::new();
-  let files = || entries.iter().reject(|entry| entry.who != "files");
+#[doc = "Equal presentation times retain journal order within each process."]
+type Timeline<'a> = BTreeMap<u64, Vec<Frame<'a>>>;
 
-  for entry in files() {
+struct Presentations<'a> {
+  by_process: BTreeMap<(&'a str, u64), Timeline<'a>>,
+}
+
+impl<'a> Frame<'a> {
+  fn from_entry(entry: &'a Entry) -> Result<Option<Self>, Never> {
     let Ok(started) = match entry.what.as_str() {
       "interaction" => number(entry, "input_monotonic_ns"),
       crate::frames::FIRST_PRESENTATION => number(entry, "surface_monotonic_ns"),
-      _ => continue,
+      _ => return Ok(None),
     };
-
-    let Ok(owner) = process(entry);
     let Ok(commit) = number(entry, "commit_monotonic_ns");
     let Ok(shown) = number(entry, "monotonic_ns");
 
-    match (owner, started, commit, shown) {
-      (Some(owner_id), Some(began), Some(committed), Some(presented)) => {
-        frames.entry(owner_id).or_default().push(Frame {
+    Ok(
+      started
+        .zip(commit)
+        .zip(shown)
+        .map(|((began, committed), presented)| Self {
           started: began,
           committed,
           presented,
           entry,
-        });
+        }),
+    )
+  }
+}
+
+impl<'a> Presentations<'a> {
+  fn index(entries: impl Iterator<Item = &'a Entry>) -> Result<Self, Never> {
+    let mut by_process: BTreeMap<_, Timeline<'a>> = BTreeMap::new();
+
+    for entry in entries {
+      let Ok(frame) = Frame::from_entry(entry);
+      let Ok(owner) = process(entry);
+
+      match owner.zip(frame) {
+        Some((id, event)) => by_process
+          .entry(id)
+          .or_default()
+          .entry(event.presented)
+          .or_default()
+          .push(event),
+        None => {}
       }
-      _ => {}
     }
+
+    Ok(Self { by_process })
   }
 
-  for presented in frames.values_mut() {
-    presented.sort_by_key(|frame| frame.presented);
+  fn for_search(&self, search: &Entry) -> Result<Option<&'a Entry>, Never> {
+    let Ok(start) = number(search, "monotonic_ns");
+    let Ok(finish) = number(search, "finished_monotonic_ns");
+    let Ok(owner) = process(search);
+    Ok(owner.and_then(|id| {
+      let frames = self.by_process.get(&id)?;
+      let (started, finished) = start.zip(finish)?;
+
+      frames
+        .range(finished..)
+        .flat_map(|(_, same_time)| same_time)
+        .find_map(|frame| {
+          match (
+            checked_in(started, frame.started..),
+            checked_in(finished, ..=frame.committed),
+          ) {
+            (Ok(_), Ok(_)) => Some(frame.entry),
+            (Err(OutsideRange(_)), _) | (Ok(_), Err(OutsideRange(_))) => None,
+          }
+        })
+    }))
   }
+}
+
+pub fn presented_searches(entries: &[Entry]) -> Result<Vec<PresentedSearch<'_>>, Never> {
+  let files = || {
+    entries.iter().flat_map(|entry| match entry.who.as_str() {
+      "files" => Some(entry),
+      _ => None,
+    })
+  };
+  let Ok(frames) = Presentations::index(files());
 
   Ok(
     files()
-      .reject(|entry| entry.what != "search")
-      .map(|search| {
-        let presentation = (|| {
-          let Ok(start) = number(search, "monotonic_ns");
-          let Ok(finish) = number(search, "finished_monotonic_ns");
-          let Ok(owner) = process(search);
-          let started = start?;
-          let finished = finish?;
-          let process_id = owner?;
-          let matching = frames.get(&process_id)?;
-          let remaining =
-            matching.get(matching.partition_point(|frame| frame.presented < finished)..)?;
-
-          remaining
-            .iter()
-            .find(|frame| {
-              [(frame.started, started), (finished, frame.committed)]
-                .into_iter()
-                .all(|(lower, upper)| lower <= upper)
-            })
-            .map(|frame| frame.entry)
-        })();
-
-        PresentedSearch {
-          search,
-          presentation,
+      .flat_map(|search| match search.what.as_str() {
+        "search" => {
+          let Ok(presentation) = frames.for_search(search);
+          Some(PresentedSearch {
+            search,
+            presentation,
+          })
         }
+        _ => None,
       })
       .collect(),
   )
@@ -215,6 +256,27 @@ pub fn presented_searches(entries: &[Entry]) -> Result<Vec<PresentedSearch<'_>>,
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_frame_at_the_completion_time_is_eligible_and_ties_keep_journal_order()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let records = [
+      r#"{"at":1,"who":"files","what":"search","waited":30,"with":{"boot":"a","pid":4,"monotonic_ns":90,"finished_monotonic_ns":120}}"#,
+      r#"{"at":2,"who":"files","what":"interaction","waited":30,"with":{"boot":"a","pid":4,"monotonic_ns":120,"input_monotonic_ns":90,"commit_monotonic_ns":120}}"#,
+      r#"{"at":3,"who":"files","what":"interaction","waited":40,"with":{"boot":"a","pid":4,"monotonic_ns":120,"input_monotonic_ns":80,"commit_monotonic_ns":120}}"#,
+    ];
+    let entries: Vec<_> = records
+      .iter()
+      .flat_map(|record| {
+        let Ok(entry) = crate::line::read(record);
+        entry
+      })
+      .collect();
+    let Ok(searches) = presented_searches(&entries);
+    let search = searches.first().ok_or("missing search")?;
+    assert_eq!(search.presentation.map(|frame| frame.at), Some(2));
+    Ok(())
+  }
 
   #[test]
   fn a_search_joins_the_first_frame_that_contains_it_from_the_same_boot_and_process()

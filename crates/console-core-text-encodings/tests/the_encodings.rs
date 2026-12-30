@@ -320,7 +320,7 @@ fn holds(unit: &[u8]) -> Result<(), Never> {
     (Encoding::TruncatedUtf8, Err(fault)) => {
       let Ok(kept) = holds_for_fault(unit, fault);
 
-      fault.error_len().is_none() && kept == decoded.text
+      matches!((fault.error_len(), kept == decoded.text), (None, true))
     }
     (Encoding::Windows1252, Err(_not_utf8)) => decoded.text.chars().count() == unit.len(),
     (Encoding::Utf8, Err(_not_utf8)) => false,

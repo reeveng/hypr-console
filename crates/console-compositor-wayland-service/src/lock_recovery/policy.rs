@@ -95,6 +95,15 @@ impl<Process> EffectDependencies for Work<Process> {
 
 pub(super) struct Supervisor<Process>(core::marker::PhantomData<Process>);
 
+#[doc = "Owner = lock recovery supervisor"]
+#[doc = "Lifetime = 5 seconds to claim after launch"]
+#[doc = "Cost = 1 child operation per observation"]
+#[doc = "Failure = Keep the screen locked on launch failure"]
+#[doc = "Recovery = Retry after the delay and revoke a retired child"]
+#[doc = "Late events = Revoke a child reported outside launch"]
+#[doc = "Authorize Initialize by compositor -> none"]
+#[doc = "Authorize Launched by process driver -> Revoke"]
+#[doc = "Authorize Observe by lock supervisor -> Launch, Revoke, Signal, Stop"]
 impl<Process> SingleEffectMachine for Supervisor<Process> {
   type Input = ();
   type State = Worker<Process>;

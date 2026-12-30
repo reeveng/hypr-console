@@ -2,7 +2,6 @@
 
 use alloc::vec::Vec;
 use core::arch::x86_64::__cpuid;
-use core::cell::Cell;
 use core::ffi::c_void;
 use core::fmt::{self, Write};
 use core::panic::PanicInfo;
@@ -11,7 +10,6 @@ use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
 use console_kernel::interrupts::Address;
 use console_kernel::memory::{Frames, Heap, MEBIBYTE, MemoryMap};
-use console_kernel::{ByteCount, Exit};
 use console_operating_system_consoleos::display::Presentation;
 
 use crate::acpi;
@@ -19,12 +17,13 @@ use crate::allocator;
 use crate::display::{self, Opened};
 use crate::exceptions::{self, Breakpoint};
 use crate::firmware::{self, Status, SystemTable};
-use crate::generation;
+use crate::generation::{self, SessionHost};
 use crate::input;
 use crate::serial::{self, PrimarySerialPort, Serial};
 use crate::timer;
 use crate::userspace::{self, BootstrapProcessor, IdentityMappedFrames, Reserved};
 use crate::xhci::Machine;
+use console_application_native_launcher::output::Mode;
 
 const EXIT_PORT: u16 = 0xf4;
 
@@ -104,12 +103,16 @@ fn own(
   calculator_configuration: firmware::configuration::Calculator,
 ) -> ! {
   // SAFETY: nothing the firmware installed may interrupt the kernel once boot services are gone, and `cli` touches no memory.
+  // SAFETY REVIEW: owner=boot CPU | bounds=interrupt flag only | lifetime=after firmware exit until kernel enables delivery | synchronization=before installing kernel tables
   unsafe { core::arch::asm!("cli", options(nomem, nostack)) };
 
   let usable = map.usable_bytes();
   let Ok(mut frames) = Frames::new(map);
+  #[cfg(feature = "installed-generation")]
+  let background = crate::background::reserve(&mut frames, acpi_root);
   let reserved = {
     // SAFETY: boot services have exited and the kernel owns the identity-mapped conventional frames. The reservation is removed from the cursor before the heap receives it.
+    // SAFETY REVIEW: owner=kernel frame cursor | bounds=conventional RAM excluding previous reservations | lifetime=pages stay reserved for kernel lifetime | synchronization=exclusive cursor before heap transfer
     let Ok(mut identity_mapped_frames) = unsafe { IdentityMappedFrames::borrow(&mut frames) };
 
     match Reserved::take().run(&mut identity_mapped_frames) {
@@ -124,19 +127,33 @@ fn own(
     )),
   };
   // SAFETY: boot services have exited, conventional pages are identity-mapped writable RAM, and the frame cursor is transferred to the kernel's only physical heap.
+  // SAFETY REVIEW: owner=kernel heap | bounds=unclaimed conventional frames | lifetime=until kernel halt | synchronization=cursor consumed before allocator handover
   let Ok(heap) = unsafe { Heap::new(frames) };
   let Ok(()) = allocator::take_over(heap);
   let Ok(()) = own_exceptions(serial, trap_stack);
 
   let Ok(()) = check_handover(serial, before_handover);
-  let Ok(owned) = report_memory(serial, usable);
+  let Ok(()) = report_memory(serial, usable);
   let Ok(()) = count_ticks(serial);
+
+  #[cfg(feature = "installed-generation")]
+  match background {
+    Ok(Some(processor)) => {
+      let Ok(()) = processor.start();
+    }
+    Ok(None) => {}
+    Err(fault) => {
+      let Ok(()) = say(
+        serial,
+        format_args!("Background CPU reservation failed: {fault:?}"),
+      );
+    }
+  }
 
   launch(
     serial,
     reserved,
     trap_stack,
-    ByteCount(owned),
     (acpi_root, calculator_configuration),
   )
 }
@@ -145,13 +162,12 @@ fn launch(
   serial: &Serial,
   reserved: &mut Reserved,
   trap_stack: Address,
-  owned: ByteCount,
   (acpi_root, calculator_configuration): (
     Option<acpi::Root>,
     firmware::configuration::Calculator,
   ),
 ) -> ! {
-  match (generation::CALCULATOR, cfg!(feature = "consoleos")) {
+  match (generation::CALCULATOR, generation::MODE) {
     (Some(calculator), _) => start_generation(
       reserved,
       trap_stack,
@@ -159,8 +175,8 @@ fn launch(
       calculator,
       calculator_configuration,
     ),
-    (None, true) => stop(format_args!("ConsoleOS requires an approved generation")),
-    (None, false) => start_fixture(serial, reserved, trap_stack, owned, acpi_root),
+    (None, Mode::Desktop) => stop(format_args!("ConsoleOS requires an approved generation")),
+    (None, Mode::Preview) => start_fixture(serial, reserved, trap_stack, acpi_root),
   }
 }
 
@@ -191,19 +207,15 @@ fn check_handover(serial: &Serial, before_handover: Vec<u8>) -> Result<(), Never
 fn report_memory(
   serial: &Serial,
   usable: Result<u64, console_kernel::memory::MemoryError>,
-) -> Result<u64, Never> {
-  let owned = match usable {
-    Ok(bytes) => {
-      let Ok(()) = say(
-        serial,
-        format_args!(
-          "console-kernel: boot services exited, the kernel owns {} MiB",
-          bytes.div_euclid(MEBIBYTE)
-        ),
-      );
-
-      bytes
-    }
+) -> Result<(), Never> {
+  match usable {
+    Ok(bytes) => say(
+      serial,
+      format_args!(
+        "console-kernel: boot services exited, the kernel owns {} MiB",
+        bytes.div_euclid(MEBIBYTE)
+      ),
+    ),
     Err(error) => {
       let Ok(()) = say(
         serial,
@@ -212,9 +224,7 @@ fn report_memory(
 
       exit(FAILURE)
     }
-  };
-
-  Ok(owned)
+  }
 }
 
 fn admit_calculator(
@@ -226,7 +236,7 @@ fn admit_calculator(
       console_core_state_machine::identity::Program(1),
       "calculator",
       installed,
-      console_kernel::files::FileId(*b"calculator-prefs"),
+      console_operating_system_consoleos::file_versions::FileId(*b"calculator-prefs"),
     ) {
       Ok(application) => Ok(Some(application)),
       Err(error) => stop(format_args!("Calculator admission failed: {error}")),
@@ -252,30 +262,27 @@ fn start_generation(
 
   let Ok(machine) = machine();
 
-  #[cfg(feature = "consoleos")]
-  let (installed, calculator_configuration, admission) = {
-    let _unused = firmware_settings;
-    let mount = crate::virtio_block::recovery::mount_consoleos(approved);
-
-    match crate::virtio_block::LocalBlockStorage::run(mount) {
-      Ok(volume) => volume,
-      Err(error) => stop(format_args!("ConsoleOS refused the system disk: {error}")),
-    }
+  let opened = match generation::Host::open(approved, firmware_settings) {
+    Ok(opened) => opened,
+    Err(error) => stop(format_args!("ConsoleOS refused the system disk: {error}")),
   };
-  #[cfg(not(feature = "consoleos"))]
-  let (installed, calculator_configuration) = (approved.to_vec(), firmware_settings);
-  let Ok(calculator) = admit_calculator(installed);
-  #[cfg(feature = "consoleos")]
-  let Ok(()) = input::line(format_args!(
-    "ConsoleOS opened the installed generation ({admission:?})"
-  ));
+  let Ok(calculator) = admit_calculator(opened.program);
+
+  match opened.admission {
+    Some(admission) => {
+      let Ok(()) = input::line(format_args!(
+        "ConsoleOS opened the installed generation ({admission:?})"
+      ));
+    }
+    None => {}
+  }
 
   match generation::run(
     (acpi_root, machine),
     reserved,
     trap_stack,
     calculator,
-    calculator_configuration,
+    opened.settings,
   ) {
     Ok(()) => exit(GENERATION_EXIT),
     Err(error) => stop(format_args!("USB keyboard stopped: {error}")),
@@ -286,7 +293,6 @@ fn start_fixture(
   serial: &Serial,
   reserved: &mut Reserved,
   trap_stack: Address,
-  owned: ByteCount,
   acpi_root: Option<acpi::Root>,
 ) -> ! {
   match (
@@ -295,15 +301,27 @@ fn start_fixture(
     cfg!(feature = "native-session"),
     cfg!(feature = "virtio-block-recovery"),
   ) {
+    #[cfg(all(feature = "native-network", feature = "native-session"))]
+    (true, false, true, _) => native_session(
+      serial,
+      reserved,
+      trap_stack,
+      userspace::scheduled::session::Services::LOCAL_ECHO,
+    ),
     #[cfg(feature = "native-network")]
     (true, _, _, _) => network(serial),
     #[cfg(feature = "native-hibernation")]
     (false, true, _, _) => hibernation(serial, reserved, trap_stack),
     #[cfg(feature = "native-session")]
-    (false, false, true, _) => native_session(serial, reserved, trap_stack),
+    (false, false, true, _) => native_session(
+      serial,
+      reserved,
+      trap_stack,
+      userspace::scheduled::session::Services::OFFLINE,
+    ),
     #[cfg(feature = "virtio-block-recovery")]
     (false, false, false, true) => storage_recovery(serial),
-    _ => run_checks(serial, reserved, trap_stack, owned, acpi_root),
+    _ => run_checks(serial, reserved, trap_stack, acpi_root),
   }
 }
 
@@ -311,7 +329,6 @@ fn run_checks(
   serial: &Serial,
   reserved: &mut Reserved,
   trap_stack: Address,
-  owned: ByteCount,
   acpi_root: Option<acpi::Root>,
 ) -> ! {
   let Ok(()) = boot_userspace(serial, reserved, trap_stack);
@@ -330,24 +347,49 @@ fn run_checks(
     Err(error) => stop(format_args!("could not run the IPC benchmark: {error}")),
   }
 
-  run(serial, owned, reserved, trap_stack, acpi_root)
-}
+  let Ok(()) = say(serial, format_args!("console-kernel: every step held"));
+  let Ok(pixels) = reserved.frame.pixels();
+  let rows = pixels.as_chunks::<{ userspace::FRAME_WIDTH }>().0;
+  let Ok(shown) = display::FirmwareDisplay::run(display::draw_frame(rows));
 
-#[cfg(feature = "native-session")]
-fn native_session(serial: &Serial, reserved: &mut Reserved, stack: Address) -> ! {
-  let Ok(host) = machine();
+  match shown {
+    Presentation::Presented => {
+      let Ok(()) = PrimarySerialPort::run(serial::print(
+        "console-kernel: the shared test frame is on the panel",
+      ));
+    }
+    Presentation::Skipped => {}
+  }
 
-  match host {
-    Machine::Physical => stop(format_args!("the native session fixture requires QEMU")),
-    Machine::Virtual => run_session(serial, reserved, stack),
+  let Ok(machine) = machine();
+  let Ok(preview) =
+    BootstrapProcessor::run(userspace::document::Preview::new(reserved, trap_stack));
+
+  match input::run(acpi_root, machine, preview, |active_preview, turn| {
+    BootstrapProcessor::run(active_preview.turn(turn))
+  }) {
+    Ok(()) => exit(SUCCESS),
+    Err(error) => stop(format_args!("USB keyboard stopped: {error}")),
   }
 }
 
 #[cfg(feature = "native-session")]
-fn run_session(serial: &Serial, reserved: &mut Reserved, stack: Address) -> ! {
+fn native_session(
+  serial: &Serial,
+  reserved: &mut Reserved,
+  stack: Address,
+  services: userspace::scheduled::session::Services,
+) -> ! {
+  let Ok(host) = machine();
+
+  match host {
+    Machine::Physical => stop(format_args!("the native session fixture requires QEMU")),
+    Machine::Virtual => {}
+  }
+
   let Ok(()) = prepare_memory(reserved);
 
-  match userspace::scheduled::check(stack).run(reserved) {
+  match userspace::scheduled::session::check(stack, services).run(reserved) {
     Ok(()) => {
       let Ok(()) = say(
         serial,
@@ -611,13 +653,16 @@ fn count_ticks(serial: &Serial) -> Result<(), Never> {
 )]
 #[doc = "Installed boots verify a single page. Fixtures stress repeated large allocations."]
 fn heap_check(serial: &Serial) -> Result<(), Never> {
-  #[cfg(feature = "consoleos")]
-  let (allocate, repetitions) = (|byte| core::hint::black_box(alloc::vec![byte;4096]), 1);
-  #[cfg(not(feature = "consoleos"))]
-  let (allocate, repetitions) = (
-    |byte| core::hint::black_box(alloc::vec![byte;1_048_576]),
-    16,
-  );
+  let repetitions = match generation::MODE {
+    Mode::Desktop => 1,
+    Mode::Preview => 16,
+  };
+  let allocate = |byte| {
+    core::hint::black_box(match generation::MODE {
+      Mode::Desktop => alloc::vec![byte; 4096],
+      Mode::Preview => alloc::vec![byte; 1_048_576],
+    })
+  };
   let first = allocate(0xa5_u8);
   let address = u64::try_from(first.as_ptr().expose_provenance());
 
@@ -646,78 +691,6 @@ fn heap_check(serial: &Serial) -> Result<(), Never> {
   )
 }
 
-fn run(
-  serial: &Serial,
-  memory: ByteCount,
-  reserved: &mut Reserved,
-  trap_stack: Address,
-  acpi_root: Option<acpi::Root>,
-) -> ! {
-  let page_shown = Cell::new(Presentation::Skipped);
-  let Ok(outcome) = console_kernel::run_with_frame(
-    memory,
-    |line| {
-      let _sent_to_serial = write!(Serial, "console-kernel: {line}\r\n");
-    },
-    |size, pixels| {
-      let Ok(shown) = display::FirmwareDisplay::run(display::draw_monochrome_frame(size, pixels));
-      page_shown.set(shown);
-    },
-  );
-
-  let answer = match outcome {
-    Exit::Success => {
-      let Ok(()) = say(serial, format_args!("console-kernel: every step held"));
-
-      let Ok(pixels) = reserved.frame.pixels();
-      let Ok(()) = report_presentation(
-        page_shown.get(),
-        pixels.as_chunks::<{ userspace::FRAME_WIDTH }>().0,
-      );
-      let Ok(machine) = machine();
-      let Ok(preview) =
-        BootstrapProcessor::run(userspace::document::Preview::new(reserved, trap_stack));
-
-      match input::run(acpi_root, machine, preview, |active_preview, turn| {
-        BootstrapProcessor::run(active_preview.turn(turn))
-      }) {
-        Ok(()) => {}
-        Err(error) => stop(format_args!("USB keyboard stopped: {error}")),
-      }
-
-      SUCCESS
-    }
-    Exit::Failure(error) => {
-      let Ok(()) = say(serial, format_args!("console-kernel: stopped: {error}"));
-
-      FAILURE
-    }
-  };
-
-  exit(answer)
-}
-
-fn report_presentation(
-  shown: Presentation,
-  frame: &[[u32; userspace::FRAME_WIDTH]],
-) -> Result<(), Never> {
-  match shown {
-    Presentation::Presented => PrimarySerialPort::run(serial::print(
-      "console-kernel: the browser page is on the panel",
-    )),
-    Presentation::Skipped => {
-      let Ok(fallback) = display::FirmwareDisplay::run(display::draw_frame(frame));
-
-      match fallback {
-        Presentation::Presented => PrimarySerialPort::run(serial::print(
-          "console-kernel: the shared test frame is on the panel",
-        )),
-        Presentation::Skipped => Ok(()),
-      }
-    }
-  }
-}
-
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
@@ -731,6 +704,7 @@ pub fn exit(answer: u32) -> ! {
   match platform {
     Machine::Virtual => {
       // SAFETY: the QEMU test guest connects this port to its debug exit device.
+      // SAFETY REVIEW: owner=QEMU exit device | bounds=one 32-bit exit value on EXIT_PORT | lifetime=terminal boot result | synchronization=single outbound I/O instruction
       unsafe { core::arch::asm!("out dx, eax", in("dx") EXIT_PORT, in("eax") answer) };
     }
     Machine::Physical => {}
@@ -760,9 +734,10 @@ fn machine() -> Result<Machine, Never> {
     reason = "the terminal halt loop issues the privileged CPU halt instruction"
   )
 )]
-fn halt() -> ! {
+pub(super) fn halt() -> ! {
   loop {
     // SAFETY: `hlt` waits for an interrupt and touches no memory.
+    // SAFETY REVIEW: owner=halting CPU | bounds=one HLT instruction | lifetime=terminal stop path | synchronization=no shared memory touched
     unsafe { core::arch::asm!("hlt") };
   }
 }

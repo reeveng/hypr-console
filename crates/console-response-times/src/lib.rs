@@ -81,7 +81,6 @@
 //! already drew a window.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_iteration::reject::*;
 use console_core_time::ElapsedTime;
 pub mod frames;
 pub mod line;
@@ -90,14 +89,15 @@ pub mod summary;
 pub mod writing;
 
 use console_core_time::{Duration, DurationArithmetic};
+use console_waiting::clock::Instant;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
 
 use console_core_atomic_writes::{LocalFiles, filesystem, run_shared};
 pub use console_core_external_programs::Effect;
+use console_core_finite_numbers::{FiniteF64, ParseError};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_places::Locations;
@@ -295,9 +295,11 @@ impl Waiting {
       .marks
       .iter_mut()
       .enumerate()
-      .find(|(_, (name, _))| name == "exec")
-    {
-      Some((at, (_, was))) => {
+      .find_map(|(at, (name, elapsed))| match name.as_str() {
+        "exec" => Some((at, elapsed)),
+        _ => None,
+      }) {
+      Some((at, was)) => {
         *was = was.within_limits_subtract(took);
         let Ok(place) = fitted::<_, u64>(at);
 
@@ -527,8 +529,8 @@ fn uptime_with(services: &mut impl TimingSources) -> Result<Option<Duration>, Ne
 }
 
 fn uptime_with_try_from_secs_f(first: &str) -> Result<Option<Duration>, Never> {
-  let seconds: f64 = match first.parse() {
-    Ok(seconds) => seconds,
+  let seconds = match first.parse::<FiniteF64>() {
+    Ok(seconds) => f64::from(seconds),
     Err(_not_a_number) => return Ok(None),
   };
 
@@ -542,7 +544,7 @@ fn uptime_with_try_from_secs_f(first: &str) -> Result<Option<Duration>, Never> {
 pub enum Unloaded {
   Read(std::io::Error),
   Empty,
-  NotANumber(String, std::num::ParseFloatError),
+  NotANumber(String, ParseError),
 }
 
 impl fmt::Display for Unloaded {
@@ -573,7 +575,8 @@ fn load_with(services: &mut impl TimingSources) -> Result<f64, Unloaded> {
   };
 
   first
-    .parse()
+    .parse::<FiniteF64>()
+    .map(f64::from)
     .map_err(|fault| Unloaded::NotANumber(first.to_string(), fault))
 }
 
@@ -589,15 +592,38 @@ fn since_exec_with(services: &mut impl TimingSources) -> Result<Option<Duration>
     Err(_unreadable) => return Ok(None),
   };
 
-  let Ok(began_at) = started_at(&said);
-
-  let started = match began_at {
-    Some(started) => started,
+  let Ok(start) = process_start(&said, services);
+  let began = match start {
+    Some(time) => time,
     None => return Ok(None),
   };
 
-  let Ok(ticks) = services.ticks_per_second();
+  let Ok(boot) = services.since_boot();
 
+  Ok(boot.and_then(|up| up.checked_sub(began)))
+}
+
+fn process_start(
+  stat: &str,
+  services: &mut impl TimingSources,
+) -> Result<Option<Duration>, Never> {
+  let Ok(start) = started_at(stat);
+  let started = match start {
+    Some(time) => time,
+    None => return Ok(None),
+  };
+  let Ok(ticks) = services.ticks_per_second();
+  let Ok(rate) = tick_rate(ticks);
+
+  Ok(rate.and_then(
+    |frequency| match Duration::try_from_secs_f64(started / frequency) {
+      Ok(time) => Some(time),
+      Err(_invalid_start_time) => None,
+    },
+  ))
+}
+
+fn tick_rate(ticks: u64) -> Result<Option<f64>, Never> {
   match ticks {
     0 => return Ok(None),
     _ => {}
@@ -614,14 +640,7 @@ fn since_exec_with(services: &mut impl TimingSources) -> Result<Option<Duration>
     }
   };
 
-  let began = match Duration::try_from_secs_f64(started / ticks_f) {
-    Ok(began) => began,
-    Err(_invalid_start_time) => return Ok(None),
-  };
-
-  let Ok(boot) = services.since_boot();
-
-  Ok(boot.and_then(|up| up.checked_sub(began)))
+  Ok(Some(ticks_f))
 }
 
 fn since_boot() -> Result<Option<Duration>, Never> {
@@ -642,18 +661,16 @@ fn lasted(when: std::io::Result<Duration>, clock: &str) -> Result<Option<Duratio
 }
 
 pub fn started_at(stat: &str) -> Result<Option<f64>, Never> {
-  let (_taken, after) = match stat.rsplit_once(')') {
-    Some((_taken, after)) => (_taken, after),
-    None => return Ok(None),
-  };
-
-  let field = match after.split_whitespace().nth(19) {
+  let start = stat
+    .rsplit_once(')')
+    .and_then(|(_, after)| after.split_whitespace().nth(19));
+  let field = match start {
     Some(field) => field,
     None => return Ok(None),
   };
 
-  match field.parse() {
-    Ok(started) => Ok(Some(started)),
+  match field.parse::<FiniteF64>() {
+    Ok(started) => Ok(Some(f64::from(started))),
     Err(fault) => {
       console_core_logging::warn!(
         "console-response-times: /proc/self/stat: field 22 is {field:?}: {fault}"
@@ -679,7 +696,10 @@ pub fn press_said<Dependency: TimingSources>() -> impl Effect<Option<String>, Ne
   |services: &mut Dependency| {
     let Ok(said) = services.environment(PRESSED);
 
-    Ok(said.reject(|said_2| said_2.trim().is_empty()))
+    Ok(match said.as_deref().map(str::trim) {
+      Some("") | None => None,
+      Some(_) => said,
+    })
   }
 }
 
@@ -713,12 +733,7 @@ fn waited_since_with(
 
   let Ok(clock) = services.monotonic();
 
-  let now = match clock {
-    Some(now) => now,
-    None => return Ok(None),
-  };
-
-  let waited = match now.checked_sub(Duration::from_nanos(stamped)) {
+  let waited = match clock.and_then(|now| now.checked_sub(Duration::from_nanos(stamped))) {
     Some(waited) => waited,
     None => return Ok(None),
   };
@@ -738,7 +753,10 @@ pub fn fresh(waited: Duration) -> Result<Option<Duration>, Never> {
 fn came_from(services: &mut impl TimingSources) -> Result<Option<String>, Never> {
   let Ok(said) = services.environment(FROM);
 
-  Ok(said.reject(|said_2| said_2.is_empty()))
+  Ok(match said.as_deref() {
+    Some("") | None => None,
+    Some(_) => said,
+  })
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -815,20 +833,34 @@ mod tests {
   }
 
   #[test]
+  fn nonfinite_clock_fields_are_unavailable() {
+    let fields: Vec<String> = (3..=21).map(|field| field.to_string()).collect();
+
+    for value in ["inf", "NaN", "1e999"] {
+      let stat = format!("1234 (app) {} {value}", fields.join(" "));
+      assert_eq!(started_at(&stat), Ok(None));
+      assert_eq!(uptime_with_try_from_secs_f(value), Ok(None));
+    }
+  }
+
+  #[test]
   fn a_line_that_is_not_a_stat_says_nothing() {
     assert_eq!(started_at(""), Ok(None));
     assert_eq!(started_at("1234 (launcher) S 4 5"), Ok(None));
   }
 
   #[test]
-  fn the_machine_says_how_long_it_has_been_up_and_how_old_this_is() {
+  fn the_machine_says_how_long_it_has_been_up_and_how_old_this_is() -> Result<(), Box<dyn Error>>
+  {
     let Ok(up) = LocalTiming::run(uptime());
     let Ok(exec) = LocalTiming::run(since_exec());
     let Ok(now) = LocalTiming::run(monotonic_now());
 
-    assert!(up.is_some_and(|elapsed| elapsed > Duration::ZERO));
-    assert!(exec.is_some());
-    assert!(now.is_some());
+    let elapsed = up.ok_or("missing uptime")?;
+    assert_ne!(elapsed, Duration::ZERO);
+    let _since_exec = exec.ok_or("missing time since exec")?;
+    let _monotonic = now.ok_or("missing monotonic time")?;
+    Ok(())
   }
 
   #[test]
@@ -870,19 +902,14 @@ mod tests {
           .iter()
           .map(|(name, _)| name.as_str())
           .collect();
-        assert!(
-          !named.contains(&"press"),
-          "a press no one made was written down as zero"
-        );
-        assert!(
-          named.contains(&"exec"),
-          "how long the process took to exist is knowable"
-        );
+        assert_eq!(named, ["exec"]);
       }
     }
   }
 
-  fn handed(starting: &Command) -> Result<Vec<(String, Option<String>)>, Never> {
+  fn handed(
+    starting: &Command,
+  ) -> Result<std::collections::BTreeMap<String, Option<String>>, Never> {
     Ok(
       starting
         .get_envs()
@@ -902,18 +929,12 @@ mod tests {
     let Ok(mut starting) = Program::True.command();
     let Ok(()) = LocalTiming::run(pressed(&mut starting, "pad"));
     let Ok(handed) = handed(&starting);
-    let from = handed
-      .iter()
-      .find(|(name, _)| name == FROM)
-      .and_then(|(_, said)| said.clone());
-    let stamp = handed
-      .iter()
-      .find(|(name, _)| name == PRESSED)
-      .and_then(|(_, said)| said.clone());
+    let from = handed.get(FROM).and_then(Option::as_deref);
+    let stamp = handed.get(PRESSED).and_then(Option::as_deref);
     let stamp_2 = stamp.ok_or("no stamp was handed on")?;
     let _nanoseconds: u64 = stamp_2.parse()?;
 
-    assert_eq!(from.as_deref(), Some("pad"));
+    assert_eq!(from, Some("pad"));
     Ok(())
   }
 
@@ -925,10 +946,9 @@ mod tests {
     let Ok(handed) = handed(&starting);
 
     for name in [PRESSED, FROM] {
-      let said = handed.iter().find(|(had, _)| had == name);
       assert_eq!(
-        said.map(|(_, said_2)| said_2.clone()),
-        Some(None),
+        handed.get(name),
+        Some(&None),
         "{name} was carried on to something no one pressed"
       );
     }
@@ -946,7 +966,9 @@ mod tests {
     let clock = reading.ok_or("this machine has no monotonic clock")?;
     let now = clock.as_nanos();
 
-    assert!(now >= then, "the clock went backwards between two reads");
+    let _elapsed = now
+      .checked_sub(then)
+      .ok_or("the clock went backwards between two reads")?;
     Ok(())
   }
 
@@ -971,7 +993,7 @@ mod tests {
     let Ok(absent) = LocalTiming::run(Waiting::start(wait, None, "", exec));
     assert_eq!(absent.before, exec);
     assert_eq!(absent.marks, [("exec".to_owned(), exec)]);
-    assert!(absent.notes.is_empty());
+    assert_eq!(absent.notes, []);
   }
 
   #[test]

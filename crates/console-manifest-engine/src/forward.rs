@@ -434,8 +434,10 @@ pub fn program(word: &str) -> Result<Option<InternalProgram>, Never> {
   Ok(
     EXPOSED
       .iter()
-      .find(|exposed| exposed.word == word)
-      .map(|exposed| exposed.program),
+      .find_map(|exposed| match exposed.word.cmp(word) {
+        std::cmp::Ordering::Equal => Some(exposed.program),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => None,
+      }),
   )
 }
 

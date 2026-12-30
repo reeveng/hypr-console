@@ -152,6 +152,16 @@ impl<Origin: Eq, Button: Copy + Ord, Token: Eq> Buttons<Origin, Button, Token> {
   }
 }
 
+#[doc = "Owner = seat button grab"]
+#[doc = "Lifetime = 1 grab until release or cancellation"]
+#[doc = "Cost = 1 button update per input event"]
+#[doc = "Failure = Cancel the held set on focus loss"]
+#[doc = "Recovery = Begin a new grab on press"]
+#[doc = "Late events = Ignore orphan releases"]
+#[doc = "Authorize Initialize by seat owner -> none"]
+#[doc = "Authorize Cancel by seat owner -> Cancelled"]
+#[doc = "Authorize Press by pointer driver -> Send"]
+#[doc = "Authorize Release by pointer driver -> Send"]
 impl<Origin: Eq, Button: Copy + Ord, Token: Eq> SingleEffectMachine
   for Buttons<Origin, Button, Token>
 {

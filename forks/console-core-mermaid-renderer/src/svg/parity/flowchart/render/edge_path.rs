@@ -136,7 +136,7 @@ pub(in crate::svg::parity::flowchart) fn render_flowchart_edge_path(
     let d = geom.d.as_str();
     scratch.json.clear();
     json_stringify_points_into(&mut scratch.json, &geom.data_points, &mut scratch.ryu);
-    let data_points_b64 = base64::engine::general_purpose::STANDARD.encode(scratch.json.as_bytes());
+    let Ok(data_points_b64) = console_core_bytes::base64::encode(scratch.json.as_bytes());
     let neo_edge_mask = if data_look.is_neo()
         && !animation.is_active()
         && let Some(path_length) = flowchart_neo_edge_path_length(geom, edge)

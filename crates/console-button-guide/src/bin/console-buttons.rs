@@ -19,10 +19,9 @@ use console_button_guide::guide::{Section, compositor_shortcuts, keyboard_sectio
 use console_button_guide::printed::{COLORED, COMMAND, IDENTIFY, KEYBOARD, PLAIN, guide};
 use console_core_arguments::Presence;
 use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
-use console_input_bindings::moved::{Tasks, path_in};
+use console_input_configuration::bindings;
 use console_input_controller::actions::Table;
 use console_input_event_devices::{EventType, KeyCode};
 use console_input_focus::{CONTROLLER, Claim, DeviceKind, Direction, InputEvent};
@@ -46,35 +45,12 @@ fn read(keyboard: Presence) -> Result<Vec<Section>, Never> {
 fn table() -> Result<Table, Never> {
   let Ok(home) = LocalPlaces::run(console_core_places::home());
 
-  let at = match home {
-    Some(home_2) => {
-      let Ok(at) = path_in(&home_2);
-
-      at
+  match home {
+    Some(directory) => {
+      let Ok(tasks) = LocalFiles::run(bindings::for_home(&directory));
+      Table::of(&tasks)
     }
-    None => return Table::of(&Tasks::default()),
-  };
-
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
-
-  let said = match held {
-    Stored::Text(said) => said,
-    Stored::Absent => String::new(),
-
-    Stored::Failed(fault) => {
-      eprintln!("{}: reading the button table: {fault}", at.display());
-      String::new()
-    }
-  };
-
-  match Tasks::read(&said) {
-    Ok(jobs) => Table::of(&jobs),
-
-    Err(fault) => {
-      eprintln!("{}: {fault}", at.display());
-
-      Table::of(&Tasks::default())
-    }
+    None => Table::ours(),
   }
 }
 
@@ -92,14 +68,7 @@ fn main() -> ExitCode {
   let Ok(keyboard) = line.presence(KEYBOARD);
 
   match identifying {
-    Presence::Present => match identify() {
-      Ok(()) => ExitCode::SUCCESS,
-      Err(fault) => {
-        eprintln!("console-buttons: {fault}");
-
-        ExitCode::FAILURE
-      }
-    },
+    Presence::Present => identify_controller(),
     Presence::Absent => {
       let Ok(read) = read(keyboard);
       let Ok(ink) = ink();
@@ -108,6 +77,18 @@ fn main() -> ExitCode {
       print!("{guide}");
 
       ExitCode::SUCCESS
+    }
+  }
+}
+
+#[must_use]
+fn identify_controller() -> ExitCode {
+  match identify() {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(fault) => {
+      eprintln!("console-buttons: {fault}");
+
+      ExitCode::FAILURE
     }
   }
 }
@@ -234,12 +215,8 @@ fn describe_event(
       code: key,
       direction: Direction::Down,
     } => {
-      let Ok(spoken) = console_input_bindings::keys::key_name(KeyCode(key));
-
-      Some(match spoken {
-        Some(word) => format!("{word}  ({raw})"),
-        None => format!("a key with no name here  ({raw})"),
-      })
+      let Ok(spoken) = describe_key(KeyCode(key));
+      Some(format!("{spoken}  ({raw})"))
     }
     InputEvent::Unnamed {
       code: _,
@@ -266,6 +243,15 @@ fn describe_event(
       value: _,
     }
     | InputEvent::None => None,
+  })
+}
+
+fn describe_key(key: KeyCode) -> Result<String, Never> {
+  let Ok(spoken) = console_input_bindings::keys::key_name(key);
+
+  Ok(match spoken {
+    Some(word) => word,
+    None => "a key with no name here".to_owned(),
   })
 }
 

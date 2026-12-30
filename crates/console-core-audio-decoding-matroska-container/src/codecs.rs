@@ -4,8 +4,6 @@ use console_core_audio_decoding_interfaces::codecs;
 use console_core_audio_decoding_interfaces::codecs::CodecType;
 use console_core_never::Never;
 
-use crate::segment::TrackElement;
-
 fn by_depth(
   bit_depth: Option<u64>,
   table: &[(u64, CodecType)],
@@ -18,10 +16,11 @@ fn by_depth(
   )
 }
 
-pub(crate) fn codec_id_to_type(track: &TrackElement) -> Result<Option<CodecType>, Never> {
-  let bit_depth = track.audio.as_ref().and_then(|audio| audio.bit_depth);
-
-  match track.codec_id.as_str() {
+pub(crate) fn codec_id_to_type(
+  id: &str,
+  bit_depth: Option<u64>,
+) -> Result<Option<CodecType>, Never> {
+  match id {
     "A_MPEG/L1" => Ok(Some(codecs::CODEC_TYPE_MP1)),
     "A_MPEG/L2" => Ok(Some(codecs::CODEC_TYPE_MP2)),
     "A_MPEG/L3" => Ok(Some(codecs::CODEC_TYPE_MP3)),

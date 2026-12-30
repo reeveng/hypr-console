@@ -72,6 +72,16 @@ pub fn where_to<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, 
   }
 }
 
+fn read_progress(path: &Path, files: &mut impl filesystem::FileSystem) -> io::Result<String> {
+  match filesystem::read_text(path).run(files) {
+    Ok(text) => Ok(text),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      core::cmp::Ordering::Equal => Ok(String::new()),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => Err(fault),
+    },
+  }
+}
+
 #[must_use = "this effect does nothing until it is run"]
 pub fn record<Dependency: filesystem::FileSystem + Writer>(
   at: Option<&Path>,
@@ -84,16 +94,7 @@ pub fn record<Dependency: filesystem::FileSystem + Writer>(
     };
     let Ok(word) = progress.word();
 
-    let mut milestones = match filesystem::read_text(destination).run(files) {
-      Ok(text) => text,
-      Err(fault) => match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(fault.kind()),
-        &::core::convert::identity(io::ErrorKind::NotFound),
-      ) {
-        ::core::cmp::Ordering::Equal => String::new(),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
-      },
-    };
+    let mut milestones = read_progress(destination, files)?;
     milestones.push_str(word);
     milestones.push('\n');
 

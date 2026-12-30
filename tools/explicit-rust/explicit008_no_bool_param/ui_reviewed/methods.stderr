@@ -1,29 +1,14 @@
 error: boolean parameter is forbidden
-  --> $DIR/methods.rs:22:40
+  --> $DIR/methods.rs:21:40
    |
 LL |     pub(crate) fn branch(&self, large: bool) -> u32 {
    |                                        ^^^^
    |
+   = help: use an `enum` so the call site reads `Mode::Append`, not `true`
    = note: `#[deny(explicit008_no_bool_param)]` on by default
-help: propagate the reviewed enum through this function family
-   |
-LL ~     pub(crate) fn branch(&self, large: crate::TreeSize) -> u32 {
-LL |         match large {
-LL ~             crate::TreeSize::Large => 128,
-LL ~             crate::TreeSize::Small => 64,
-LL |         }
-LL |     }
-LL |
-LL ~     fn leaf(&self, large: crate::TreeSize) -> u32 {
-LL |         self.branch(large)
-...
-LL |     let depending_on_args = std::env::args().len() > 1;
-LL ~     let _ = tree.leaf(<crate::TreeSize as ::core::convert::From<::core::primitive::bool>>::from(depending_on_args));
-LL ~     assert_eq!(Tree::branch(&tree, crate::TreeSize::Small), 64);
-   |
 
 error: boolean parameter is forbidden
-  --> $DIR/methods.rs:29:27
+  --> $DIR/methods.rs:28:27
    |
 LL |     fn leaf(&self, large: bool) -> u32 {
    |                           ^^^^

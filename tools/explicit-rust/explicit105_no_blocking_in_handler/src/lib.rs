@@ -4,7 +4,7 @@
 //! thread, a device, or a deadline keeps it from handling the next request.
 //! Offer an effect instead and have the driver deliver the outcome as a request.
 //! The pass follows statically resolved calls within the crate from
-//! the handlers and initializers of `Machine` and `SingleEffectMachine`.
+//! the handlers and initializers of `MultiEffectMachine` and `SingleEffectMachine`.
 //! It reports the call in the machine and points to the blocking operation
 //! when a helper reaches it.
 //! Closures can be handed to an effect runner, so the pass leaves their bodies
@@ -67,7 +67,10 @@ fn machine_method(cx: &LateContext<'_>, item: LocalDefId) -> Option<&'static str
     let implementation = cx.tcx.trait_impl_of_assoc(item.to_def_id())?;
     let machine = cx.tcx.impl_trait_ref(implementation).skip_binder().def_id;
     if cx.tcx.crate_name(machine.krate).as_str() != "console_core_state_machine"
-        || !matches!(cx.tcx.item_name(machine).as_str(), "Machine" | "SingleEffectMachine")
+        || !matches!(
+            cx.tcx.item_name(machine).as_str(),
+            "MultiEffectMachine" | "SingleEffectMachine"
+        )
     {
         return None;
     }

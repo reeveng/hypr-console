@@ -7,7 +7,7 @@ use super::resolver::{ExpectedFace, FontCandidate};
 use super::*;
 use usvg::console_core_font_database::{Database, FaceInfo, ID, Source};
 
-pub(super) struct SystemCatalog {
+pub(super) struct SystemCatalogue {
     pub database: Arc<Database>,
     pub selection: FontSelectionPolicy,
     pub identity: Vec<u8>,
@@ -21,7 +21,7 @@ struct SystemFace {
 }
 
 struct Discovery<'a> {
-    catalog: SystemCatalog,
+    catalogue: SystemCatalogue,
     limits: &'a NativeFontLimits,
     control: &'a OperationControl,
     files: usize,
@@ -33,12 +33,13 @@ struct Discovery<'a> {
     identity: Sha256,
 }
 
-impl SystemCatalog {
+impl SystemCatalogue {
     pub fn discover(
         loader: &FontLoader,
         control: &OperationControl,
     ) -> Result<Self, NativeFontError> {
-        Self::from_roots(loader, control, &platform_roots())
+        let Ok(roots) = console_operating_system_fonts::directories::search(|key| std::env::var_os(key));
+        Self::from_roots(loader, control, &roots)
     }
 
     fn from_roots(
@@ -47,7 +48,7 @@ impl SystemCatalog {
         roots: &[PathBuf],
     ) -> Result<Self, NativeFontError> {
         let mut discovery = Discovery {
-            catalog: Self {
+            catalogue: Self {
                 database: Arc::new(loader.database.clone()),
                 selection: loader.selection.clone(),
                 identity: Vec::new(),
@@ -72,12 +73,12 @@ impl SystemCatalog {
             }
         }
         discovery
-            .catalog
+            .catalogue
             .selection
-            .configure_generics(Arc::make_mut(&mut discovery.catalog.database));
+            .configure_generics(Arc::make_mut(&mut discovery.catalogue.database));
         let Ok(identity) = discovery.identity.finalize();
-        discovery.catalog.identity = identity.to_vec();
-        Ok(discovery.catalog)
+        discovery.catalogue.identity = identity.to_vec();
+        Ok(discovery.catalogue)
     }
 
     fn candidate(&self, face: &FaceInfo) -> FontCandidate {
@@ -222,7 +223,7 @@ impl Discovery<'_> {
         let count = rustybuzz::ttf_parser::fonts_in_collection(&bytes).unwrap_or(1) as usize;
         check_limit(
             "system-font-faces",
-            self.catalog.database.faces().count().within_limits_add(count),
+            self.catalogue.database.faces().count().within_limits_add(count),
             self.limits.max_system_faces,
         )?;
         let mut candidate = Database::new();
@@ -247,9 +248,9 @@ impl Discovery<'_> {
                 .unwrap_or_default();
             let mut metadata = face.clone();
             metadata.source = Source::Binary(Arc::new(Vec::<u8>::new()));
-            let id = Arc::make_mut(&mut self.catalog.database).push_face_info(metadata);
-            self.catalog.selection.admit(id, &candidate, face.id);
-            self.catalog.faces.insert(
+            let id = Arc::make_mut(&mut self.catalogue.database).push_face_info(metadata);
+            self.catalogue.selection.admit(id, &candidate, face.id);
+            self.catalogue.faces.insert(
                 id,
                 SystemFace {
                     path: fs::canonicalize(path).map_err(|error| source_error(path, error))?,
@@ -304,51 +305,6 @@ fn cmap_supports(
         }
     }
     Ok(false)
-}
-
-fn platform_roots() -> Vec<PathBuf> {
-    #[cfg(target_os = "windows")]
-    {
-        let mut roots = Vec::new();
-        if let Some(root) = std::env::var_os("WINDIR") {
-            roots.push(PathBuf::from(root).join("Fonts"));
-        }
-        if let Some(root) = std::env::var_os("LOCALAPPDATA") {
-            roots.push(PathBuf::from(root).join("Microsoft/Windows/Fonts"));
-        }
-        roots
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let mut roots = vec![
-            PathBuf::from("/System/Library/Fonts"),
-            PathBuf::from("/Library/Fonts"),
-        ];
-        if let Some(home) = std::env::var_os("HOME") {
-            roots.push(PathBuf::from(home).join("Library/Fonts"));
-        }
-        roots
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let mut roots = vec![
-            PathBuf::from("/usr/share/fonts"),
-            PathBuf::from("/usr/local/share/fonts"),
-        ];
-        if let Some(home) = std::env::var_os("HOME") {
-            let home = PathBuf::from(home);
-            roots.push(home.join(".fonts"));
-            let data = std::env::var_os("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".local/share"));
-            roots.push(data.join("fonts"));
-        }
-        roots
-    }
-    #[cfg(not(any(unix, target_os = "windows")))]
-    {
-        Vec::new()
-    }
 }
 
 #[cfg(test)]
@@ -497,10 +453,10 @@ mod tests {
         loader: FontLoader,
         control: &OperationControl,
     ) -> Result<NativeFontContext, NativeFontError> {
-        let catalog = SystemCatalog::from_roots(&loader, control, std::slice::from_ref(&root.0))?;
-        let default_family = catalog
+        let catalogue = SystemCatalogue::from_roots(&loader, control, std::slice::from_ref(&root.0))?;
+        let default_family = catalogue
             .selection
-            .default_family(&catalog.database)
+            .default_family(&catalogue.database)
             .unwrap_or_default();
         let sources = FontSourceRegistry::new(
             loader.initial_sources,
@@ -512,7 +468,7 @@ mod tests {
             database: Arc::new(loader.database),
             selection: Arc::new(loader.selection),
             initial_system_faces: BTreeSet::new(),
-            discovery: Some(DiscoveryProvider::Bounded(Arc::new(catalog))),
+            discovery: Some(DiscoveryProvider::Bounded(Arc::new(catalogue))),
             sources,
             default_family,
             identity: "fixture-system".to_owned(),
@@ -671,10 +627,10 @@ mod tests {
             root.copy("Cousine-Regular.ttf");
             let context =
                 context(&root, NativeFontLimits::default(), &OperationControl::new()).unwrap();
-            let Some(DiscoveryProvider::Bounded(catalog)) = &context.0.discovery else {
+            let Some(DiscoveryProvider::Bounded(catalogue)) = &context.0.discovery else {
                 panic!("bounded discovery");
             };
-            assert!(catalog.database.faces().all(|face| match &face.source {
+            assert!(catalogue.database.faces().all(|face| match &face.source {
                 Source::Binary(bytes) => bytes.as_ref().as_ref().is_empty(),
                 _ => false,
             }));
@@ -755,7 +711,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_has_no_file_sources_or_resident_system_bytes() {
+    fn catalogue_has_no_file_sources_or_resident_system_bytes() {
         let root = Root::new();
         root.copy("Cousine-Regular.ttf");
         root.copy("Cousine-Bold.ttf");
@@ -764,11 +720,11 @@ mod tests {
         assert!(context.uses_system_fonts());
         assert_eq!(context.face_count(), 2);
         assert_eq!(context.resident_font_bytes(), 0);
-        let Some(DiscoveryProvider::Bounded(catalog)) = &context.0.discovery else {
+        let Some(DiscoveryProvider::Bounded(catalogue)) = &context.0.discovery else {
             panic!("fixture uses bounded discovery")
         };
         assert!(
-            catalog
+            catalogue
                 .database
                 .faces()
                 .all(|face| matches!(face.source, Source::Binary(_)))
@@ -1060,11 +1016,11 @@ mod tests {
         let control = OperationControl::new();
         let mut loader = FontLoader::new(NativeFontLimits::default(), control.clone());
         loader.file(&path).unwrap();
-        let catalog =
-            SystemCatalog::from_roots(&loader, &control, std::slice::from_ref(&root.0)).unwrap();
-        assert_eq!(catalog.database.faces().count(), 1);
-        assert!(catalog.faces.is_empty());
-        assert!(binary_bytes(&catalog.database) > 0);
+        let catalogue =
+            SystemCatalogue::from_roots(&loader, &control, std::slice::from_ref(&root.0)).unwrap();
+        assert_eq!(catalogue.database.faces().count(), 1);
+        assert!(catalogue.faces.is_empty());
+        assert!(binary_bytes(&catalogue.database) > 0);
     }
 
     #[test]

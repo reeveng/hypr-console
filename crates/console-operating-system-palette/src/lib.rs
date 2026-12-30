@@ -7,25 +7,35 @@ use console_core_effect::portable::Effect;
 use console_core_never::Never;
 use console_palette::{Installation, Sources};
 
-#[cfg(unix)]
-pub mod configuration;
-#[cfg(unix)]
-mod installation;
-#[cfg(unix)]
-pub mod palette;
-#[cfg(unix)]
-pub mod region;
-#[cfg(unix)]
-pub mod spend;
-#[cfg(unix)]
-pub mod terminal;
-#[cfg(unix)]
-pub mod wear;
-#[cfg(unix)]
-pub use installation::SPENT;
-#[cfg(not(unix))]
-#[path = "unsupported_installation.rs"]
-mod installation;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Generation {
+  Write,
+  Check,
+}
+
+pub type Generate = fn(Generation) -> Result<std::process::ExitCode, Box<dyn std::error::Error>>;
+
+cfg_select! {
+  unix => {
+    pub mod configuration;
+    mod generator;
+    mod installation;
+    mod measure;
+    pub mod palette;
+    pub mod region;
+    mod report;
+    pub mod spend;
+    pub mod terminal;
+    pub mod wear;
+    pub use installation::SPENT;
+    pub const GENERATE: Option<Generate> = Some(|request| generator::run(request).map_err(Into::into));
+  }
+  _ => {
+    #[path = "unsupported_installation.rs"]
+    mod installation;
+    pub const GENERATE: Option<Generate> = None;
+  }
+}
 
 #[cfg(target_os = "linux")]
 mod portal;
@@ -54,8 +64,7 @@ impl Sources for LocalPalette {
   fn desktop(&mut self) -> Result<Appearance, Never> {
     cfg_select! {
       target_os = "linux" => portal::preferred().run(&mut console_bus::connection::LocalBus),
-      target_os = "macos" => console_operating_system::desktop_appearance::local(),
-      windows => console_operating_system::desktop_appearance::local(),
+      any(target_os = "macos", windows) => console_operating_system::desktop_appearance::local(),
       _ => Ok(Appearance::default()),
     }
   }

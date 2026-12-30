@@ -82,14 +82,16 @@ mod tests {
     >>::from(&*feat_data))?;
     let Ok(names) = feat.names();
     let Ok(name_id) = NameId::new(260);
-    #[rustfmt::skip]
-        let expected_name_fields = [
-
-            (0, 1, 0, name_id, false, 0),
-            (1, 1, 0, { let Ok(value) = NameId::new(256); value }, false, 0),
-            (3, 3, 0x8000, { let Ok(value) = NameId::new(262); value }, true, 0),
-            (6, 2, 0xC001, { let Ok(value) = NameId::new(258); value }, true, 1),
-        ];
+    use crate::Presence::{Absent, Present};
+    let Ok(second) = NameId::new(256);
+    let Ok(third) = NameId::new(262);
+    let Ok(fourth) = NameId::new(258);
+    let expected_name_fields = [
+      (0, 1, 0, name_id, Absent, 0),
+      (1, 1, 0, second, Absent, 0),
+      (3, 3, 0x8000, third, Present, 0),
+      (6, 2, 0xC001, fourth, Present, 1),
+    ];
     let name_fields = names
       .iter()
       .map(|name| {
@@ -102,7 +104,7 @@ mod tests {
           n_settings,
           feature_flags,
           name_index,
-          name.is_exclusive(),
+          crate::Presence::from(name.is_exclusive()),
           name.default_setting_index(),
         )
       })

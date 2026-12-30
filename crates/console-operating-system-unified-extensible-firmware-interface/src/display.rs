@@ -19,7 +19,6 @@
 use core::fmt::{self, Write};
 use core::ops::Range;
 
-use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
 use console_kernel::locking::SpinLock;
@@ -46,12 +45,6 @@ pub trait Display {
   fn draw_frame<const WIDTH: usize>(
     &mut self,
     rows: &[[u32; WIDTH]],
-  ) -> Result<Presentation, Never>;
-
-  fn draw_monochrome_frame(
-    &mut self,
-    size: Size<u32>,
-    pixels: &[[u8; 4]],
   ) -> Result<Presentation, Never>;
 
   fn draw_bitmap_rows<const WIDTH: usize>(
@@ -84,7 +77,7 @@ pub fn open<DisplayService: Display>(
 pub fn print<DisplayService: Display>(
   line: fmt::Arguments<'_>,
 ) -> impl Effect<(), Never, DisplayService> {
-  move |display: &mut DisplayService| display.print(line)
+  move |display: &mut DisplayService| Display::print(display, line)
 }
 
 #[must_use = "run on the display that owns the framebuffer"]
@@ -97,14 +90,6 @@ pub fn draw_frame<DisplayService: Display, const WIDTH: usize>(
   rows: &[[u32; WIDTH]],
 ) -> impl Effect<Presentation, Never, DisplayService> {
   move |display: &mut DisplayService| display.draw_frame(rows)
-}
-
-#[must_use = "run on the display that owns the framebuffer"]
-pub fn draw_monochrome_frame<DisplayService: Display>(
-  size: Size<u32>,
-  pixels: &[[u8; 4]],
-) -> impl Effect<Presentation, Never, DisplayService> {
-  move |display: &mut DisplayService| display.draw_monochrome_frame(size, pixels)
 }
 
 #[must_use = "run on the display that owns the framebuffer"]
@@ -158,16 +143,19 @@ impl Display for FirmwareDisplay {
         base,
         pixels,
         panel,
+        channels,
       }) => {
         let region = FramebufferRegion {
           base,
           pixels: Pixels(pixels),
         };
 
-        // SAFETY: GOP supplied the mapped framebuffer and its 32-bit pixel count.
-        // This runs once and gives the display lock sole access to that range.
+        // SAFETY: GOP or the fixed Q35 viewer supplies the mapped framebuffer
+        // and its 32-bit pixel count. The display lock owns the sole writer.
+        // SAFETY REVIEW: owner=firmware display | bounds=validated framebuffer extent and panel stride | lifetime=while screen retains exclusive mapping | synchronization=screen lock serializes installation and writes
         match unsafe { Screen::from_framebuffer(region, panel) } {
-          Ok(screen) => {
+          Ok(mut screen) => {
+            let Ok(()) = screen.channels(channels);
             let Ok(mut held) = lock_screen();
             *held = Some(screen);
 
@@ -212,19 +200,6 @@ impl Display for FirmwareDisplay {
     }
   }
 
-  fn draw_monochrome_frame(
-    &mut self,
-    size: Size<u32>,
-    pixels: &[[u8; 4]],
-  ) -> Result<Presentation, Never> {
-    let Ok(mut held) = lock_screen();
-
-    match held.as_mut() {
-      Some(screen) => screen.draw_monochrome_frame(size, pixels),
-      None => Ok(Presentation::Skipped),
-    }
-  }
-
   fn draw_bitmap_rows<const WORDS: usize>(
     &mut self,
     bitmap: &[[u32; WORDS]],
@@ -254,152 +229,84 @@ impl Display for FirmwareDisplay {
   }
 }
 
-#[cfg(feature = "consoleos")]
-type Surfaces = [alloc::boxed::Box<[u32]>; 2];
+#[cfg(feature = "installed-generation")]
+mod native;
+#[cfg(feature = "installed-generation")]
+pub(crate) use native::*;
 
-#[cfg(feature = "consoleos")]
-fn capture_size() -> Result<Option<Pixels>, Never> {
-  let Ok(held) = lock_screen();
-  held.as_ref().map(Screen::capture_pixels).transpose()
+use console_application_native_launcher::{
+  desktop::{self, Paint},
+  output::{Mode, Output},
+};
+
+use console_application_native_launcher::desktop::Page;
+
+enum Layer {
+  Home,
+  Panel,
+  Content,
 }
 
-#[cfg(feature = "consoleos")]
-#[doc = "Reserve one live and one saved surface at startup, each limited to 16 MiB."]
-fn reserve_surfaces(Pixels(count): Pixels) -> Result<Option<Surfaces>, Never> {
-  match count {
-    1..=4_194_304 => {}
-    _ => return Ok(None),
+impl Layer {
+  fn for_command(command: &Paint<'_>) -> Result<Self, Never> {
+    Ok(match command {
+      Paint::Open(Page::Home) => Layer::Home,
+      Paint::Modal(_) => Layer::Panel,
+      Paint::Open(_)
+      | Paint::Highlight { .. }
+      | Paint::Actions(_)
+      | Paint::Field(_)
+      | Paint::Guide(_)
+      | Paint::Number(_)
+      | Paint::Format(_) => Layer::Content,
+    })
   }
+}
 
-  let Ok(length) = console_core_number_conversion::index(count);
-  let mut pair: [alloc::vec::Vec<u32>; 2] = Default::default();
+fn draw_native(
+  screen: &mut Screen<'_>,
+  command: Paint<'_>,
+) -> Result<desktop::Presentation, Never> {
+  let Ok(layer) = Layer::for_command(&command);
+  let Ok(shown) = desktop::paint(command).run(
+    &mut console_operating_system_consoleos::display::Frame(screen),
+  );
 
-  for surface in &mut pair {
-    let reserved = surface.try_reserve_exact(length.min(4_194_304));
-
-    match reserved {
-      Ok(()) => surface.resize(length.min(4_194_304), 0),
-      Err(_unavailable) => return Ok(None),
+  match (layer, shown) {
+    (Layer::Panel | Layer::Home, desktop::Presentation::Discarded) => {
+      let Ok(()) = screen.reset();
     }
+    (Layer::Panel, desktop::Presentation::Presented) => {
+      let Ok(()) = screen.cover_page();
+    }
+    (Layer::Home, desktop::Presentation::Presented) | (Layer::Content, _) => {}
   }
 
-  Ok(Some(pair.map(alloc::vec::Vec::into_boxed_slice)))
+  Ok(shown)
 }
 
-#[cfg(feature = "consoleos")]
-#[must_use = "run on the display that owns the framebuffer"]
-pub(crate) fn prepare_capture() -> impl Effect<Presentation, Never, FirmwareDisplay> {
-  |_: &mut FirmwareDisplay| {
-    let Ok(size) = capture_size();
-    let Ok(surfaces) = match size {
-      Some(count) => reserve_surfaces(count),
-      None => return Ok(Presentation::Skipped),
-    };
-    let mut buffers = surfaces.into_iter().flatten();
+impl Output for FirmwareDisplay {
+  const MODE: Mode = crate::generation::MODE;
+
+  fn paint(&mut self, command: Paint<'_>) -> Result<desktop::Presentation, Never> {
+    match Self::MODE {
+      Mode::Preview => return Ok(desktop::Presentation::Discarded),
+      Mode::Desktop => {}
+    }
+
     let Ok(mut held) = lock_screen();
 
     match held.as_mut() {
-      Some(screen) => screen.prepare_capture(move |_requested| Ok(buffers.next())),
-      None => Ok(Presentation::Skipped),
+      Some(screen) => draw_native(screen, command),
+      None => Ok(desktop::Presentation::Discarded),
     }
   }
-}
 
-#[cfg(feature = "consoleos")]
-#[must_use = "run on the display that owns the framebuffer"]
-pub(crate) fn capture(
-  action: console_operating_system_consoleos::display::Capture,
-) -> impl Effect<Presentation, Never, FirmwareDisplay> {
-  move |_: &mut FirmwareDisplay| {
-    let Ok(mut held) = lock_screen();
-
-    match held.as_mut() {
-      Some(screen) => screen.capture(action),
-      None => Ok(Presentation::Skipped),
-    }
+  fn print(&mut self, text: fmt::Arguments<'_>) -> Result<(), Never> {
+    Display::print(self, text)
   }
-}
 
-#[cfg(feature = "consoleos")]
-#[must_use = "run on the display that owns the framebuffer"]
-pub(crate) fn touch(
-  tap: console_operating_system_consoleos::input::tablet::Raw,
-) -> impl Effect<
-  Option<console_operating_system_consoleos::input::tablet::Touch>,
-  Never,
-  FirmwareDisplay,
-> {
-  move |_: &mut FirmwareDisplay| {
-    let Ok(held) = lock_screen();
-
-    let screen = {
-      let optional_screen = held.as_ref();
-
-      match optional_screen {
-        Some(matched_screen) => matched_screen,
-        None => return Ok(None),
-      }
-    };
-
-    let Ok(size) = screen.panel_size();
-    let Ok(target) = tap.oriented(size);
-    Ok(Some(target))
-  }
-}
-
-#[cfg(feature = "consoleos")]
-#[must_use = "run on the display that owns the framebuffer"]
-pub(crate) fn headings() -> impl Effect<(), Never, FirmwareDisplay> {
-  |_: &mut FirmwareDisplay| {
-    let Ok(mut held) = lock_screen();
-
-    match held.as_mut() {
-      Some(screen) => {
-        return screen.headings(["[ Wi-Fi ]", "[ Sound ]", "[ Battery ]", "[ Clock ]"]);
-      }
-      None => {}
-    }
-
-    Ok(())
-  }
-}
-
-#[cfg(feature = "consoleos")]
-#[must_use = "run on the display that owns the framebuffer"]
-pub(crate) fn appearance(
-  settings: console_operating_system_consoleos::display::Appearance,
-) -> impl Effect<(), ScreenError, FirmwareDisplay> {
-  move |_: &mut FirmwareDisplay| {
-    let Ok(mut held) = lock_screen();
-    let screen = held.as_mut().ok_or(ScreenError::InvalidFramebuffer)?;
-    screen.appearance(settings)
-  }
-}
-
-#[cfg(feature = "consoleos")]
-#[must_use = "run on the display that owns the framebuffer"]
-pub(crate) fn keypad() -> impl Effect<(), Never, FirmwareDisplay> {
-  |_: &mut FirmwareDisplay| {
-    let Ok(mut held) = lock_screen();
-
-    match held.as_mut() {
-      Some(screen) => screen.keypad(console_operating_system_consoleos::input::controls::LABELS),
-      None => Ok(()),
-    }
-  }
-}
-
-#[cfg(feature = "consoleos")]
-#[must_use = "run on the display that owns the framebuffer"]
-pub(crate) fn exchange<'a>(
-  other: &'a mut Screen<'static>,
-) -> impl Effect<(), ScreenError, FirmwareDisplay> + 'a {
-  move |_: &mut FirmwareDisplay| {
-    let Ok(mut held) = lock_screen();
-    let active = held.as_mut().ok_or(ScreenError::InvalidFramebuffer)?;
-    let Ok(()) = active.reset();
-    core::mem::swap(active, other);
-    let Ok(()) = active.reset();
-    Ok(())
+  fn detail(&mut self, event: fmt::Arguments<'_>) -> Result<(), Never> {
+    crate::input::detail(event)
   }
 }

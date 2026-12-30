@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(test)]
 use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(kani)]
 use console_core_iteration::RejectSome;
@@ -17,14 +18,13 @@ fn removing_a_workspace_member_clears_its_focus_and_fullscreen_references() {
   };
   let Ok(mut group) = Group::empty();
   group.fullscreen = fullscreen;
-  group.focus_history = if kani::any() {
-    Vec::from([window, other])
-  } else {
-    Vec::from([other, window])
+  group.focus_history = match kani::any::<u8>() {
+    0 => Vec::from([window, other]),
+    _ => Vec::from([other, window]),
   };
 
   let Ok(mode) = group.forget_focus(window);
-  assert!(matches!(group.focus_history.as_slice(), [remaining] if *remaining == other));
+  assert_eq!(group.focus_history.as_slice(), &[other]);
   assert_eq!(
     group.fullscreen,
     fullscreen.reject(|&active| active == window)
@@ -41,7 +41,6 @@ fn moving_switching_and_reconnecting_preserve_workspace_membership() -> Result<(
   check_regular(&regular)
 }
 
-#[cfg(test)]
 #[cfg(test)]
 fn check_regular(regular: &WorkspaceId) -> Result<(), FixtureProblem> {
   let special = WorkspaceId::Special(SpecialWorkspace::Default);
@@ -139,34 +138,45 @@ fn assert_membership(
   workspaces: &Workspaces,
   ids: [&WorkspaceId; 3],
 ) -> Result<(), FixtureProblem> {
-  let mut first_memberships = 0_u32;
-  let mut second_memberships = 0_u32;
+  let mut memberships = [0_u32; 2];
 
   for id in ids {
     let group = match workspaces.groups.get(id) {
       Some(group) => group,
       None => continue,
     };
-    let floating = group.floating.iter().map(|entry| entry.window);
-    let Ok(tiled) = group.tree.proof_windows();
+    assert_group(workspaces, id, group, &mut memberships)?;
+  }
 
-    for member in tiled.chain(floating) {
-      let Ok(location) = workspaces.workspace_of(member);
-      assert_eq!(location, Some(id));
+  assert_eq!(memberships, [1, 1]);
+  Ok(())
+}
 
-      match member {
-        1 => first_memberships = first_memberships.within_limits_add(1),
-        2 => second_memberships = second_memberships.within_limits_add(1),
-        _ => return Err(FixtureProblem::InventedWindow),
-      }
-    }
+#[cfg(test)]
+fn assert_group(
+  workspaces: &Workspaces,
+  id: &WorkspaceId,
+  group: &Group,
+  [first, second]: &mut [u32; 2],
+) -> Result<(), FixtureProblem> {
+  let floating = group.floating.iter().map(|entry| entry.window);
+  let Ok(tiled) = group.tree.proof_windows();
 
-    for &reference in group.focus_history.iter().chain(group.fullscreen.iter()) {
-      let Ok(location) = workspaces.workspace_of(reference);
-      assert_eq!(location, Some(id));
+  for member in tiled.chain(floating) {
+    let Ok(location) = workspaces.workspace_of(member);
+    assert_eq!(location, Some(id));
+
+    match member {
+      1 => *first = (*first).within_limits_add(1),
+      2 => *second = (*second).within_limits_add(1),
+      _ => return Err(FixtureProblem::InventedWindow),
     }
   }
 
-  assert_eq!([first_memberships, second_memberships], [1, 1]);
+  for &reference in group.focus_history.iter().chain(group.fullscreen.iter()) {
+    let Ok(location) = workspaces.workspace_of(reference);
+    assert_eq!(location, Some(id));
+  }
+
   Ok(())
 }

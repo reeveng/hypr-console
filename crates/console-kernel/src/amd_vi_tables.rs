@@ -124,6 +124,80 @@ impl Completion {
   }
 }
 
+pub struct Timestamp(pub u64);
+
+#[doc = "One command batch owns the wait. Only a pending sample can be polled again."]
+pub struct Awaiting {
+  completion: Completion,
+  start: Timestamp,
+  cycles: u64,
+}
+
+pub enum Poll {
+  Pending(Awaiting),
+  Complete,
+  TimedOut,
+}
+
+impl Completion {
+  pub fn wait(self, start: Timestamp, cycles: u64) -> Result<Awaiting, Never> {
+    Ok(Awaiting {
+      completion: self,
+      start,
+      cycles,
+    })
+  }
+}
+
+impl Awaiting {
+  #[doc = "The device word is read before the clock. A matching word wins even when the clock sample reaches the deadline."]
+  pub fn sample(self, stored: u64, now: Timestamp) -> Result<Poll, Never> {
+    let Ok(status) = self.completion.observe(stored);
+    Ok(
+      match (status, now.0.wrapping_sub(self.start.0) >= self.cycles) {
+        (CompletionStatus::Complete, _) => Poll::Complete,
+        (CompletionStatus::Pending, true) => Poll::TimedOut,
+        (CompletionStatus::Pending, false) => Poll::Pending(self),
+      },
+    )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_late_write_cannot_finish_the_next_batch_or_move_its_deadline()
+  -> Result<(), CompletionExhausted> {
+    let mut sequence = CompletionSequence::default();
+    let first = sequence.issue()?;
+    let Ok((_, old)) = first.command(4096);
+    let Ok(initial) = first.wait(Timestamp(5), 3);
+    assert!(matches!(
+      initial.sample(0, Timestamp(8)),
+      Ok(Poll::TimedOut)
+    ));
+
+    let second = sequence.issue()?;
+    let Ok(wrapping) = second.wait(Timestamp(u64::MAX), 3);
+    let Ok(poll) = wrapping.sample(old, Timestamp(1));
+    assert!(match poll {
+      Poll::Pending(pending) => matches!(pending.sample(old, Timestamp(2)), Ok(Poll::TimedOut)),
+      Poll::Complete | Poll::TimedOut => false,
+    });
+
+    let third = sequence.issue()?;
+    let Ok((_, current)) = third.command(4096);
+    let Ok(latest) = third.wait(Timestamp(5), 3);
+    assert!(matches!(
+      latest.sample(current, Timestamp(8)),
+      Ok(Poll::Complete)
+    ));
+    Ok(())
+  }
+}
+
 #[cfg(kani)]
 #[path = "../proofs/amd_vi_tables.rs"]
 mod proofs;

@@ -92,16 +92,17 @@ use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
 use console_core_state_machine::{Service, SingleEffectMachine, SingleTransition};
-use console_draw_surface::layer_focus::Selection;
+use console_draw_surface::layer_focus::{Peer, Selection};
 use console_draw_surface::standing::{Anchor, Closed, Keyboard, Margin, Room, Under, Wanted};
-use console_draw_surface::{KeyboardEvent, PointerEvent, Surface, SurfaceError};
+use console_draw_surface::{PointerEvent, Surface, SurfaceError, layer_focus};
 use console_notifications_client::updating;
 use console_onscreen::focus;
 use console_operating_system::file_changes::Directories;
 use console_operating_system::latch;
 use console_operating_system::{Effect, run_shared, unix_stream};
 use console_operating_system_file_watching::{changed, refresh};
-use console_program_contract::EventGroup;
+use console_panel_user_interface::layer_input;
+
 use console_program_lifetime::{Detached, Still};
 use console_status_bar::applets::Applet;
 use console_status_bar::panels::{self, Panel, PanelEffect, PanelEvent};
@@ -158,7 +159,7 @@ console_core_failures::failure! {
     Palette(why: WearingError) => "{why}",
     Pipe(why: std::io::Error) => "nothing to be woken down: {why}",
     Deaf(why: std::io::Error) => "nothing to hear an apply or a tab on: {why}",
-    Screenless => "the compositor named no screen to draw a bar across",
+    Screenless => "the compositor did not configure the bar geometry",
     Compositor(why: SurfaceError) => "{why}",
     WorkspaceFeed(why: Cause<console_events_client::ipc::Error>) => "workspace feed: {why}",
     CompositorWorker(why: Cause<std::io::Error>) => "compositor worker: {why}",
@@ -201,16 +202,7 @@ fn launch<Dependency: Services>(
 
 fn launch_with(first: Option<&OsStr>, services: &mut impl Services) -> Result<ExitCode, Never> {
   match Equality::from(first == Some(OsStr::new(focus::FLAG))) {
-    Equality::Equal => {
-      return Ok(match services.take_focus() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(why) => {
-          eprintln!("console-bar: focus: {why}");
-
-          ExitCode::FAILURE
-        }
-      });
-    }
+    Equality::Equal => return focus_bar(services),
     Equality::Unequal => {}
   }
 
@@ -226,10 +218,19 @@ fn launch_with(first: Option<&OsStr>, services: &mut impl Services) -> Result<Ex
   })
 }
 
+fn focus_bar(services: &mut impl Services) -> Result<ExitCode, Never> {
+  Ok(match services.take_focus() {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(why) => {
+      eprintln!("console-bar: focus: {why}");
+      ExitCode::FAILURE
+    }
+  })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Woke {
   Resume,
-  Surfaces,
   Sound,
   Bluetooth,
   Network,
@@ -551,6 +552,72 @@ fn drawing_in_scope(
   resources: &BarServices,
   services: &mut impl Services,
 ) -> Result<(), Cannot> {
+  let Ok((workspace, surfaces)) = context.into_services();
+  let turning = prepare_bar(resources, surfaces, services)?;
+  let Ok(focus_requests) = focus_socket(services);
+  let around = Around {
+    clock: &resources.clock,
+    hearing: &resources.panels,
+    folders: &resources.panel_folders,
+    focus_requests: focus_requests.as_ref(),
+    content_files: &resources.content,
+    workspace_wake: waiting,
+    workspace: workspace.as_ref(),
+  };
+  drive_bar(turning, around, services)
+}
+
+fn drive_bar(
+  turning: Turning<'_>,
+  around: Around<'_>,
+  services: &mut impl Services,
+) -> Result<(), Cannot> {
+  let ended = console_core_iteration::iterate((turning, services), |(turn, host)| {
+    let Ok(next) = turned(turn, around, host);
+
+    Ok(match next {
+      Step::Again(after) => Step::Again((after, host)),
+      Step::Halt(outcome) => Step::Halt(outcome),
+    })
+  });
+
+  match ended {
+    Ok(drawn) => drawn,
+    Err(_endless) => Ok(()),
+  }
+}
+
+fn focus_socket(services: &mut impl Services) -> Result<Option<UnixDatagram>, Never> {
+  Ok(match services.listen_for_focus() {
+    Ok(socket) => Some(socket),
+    Err(error) => {
+      eprintln!("console-bar: focus requests: {error}");
+      None
+    }
+  })
+}
+
+fn start_paint(
+  services: &mut impl Services,
+) -> Result<
+  (
+    Vec<waking::Source>,
+    surfaces::Observer<surfaces::Tab>,
+    paint::Painter,
+  ),
+  Cannot,
+> {
+  let waking = sources(services).map_err(Cannot::Pipe)?;
+  let visible = surfaces::settings_tab(services).map_err(Cannot::Pipe)?;
+  let paint = paint::Painter::start(services).map_err(Cannot::Pipe)?;
+  Ok((waking, visible, paint))
+}
+
+fn prepare_bar<'a>(
+  resources: &BarServices,
+  surfaces: &'a mut surfaces::Worker,
+  services: &mut impl Services,
+) -> Result<Turning<'a>, Cannot> {
   let Ok(theme) = services.theme();
   let wearing = services.wearing(&theme)?;
   let mut surface = Surface::connect().run(services.surfaces())?;
@@ -565,31 +632,20 @@ fn drawing_in_scope(
     ContentStyle { theme, wearing },
     services,
   );
-  let waking = sources(services).map_err(Cannot::Pipe)?;
-  let Ok((workspace, surfaces)) = context.into_services();
-  let visible_panels = surfaces::panels(services).map_err(Cannot::Pipe)?;
-  let paint = paint::Painter::start(services).map_err(Cannot::Pipe)?;
-  let Ok(monitors) = readings::Monitors::start(services);
+  let (mut waking, tab_reader, paint) = start_paint(services)?;
+  let monitors = readings::Monitors::start(services, &mut waking).map_err(Cannot::Pipe)?;
 
-  let whole = screen(services.compositor())?;
   let Ok(fitting) = Fitting::for_thickness(content.preferences.thickness);
 
   let placement = content.preferences.placement;
   raised(&mut surface, fitting, placement, LayerMode::Passive)?;
 
-  let focus_requests = match services.listen_for_focus() {
-    Ok(socket) => Some(socket),
-    Err(error) => {
-      eprintln!("console-bar: focus requests: {error}");
-
-      None
-    }
-  };
-
   let Ok(when) = clock::current().run(services.wall_clock());
   let Ok(said) = clock::now().run(services.wall_clock());
   let Ok(held) = readings::initial(said);
+  let Ok(controls) = layer_input::Controls::for_application(console_onscreen::BAR);
   let turning = Turning {
+    controls,
     surface,
     wearing,
     held,
@@ -600,8 +656,9 @@ fn drawing_in_scope(
     started: Vec::new(),
     panel_requests: BTreeMap::new(),
     settings_tab: None,
+    layers: Vec::new(),
     surfaces,
-    visible_panels,
+    tab_reader,
     monitors,
     selection: Selection::Idle,
     focus_layer: LayerMode::Passive,
@@ -611,29 +668,7 @@ fn drawing_in_scope(
     content_feed,
     waking,
   };
-  let around = Around {
-    whole,
-    clock: &resources.clock,
-    hearing: &resources.panels,
-    folders: &resources.panel_folders,
-    focus_requests: focus_requests.as_ref(),
-    content_files: &resources.content,
-    workspace_wake: waiting,
-    workspace: workspace.as_ref(),
-  };
-  let ended = console_core_iteration::iterate((turning, services), |(turn, host)| {
-    let Ok(next) = turned(turn, around, host);
-
-    Ok(match next {
-      Step::Again(after) => Step::Again((after, host)),
-      Step::Halt(outcome) => Step::Halt(outcome),
-    })
-  });
-
-  match ended {
-    Ok(drawn) => drawn,
-    Err(_endless) => Ok(()),
-  }
+  Ok(turning)
 }
 
 #[derive(Clone, Copy)]
@@ -673,10 +708,12 @@ struct Turning<'a> {
   started: Vec<Started>,
   panel_requests: BTreeMap<Panel, UnixStream>,
   settings_tab: Option<String>,
+  layers: Vec<console_compositor::Layer>,
   surfaces: &'a mut surfaces::Worker,
-  visible_panels: surfaces::Observer<surfaces::PanelSnapshot>,
+  tab_reader: surfaces::Observer<surfaces::Tab>,
   monitors: readings::Monitors,
   selection: Selection<BarAction>,
+  controls: layer_input::Controls,
   focus_layer: LayerMode,
   placement: Placement,
   fitting: Fitting,
@@ -688,7 +725,6 @@ struct Turning<'a> {
 #[derive(Clone, Copy)]
 struct Around<'a> {
   clock: &'a LiveClock,
-  whole: Size<u32>,
   hearing: &'a Directories,
   folders: &'a [PathBuf],
   focus_requests: Option<&'a UnixDatagram>,
@@ -702,40 +738,13 @@ fn turned<'a>(
   around: Around<'_>,
   services: &mut impl Services,
 ) -> Result<Step<Turning<'a>, Result<(), Cannot>>, Never> {
-  match draw_turn(&mut turning, around, services) {
-    Ok(()) => {}
+  match draw_and_wait(&mut turning, around, services) {
+    Ok(Closed::Yes) => return Ok(Step::Halt(Ok(()))),
+    Ok(Closed::No) => {}
     Err(fault) => return Ok(Step::Halt(Err(fault))),
   }
 
-  let Ok(closed) = turning.surface.closed();
-
-  match closed {
-    Closed::Yes => return Ok(Step::Halt(Ok(()))),
-    Closed::No => {}
-  }
-
-  match wait_for_turn(&mut turning, around, services) {
-    Ok(()) => {}
-    Err(fault) => return Ok(Step::Halt(Err(fault))),
-  }
-
-  let Ok(previous) = turning.selection.target();
-  let Ok(mut requested) = user_input(&mut turning, around.focus_requests, services);
-  let Ok(selected) = turning.selection.target();
-  let Ok(pointer) = turning.paint.pointer_change(&turning.surface);
-  let Ok(pressed) = turned_pressed(&requested);
-
-  let Ok(()) = request_resident(&mut requested, &mut turning, services);
-
-  let frame = match (pressed, Equality::from(previous == selected), pointer) {
-    (None, Equality::Equal, Equality::Equal) => Ok(()),
-    (Some(_), _, _)
-    | (None, Equality::Unequal, _)
-    | (None, Equality::Equal, Equality::Unequal) => draw_turn(&mut turning, around, services),
-  };
-  let Ok(()) = begun(requested, &mut turning, services);
-
-  match frame {
+  match process_input(&mut turning, around, services) {
     Ok(()) => {}
     Err(fault) => return Ok(Step::Halt(Err(fault))),
   }
@@ -746,6 +755,47 @@ fn turned<'a>(
   let Ok(()) = refresh_turn(&mut turning, file_events, around, services);
 
   Ok(Step::Again(turning))
+}
+
+fn draw_and_wait(
+  turning: &mut Turning<'_>,
+  around: Around<'_>,
+  services: &mut impl Services,
+) -> Result<Closed, Cannot> {
+  draw_turn(turning, services)?;
+  let Ok(closed) = turning.surface.closed();
+
+  match closed {
+    Closed::Yes => Ok(Closed::Yes),
+    Closed::No => {
+      wait_for_turn(turning, around, services)?;
+      Ok(Closed::No)
+    }
+  }
+}
+
+fn process_input(
+  turning: &mut Turning<'_>,
+  around: Around<'_>,
+  services: &mut impl Services,
+) -> Result<(), Cannot> {
+  let Ok(previous) = turning.selection.target();
+  let Ok(mut requested) = user_input(turning, around.focus_requests, services);
+  let Ok(selected) = turning.selection.target();
+  let Ok(pointer) = turning.paint.pointer_change(&turning.surface);
+  let Ok(pressed) = turned_pressed(&requested);
+
+  let Ok(()) = request_resident(&mut requested, turning, services);
+
+  let frame = match (pressed, Equality::from(previous == selected), pointer) {
+    (None, Equality::Equal, Equality::Equal) => Ok(()),
+    (Some(_), _, _)
+    | (None, Equality::Unequal, _)
+    | (None, Equality::Equal, Equality::Unequal) => draw_turn(turning, services),
+  };
+  let Ok(()) = begun(requested, turning, services);
+
+  frame
 }
 
 fn turned_pressed(requested: &[Requested]) -> Result<Option<PressEffect>, Never> {
@@ -783,30 +833,35 @@ enum Reservation {
 }
 
 #[doc = "Notify panels on a new reservation. Focus changes recreate the bar in the same space."]
-fn draw_turn(
-  turning: &mut Turning<'_>,
-  around: Around<'_>,
-  services: &mut impl Services,
-) -> Result<(), Cannot> {
+fn draw_turn(turning: &mut Turning<'_>, services: &mut impl Services) -> Result<(), Cannot> {
   let wished = turning.content.preferences.placement;
   let Ok(fitting) = Fitting::for_thickness(turning.content.preferences.thickness);
 
   let reservation = draw_reservation(turning, wished, fitting)?;
-  paint_turn(turning, around, services)?;
+  paint_turn(turning, services)?;
+  let Ok(change) = retain_selection(turning, reservation, services);
+
+  match change {
+    Equality::Unequal => {
+      sync_focus_layer(turning)?;
+      paint_turn(turning, services)
+    }
+    Equality::Equal => Ok(()),
+  }
+}
+
+fn retain_selection(
+  turning: &mut Turning<'_>,
+  reservation: Reservation,
+  services: &mut impl Services,
+) -> Result<Equality, Never> {
   let Ok(before) = turning.selection.target();
 
   let Ok(picture) = turning.paint.picture();
 
   match picture {
     Some((_, actions)) => {
-      match reservation {
-        Reservation::New => match services.bar_ready() {
-          Ok(()) => {}
-          Err(fault) => console_core_logging::debug!("console-bar: preparing panels: {fault}"),
-        },
-        Reservation::Existing => {}
-      }
-
+      let Ok(()) = announce_bar(reservation, services);
       let Ok(()) = turning.selection.keep(actions);
     }
     None => {}
@@ -814,13 +869,19 @@ fn draw_turn(
 
   let Ok(after) = turning.selection.target();
 
-  match Equality::from(after == before) {
-    Equality::Unequal => {
-      sync_focus_layer(turning)?;
-      paint_turn(turning, around, services)
-    }
-    Equality::Equal => Ok(()),
+  Ok(Equality::from(after == before))
+}
+
+fn announce_bar(reservation: Reservation, services: &mut impl Services) -> Result<(), Never> {
+  match reservation {
+    Reservation::New => match services.bar_ready() {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::debug!("console-bar: preparing panels: {fault}"),
+    },
+    Reservation::Existing => {}
   }
+
+  Ok(())
 }
 
 fn draw_reservation(
@@ -832,7 +893,7 @@ fn draw_reservation(
     Equality::Unequal => {
       turning.placement = wished;
       turning.fitting = fitting;
-      turning.selection = Selection::Idle;
+      let Ok(()) = turning.selection.release();
       turning.focus_layer = LayerMode::Passive;
       let Ok(()) = turning.paint.clear();
       let Ok(()) = turning.surface.perform(Surface::hide());
@@ -848,23 +909,16 @@ fn draw_reservation(
   Ok(reservation)
 }
 
-fn paint_turn(
-  turning: &mut Turning<'_>,
-  around: Around<'_>,
-  services: &mut impl Services,
-) -> Result<(), Cannot> {
+fn paint_turn(turning: &mut Turning<'_>, services: &mut impl Services) -> Result<(), Cannot> {
   let Ok(logical) = turning.surface.logical();
-  let room = match (logical, turning.placement) {
-    (Some(room), _) => room,
-    (None, Placement::Top | Placement::Bottom) => around.whole,
-    (None, Placement::Left | Placement::Right) => {
-      let Ok(width) = turning.fitting.sidebar_width();
-
-      Size {
-        width,
-        height: around.whole.height,
-      }
-    }
+  // Surface::show waits for the compositor's configure or closure. Only
+  // the configured layer knows its actual output, scale and reserved room.
+  let room = match logical {
+    Some(size) => size,
+    None => match turning.surface.closed() {
+      Ok(Closed::Yes) => return Ok(()),
+      Ok(Closed::No) => return Err(Cannot::Screenless),
+    },
   };
   let Ok(focus) = turning.selection.target();
   let Ok(filling) = paint_filling(turning);
@@ -946,7 +1000,7 @@ fn wait_for_turn(
   let Ok(ending) = endings(&turning.started, services);
   let mut also = vec![around.hearing.as_fd(), around.content_files.hearing.as_fd()];
   let Ok(surface_wake) = turning.surfaces.wake(around.workspace_wake);
-  let Ok(panels_wake) = turning.visible_panels.wake();
+  let Ok(panels_wake) = turning.tab_reader.wake();
   also.extend(surface_wake);
   also.extend(panels_wake);
   let Ok(()) = turning.monitors.wakes(&mut also);
@@ -973,11 +1027,7 @@ fn wait_for_turn(
   Ok(())
 }
 
-fn user_input(
-  turning: &mut Turning<'_>,
-  listening: Option<&UnixDatagram>,
-  services: &mut impl Services,
-) -> Result<Vec<Requested>, Never> {
+fn read_focus(listening: Option<&UnixDatagram>) -> Result<Option<focus::Request>, Never> {
   let focus_request = match listening {
     Some(socket) => match run_shared(focus::heard(), socket) {
       Ok(request) => request,
@@ -989,15 +1039,79 @@ fn user_input(
     },
     None => None,
   };
+  Ok(focus_request)
+}
+
+fn observe_focus(
+  turning: &mut Turning<'_>,
+  listening: Option<&UnixDatagram>,
+  services: &mut impl Services,
+) -> Result<Option<focus::Request>, Never> {
+  let Ok(focus_request) = read_focus(listening);
   let Ok(owns_keyboard) = turning.surface.keyboard_focus();
   let Ok(at) = services.now();
   let Ok(()) = turning.selection.observe(owns_keyboard, at);
 
   match focus_request {
-    Some(focus::Request::Release) => turning.selection = Selection::Idle,
+    Some(focus::Request::Release) => {
+      let Ok(()) = turning.selection.release();
+    }
     Some(focus::Request::Take) | None => {}
   }
 
+  Ok(focus_request)
+}
+
+fn take_focus(
+  selection: &mut Selection<BarAction>,
+  focus_request: Option<focus::Request>,
+  actions: &[BarAction],
+  services: &mut impl Services,
+) -> Result<(), Never> {
+  match focus_request {
+    Some(focus::Request::Take) => {
+      let Ok(entered) = services.now();
+      let Ok(peer) = selection.request(actions, entered);
+
+      match peer {
+        Peer::Release => {
+          let _peer_may_be_absent = services.release_peer();
+        }
+        Peer::Keep => {}
+      }
+    }
+    Some(focus::Request::Release) | None => {}
+  }
+
+  Ok(())
+}
+
+fn activated(
+  selection: &mut Selection<BarAction>,
+  keys: impl IntoIterator<Item = layer_focus::Command>,
+  actions: &[BarAction],
+) -> Result<Option<BarAction>, Never> {
+  for key in keys {
+    let Ok(activated) = selection.pressed(key, actions);
+
+    match activated {
+      Some(action) => {
+        let Ok(()) = selection.release();
+        return Ok(Some(action));
+      }
+      None => {}
+    }
+  }
+
+  Ok(None)
+}
+
+fn user_input(
+  turning: &mut Turning<'_>,
+  listening: Option<&UnixDatagram>,
+  services: &mut impl Services,
+) -> Result<Vec<Requested>, Never> {
+  let Ok(focus_request) = observe_focus(turning, listening, services);
   let Ok(picture) = turning.paint.picture();
   let (drawn, actions) = match picture {
     Some(current) => current,
@@ -1005,28 +1119,12 @@ fn user_input(
   };
 
   let mut requested = Vec::new();
-  let Ok(keys) = turning.surface.keyboard_events();
-
-  for KeyboardEvent::Down { key } in keys {
-    let Ok(activated) = turning.selection.pressed(key, actions);
-
-    match activated {
-      Some(action) => {
-        let Ok(()) = queue(
-          action,
-          &mut turning.held,
-          &turning.content.applets,
-          &mut requested,
-        );
-        turning.selection = Selection::Idle;
-      }
-      None => {}
-    }
-  }
-
+  let Ok(presses) = turning.surface.physical_key_presses();
+  let Ok(keys) = turning.controls.commands(presses);
+  let Ok(pressed) = activated(&mut turning.selection, keys, actions);
   let Ok(tapped) = tapped(&mut turning.surface, drawn, &mut turning.selection);
 
-  for action in tapped {
+  for action in pressed.into_iter().chain(tapped) {
     let Ok(()) = queue(
       action,
       &mut turning.held,
@@ -1035,21 +1133,7 @@ fn user_input(
     );
   }
 
-  match focus_request {
-    Some(focus::Request::Take) => {
-      let Ok(entered) = services.now();
-      let Ok(()) = turning.selection.enter(actions, entered);
-      let Ok(target) = turning.selection.target();
-
-      match target {
-        Some(_target) => {
-          let _peer_may_be_absent = services.release_peer();
-        }
-        None => {}
-      }
-    }
-    Some(focus::Request::Release) | None => {}
-  }
+  let Ok(()) = take_focus(&mut turning.selection, focus_request, actions, services);
 
   Ok(requested)
 }
@@ -1065,6 +1149,19 @@ fn reload_content(
     None => return Ok(()),
   };
 
+  let Ok(snapshot) = observe_changes(feed, events, wakeups);
+  let ContentSnapshot { content, wearing } = match snapshot {
+    Some(observed) => observed,
+    None => return Ok(()),
+  };
+  reload_content_with_wearing(turning, content, wearing)
+}
+
+fn observe_changes(
+  feed: &mut surfaces::Observer<ContentSnapshot>,
+  events: FileEvents,
+  wakeups: &mut impl latch::Wakeups,
+) -> Result<Option<ContentSnapshot>, Never> {
   match events {
     FileEvents::Received => {
       let Ok(()) = feed.refresh();
@@ -1072,12 +1169,7 @@ fn reload_content(
     FileEvents::Idle => {}
   }
 
-  let Ok(snapshot) = feed.observed(wakeups);
-  let ContentSnapshot { content, wearing } = match snapshot {
-    Some(observed) => observed,
-    None => return Ok(()),
-  };
-  reload_content_with_wearing(turning, content, wearing)
+  feed.observed(wakeups)
 }
 
 fn reload_content_with_wearing(
@@ -1093,7 +1185,9 @@ fn reload_content_with_wearing(
       let previous = turning.content.applets.get(offset);
 
       match AppletChange::from(content.applets.get(offset) != previous) {
-        AppletChange::Different => turning.selection = Selection::Idle,
+        AppletChange::Different => {
+          let Ok(()) = turning.selection.release();
+        }
         AppletChange::Same => {}
       }
     }
@@ -1119,14 +1213,11 @@ fn refresh_turn(
 
   turning.settling = woke.first().map_or(Settling::No, |_| Settling::Yes);
 
-  match (woke.get(&Woke::Surfaces), ended.as_slice(), &file_events) {
-    (Some(Woke::Surfaces), _, _) => {
+  match (ended.as_slice(), &file_events) {
+    ([], FileEvents::Idle) => {}
+    ([_, ..], _) | ([], FileEvents::Received) => {
       let Ok(()) = turning.surfaces.refresh();
-      let Ok(()) = turning.visible_panels.refresh();
-    }
-    (_, [], FileEvents::Idle) => {}
-    (_, [_, ..], _) | (_, [], FileEvents::Received) => {
-      let Ok(()) = turning.visible_panels.refresh();
+      let Ok(()) = turning.tab_reader.refresh();
     }
   }
 
@@ -1212,25 +1303,30 @@ fn refresh_surfaces(
   around: Around<'_>,
   wakeups: &mut impl latch::Wakeups,
 ) -> Result<(), Never> {
-  let Ok(surfaces::Observations { front, workspaces }) =
-    turning
-      .surfaces
-      .observed(around.workspace_wake, around.workspace, wakeups);
+  let Ok(surfaces::Observations {
+    front,
+    workspaces,
+    layers,
+  }) = turning
+    .surfaces
+    .observed(around.workspace_wake, around.workspace, wakeups);
   let Ok(()) = turning.held.observed_workspaces(workspaces, front);
-  let Ok(observed) = turning.visible_panels.observed(wakeups);
-  let surfaces::PanelSnapshot { layers, tab } = match observed {
-    Some(snapshot) => snapshot,
-    None => return Ok(()),
-  };
-
-  match tab {
-    Ok(title) => turning.settings_tab = title,
-    Err(fault) => {
+  let Ok(observed) = turning.tab_reader.observed(wakeups);
+  if layers.is_none() && observed.is_none() {
+    return Ok(());
+  }
+  if let Some(current) = layers {
+    turning.layers = current;
+  }
+  match observed {
+    Some(Ok(title)) => turning.settings_tab = title,
+    Some(Err(fault)) => {
       console_core_logging::warn!("console-bar: could not read the settings tab: {fault}");
     }
+    None => {}
   }
 
-  let Ok(up) = panels::on_screen(&layers, turning.settings_tab.as_deref());
+  let Ok(up) = panels::on_screen(&turning.layers, turning.settings_tab.as_deref());
   let Ok(_no_commands) = turning.held.told(PanelEvent::Shown(up));
 
   Ok(())
@@ -1394,7 +1490,7 @@ fn tapped(
       | PointerEvent::Pinched { .. } => continue,
       PointerEvent::Down { at } => at,
     };
-    *selection = Selection::Idle;
+    let Ok(()) = selection.release();
     let Ok(across) = toward_zero_i32(at.0);
     let Ok(down) = toward_zero_i32(at.1);
     let Ok(on) = drawn.on(Point { x: across, y: down });
@@ -1458,30 +1554,7 @@ fn begun(
   services: &mut impl Services,
 ) -> Result<(), Never> {
   for request in requested {
-    let begun = match request {
-      Requested::BuiltIn(PressEffect::Action(BarAction::Workspace(id))) => {
-        let Ok(()) = turning.surfaces.switch(id);
-
-        continue;
-      }
-      Requested::BuiltIn(PressEffect::Panel(effect)) => {
-        let Ok(pending) = start_panel(turning, effect, 2, services);
-
-        let Ok(()) = begun_for_built_in(pending);
-
-        continue;
-      }
-      Requested::BuiltIn(PressEffect::Action(action)) => doing(action, services),
-      Requested::Applet(applet) => {
-        let Ok(command) = services.applet(&applet);
-
-        match command {
-          Some(command_2) => start(command_2, services),
-          None => Ok(None),
-        }
-      }
-    };
-    let Ok(started) = begun;
+    let Ok(started) = dispatch(request, turning, services);
 
     match started {
       Some(program) => {
@@ -1495,6 +1568,39 @@ fn begun(
   }
 
   Ok(())
+}
+
+fn dispatch(
+  request: Requested,
+  turning: &mut Turning<'_>,
+  services: &mut impl Services,
+) -> Result<Option<Detached>, Never> {
+  match request {
+    Requested::BuiltIn(PressEffect::Action(BarAction::Workspace(id))) => {
+      let Ok(()) = turning.surfaces.switch(id);
+      Ok(None)
+    }
+    Requested::BuiltIn(PressEffect::Panel(effect)) => {
+      let Ok(pending) = start_panel(turning, effect, 2, services);
+      let Ok(()) = begun_for_built_in(pending);
+      Ok(None)
+    }
+    Requested::BuiltIn(PressEffect::Action(action)) => doing(action, services),
+    Requested::Applet(applet) => {
+      let Ok(command) = services.applet(&applet);
+      launch_applet(command, services)
+    }
+  }
+}
+
+fn launch_applet(
+  command: Option<Command>,
+  services: &mut impl Services,
+) -> Result<Option<Detached>, Never> {
+  match command {
+    Some(program) => start(program, services),
+    None => Ok(None),
+  }
 }
 
 fn begun_for_built_in(pending: Option<PanelEffect>) -> Result<(), Never> {
@@ -1521,7 +1627,7 @@ fn start_panel(
   let mut driver = PanelDriver {
     started: &mut turning.started,
     requests: &mut turning.panel_requests,
-    visible: &mut turning.visible_panels,
+    visible: &mut turning.tab_reader,
     services,
   };
   let (state, pending) =
@@ -1537,7 +1643,7 @@ fn start_panel(
 struct PanelDriver<'a, Host> {
   started: &'a mut Vec<Started>,
   requests: &'a mut BTreeMap<Panel, UnixStream>,
-  visible: &'a mut surfaces::Observer<surfaces::PanelSnapshot>,
+  visible: &'a mut surfaces::Observer<surfaces::Tab>,
   services: &'a mut Host,
 }
 
@@ -1562,24 +1668,28 @@ fn perform_panel<'a, Host: Services>(
       PanelEffect::RequestResident(_) => {
         resident_sent(panel, driver.requests, driver.services.request_panel(panel))
       }
-      PanelEffect::Start(_) => {
-        let Ok((internal, arguments)) = panel.invocation();
-        let Ok(mut command) = driver.services.command(internal);
-        let _ = command.args(arguments);
-        let Ok(begun) = start(command, driver.services);
-        let Ok(()) = driver.visible.refresh();
+      PanelEffect::Start(_) => driver.launch(panel),
+    }
+  }
+}
 
-        match begun {
-          Some(program) => {
-            driver.started.push(Started {
-              panel: Some(panel),
-              program,
-            });
-            Ok(PanelEvent::Dispatched)
-          }
-          None => Ok(PanelEvent::Ended(panel)),
-        }
+impl<Host: Services> PanelDriver<'_, Host> {
+  fn launch(&mut self, panel: Panel) -> Result<PanelEvent, Never> {
+    let Ok((internal, arguments)) = panel.invocation();
+    let Ok(mut command) = self.services.command(internal);
+    let _ = command.args(arguments);
+    let Ok(begun) = start(command, self.services);
+    let Ok(()) = self.visible.refresh();
+
+    match begun {
+      Some(program) => {
+        self.started.push(Started {
+          panel: Some(panel),
+          program,
+        });
+        Ok(PanelEvent::Dispatched)
       }
+      None => Ok(PanelEvent::Ended(panel)),
     }
   }
 }
@@ -1629,6 +1739,20 @@ fn completed_requests(
 #[cfg(test)]
 mod request_tests {
   use super::*;
+
+  #[test]
+  fn keyboard_activation_releases_the_bar_before_the_next_key() {
+    use layer_focus::Command::{Activate, Next, Previous};
+
+    let actions = [BarAction::Launcher, BarAction::Calendar];
+    let mut selection = Selection::Selected(BarAction::Launcher);
+    let keys = [Next, Activate, Previous, Activate];
+    assert_eq!(
+      activated(&mut selection, keys, &actions),
+      Ok(Some(BarAction::Calendar))
+    );
+    assert_eq!(selection, Selection::Idle);
+  }
 
   #[test]
   fn only_the_last_request_for_each_panel_can_end_its_toggle() -> std::io::Result<()> {
@@ -1730,70 +1854,16 @@ fn start(mut starting: Command, services: &mut impl Services) -> Result<Option<D
   })
 }
 
-fn screen(
-  compositor: &mut impl console_compositor::socket::Connection,
-) -> Result<Size<u32>, Cannot> {
-  let monitors = match console_compositor::ask(console_compositor::Monitors).run(compositor) {
-    Ok(monitors) => monitors,
-    Err(why) => {
-      eprintln!("console-bar: {why}");
-
-      return Err(Cannot::Screenless);
-    }
-  };
-  let logical = monitors.iter().find_map(|monitor| match monitor.logical() {
-    Ok(Some(size)) => Some(size),
-    Ok(None) | Err(_) => None,
-  });
-
-  screen_with_logical(logical)
-}
-
-fn screen_with_logical(logical: Option<Size<u32>>) -> Result<Size<u32>, Cannot> {
-  match logical {
-    Some(logical_2) => Ok(logical_2),
-    None => Err(Cannot::Screenless),
-  }
-}
-
 fn sources(services: &mut impl Services) -> std::io::Result<Vec<waking::Source>> {
-  let resume = waking::resume_source(services)?;
+  let resume = waking::resume().run(services)?;
   let mut sources = vec![resume];
 
   for item in state::ALONG {
     let Ok((group, worth)) = watch::change_source(item);
     let Ok(source) = wakes(item);
-    let subscribed = waking::subscribed(source, &group, worth, services)?;
+    let subscribed = waking::subscribed(source, &group, worth).run(services)?;
     sources.push(subscribed);
   }
-
-  let Ok(native) = console_compositor::socket::Connection::native_control(services.compositor());
-  let surfaces = match native {
-    Some(control) => waking::native_surfaces(control, services)?,
-    None => waking::subscribed(
-      Woke::Surfaces,
-      &EventGroup::Compositor,
-      watch::surface_worth_asking_after,
-      services,
-    )?,
-  };
-  sources.push(surfaces);
-
-  let notifications = waking::subscribed(
-    Woke::Notifications,
-    &EventGroup::Notifications,
-    console_events_client::again::notifications,
-    services,
-  )?;
-  sources.push(notifications);
-
-  let player = waking::subscribed(
-    Woke::Player,
-    &EventGroup::Player,
-    console_music_client::player::worth_asking_after,
-    services,
-  )?;
-  sources.push(player);
 
   Ok(sources)
 }

@@ -1,3 +1,13 @@
+pub mod controls;
+pub mod observation;
+pub mod viewer_input;
+
+#[doc = "The guest advances this control-page word when covering a private seat."]
+pub const VIEWER_SEAT_EPOCH: u64 = 32;
+
+use console_core_effect::channel_schema::{Choices, Variant};
+use console_core_geometry::{Point, Size};
+use console_core_never::Never;
 use console_core_time::Duration;
 
 use super::{Delivery, Grant, Subscription};
@@ -63,6 +73,69 @@ pub fn suspend<P: Power>() -> impl Effect<(), P::Error, P> {
   P::suspend
 }
 
+#[doc = "Time between a key or tap and the first frame requested by the"]
+#[doc = "ConsoleOS VM viewer. USB events are delivered immediately."]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ViewerDelay {
+  #[default]
+  Immediate,
+  Four,
+  Eight,
+  Twelve,
+  Sixteen,
+}
+
+impl ViewerDelay {
+  pub const FILE: &str = "consoleos-input-delay-ms";
+  pub const OPTIONS: [Self; 5] = [
+    Self::Immediate,
+    Self::Four,
+    Self::Eight,
+    Self::Twelve,
+    Self::Sixteen,
+  ];
+
+  const SETTINGS: Choices<Self> = Choices(&[
+    Variant {
+      encoded: "0",
+      value: Self::Immediate,
+    },
+    Variant {
+      encoded: "4",
+      value: Self::Four,
+    },
+    Variant {
+      encoded: "8",
+      value: Self::Eight,
+    },
+    Variant {
+      encoded: "12",
+      value: Self::Twelve,
+    },
+    Variant {
+      encoded: "16",
+      value: Self::Sixteen,
+    },
+  ]);
+
+  pub fn from_setting(text: &str) -> Result<Self, Never> {
+    Ok(match Self::SETTINGS.decode_trimmed(text) {
+      Ok(option) => option,
+      Err(_unknown) => Self::Immediate,
+    })
+  }
+
+  pub fn milliseconds(self) -> Result<u64, Never> {
+    Ok(match self {
+      Self::Immediate => 0,
+      Self::Four => 4,
+      Self::Eight => 8,
+      Self::Twelve => 12,
+      Self::Sixteen => 16,
+    })
+  }
+}
+
 pub trait Input {
   type Source;
   type Event;
@@ -113,7 +186,36 @@ pub enum Presentation {
   Discarded,
 }
 
-pub trait Display {
+#[doc = "Drawing operations use upright pixel coordinates. The provider owns"]
+#[doc = "rotation, clipping, channel order and the message area below the page."]
+#[doc = "Colours are 0x00RRGGBB. A letter uses an eight by eight mask with"]
+#[doc = "square dots of the given pixel size. A discarded reservation leaves"]
+#[doc = "text mode available to the caller."]
+pub trait DrawingSurface {
+  fn picture_size(&self) -> Result<Size<u64>, Never>;
+
+  fn magnification(&self) -> Result<u64, Never>;
+
+  fn messages_below(
+    &mut self,
+    origin: Point<u64>,
+    background: u32,
+  ) -> Result<Presentation, Never>;
+
+  fn graphics(&self) -> Result<Presentation, Never>;
+
+  fn rectangle(&mut self, origin: Point<u64>, size: Size<u64>, colour: u32) -> Result<(), Never>;
+
+  fn letter(
+    &mut self,
+    origin: Point<u64>,
+    character: char,
+    scale: u64,
+    colour: u32,
+  ) -> Result<(), Never>;
+}
+
+pub trait DisplayPresentation {
   type Output;
   type Frame;
   type Error;
@@ -123,6 +225,12 @@ pub trait Display {
     output: Self::Output,
     frame: Self::Frame,
   ) -> Result<Presentation, Self::Error>;
+}
+
+pub trait ScreenCapture {
+  type Output;
+  type Frame;
+  type Error;
 
   fn capture_screen(
     &mut self,
@@ -132,7 +240,7 @@ pub trait Display {
 }
 
 #[must_use = "run the effect to present the frame"]
-pub fn present<P: Display>(
+pub fn present<P: DisplayPresentation>(
   output: P::Output,
   frame: P::Frame,
 ) -> impl Effect<Presentation, P::Error, P> {
@@ -140,7 +248,7 @@ pub fn present<P: Display>(
 }
 
 #[must_use = "run the effect to capture the output"]
-pub fn capture_screen<P: Display>(
+pub fn capture_screen<P: ScreenCapture>(
   grant: Grant,
   output: P::Output,
 ) -> impl Effect<P::Frame, P::Error, P> {
@@ -229,37 +337,49 @@ pub fn withdraw<P: Clipboard>(offer: P::Offer) -> impl Effect<(), P::Error, P> {
   move |provider: &mut P| provider.withdraw(offer)
 }
 
-pub trait Audio {
+pub trait AudioPlayback {
   type Route;
   type Samples;
   type Error;
 
   fn play(&mut self, route: Self::Route, samples: Self::Samples) -> Result<(), Self::Error>;
 
-  fn record(&mut self, grant: Grant, route: Self::Route) -> Result<Self::Samples, Self::Error>;
-
   fn drain(&mut self, route: Self::Route) -> Result<(), Self::Error>;
 
   fn discard(&mut self, route: Self::Route) -> Result<(), Self::Error>;
 }
 
+pub trait AudioCapture {
+  type Route;
+  type Samples;
+  type Error;
+
+  fn record(&mut self, grant: Grant, route: Self::Route) -> Result<Self::Samples, Self::Error>;
+}
+
 #[must_use = "run the effect to play the samples"]
-pub fn play<P: Audio>(route: P::Route, samples: P::Samples) -> impl Effect<(), P::Error, P> {
+pub fn play<P: AudioPlayback>(
+  route: P::Route,
+  samples: P::Samples,
+) -> impl Effect<(), P::Error, P> {
   move |provider: &mut P| provider.play(route, samples)
 }
 
 #[must_use = "run the effect to record samples"]
-pub fn record<P: Audio>(grant: Grant, route: P::Route) -> impl Effect<P::Samples, P::Error, P> {
+pub fn record<P: AudioCapture>(
+  grant: Grant,
+  route: P::Route,
+) -> impl Effect<P::Samples, P::Error, P> {
   move |provider: &mut P| provider.record(grant, route)
 }
 
 #[must_use = "run the effect to drain queued samples"]
-pub fn drain<P: Audio>(route: P::Route) -> impl Effect<(), P::Error, P> {
+pub fn drain<P: AudioPlayback>(route: P::Route) -> impl Effect<(), P::Error, P> {
   move |provider: &mut P| provider.drain(route)
 }
 
 #[must_use = "run the effect to discard queued samples"]
-pub fn discard<P: Audio>(route: P::Route) -> impl Effect<(), P::Error, P> {
+pub fn discard<P: AudioPlayback>(route: P::Route) -> impl Effect<(), P::Error, P> {
   move |provider: &mut P| provider.discard(route)
 }
 

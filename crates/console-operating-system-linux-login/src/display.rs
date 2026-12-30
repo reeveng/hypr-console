@@ -15,7 +15,6 @@
 //! active one, so the card opens for it and the first to open it holds it.
 
 use console_core_computer_concepts::Equality;
-use console_core_iteration::reject::*;
 use std::ffi::{OsStr, c_int, c_ulong, c_void};
 use std::fs::File;
 use std::io;
@@ -263,8 +262,13 @@ impl Display {
       .map_err(|why| Unshown::Query("list the devices", io::Error::from(why)))?;
     let mut cards: Vec<_> = entries
       .flatten()
-      .map(|entry| entry.file_name().to_owned())
-      .reject(|name| !name.to_bytes().starts_with(CARD.as_bytes()))
+      .flat_map(|entry| {
+        let name = entry.file_name();
+        name
+          .to_bytes()
+          .starts_with(CARD.as_bytes())
+          .then(|| name.to_owned())
+      })
       .collect();
     let mut last = Unshown::NoCard;
 
@@ -524,7 +528,7 @@ fn preferred(modes: &[Mode]) -> Result<Option<Mode>, Never> {
   Ok(
     modes
       .iter()
-      .find(|mode| mode.kind & PREFERRED == PREFERRED)
+      .find_map(|mode| (mode.kind & PREFERRED == PREFERRED).then_some(mode))
       .or(modes.first())
       .copied(),
   )
@@ -602,18 +606,26 @@ fn describe_connector_with_preferred(
 }
 
 fn first_possible(controllers: &[u32], possible: u32) -> Result<Option<u32>, Never> {
-  Ok(
-    controllers
-      .iter()
-      .enumerate()
-      .find(|(at, _)| {
-        let Ok(at_2) = fitted::<_, u32>(*at);
+  let first = match possible {
+    0 => return Ok(None),
+    mask => mask.trailing_zeros(),
+  };
+  let Ok(at) = index(first);
 
-        at_2 < u32::BITS
-          && possible
-            .checked_shr(at_2)
-            .is_some_and(|shifted| shifted & 1 == 1)
-      })
-      .map(|(_, controller)| *controller),
-  )
+  Ok(controllers.get(at).copied())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn the_first_set_bit_selects_a_controller_only_when_listed() {
+    let controllers = [11, 12, 13];
+
+    assert_eq!(first_possible(&controllers, 0b110), Ok(Some(12)));
+    assert_eq!(first_possible(&controllers, 0b1000), Ok(None));
+    assert_eq!(first_possible(&[1; 33], 0), Ok(None));
+    assert_eq!(first_possible(&[1; 32], 0x8000_0000), Ok(Some(1)));
+  }
 }

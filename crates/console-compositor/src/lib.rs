@@ -74,7 +74,6 @@
 
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
 use std::fmt;
 use std::process::Command;
 
@@ -94,6 +93,7 @@ pub mod events {
   pub use console_compositor_events::*;
 }
 
+pub mod input_preferences;
 pub mod lua;
 pub mod native;
 mod operation;
@@ -168,7 +168,10 @@ impl Query {
 
   pub fn line(self) -> Result<String, Never> {
     let Ok(words) = self.words();
-    let asked: Vec<&str> = words.iter().copied().reject(|word| *word == JSON).collect();
+    let asked = match words {
+      [command @ .., JSON] => command,
+      other => other,
+    };
 
     Ok(format!("j/{}", asked.join(" ")))
   }
@@ -806,7 +809,8 @@ fn parsed_down(pair: &[serde_json::Value]) -> Result<Option<i64>, Never> {
   Ok(pair.get(1).and_then(serde_json::Value::as_i64))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Layer {
   pub namespace: String,
   pub address: Option<String>,
@@ -857,9 +861,10 @@ fn parsed_layouts(one: &serde_json::Value) -> Result<Vec<String>, Never> {
     match one.get("layout").and_then(serde_json::Value::as_str) {
       Some(value_2) => value_2
         .split(',')
-        .map(str::trim)
-        .reject(|value_3| value_3.is_empty())
-        .map(str::to_string)
+        .filter_map(|layout| match layout.trim() {
+          "" => None,
+          name => Some(name.to_string()),
+        })
         .collect(),
       None => Vec::new(),
     },
@@ -1027,7 +1032,11 @@ pub enum DispatchResult {
   Failure(String),
 }
 
-const KB_LAYOUT: &str = "kb_layout";
+#[doc = "Clear the login variant when changing layouts because the new layout may reject it."]
+fn plain_layouts(layouts: &str) -> Result<String, Never> {
+  let Ok(names) = quote(layouts);
+  Ok(format!(r#"kb_layout = {names}, kb_variant = """#))
+}
 
 const BY_THE_PARSER: &str = "non-legacy parsers";
 
@@ -1053,15 +1062,10 @@ fn result_of(output: &std::process::Output) -> Result<DispatchResult, Never> {
 fn parse_dispatch_result(printed: &str) -> Result<DispatchResult, Never> {
   let read = printed.to_lowercase();
 
-  let failure = [COMPLAINED, BY_THE_PARSER]
-    .into_iter()
-    .any(|needle| read.contains(needle))
-    .then(|| DispatchResult::Failure(printed.trim().to_string()));
-
-  Ok(match failure {
-    Some(rejected) => rejected,
-    None => DispatchResult::Success,
-  })
+  match read.find(COMPLAINED).or_else(|| read.find(BY_THE_PARSER)) {
+    Some(_) => Ok(DispatchResult::Failure(printed.trim().to_string())),
+    None => Ok(DispatchResult::Success),
+  }
 }
 
 fn dispatch(
@@ -1117,19 +1121,12 @@ pub fn set_default_layout<CompositorConnection: socket::Connection>(
       None => {}
     }
 
-    let Ok(layout_2) = quote(layout);
-    let mut script = format!(
-      "hl.config({{ input = {{ {KB_LAYOUT} = {layout} }} }})",
-      layout = layout_2
-    );
+    let Ok(fields) = plain_layouts(layout);
+    let mut script = format!("hl.config({{ input = {{ {fields} }} }})");
 
     for name in overrides {
-      let Ok(name_2) = quote(name);
-      script.push_str(&format!(
-        "\nhl.device({{ name = {name}, {KB_LAYOUT} = {layout} }})",
-        layout = layout_2,
-        name = name_2
-      ));
+      let Ok(device) = quote(name);
+      script.push_str(&format!("\nhl.device({{ name = {device}, {fields} }})"));
     }
 
     request(Request::Script, &script).run(connection)
@@ -1177,11 +1174,9 @@ pub fn set_layouts_with<ProgramService: Programs>(
 
 fn device_layouts(name: &str, layouts: Layouts<'_>) -> Result<String, Never> {
   let Ok(quoted_name) = quote(name);
-  let Ok(offered) = quote(layouts.0);
+  let Ok(fields) = plain_layouts(layouts.0);
 
-  Ok(format!(
-    "hl.device({{ name = {quoted_name}, {KB_LAYOUT} = {offered} }})"
-  ))
+  Ok(format!("hl.device({{ name = {quoted_name}, {fields} }})"))
 }
 
 const CLOSE_WINDOW: &str = "hl.dsp.window.close()";
@@ -1401,9 +1396,15 @@ pub enum TileEdge {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ResizeScope {
+  Window,
+  Aligned,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TileChange {
   Swap(RequestedDirection),
-  Resize(RequestedDirection),
+  Resize(ResizeScope, RequestedDirection),
   Place { column: TileColumn, edge: TileEdge },
   MoveToRoot,
   ToggleSplit,
@@ -1416,11 +1417,7 @@ impl TileChange {
         let Ok(name) = direction.name();
         format!("hl.dsp.window.swap({{ direction = '{name}' }})")
       }
-      Self::Resize(direction) => {
-        let Ok(dispatcher) = resize_dispatcher(direction);
-
-        dispatcher
-      }
+      Self::Resize(scope, direction) => return resize_dispatcher(scope, direction),
       Self::Place { column, edge } => {
         let Ok(dispatcher) = tile_position::dispatcher(column, edge);
         dispatcher
@@ -1431,17 +1428,16 @@ impl TileChange {
   }
 }
 
-fn resize_dispatcher(direction: RequestedDirection) -> Result<String, Never> {
-  let (x, y) = match direction {
-    RequestedDirection::Left => (-32_i32, 0_i32),
-    RequestedDirection::Right => (32, 0),
-    RequestedDirection::Up => (0, -32),
-    RequestedDirection::Down => (0, 32),
-  };
-
-  Ok(format!(
-    "hl.dsp.window.resize({{ x = {x}, y = {y}, relative = true }})"
-  ))
+fn resize_dispatcher(scope: ResizeScope, direction: RequestedDirection) -> Result<String, Never> {
+  match scope {
+    ResizeScope::Aligned => lua::resize_aligned(direction),
+    ResizeScope::Window => {
+      let Ok((x, y)) = direction.resize_delta();
+      Ok(format!(
+        "hl.dsp.window.resize({{ x = {x}, y = {y}, relative = true }})"
+      ))
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1522,6 +1518,11 @@ fn lua_action<CompositorConnection: socket::Connection>(
   connection: &mut CompositorConnection,
 ) -> Result<DispatchResult, Never> {
   match action {
+    Action::Tile(TileChange::Resize(ResizeScope::Aligned, direction)) => {
+      let Ok(callback) = lua::resize_aligned(direction);
+      let Ok(script) = lua::dispatch(&callback);
+      request(Request::Script, &script).run(connection)
+    }
     Action::Tile(TileChange::Place { column, edge }) => {
       tile_position::place(column, edge, connection)
     }
@@ -1529,7 +1530,7 @@ fn lua_action<CompositorConnection: socket::Connection>(
     | Action::Focus(_)
     | Action::Tile(
       TileChange::Swap(_)
-      | TileChange::Resize(_)
+      | TileChange::Resize(ResizeScope::Window, _)
       | TileChange::MoveToRoot
       | TileChange::ToggleSplit,
     )
@@ -1977,7 +1978,10 @@ fn hyprland_signature<LocationService: Locations>(
 
 fn unicode_signature(signature: std::ffi::OsString) -> Result<Option<String>, Never> {
   Ok(match signature.into_string() {
-    Ok(text) => Some(text).reject(|name| name.is_empty()),
+    Ok(text) => match text.len() {
+      0 => None,
+      1.. => Some(text),
+    },
     Err(_non_unicode_signature) => None,
   })
 }
@@ -1999,6 +2003,15 @@ mod tests {
          "active_keymap":"Thai","main":true}]}"#;
 
   #[test]
+  fn changing_alphabets_replaces_the_login_variant() {
+    let Ok(script) = device_layouts("keyboard", Layouts("us,th"));
+    assert_eq!(
+      script,
+      r#"hl.device({ name = "keyboard", kb_layout = "us,th", kb_variant = "" })"#
+    );
+  }
+
+  #[test]
   fn an_app_asked_for_again_is_its_window_brought_forward_and_nothing_else() {
     assert_eq!(
       focus_window("books"),
@@ -2014,8 +2027,10 @@ mod tests {
 
     let leading: Vec<&str> = keyboards
       .iter()
-      .reject(|keyboard| keyboard.leading != Leading::Yes)
-      .map(|keyboard| keyboard.name.as_str())
+      .filter_map(|keyboard| match keyboard.leading {
+        Leading::Yes => Some(keyboard.name.as_str()),
+        Leading::No => None,
+      })
       .collect();
 
     assert_eq!(leading, ["lab31---keyboard"], "{keyboards:?}");
@@ -2640,13 +2655,6 @@ mod tests {
     Ok(listener)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "The scoped exchange polls for two seconds before accepting and has read and write deadlines on the accepted socket"
-    )
-  )]
   fn asked_on_socket<T>(
     listener: &std::os::unix::net::UnixListener,
     answer: &[u8],
@@ -2656,8 +2664,7 @@ mod tests {
     std::thread::scope(|scope| {
       let server = scope.spawn(move || exchange(listener, answer));
       let reply = ask(at);
-      let heard = server
-        .join()
+      let heard = console_program_lifetime::threads::join_scoped(server)
         .map_err(|_panic| "the listener stopped before reporting a request")?;
 
       Ok((reply, heard))

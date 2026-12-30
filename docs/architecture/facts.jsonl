@@ -64,7 +64,7 @@
 {"package":"console-application-books","target":"console-application-books","kind":"links","what":"console_wayland"}
 {"package":"console-application-books","target":"console-application-books","kind":"runs","what":"Tesseract"}
 {"package":"console-application-books","target":"console-application-books","kind":"starts","what":"Books"}
-{"package":"console-application-books","target":"console-application-books","kind":"starts","what":"BooksCatalog"}
+{"package":"console-application-books","target":"console-application-books","kind":"starts","what":"BooksCatalogue"}
 {"package":"console-application-books","target":"console-application-books","kind":"starts","what":"Downloads"}
 {"package":"console-application-books","target":"console-application-books","kind":"starts","what":"KeyboardToggle"}
 {"package":"console-application-books","target":"console-application-books","kind":"names","what":"Path"}
@@ -3320,6 +3320,7 @@
 {"package":"console-browser-renderer-chromium","target":"console-browser-renderer-chromium","kind":"host-access","what":"console std::io::stdin"}
 {"package":"console-browser-renderer-chromium","target":"console-browser-renderer-chromium","kind":"host-access","what":"environment std::env::args_os"}
 {"package":"console-browser-renderer-chromium","target":"console-browser-renderer-chromium","kind":"host-access","what":"system rustix::io::errno::<impl rustix::backend::io::errno::Errno>::kind"}
+{"package":"console-browser-site-isolation","target":"lib","kind":"builds","what":"console_browser_site_isolation"}
 {"package":"console-bus","target":"lib","kind":"builds","what":"console_bus"}
 {"package":"console-bus","target":"lib","kind":"links","what":"console_actor"}
 {"package":"console-bus","target":"lib","kind":"links","what":"console_applications"}
@@ -6690,13 +6691,9 @@
 {"package":"console-input-touchscreen","target":"console-tap","kind":"links","what":"console_wayland"}
 {"package":"console-input-touchscreen","target":"console-tap","kind":"host-access","what":"environment std::env::args"}
 {"package":"console-kernel","target":"lib","kind":"builds","what":"console_kernel"}
-{"package":"console-kernel-files","target":"lib","kind":"builds","what":"console_kernel_files"}
 {"package":"console-kernel-handles","target":"lib","kind":"builds","what":"console_kernel_handles"}
 {"package":"console-kernel-paravirtual-devices","target":"lib","kind":"builds","what":"console_kernel_paravirtual_devices"}
-{"package":"console-kernel-programs","target":"lib","kind":"builds","what":"console_kernel_programs"}
 {"package":"console-kernel-scheduling","target":"lib","kind":"builds","what":"console_kernel_scheduling"}
-{"package":"console-kernel-site-isolation","target":"lib","kind":"builds","what":"console_kernel_site_isolation"}
-{"package":"console-kernel-software","target":"lib","kind":"builds","what":"console_kernel_software"}
 {"package":"console-launcher","target":"launcher","kind":"builds","what":"launcher"}
 {"package":"console-launcher","target":"launcher","kind":"links","what":"console_actor"}
 {"package":"console-launcher","target":"launcher","kind":"links","what":"console_application_files"}
@@ -7851,6 +7848,9 @@
 {"package":"console-operating-system-compute","target":"lib","kind":"builds","what":"console_operating_system_compute"}
 {"package":"console-operating-system-configuration","target":"lib","kind":"builds","what":"console_operating_system_configuration"}
 {"package":"console-operating-system-configuration","target":"lib","kind":"links","what":"console_program_lifetime"}
+{"package":"console-operating-system-consoleos-file-versions","target":"lib","kind":"builds","what":"console_operating_system_consoleos_file_versions"}
+{"package":"console-operating-system-consoleos-programs","target":"lib","kind":"builds","what":"console_operating_system_consoleos_programs"}
+{"package":"console-operating-system-consoleos-software","target":"lib","kind":"builds","what":"console_operating_system_consoleos_software"}
 {"package":"console-operating-system-dependency-check","target":"console-dependencies","kind":"builds","what":"console_dependencies"}
 {"package":"console-operating-system-dependency-check","target":"console-dependencies","kind":"links","what":"console_operating_system_dependency_check"}
 {"package":"console-operating-system-dependency-check","target":"console-dependencies","kind":"host-access","what":"console std::io::_eprint"}

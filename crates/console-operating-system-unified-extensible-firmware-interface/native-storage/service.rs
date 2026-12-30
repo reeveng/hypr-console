@@ -4,7 +4,7 @@
 #![no_std]
 #![no_main]
 
-#[path = "../../console-kernel/src/interprocess_communication/system_call/wire.rs"]
+#[path = "../../console-operating-system-consoleos-interprocess-communication/src/system_call/wire.rs"]
 pub mod wire;
 
 use core::arch::{asm, naked_asm};

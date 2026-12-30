@@ -32,15 +32,9 @@
 //! that took words from programs was a pool that had to decide which of them to
 //! believe.
 //!
-//! **What the bus watches is narrowed where it is asked rather than where it is
-//! read.** `busctl monitor` given a name can still show other traffic -- a call
-//! to the music player turns up in a monitor of the notification service -- so
-//! without a match the pool would relay every message on the session bus to
-//! whoever asked about notifications. The match is the pool spelling what it *asks*,
-//! which is its own business the way `pactl subscribe` and `nmcli monitor`
-//! already are; what an answer means is still the subscriber's, and the names
-//! are exported so that the one predicate that reads them does not spell them a
-//! second time.
+//! Playback and inbox subscriptions receive service broadcasts on dedicated
+//! session connections. Only the player observation or the filtered bell
+//! summary crosses the relay. The same worker reconnects after bus loss.
 //!
 //! **Bluetooth is a connection of the pool's own, like the compositor.** It
 //! was `gdbus monitor --dest org.bluez`, because `busctl --system monitor`
@@ -96,7 +90,7 @@
 //! pool killed with `-9` leaves nothing behind, which was the thing to check
 //! rather than assume.
 
-use console_core_time::DurationArithmetic;
+use console_core_effect::rate_limiter::SlidingWindow;
 #[doc = "Uses no services."]
 mod monitor;
 pub(crate) mod resume;
@@ -112,16 +106,17 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::SyncSender;
 
-use console_bus::cli;
 use console_bus::connection::Effect;
 use console_bus::connection::{Bus, ConnectionError};
 use console_bus::messages::Message;
 use console_compositor::LocalCompositor;
 use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
-use console_core_effect::{Cause, Clock, Exit, LiveClock, Scope, acquire_release};
+use console_core_effect::reconnect::{Round, reconnect};
+use console_core_effect::{
+  Cause, Clock, Defect, Exit, LiveClock, Scope, Step, acquire_release, iterate_effect_with,
+};
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_core_reconnect::{Round, retry_with};
 use console_core_text_encodings::decode;
 use console_operating_system::latch::{self, Ready, Wakeups};
 use console_operating_system::program_lifetime::{BoundToParent, alongside, read_line_until};
@@ -177,15 +172,14 @@ impl fmt::Display for Origin {
 }
 
 pub enum Subscribed {
+  Desktop,
   Yes,
   No,
   Worker(Worker),
   Hardware(Worker, LiveClock),
 }
 
-use console_events_client::bus::{APPLICATION, NOTIFICATIONS};
-
-pub const PLAYERS: &str = "/org/mpris/MediaPlayer2";
+pub use console_events_client::bus::OBJECT as PLAYERS;
 
 pub(crate) const SOURCE_FRAME_BYTES: u32 = 1 << 20;
 const CHILD_CLEANUP_TIME: Duration = Duration::from_secs(1);
@@ -265,12 +259,50 @@ pub(crate) fn hold_with(
   say: Publisher,
 ) -> io::Result<Subscribed> {
   match event_group {
-    EventGroup::Compositor => crate::compositor::start(
+    EventGroup::Compositor => {
+      use console_compositor::socket::Connection;
+      match LocalCompositor::default().native_control() {
+        Ok(Some(_)) => Ok(Subscribed::Desktop),
+        Ok(None) => crate::compositor::start(
+          clock,
+          || LocalCompositor::run(console_onscreen::events()),
+          say,
+        )
+        .map(Subscribed::Worker),
+      }
+    }
+    EventGroup::Default(_) => crate::defaults::preferences(clock, say),
+    EventGroup::KeyboardShortcuts => crate::defaults::shortcuts(clock, say),
+    EventGroup::Path(folder) => watch_path(clock, folder, say),
+    EventGroup::Sound
+    | EventGroup::Network
+    | EventGroup::Battery
+    | EventGroup::Wifi
+    | EventGroup::Bluetooth
+    | EventGroup::Notifications
+    | EventGroup::Player
+    | EventGroup::Units => hold_monitor(clock, event_group, say),
+  }
+}
+
+fn watch_path(
+  clock: LiveClock,
+  folder: &std::path::Path,
+  say: Publisher,
+) -> io::Result<Subscribed> {
+  match folder.is_absolute().then_some(folder) {
+    Some(absolute) => latch::LocalWakeups::run(crate::path_changes::watch(
       clock,
-      || LocalCompositor::run(console_onscreen::events()),
+      absolute.to_path_buf(),
       say,
-    )
+    ))
     .map(Subscribed::Worker),
+    None => Ok(Subscribed::No),
+  }
+}
+
+fn hold_monitor(clock: LiveClock, group: &EventGroup, say: Publisher) -> io::Result<Subscribed> {
+  match group {
     EventGroup::Sound => command(
       clock,
       EventGroup::Sound,
@@ -285,10 +317,6 @@ pub(crate) fn hold_with(
       say,
     )
     .map(|worker| Subscribed::Hardware(worker, clock)),
-    EventGroup::Wifi => latch::LocalWakeups::run(crate::wifi::hold(clock, say))
-      .map(|worker| Subscribed::Hardware(worker, clock)),
-    EventGroup::Bluetooth => latch::LocalWakeups::run(crate::bluetooth::hold(clock, say))
-      .map(|worker| Subscribed::Hardware(worker, clock)),
     EventGroup::Battery => command(
       clock,
       EventGroup::Battery,
@@ -301,40 +329,35 @@ pub(crate) fn hold_with(
       say,
     )
     .map(|worker| Subscribed::Hardware(worker, clock)),
-    EventGroup::Notifications => {
-      let rules = [
-        format!("--match=interface={NOTIFICATIONS}"),
-        format!("--match=interface={APPLICATION}"),
-      ];
-
-      command(
-        clock,
-        EventGroup::Notifications,
-        move || cli::monitor_session(&rules),
-        say,
-      )
-      .map(Subscribed::Worker)
-    }
-    EventGroup::Player => {
-      let rules = [format!("--match=path={PLAYERS}")];
-
-      command(
-        clock,
-        EventGroup::Player,
-        move || cli::monitor_session(&rules),
-        say,
-      )
-      .map(Subscribed::Worker)
-    }
-    EventGroup::Units => Ok(Subscribed::No),
-    EventGroup::Path(folder) => match folder.is_absolute().then_some(folder) {
-      Some(absolute) => {
-        latch::LocalWakeups::run(crate::path_changes::watch(clock, absolute.clone(), say))
-          .map(Subscribed::Worker)
-      }
-      None => Ok(Subscribed::No),
-    },
+    EventGroup::Wifi
+    | EventGroup::Bluetooth
+    | EventGroup::Units
+    | EventGroup::Notifications
+    | EventGroup::Default(_)
+    | EventGroup::KeyboardShortcuts
+    | EventGroup::Player
+    | EventGroup::Compositor
+    | EventGroup::Path(_) => hold_bus(clock, group, say),
   }
+}
+
+fn hold_bus(clock: LiveClock, group: &EventGroup, say: Publisher) -> io::Result<Subscribed> {
+  use crate::observations::Feed;
+  let worker = match group {
+    EventGroup::Notifications => latch::LocalWakeups::run(Feed::Inbox.hold(clock, say)),
+    EventGroup::Player => latch::LocalWakeups::run(Feed::Player.hold(clock, say)),
+    EventGroup::Wifi => latch::LocalWakeups::run(crate::wifi::hold(clock, say)),
+    EventGroup::Bluetooth => latch::LocalWakeups::run(crate::bluetooth::hold(clock, say)),
+    EventGroup::Units
+    | EventGroup::Default(_)
+    | EventGroup::KeyboardShortcuts
+    | EventGroup::Compositor
+    | EventGroup::Path(_)
+    | EventGroup::Sound
+    | EventGroup::Battery
+    | EventGroup::Network => return Ok(Subscribed::No),
+  }?;
+  Ok(Subscribed::Hardware(worker, clock))
 }
 
 fn event_command(program: Program, arguments: &[&str]) -> Result<Command, Never> {
@@ -344,7 +367,7 @@ fn event_command(program: Program, arguments: &[&str]) -> Result<Command, Never>
   Ok(command)
 }
 
-pub(crate) const REFRESH: &str = "refresh-hardware";
+pub(crate) use console_events_client::bus::REFRESH;
 const QUIET_RESTART: Duration = Duration::from_millis(250);
 
 fn refresh(
@@ -356,13 +379,15 @@ fn refresh(
     | EventGroup::Network
     | EventGroup::Battery
     | EventGroup::Wifi
+    | EventGroup::Notifications
+    | EventGroup::Player
     | EventGroup::Bluetooth => say.send(Change {
       event_group: source.clone(),
       text: REFRESH.to_owned(),
     }),
     EventGroup::Compositor
-    | EventGroup::Notifications
-    | EventGroup::Player
+    | EventGroup::Default(_)
+    | EventGroup::KeyboardShortcuts
     | EventGroup::Units
     | EventGroup::Path(_) => Ok(()),
   }
@@ -415,70 +440,82 @@ pub(crate) fn start<Dependency: Wakeups>(
   move |wakeups: &mut Dependency| prepare_worker(clock, once, wakeups)
 }
 
-#[derive(Default)]
-struct Restarts {
-  recent: std::collections::VecDeque<Duration>,
-}
-
-impl Restarts {
-  #[doc = "Allow at most five restarts in a minute even if a flapping service stays up long enough to reset exponential backoff."]
-  fn delay(&mut self, now: Duration, scheduled: Duration) -> Result<Duration, Never> {
-    const WINDOW: Duration = Duration::from_secs(60);
-    let oldest = match self.recent.len() {
-      0..=4 => None,
-      5.. => self.recent.pop_front(),
-    };
-    let allowed = oldest.map_or(Duration::ZERO, |first| first.within_limits_add(WINDOW));
-    let delay = scheduled.max(allowed.within_limits_subtract(now));
-    self.recent.push_back(now.within_limits_add(delay));
-
-    Ok(delay)
-  }
-}
+#[doc = "Each worker owns at most five restart reservations per minute, even when backoff resets."]
+type Restarts = SlidingWindow<5>;
+const RESTART_WINDOW: Duration = Duration::from_secs(60);
 
 fn prepare_worker(
   clock: LiveClock,
   once: impl FnMut(&OwnedFd) -> Attempt + Send + 'static,
   wakeups: &mut impl Wakeups,
 ) -> io::Result<Worker> {
+  let restarts = Restarts::new(RESTART_WINDOW).map_err(io::Error::other)?;
   let stop = latch::pipe().run(wakeups)?;
 
   let Ok(worker) = Worker::new(stop.saying, move || {
-    let mut round = (once, Restarts::default());
-    let Ok(ended) = retry_with(
-      &mut round,
-      |(attempt, _)| {
-        let tried = match check_stop(&stop.waiting) {
-          Ok(()) => attempt(&stop.waiting),
-          Err(cause) => Err(cause),
-        };
-
-        match tried {
-          Ok(Round::Another) => ControlFlow::Continue(()),
-          Ok(Round::Finished) => ControlFlow::Break(Exit::Success(())),
-          Err(cause) => ControlFlow::Break(Exit::Failure(cause)),
-        }
+    let mut round = (once, restarts);
+    let subscription = reconnect(
+      |(attempt, _): &mut (_, Restarts)| {
+        let Ok(next) = worker_attempt(attempt, &stop.waiting);
+        next
       },
       || clock.elapsed(),
-      |(_, restarts), gap| {
-        let Ok(now) = clock.elapsed();
-        let Ok(delay) = restarts.delay(now, gap);
-
-        match wait_for_retry(&stop.waiting, delay) {
-          Ok(Ready::Elapsed | Ready::Readable) => ControlFlow::Continue(()),
-          Ok(Ready::Stopped) => ControlFlow::Break(Exit::Failure(Cause::Interrupt)),
-          Err(fault) => ControlFlow::Break(Exit::Failure(Cause::Fail(fault))),
-        }
+      |(_, reservations), gap| {
+        let Ok(next) = restart_after(reservations, &clock, gap, &stop.waiting);
+        next
       },
     );
 
-    match ended {
-      Some(exit) => exit,
-      None => Exit::Success(()),
+    match subscription.run(&mut round) {
+      Ok(exit) => exit,
+      Err(error) => Exit::Failure(Cause::Die(Defect::Iteration(error))),
     }
   });
 
   Ok(worker)
+}
+
+fn worker_attempt(
+  attempt: &mut impl FnMut(&OwnedFd) -> Attempt,
+  stopped: &OwnedFd,
+) -> Result<ControlFlow<Exit<(), io::Error>>, Never> {
+  let tried = match check_stop(stopped) {
+    Ok(()) => attempt(stopped),
+    Err(cause) => Err(cause),
+  };
+
+  Ok(match tried {
+    Ok(Round::Another) => ControlFlow::Continue(()),
+    Ok(Round::Finished) => ControlFlow::Break(Exit::Success(())),
+    Err(cause) => ControlFlow::Break(Exit::Failure(cause)),
+  })
+}
+
+fn restart_after(
+  restarts: &mut Restarts,
+  clock: &impl Clock,
+  gap: Duration,
+  stopped: &OwnedFd,
+) -> Result<ControlFlow<Exit<(), io::Error>>, Never> {
+  let Ok(now) = clock.elapsed();
+
+  match Restarts::reserve(now, gap).run(restarts) {
+    Ok(delay) => retry_after(stopped, delay),
+    Err(fault) => Ok(ControlFlow::Break(Exit::Failure(Cause::Fail(
+      io::Error::other(fault),
+    )))),
+  }
+}
+
+fn retry_after(
+  stopped: &OwnedFd,
+  delay: Duration,
+) -> Result<ControlFlow<Exit<(), io::Error>>, Never> {
+  Ok(match wait_for_retry(stopped, delay) {
+    Ok(Ready::Elapsed | Ready::Readable) => ControlFlow::Continue(()),
+    Ok(Ready::Stopped) => ControlFlow::Break(Exit::Failure(Cause::Interrupt)),
+    Err(fault) => ControlFlow::Break(Exit::Failure(Cause::Fail(fault))),
+  })
 }
 
 pub(crate) fn wait_for_retry(stopped: &OwnedFd, gap: Duration) -> io::Result<Ready> {
@@ -495,7 +532,12 @@ pub(crate) fn bus<Dependency: Wakeups>(
   listen: impl Fn(&OwnedFd) -> Result<Bus, ConnectionError> + Send + 'static,
   event: impl Fn(&Message) -> Result<Option<String>, Never> + Send + 'static,
 ) -> impl Effect<Worker, io::Error, Dependency> {
-  let mut outage = Monitor::Waiting;
+  // The first refresh must follow AddMatch. A change between opening the
+  // relay socket and installing the bus rules would otherwise be lost.
+  let mut outage = match group {
+    EventGroup::Notifications | EventGroup::Player => Monitor::Interrupted,
+    _ => Monitor::Waiting,
+  };
 
   start(clock, move |stopped| {
     let Ok(connection) = acquire_release(
@@ -507,69 +549,110 @@ pub(crate) fn bus<Dependency: Wakeups>(
       },
     );
     let ended = connection.scoped(&mut outage, |reporting, bus| {
-      match bus_events(&group, &say, &event, reporting, bus, stopped) {
+      let output = Output {
+        group: &group,
+        say: &say,
+        outage: reporting,
+      };
+
+      match bus_events(output, &event, bus, stopped) {
         Ok(round) => Exit::Success(round),
         Err(fault) => Exit::Failure(Cause::Fail(fault)),
       }
     });
 
-    match ended {
-      Exit::Success(round) => round,
-      Exit::Failure(Cause::Interrupt | Cause::Fail(ConnectionError::Stopped)) => {
-        Err(Cause::Interrupt)
-      }
-      Exit::Failure(Cause::Fail(fault)) => {
-        let Ok(round) = outage.retry(&group, &say, format_args!("{fault}"));
-
-        Ok(round)
-      }
-      Exit::Failure(cause @ (Cause::Die(_) | Cause::Sequential(..))) => {
-        let Ok(failure) = cause.map_error(io::Error::other);
-
-        Err(failure)
-      }
-    }
+    bus_result(
+      ended,
+      Output {
+        group: &group,
+        say: &say,
+        outage: &mut outage,
+      },
+    )
   })
 }
 
+struct Output<'a> {
+  group: &'a EventGroup,
+  say: &'a Publisher,
+  outage: &'a mut Monitor,
+}
+
+fn bus_result(ended: Exit<Attempt, ConnectionError>, output: Output<'_>) -> Attempt {
+  match ended {
+    Exit::Success(round) => round,
+    Exit::Failure(Cause::Interrupt | Cause::Fail(ConnectionError::Stopped)) => {
+      Err(Cause::Interrupt)
+    }
+    Exit::Failure(Cause::Fail(fault)) => {
+      let Ok(round) = output
+        .outage
+        .retry(output.group, output.say, format_args!("{fault}"));
+      Ok(round)
+    }
+    Exit::Failure(cause @ (Cause::Die(_) | Cause::Sequential(..))) => {
+      let Ok(failure) = cause.map_error(io::Error::other);
+      Err(failure)
+    }
+  }
+}
+
 fn bus_events(
-  group: &EventGroup,
-  say: &Publisher,
+  output: Output<'_>,
   event: &impl Fn(&Message) -> Result<Option<String>, Never>,
-  outage: &mut Monitor,
   bus: &mut Bus,
   stopped: &OwnedFd,
 ) -> Result<Attempt, ConnectionError> {
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "each receive can be interrupted by the stop descriptor"
-    )
-  )]
-  loop {
+  iterate_effect_with(
+    output,
+    |mut destination| {
+      move |connection: &mut Bus| {
+        let Ok(next) = destination.before_receive(stopped);
+
+        match next {
+          ControlFlow::Break(round) => return Ok(Step::Halt(round)),
+          ControlFlow::Continue(()) => {}
+        }
+
+        let message = Bus::receive().run(connection)?;
+        let Ok(rendered) = event(&message);
+
+        Ok(match destination.publish(rendered) {
+          Ok(()) => Step::Again(destination),
+          Err(_closed) => Step::Halt(Ok(Round::Finished)),
+        })
+      }
+    },
+    |_| ConnectionError::Ended,
+  )
+  .run(bus)
+}
+
+impl Output<'_> {
+  fn before_receive(&mut self, stopped: &OwnedFd) -> Result<ControlFlow<Attempt>, Never> {
     match check_stop(stopped) {
       Ok(()) => {}
-      Err(cause) => return Ok(Err(cause)),
+      Err(cause) => return Ok(ControlFlow::Break(Err(cause))),
     }
 
-    match outage.update(Observation::Connected, group, say) {
-      Ok(()) => {}
-      Err(_closed) => return Ok(Ok(Round::Finished)),
-    }
-
-    let message = Bus::receive().run(bus)?;
-    let Ok(rendered) = event(&message);
-
-    match rendered {
-      Some(text) => match say.send(Change {
-        event_group: group.clone(),
-        text,
-      }) {
-        Ok(()) => {}
-        Err(_no_listener) => return Ok(Ok(Round::Finished)),
+    Ok(
+      match self
+        .outage
+        .update(Observation::Connected, self.group, self.say)
+      {
+        Ok(()) => ControlFlow::Continue(()),
+        Err(_closed) => ControlFlow::Break(Ok(Round::Finished)),
       },
-      None => {}
+    )
+  }
+
+  fn publish(&self, rendered: Option<String>) -> Result<(), std::sync::mpsc::SendError<Change>> {
+    match rendered {
+      Some(text) => self.say.send(Change {
+        event_group: self.group.clone(),
+        text,
+      }),
+      None => Ok(()),
     }
   }
 }
@@ -599,87 +682,136 @@ fn command(
         return Ok(round);
       }
     };
-    let Ok(resource) = acquire_release(
-      |_: &mut Monitor| Ok(running),
-      |mut child: BoundToParent, _exit: &Exit<Round, io::Error>| {
-        let _status =
-          console_waiting::clock::LiveClock::run(child.kill_and_wait(CHILD_CLEANUP_TIME))?;
-
-        Ok(())
+    collect_command(
+      running,
+      &name,
+      stopped,
+      Output {
+        group: &about,
+        say: &say,
+        outage: &mut outage,
       },
-    );
-    let ended = resource.scoped(&mut outage, |reporting, child| {
-      let Ok(stdout) = child.take_stdout();
-      let stream = match stdout {
-        Some(stream) => stream,
-        None => {
-          let Ok(round) =
-            reporting.retry(&about, &say, format_args!("{name} has no event stream"));
-
-          return Exit::Success(round);
-        }
-      };
-
-      match (&*reporting, &about) {
-        (Monitor::Interrupted, EventGroup::Sound | EventGroup::Network | EventGroup::Battery) => {
-          let ready = latch::LocalWakeups::run(latch::wait(
-            stopped.as_fd(),
-            Some(stream.as_fd()),
-            Some(QUIET_RESTART),
-          ));
-
-          match ready {
-            Ok(Ready::Stopped) => return Exit::Failure(Cause::Interrupt),
-            Ok(Ready::Readable) => {}
-            Ok(Ready::Elapsed) => match reporting.update(Observation::Idle, &about, &say) {
-              Ok(()) => {}
-              Err(_closed) => return Exit::Success(Round::Finished),
-            },
-            Err(fault) => return Exit::Failure(Cause::Fail(fault)),
-          }
-        }
-        (Monitor::Waiting | Monitor::Unconfirmed | Monitor::Interrupted, _) => {}
-      }
-
-      match relay(
-        BufReader::new(stream),
-        LineEnding::OptionalAtEof,
-        &about,
-        &say,
-        reporting,
-        |reading, frame| {
-          latch::LocalWakeups::run(read_line_until(reading, frame, stopped.as_fd()))
-        },
-      ) {
-        Ok(round) => Exit::Success(round),
-        Err(cause) => Exit::Failure(cause),
-      }
-    });
-
-    match ended {
-      Exit::Success(round) => Ok(round),
-      Exit::Failure(cause) => Err(cause),
-    }
+    )
   }))
+}
+
+fn collect_command(
+  running: BoundToParent,
+  name: &str,
+  stopped: &OwnedFd,
+  output: Output<'_>,
+) -> Attempt {
+  let Ok(resource) = acquire_release(
+    |_: &mut Monitor| Ok(running),
+    |mut child: BoundToParent, _exit: &Exit<Round, io::Error>| {
+      let _status =
+        console_waiting::clock::LiveClock::run(child.kill_and_wait(CHILD_CLEANUP_TIME))?;
+
+      Ok(())
+    },
+  );
+  let ended = resource.scoped(output.outage, |reporting, child| {
+    let destination = Output {
+      group: output.group,
+      say: output.say,
+      outage: reporting,
+    };
+
+    match read_command(child, name, stopped, destination) {
+      Ok(round) => Exit::Success(round),
+      Err(cause) => Exit::Failure(cause),
+    }
+  });
+
+  match ended {
+    Exit::Success(round) => Ok(round),
+    Exit::Failure(cause) => Err(cause),
+  }
+}
+
+fn read_command(
+  child: &mut BoundToParent,
+  name: &str,
+  stopped: &OwnedFd,
+  mut output: Output<'_>,
+) -> Attempt {
+  let Ok(stdout) = child.take_stdout();
+  let stream = match stdout {
+    Some(stream) => stream,
+    None => {
+      let Ok(round) = output.outage.retry(
+        output.group,
+        output.say,
+        format_args!("{name} has no event stream"),
+      );
+      return Ok(round);
+    }
+  };
+
+  match output.restarting(stopped, &stream) {
+    Ok(Round::Another) => {}
+    Ok(Round::Finished) => return Ok(Round::Finished),
+    Err(cause) => return Err(cause),
+  }
+
+  relay(BufReader::new(stream), output, |reading, frame| {
+    latch::LocalWakeups::run(read_line_until(reading, frame, stopped.as_fd()))
+  })
+}
+
+impl Output<'_> {
+  fn restarting(&mut self, stopped: &OwnedFd, stream: &impl AsFd) -> Attempt {
+    match (&*self.outage, self.group) {
+      (Monitor::Interrupted, EventGroup::Sound | EventGroup::Network | EventGroup::Battery) => {}
+      (Monitor::Waiting | Monitor::Unconfirmed | Monitor::Interrupted, _) => {
+        return Ok(Round::Another);
+      }
+    }
+
+    let ready = latch::LocalWakeups::run(latch::wait(
+      stopped.as_fd(),
+      Some(stream.as_fd()),
+      Some(QUIET_RESTART),
+    ))
+    .map_err(Cause::Fail)?;
+
+    self.after_restart(ready)
+  }
+
+  fn after_restart(&mut self, ready: Ready) -> Attempt {
+    match ready {
+      Ready::Stopped => Err(Cause::Interrupt),
+      Ready::Readable => Ok(Round::Another),
+      Ready::Elapsed => match self.outage.update(Observation::Idle, self.group, self.say) {
+        Ok(()) => Ok(Round::Another),
+        Err(_closed) => Ok(Round::Finished),
+      },
+    }
+  }
 }
 
 fn relay<Reader>(
   mut reading: Reader,
-  ending: LineEnding,
-  event_group: &EventGroup,
-  say: &Publisher,
-  outage: &mut Monitor,
+  mut output: Output<'_>,
   read: impl FnMut(&mut Reader, &mut Line) -> Result<Transfer<LinePart>, ReadError>,
 ) -> Attempt {
-  match forward(&mut reading, ending, event_group, say, outage, read) {
+  match forward(&mut reading, &mut output, read) {
     Ok(Forwarded::Closed) => {
-      let Ok(round) = outage.retry(event_group, say, format_args!("the event stream closed"));
+      let Ok(round) = output.outage.retry(
+        output.group,
+        output.say,
+        format_args!("the event stream closed"),
+      );
       Ok(round)
     }
     Ok(Forwarded::Stopped) => Err(Cause::Interrupt),
     Ok(Forwarded::OutputClosed) => Ok(Round::Finished),
     Err(fault) => {
-      let Ok(round) = outage.retry(event_group, say, format_args!("reading events: {fault}"));
+      let Ok(round) = output.outage.retry(
+        output.group,
+        output.say,
+        format_args!("reading events: {fault}"),
+      );
       Ok(round)
     }
   }
@@ -693,40 +825,55 @@ enum Forwarded {
 
 fn forward<Reader>(
   reading: &mut Reader,
-  ending: LineEnding,
-  event_group: &EventGroup,
-  say: &Publisher,
-  outage: &mut Monitor,
-  mut read: impl FnMut(&mut Reader, &mut Line) -> Result<Transfer<LinePart>, ReadError>,
+  output: &mut Output<'_>,
+  read: impl FnMut(&mut Reader, &mut Line) -> Result<Transfer<LinePart>, ReadError>,
 ) -> Result<Forwarded, ReadError> {
-  let Ok(mut frame) = Line::new(SOURCE_FRAME_BYTES, ending);
+  let Ok(frame) = Line::new(SOURCE_FRAME_BYTES, LineEnding::OptionalAtEof);
+  iterate_effect_with(
+    (frame, read, output),
+    |(mut buffer, mut receive, destination)| {
+      move |source: &mut Reader| {
+        let received = receive(source, &mut buffer)?;
+        let Ok(sent) = destination.forward_line(received, &buffer);
+        Ok(match sent {
+          None => Step::Again((buffer, receive, destination)),
+          Some(reason) => Step::Halt(reason),
+        })
+      }
+    },
+    |fault| ReadError::Io(io::Error::other(fault)),
+  )
+  .run(reading)
+}
 
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "the source is a persistent stream and this owner exits on EOF, read error, or a closed output channel"
-    )
-  )]
-  loop {
-    let received = read(reading, &mut frame)?;
+impl Output<'_> {
+  fn connected(&mut self, change: Change) -> Result<(), std::sync::mpsc::SendError<Change>> {
+    self.say.send(change)?;
+    self
+      .outage
+      .update(Observation::Connected, self.group, self.say)
+  }
 
+  fn forward_line(
+    &mut self,
+    received: Transfer<LinePart>,
+    frame: &Line,
+  ) -> Result<Option<Forwarded>, Never> {
     match received {
       Transfer::Complete(LinePart::Complete) => {}
-      Transfer::Complete(LinePart::End | LinePart::Partial) => return Ok(Forwarded::Closed),
-      Transfer::Interrupted => return Ok(Forwarded::Stopped),
+      Transfer::Complete(LinePart::End | LinePart::Partial) => {
+        return Ok(Some(Forwarded::Closed));
+      }
+      Transfer::Interrupted => return Ok(Some(Forwarded::Stopped)),
     }
 
-    let Ok(change) = line_change(event_group.clone(), &frame);
-    let sent = say.send(change);
+    let Ok(change) = line_change(self.group.clone(), frame);
+    let sent = self.connected(change);
 
-    match sent {
-      Ok(()) => match outage.update(Observation::Connected, event_group, say) {
-        Ok(()) => {}
-        Err(_closed) => return Ok(Forwarded::OutputClosed),
-      },
-      Err(_no_one_is_listening) => return Ok(Forwarded::OutputClosed),
-    }
+    Ok(match sent {
+      Ok(()) => None,
+      Err(_closed) => Some(Forwarded::OutputClosed),
+    })
   }
 }
 
@@ -748,23 +895,31 @@ mod tests {
   use super::*;
 
   #[test]
-  fn a_monitor_that_repeatedly_survives_backoff_reset_still_has_a_restart_limit() {
-    let mut restarts = Restarts::default();
+  fn a_monitor_that_repeatedly_survives_backoff_reset_still_has_a_restart_limit() -> io::Result<()>
+  {
+    let mut restarts = Restarts::new(RESTART_WINDOW).map_err(io::Error::other)?;
     let short = Duration::from_secs(1);
 
     for second in [5, 11, 17, 23, 29] {
       assert_eq!(
-        restarts.delay(Duration::from_secs(second), short),
+        Restarts::reserve(Duration::from_secs(second), short).run(&mut restarts),
         Ok(short)
       );
     }
 
     assert_eq!(
-      restarts.delay(Duration::from_secs(35), short),
+      Restarts::reserve(Duration::from_secs(35), short).run(&mut restarts),
       Ok(Duration::from_secs(31))
     );
-    assert_eq!(restarts.delay(Duration::from_secs(71), short), Ok(short));
-    assert_eq!(restarts.delay(Duration::from_secs(160), short), Ok(short));
+    assert_eq!(
+      Restarts::reserve(Duration::from_secs(71), short).run(&mut restarts),
+      Ok(short)
+    );
+    assert_eq!(
+      Restarts::reserve(Duration::from_secs(160), short).run(&mut restarts),
+      Ok(short)
+    );
+    Ok(())
   }
 
   #[test]
@@ -777,8 +932,8 @@ mod tests {
       (EventGroup::Wifi, &updates),
       (EventGroup::Bluetooth, &updates),
       (EventGroup::Battery, &updates),
-      (EventGroup::Player, &[]),
-      (EventGroup::Notifications, &[]),
+      (EventGroup::Player, &updates),
+      (EventGroup::Notifications, &updates),
     ] {
       let wake = latch::LocalWakeups::run(latch::pipe())?;
       let Ok((say, heard)) = crate::serving::publication_channel(wake.saying);
@@ -825,10 +980,11 @@ mod tests {
       .map_err(io::Error::other)?;
     let ended = relay(
       b"Event 'new' on client #42\n".as_slice(),
-      LineEnding::OptionalAtEof,
-      &EventGroup::Sound,
-      &say,
-      &mut outage,
+      Output {
+        group: &EventGroup::Sound,
+        say: &say,
+        outage: &mut outage,
+      },
       |input, frame| {
         let Ok(()) = frame.clear();
         let read = console_core_bounded_reads::Effect::run(frame.read(), input)?;
@@ -856,10 +1012,11 @@ mod tests {
   fn passed_on(reading: &[u8], say: &Publisher) -> Attempt {
     relay(
       reading,
-      LineEnding::OptionalAtEof,
-      &EventGroup::Compositor,
-      say,
-      &mut Monitor::Waiting,
+      Output {
+        group: &EventGroup::Compositor,
+        say,
+        outage: &mut Monitor::Waiting,
+      },
       |input, frame| {
         let Ok(()) = frame.clear();
         let read = console_core_bounded_reads::Effect::run(frame.read(), input)?;

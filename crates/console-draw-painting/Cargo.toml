@@ -15,7 +15,7 @@ console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-color.workspace = true
-console-core-curve-geometry = { workspace = true, features = ["std"] }
+kurbo.workspace = true
 console-core-fonts.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true

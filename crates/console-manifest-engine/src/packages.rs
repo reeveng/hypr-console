@@ -17,7 +17,6 @@
 //! `PackageState::Borrowed` is that state said out loud, and `console apply` settles it
 //! by telling pacman the desktop asked for the package too, which is true.
 
-use console_core_iteration::reject::*;
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -34,8 +33,10 @@ pub fn for_install(named: &[String], programs: Programs) -> Result<Cow<'_, [Stri
     Programs::Prebuilt => Cow::Owned(
       named
         .iter()
-        .reject(|package| package.as_str() == BUILD_TOOLCHAIN)
-        .cloned()
+        .flat_map(|package| match package.as_str() {
+          BUILD_TOOLCHAIN => None,
+          _ => Some(package.clone()),
+        })
         .collect(),
     ),
   })
@@ -60,51 +61,54 @@ impl PackageState {
   }
 }
 
-pub fn package_state(
-  installed: &[String],
-  asked_for: &[String],
-  package: &str,
-) -> Result<PackageState, Never> {
-  let said = |names: &[String]| names.iter().any(|name| name == package);
+pub struct AskedFor<'a>(pub &'a [String]);
 
-  Ok(match (said(installed), said(asked_for)) {
-    (_, true) => PackageState::Ok,
-    (true, false) => PackageState::Borrowed,
-    (false, false) => PackageState::NotFound,
-  })
+pub struct Inventory<'a> {
+  installed: HashSet<&'a str>,
+  asked_for: HashSet<&'a str>,
 }
 
-pub fn borrowed<'a>(
-  named: &'a [String],
-  installed: &[String],
-  asked_for: &[String],
-) -> Result<Vec<&'a str>, Never> {
-  Ok(
-    named
-      .iter()
-      .reject(|package| {
-        let Ok(held) = package_state(installed, asked_for, package);
+impl<'a> Inventory<'a> {
+  pub fn read(installed: &'a [String], asked_for: AskedFor<'a>) -> Result<Self, Never> {
+    Ok(Self {
+      installed: installed.iter().map(String::as_str).collect(),
+      asked_for: asked_for.0.iter().map(String::as_str).collect(),
+    })
+  }
 
-        held != PackageState::Borrowed
-      })
-      .map(String::as_str)
-      .collect(),
-  )
-}
+  pub fn state(&self, package: &str) -> Result<PackageState, Never> {
+    Ok(
+      match (self.asked_for.get(package), self.installed.get(package)) {
+        (Some(_), _) => PackageState::Ok,
+        (None, Some(_)) => PackageState::Borrowed,
+        (None, None) => PackageState::NotFound,
+      },
+    )
+  }
 
-pub fn missing_packages<'a>(
-  named: &'a [String],
-  installed: &[String],
-) -> Result<Vec<&'a str>, Never> {
-  let known: HashSet<&str> = installed.iter().map(String::as_str).collect();
+  pub fn borrowed<'n>(&self, named: &'n [String]) -> Result<Vec<&'n str>, Never> {
+    Ok(
+      named
+        .iter()
+        .flat_map(|package| match self.state(package) {
+          Ok(PackageState::Borrowed) => Some(package.as_str()),
+          Ok(PackageState::Ok | PackageState::NotFound) => None,
+        })
+        .collect(),
+    )
+  }
 
-  Ok(
-    named
-      .iter()
-      .reject(|package| known.contains(package.as_str()))
-      .map(String::as_str)
-      .collect(),
-  )
+  pub fn missing<'n>(&self, named: &'n [String]) -> Result<Vec<&'n str>, Never> {
+    Ok(
+      named
+        .iter()
+        .flat_map(|package| match self.installed.get(package.as_str()) {
+          None => Some(package.as_str()),
+          Some(_) => None,
+        })
+        .collect(),
+    )
+  }
 }
 
 #[cfg(test)]
@@ -119,27 +123,34 @@ mod tests {
   fn a_package_someone_asked_for_is_held() {
     let Ok(installed) = names(&["glib2", "gtk4"]);
     let Ok(asked_for) = names(&["gtk4"]);
+    let Ok(inventory) = Inventory::read(&installed, AskedFor(&asked_for));
 
-    assert_eq!(
-      package_state(&installed, &asked_for, "gtk4"),
-      Ok(PackageState::Ok)
-    );
+    assert_eq!(inventory.state("gtk4"), Ok(PackageState::Ok));
   }
 
   #[test]
   fn a_package_that_came_in_with_something_else_is_only_borrowed() {
     let Ok(installed) = names(&["glib2", "gtk4"]);
     let Ok(asked_for) = names(&["gtk4"]);
+    let Ok(inventory) = Inventory::read(&installed, AskedFor(&asked_for));
 
-    assert_eq!(
-      package_state(&installed, &asked_for, "glib2"),
-      Ok(PackageState::Borrowed)
-    );
+    assert_eq!(inventory.state("glib2"), Ok(PackageState::Borrowed));
   }
 
   #[test]
   fn a_package_nothing_has_is_missing() {
-    assert_eq!(package_state(&[], &[], "wtype"), Ok(PackageState::NotFound));
+    let Ok(inventory) = Inventory::read(&[], AskedFor(&[]));
+
+    assert_eq!(inventory.state("wtype"), Ok(PackageState::NotFound));
+  }
+
+  #[test]
+  fn an_explicit_request_does_not_invent_an_installed_name() {
+    let Ok(requests) = names(&["gtk4"]);
+    let Ok(inventory) = Inventory::read(&[], AskedFor(&requests));
+
+    assert_eq!(inventory.state("gtk4"), Ok(PackageState::Ok));
+    assert_eq!(inventory.missing(&requests), Ok(vec!["gtk4"]));
   }
 
   #[test]
@@ -168,9 +179,10 @@ mod tests {
     let Ok(named) = names(&["glib2", "gtk4", "wtype"]);
     let Ok(installed) = names(&["glib2", "gtk4"]);
     let Ok(asked_for) = names(&["gtk4"]);
+    let Ok(inventory) = Inventory::read(&installed, AskedFor(&asked_for));
 
-    assert_eq!(missing_packages(&named, &installed), Ok(vec!["wtype"]));
-    assert_eq!(borrowed(&named, &installed, &asked_for), Ok(vec!["glib2"]));
+    assert_eq!(inventory.missing(&named), Ok(vec!["wtype"]));
+    assert_eq!(inventory.borrowed(&named), Ok(vec!["glib2"]));
   }
 
   #[test]
@@ -178,8 +190,9 @@ mod tests {
     let Ok(named) = names(&["glib2", "wtype"]);
     let Ok(installed) = names(&["glib2"]);
     let Ok(asked_for) = names(&[]);
-    let Ok(missing) = missing_packages(&named, &installed);
-    let Ok(borrowed) = borrowed(&named, &installed, &asked_for);
+    let Ok(inventory) = Inventory::read(&installed, AskedFor(&asked_for));
+    let Ok(missing) = inventory.missing(&named);
+    let Ok(borrowed) = inventory.borrowed(&named);
     let missing_set: HashSet<&str> = missing.into_iter().collect();
     let borrowed_set: HashSet<&str> = borrowed.into_iter().collect();
 

@@ -45,9 +45,10 @@ use console_bus::connection::ConnectionError;
 use console_bus::messages::Message;
 use console_bus::properties::ObjectPath;
 use console_bus::replies::Received;
-use console_core_computer_concepts::Equality;
 use console_core_media_access_control_addresses::Address;
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service,
+};
 
 use crate::agent::{self, Answer, PinAnswer, Pins, Went};
 use crate::cards::{self, Code};
@@ -124,7 +125,16 @@ impl EffectDependencies for Effect {
 
 pub struct Introduction;
 
-impl Machine for Introduction {
+#[doc = "Owner = pairing agent"]
+#[doc = "Lifetime = 1 pairing session"]
+#[doc = "Cost = 1 received bus message per turn"]
+#[doc = "Failure = Stop on transport loss"]
+#[doc = "Recovery = Register again on a new connection"]
+#[doc = "Late events = Match the reply to the pending bus call"]
+#[doc = "Authorize Initialize by pairing caller -> Call"]
+#[doc = "Authorize Lost by bus connection -> none"]
+#[doc = "Authorize Received by bus connection -> Call, Reply, ShowCode"]
+impl MultiEffectMachine for Introduction {
   type Input = Input;
   type State = State;
   type Request = Request;
@@ -133,7 +143,7 @@ impl Machine for Introduction {
   fn initialize(
     input: &Input,
     _previous: Option<State>,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<State, Never> {
     let Ok(asking) = objects::managed();
     let Ok(()) = call(effects, Method::GetManagedObjects, asking);
@@ -146,20 +156,32 @@ impl Machine for Introduction {
     })
   }
 
-  fn handle(state: State, request: Request, effects: &mut Queue<Effect>) -> Result<State, Never> {
+  fn handle(
+    state: State,
+    request: Request,
+    effects: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<State, Never> {
     match request {
       Request::Lost(why) => lost(state, &why),
-      Request::Received(received) => match received {
-        Received::Reply { to, reply } => replied(state, to, Ok(reply), effects),
-        Received::Error { to, error } => {
-          let Ok(refusal) = console_bluetooth_client::errors::Error::of(&error);
-
-          replied(state, to, Err(refusal), effects)
-        }
-        Received::Call(asked) => asked_of(state, &asked, effects),
-        Received::Signal(_unasked) | Received::Unmatched(_unasked) => Ok(state),
-      },
+      Request::Received(event) => received(state, event, effects),
     }
+  }
+}
+
+fn received(
+  state: State,
+  event: Received<Method>,
+  effects: &mut impl EffectCollector<Effect>,
+) -> Result<State, Never> {
+  match event {
+    Received::Reply { to, reply } => replied(state, to, Ok(reply), effects),
+    Received::Error { to, error } => {
+      let Ok(refusal) = console_bluetooth_client::errors::Error::of(&error);
+
+      replied(state, to, Err(refusal), effects)
+    }
+    Received::Call(asked) => asked_of(state, &asked, effects),
+    Received::Signal(_unasked) | Received::Unmatched(_unasked) => Ok(state),
   }
 }
 
@@ -176,24 +198,15 @@ pub fn ended(state: &State) -> Result<Option<Outcome>, Never> {
   })
 }
 
-fn awaiting(stage: &Stage) -> Result<Option<Method>, Never> {
-  Ok(match stage {
-    Stage::Finding => Some(Method::GetManagedObjects),
-    Stage::Registering(_) => Some(Method::RegisterAgent),
-    Stage::RequestingDefault(_) => Some(Method::RequestDefaultAgent),
-    Stage::Pairing { .. } => Some(Method::Pair),
-    Stage::Trusting(_) => Some(Method::SetTrusted),
-    Stage::Connecting(_) => Some(Method::Connect),
-    Stage::Unregistering(_) => Some(Method::UnregisterAgent),
-    Stage::Finished(_) => None,
-  })
-}
-
-fn call(effects: &mut Queue<Effect>, method: Method, message: Message) -> Result<(), Never> {
+fn call(
+  effects: &mut impl EffectCollector<Effect>,
+  method: Method,
+  message: Message,
+) -> Result<(), Never> {
   effects.offer(Effect::Call { method, message })
 }
 
-fn reply(effects: &mut Queue<Effect>, message: Message) -> Result<(), Never> {
+fn reply(effects: &mut impl EffectCollector<Effect>, message: Message) -> Result<(), Never> {
   effects.offer(Effect::Reply(message))
 }
 
@@ -205,46 +218,45 @@ fn replied(
   state: State,
   method: Method,
   reply: Result<Message, console_bluetooth_client::errors::Error>,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<State, Never> {
-  let Ok(awaited) = awaiting(&state.stage);
-
-  match Equality::from(awaited == Some(method)) {
-    Equality::Unequal => Ok(state),
-    Equality::Equal => {
-      let State {
-        address,
-        agent,
-        pins,
-        stage,
-      } = state;
-      let Ok(next) = advanced(address, &agent, stage, reply, effects);
-
-      Ok(State {
-        address,
-        agent,
-        pins,
-        stage: next,
-      })
+  let State {
+    address,
+    agent,
+    pins,
+    stage,
+  } = state;
+  let Ok(next) = match (stage, method) {
+    (Stage::Finding, Method::GetManagedObjects) => located(address, &agent, reply, effects),
+    (Stage::Registering(found), Method::RegisterAgent) => {
+      registered(found, &agent, reply, effects)
     }
-  }
+    (Stage::RequestingDefault(found), Method::RequestDefaultAgent) => {
+      defaulted(found, &agent, reply, effects)
+    }
+    (Stage::Unregistering(outcome), Method::UnregisterAgent) => Ok(Stage::Finished(outcome)),
+    pending => device_reply(pending, &agent, reply, effects),
+  };
+
+  Ok(State {
+    address,
+    agent,
+    pins,
+    stage: next,
+  })
 }
 
-fn advanced(
-  address: Address,
+fn device_reply(
+  pending: (Stage, Method),
   agent: &str,
-  stage: Stage,
   reply: Result<Message, console_bluetooth_client::errors::Error>,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<Stage, Never> {
-  match stage {
-    Stage::Finding => located(address, agent, reply, effects),
-    Stage::Registering(found) => registered(found, agent, reply, effects),
-    Stage::RequestingDefault(found) => defaulted(found, agent, reply, effects),
-    Stage::Pairing { found, pin } => paired(found, pin, agent, reply, effects),
-    Stage::Trusting(found) => trusted(found, agent, reply, effects),
-    Stage::Connecting(found) => connected(found, agent, reply, effects),
-    Stage::Unregistering(outcome) | Stage::Finished(outcome) => Ok(Stage::Finished(outcome)),
+  match pending {
+    (Stage::Pairing { found, pin }, Method::Pair) => paired(found, pin, agent, reply, effects),
+    (Stage::Trusting(found), Method::SetTrusted) => trusted(found, agent, reply, effects),
+    (Stage::Connecting(found), Method::Connect) => connected(found, agent, reply, effects),
+    (unchanged, _) => Ok(unchanged),
   }
 }
 
@@ -252,7 +264,7 @@ fn located(
   address: Address,
   agent: &str,
   reply: Result<Message, console_bluetooth_client::errors::Error>,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<Stage, Never> {
   let objects = match reply {
     Ok(answered) => answered,
@@ -284,7 +296,7 @@ fn registered(
   found: Device,
   agent: &str,
   reply: Result<Message, console_bluetooth_client::errors::Error>,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<Stage, Never> {
   match reply {
     Ok(_registered) => {
@@ -305,7 +317,7 @@ fn defaulted(
   found: Device,
   agent: &str,
   reply: Result<Message, console_bluetooth_client::errors::Error>,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<Stage, Never> {
   match reply {
     Ok(_defaulted) => {
@@ -330,7 +342,7 @@ fn paired(
   pin: Pin,
   agent: &str,
   reply: Result<Message, console_bluetooth_client::errors::Error>,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<Stage, Never> {
   let Ok(went) = agent::paired(reply.map(|_paired| ()));
 
@@ -363,7 +375,7 @@ fn trusted(
   found: Device,
   agent: &str,
   reply: Result<Message, console_bluetooth_client::errors::Error>,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<Stage, Never> {
   match reply {
     Ok(_trusted) => {
@@ -391,7 +403,7 @@ fn connected(
   found: Device,
   agent: &str,
   reply: Result<Message, console_bluetooth_client::errors::Error>,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<Stage, Never> {
   let Ok(went) = agent::connected(reply.map(|_connected| ()));
 
@@ -411,7 +423,7 @@ fn connected(
 fn unregistering(
   agent: &str,
   outcome: Outcome,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<Stage, Never> {
   let Ok(asking) = console_bluetooth_client::agent::unregister(ObjectPath(agent));
   let Ok(()) = call(effects, Method::UnregisterAgent, asking);
@@ -446,7 +458,11 @@ fn lost(state: State, why: &ConnectionError) -> Result<State, Never> {
   })
 }
 
-fn asked_of(state: State, asked: &Message, effects: &mut Queue<Effect>) -> Result<State, Never> {
+fn asked_of(
+  state: State,
+  asked: &Message,
+  effects: &mut impl EffectCollector<Effect>,
+) -> Result<State, Never> {
   let request = match console_bluetooth_client::agent::request(asked) {
     Ok(request) => request,
     Err(unrecognised) => {
@@ -457,24 +473,20 @@ fn asked_of(state: State, asked: &Message, effects: &mut Queue<Effect>) -> Resul
     }
   };
 
+  agent_call(state, asked, request, effects)
+}
+
+fn agent_call(
+  state: State,
+  asked: &Message,
+  request: console_bluetooth_client::agent::Request,
+  effects: &mut impl EffectCollector<Effect>,
+) -> Result<State, Never> {
   match request {
-    console_bluetooth_client::agent::Request::Release => {
-      let Ok(accepted) = console_bluetooth_client::agent::accepted(asked);
-      let Ok(()) = reply(effects, accepted);
-
-      Ok(state)
-    }
-    console_bluetooth_client::agent::Request::Cancel => {
-      let Ok(accepted) = console_bluetooth_client::agent::accepted(asked);
-      let Ok(()) = reply(effects, accepted);
-
-      Ok(state)
-    }
     console_bluetooth_client::agent::Request::DisplayPasskey {
       device, passkey, ..
     } => {
       let Ok(digits) = passkey.number_for_display();
-
       shown(state, asked, device, Code::Passkey(digits), effects)
     }
     console_bluetooth_client::agent::Request::DisplayPinCode { device, pin_code } => shown(
@@ -487,22 +499,31 @@ fn asked_of(state: State, asked: &Message, effects: &mut Queue<Effect>) -> Resul
     console_bluetooth_client::agent::Request::RequestPinCode { device } => {
       pin_asked(state, asked, device, effects)
     }
-    console_bluetooth_client::agent::Request::RequestPasskey { .. }
-    | console_bluetooth_client::agent::Request::RequestConfirmation { .. } => {
-      let Ok(rejected) = console_bluetooth_client::agent::rejected(asked, Rejection::Rejected);
-      let Ok(()) = reply(effects, rejected);
-
-      Ok(state)
-    }
     console_bluetooth_client::agent::Request::RequestAuthorization { device }
     | console_bluetooth_client::agent::Request::AuthorizeService { device, .. } => {
       let Ok(answer) = agent::answering(device, state.address);
-      let Ok(answered) = answering(asked, answer);
-      let Ok(()) = reply(effects, answered);
-
-      Ok(state)
+      respond(state, asked, answer, effects)
+    }
+    console_bluetooth_client::agent::Request::Release
+    | console_bluetooth_client::agent::Request::Cancel => {
+      respond(state, asked, Answer::Allow, effects)
+    }
+    console_bluetooth_client::agent::Request::RequestPasskey { .. }
+    | console_bluetooth_client::agent::Request::RequestConfirmation { .. } => {
+      respond(state, asked, Answer::Reject, effects)
     }
   }
+}
+
+fn respond(
+  state: State,
+  asked: &Message,
+  answer: Answer,
+  effects: &mut impl EffectCollector<Effect>,
+) -> Result<State, Never> {
+  let Ok(answered) = answering(asked, answer);
+  let Ok(()) = reply(effects, answered);
+  Ok(state)
 }
 
 fn answering(asked: &Message, answer: Answer) -> Result<Message, Never> {
@@ -517,7 +538,7 @@ fn shown(
   asked: &Message,
   device: Address,
   code: Code,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<State, Never> {
   let State {
     address,
@@ -570,7 +591,7 @@ fn pin_asked(
   state: State,
   asked: &Message,
   device: Address,
-  effects: &mut Queue<Effect>,
+  effects: &mut impl EffectCollector<Effect>,
 ) -> Result<State, Never> {
   let State {
     address,

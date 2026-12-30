@@ -18,10 +18,13 @@ pub const GRACE: Duration = Duration::from_secs(15);
 
 pub const LOOKING: Duration = Duration::from_secs(1);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, console_core_words::Words)]
 pub enum Stop {
+  #[words(emergency_message = "Hibernating now.")]
   Hibernate,
+  #[words(emergency_message = "Sleeping now. Plug in to keep your session.")]
   Suspend,
+  #[words(emergency_message = "Shutting down now. Unsaved work will be lost.")]
   PowerOff,
 }
 
@@ -29,14 +32,6 @@ pub enum Stop {
 pub struct Resume<'a>(pub &'a str);
 
 impl Stop {
-  fn emergency_message(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Hibernate => "Hibernating now.",
-      Self::Suspend => "Sleeping now. Plug in to keep your session.",
-      Self::PowerOff => "Shutting down now. Unsaved work will be lost.",
-    })
-  }
-
   pub fn of(state: &str, resume: Resume<'_>) -> Result<Self, Never> {
     Ok(
       match (

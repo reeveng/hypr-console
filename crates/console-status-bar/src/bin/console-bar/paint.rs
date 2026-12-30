@@ -9,7 +9,7 @@ use console_core_geometry::{Point, Size};
 use console_core_state_machine::identity::Tagged;
 use console_core_state_machine::latest::{Effect, Latest, Request, State};
 use console_core_state_machine::{EffectDependencies, Never, Service, SingleEffectMachine};
-use console_draw_painting::text::FontCatalog;
+use console_draw_painting::text::FontCatalogue;
 use console_draw_surface::{
   Hover, PointerCursor, RepaintHover, Scale, Surface, SurfaceError, Visible,
 };
@@ -162,7 +162,7 @@ type Painting = Latest<u64, Task, Tiles>;
 
 struct Preparation {
   job: Tagged<u64, Task>,
-  fonts: Option<FontCatalog>,
+  fonts: Option<FontCatalogue>,
 }
 
 enum WorkerFonts {
@@ -188,6 +188,13 @@ enum Presentation {
   Tile,
 }
 
+enum Redraw {
+  Restart,
+  Hover(Option<HitRegion>),
+  Volume(Volume),
+  Full,
+}
+
 impl Last {
   fn draw(
     &mut self,
@@ -195,42 +202,87 @@ impl Last {
     scene: Scene<'_>,
     volume: Option<Volume>,
   ) -> Result<(), SurfaceError> {
-    let unchanged = match (self.volume, volume) {
-      (Some(before), Some(after)) => (before == after).then_some(()),
-      (None, None) => (self.scene.held.readings == scene.held.readings).then_some(()),
-      (Some(_), None) | (None, Some(_)) => None,
-    };
     let Ok(pointer) = surface.pointer_pixel();
     let Ok(target) = self.drawn.hit_at(pointer);
-    let Ok(feedback) = self.hover.observe(target.copied());
-    let tiles = match target.map(|hit| hit.action) {
-      Some(BarAction::Settings(SettingsTab::Sound)) => None,
-      Some(_) | None => self.tiles.as_ref(),
-    };
+    let Ok(redraw) = self.redraw(&scene, target.copied(), volume);
+    self.present(surface, scene, pointer, redraw)?;
+    self.volume = volume;
+    Ok(())
+  }
 
-    match (feedback, unchanged, tiles, self.volume, volume) {
-      (None, Some(()), _, _, _) => self.restart(surface)?,
-      (Some(RepaintHover), Some(()), _, _, _) => match self.hover_frame.as_ref() {
-        Some(frame) => {
-          let visible = surface.perform(Surface::draw_retained(|retained, _| {
-            frame.show(target.copied(), scene.wearing, retained)
-          }))?;
-          let Ok(path) = frame_visibility(surface, visible);
-          self.path = path;
-        }
-        None => self.repaint(surface, scene, pointer)?,
-      },
-      (None, None, Some(volume_tiles), Some(_), Some(after)) => {
-        let presented = present_volume(surface, self.path, volume_tiles, after)?;
+  fn unchanged(&self, scene: &Scene<'_>, volume: Option<Volume>) -> Result<Equality, Never> {
+    Ok(match (self.volume, volume) {
+      (Some(before), Some(after)) => Equality::from(before == after),
+      (None, None) => Equality::from(self.scene.held.readings == scene.held.readings),
+      (Some(_), None) | (None, Some(_)) => Equality::Unequal,
+    })
+  }
+
+  fn redraw(
+    &mut self,
+    scene: &Scene<'_>,
+    target: Option<HitRegion>,
+    volume: Option<Volume>,
+  ) -> Result<Redraw, Never> {
+    let Ok(change) = self.unchanged(scene, volume);
+    let Ok(feedback) = self.hover.observe(target);
+
+    match (change, feedback) {
+      (Equality::Equal, None) => Ok(Redraw::Restart),
+      (Equality::Equal, Some(RepaintHover)) => Ok(Redraw::Hover(target)),
+      (Equality::Unequal, Some(RepaintHover)) => Ok(Redraw::Full),
+      (Equality::Unequal, None) => self.volume_redraw(target, volume),
+    }
+  }
+
+  fn volume_redraw(
+    &self,
+    target: Option<HitRegion>,
+    volume: Option<Volume>,
+  ) -> Result<Redraw, Never> {
+    Ok(match (target.map(|hit| hit.action), self.volume, volume) {
+      (Some(BarAction::Settings(SettingsTab::Sound)), _, _) => Redraw::Full,
+      (_, Some(_), Some(after)) => Redraw::Volume(after),
+      (_, None, _) | (_, _, None) => Redraw::Full,
+    })
+  }
+
+  fn present(
+    &mut self,
+    surface: &mut Surface,
+    scene: Scene<'_>,
+    pointer: Option<Point<i32>>,
+    redraw: Redraw,
+  ) -> Result<(), SurfaceError> {
+    match (redraw, self.tiles.as_ref()) {
+      (Redraw::Restart, _) => self.restart(surface),
+      (Redraw::Hover(target), _) => self.present_hover(surface, scene, pointer, target),
+      (Redraw::Volume(after), Some(tiles)) => {
+        let presented = present_volume(surface, self.path, tiles, after)?;
         self.path = presented;
         self.hover_frame = None;
+        Ok(())
       }
-      (Some(RepaintHover) | None, None, _, _, _) => {
-        self.repaint(surface, scene, pointer)?;
-      }
+      (Redraw::Volume(_), None) | (Redraw::Full, _) => self.repaint(surface, scene, pointer),
     }
+  }
 
-    self.volume = volume;
+  fn present_hover(
+    &mut self,
+    surface: &mut Surface,
+    scene: Scene<'_>,
+    pointer: Option<Point<i32>>,
+    target: Option<HitRegion>,
+  ) -> Result<(), SurfaceError> {
+    let frame = match self.hover_frame.as_ref() {
+      Some(frame) => frame,
+      None => return self.repaint(surface, scene, pointer),
+    };
+    let visible = surface.perform(Surface::draw_retained(|retained, _| {
+      frame.show(target, scene.wearing, retained)
+    }))?;
+    let Ok(path) = frame_visibility(surface, visible);
+    self.path = path;
     Ok(())
   }
 
@@ -383,7 +435,6 @@ impl Painter {
 
   pub(super) fn clear(&mut self) -> Result<(), Never> {
     self.last = None;
-    self.generation = self.generation.wrapping_add(1);
 
     Ok(())
   }
@@ -486,13 +537,9 @@ impl Painter {
     let (path, hover_frame) = redraw(surface, &drawn, target, scene.wearing)?;
 
     let Ok(snapshot) = Snapshot::of(scene, scale);
-    self.generation = self.generation.wrapping_add(1);
-    let job = Task {
-      scene: Box::new(snapshot.clone()),
-      device,
-    };
+
     self.last = Some(Last {
-      scene: snapshot,
+      scene: snapshot.clone(),
       drawn,
       actions,
       hover,
@@ -501,6 +548,17 @@ impl Painter {
       tiles: None,
       path,
     });
+    self.generation = match self.generation.checked_add(1) {
+      Some(id) => id,
+      None => {
+        let Ok(_) = Painting::apply_to(&mut self.state, Request::Stop);
+        return Ok(());
+      }
+    };
+    let job = Task {
+      scene: Box::new(snapshot),
+      device,
+    };
     let Ok(()) = self.request(
       Request::Submit(Tagged {
         id: self.generation,
@@ -561,9 +619,9 @@ impl Painter {
   ) -> Result<(), Never> {
     let fonts = match std::mem::replace(&mut self.fonts, WorkerFonts::Reuse) {
       WorkerFonts::Share => {
-        let Ok(catalog) = services.fonts();
+        let Ok(catalogue) = services.fonts();
 
-        Some(catalog)
+        Some(catalogue)
       }
       WorkerFonts::Reuse => None,
     };
@@ -586,8 +644,8 @@ fn prepare(
   wake: &std::fs::File,
 ) -> Result<(), Never> {
   match fonts {
-    Some(catalog) => {
-      let Ok(()) = catalog.use_on_draw_thread();
+    Some(catalogue) => {
+      let Ok(()) = catalogue.use_on_draw_thread();
     }
     None => {}
   }

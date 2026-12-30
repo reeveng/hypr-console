@@ -125,7 +125,7 @@ impl Sample {
 
     match (
       sequence,
-      (multiplier.is_finite() && multiplier > 0.0).then_some(multiplier),
+      (matches!((multiplier.is_finite(), multiplier > 0.0), (true, true))).then_some(multiplier),
     ) {
       (1.., Some(gain)) => {
         let decibels = 200.0 * f64::from(gain).log10();

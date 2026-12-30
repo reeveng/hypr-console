@@ -196,6 +196,7 @@ dependencies = [
  "console-core-never",
  "console-core-number-conversion",
  "console-core-parallel-execution",
+ "console-core-schema",
  "console-core-state-machine",
  "console-core-time",
 ]
@@ -211,12 +212,22 @@ dependencies = [
  "console-core-parallel-execution",
  "console-core-randomness",
  "console-core-state-machine",
+ "console-core-synchronization",
  "console-core-time",
 ]
 
 [[package]]
 name = "console-core-application-programming-interface-compatibility"
 version = "0.1.0"
+
+[[package]]
+name = "console-core-arguments"
+version = "0.1.0"
+dependencies = [
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-number-conversion",
+]
 
 [[package]]
 name = "console-core-arithmetic"
@@ -275,6 +286,16 @@ name = "console-core-computer-concepts-byte"
 version = "0.1.0"
 
 [[package]]
+name = "console-core-internal-programs"
+version = "0.1.0"
+dependencies = [
+ "console-core-arguments",
+ "console-core-never",
+ "console-core-state-machine",
+ "console-operating-system-files-local",
+]
+
+[[package]]
 name = "console-core-iteration"
 version = "0.1.0"
 dependencies = [
@@ -318,6 +339,7 @@ name = "console-core-places"
 version = "0.1.0"
 dependencies = [
  "console-core-atomic-writes",
+ "console-core-internal-programs",
  "console-core-iteration",
  "console-core-never",
  "console-core-words",
@@ -339,7 +361,17 @@ name = "console-core-schedules"
 version = "0.1.0"
 dependencies = [
  "console-core-never",
+ "console-core-state-machine",
  "console-core-time",
+]
+
+[[package]]
+name = "console-core-schema"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-core-state-machine",
 ]
 
 [[package]]
@@ -477,6 +509,7 @@ dependencies = [
 name = "console-operating-system-randomness"
 version = "0.1.0"
 dependencies = [
+ "console-core-never",
  "getrandom 0.4.3",
  "rustix",
 ]
@@ -1797,6 +1830,258 @@ dependencies = [
 
 [[package]]
 name = "explicit114_use_reject"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit115_no_lossy_accounting"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit116_no_unscoped_completion"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit117_no_ambient_authority"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit118_no_unowned_device_access"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit119_no_unbounded_expansion"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit120_no_unreviewed_kernel_unsafe"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit121_transition_contract"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit122_implicit_state_machine"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit123_owned_instant"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit124_owned_iteration"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit125_owned_concurrency"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit126_owned_arithmetic"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit127_owned_locations"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit128_owned_bounded_reads"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit129_finite_float_input"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit130_grapheme_truncation"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit131_owned_hex_bytes"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit132_file_url_format"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit133_prefer_workspace_crates"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit134_owned_program_lookup"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit135_owned_escaping"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit136_derive_words"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit137_owned_walking"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit138_owned_decoding"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit139_owned_search"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit140_fitted_conversion"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit141_checked_positions"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit142_text_representation"
 version = "0.1.0"
 dependencies = [
  "clippy_utils",

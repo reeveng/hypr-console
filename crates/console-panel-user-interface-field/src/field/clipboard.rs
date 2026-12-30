@@ -17,11 +17,10 @@ use console_core_state_machine::portable;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
-use console_draw_surface::{KeyPress, KeyPressKind, Keysym};
+use console_draw_surface::{KeyPress, KeyPressKind};
 use console_operating_system::latch::{self, Latch, LocalWakeups};
 
 const CAPACITY: u32 = 4;
-const COMMAND_MODIFIERS: u32 = 1 | KeyPress::CONTROL | (1 << 3) | (1 << 6);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
@@ -33,19 +32,15 @@ pub enum Shortcut {
 }
 
 pub fn shortcut(press: KeyPress) -> Result<Shortcut, Never> {
-  Ok(
-    match (press.modifiers & COMMAND_MODIFIERS, press.key, press.kind) {
-      (KeyPress::CONTROL, Keysym::c | Keysym::C, KeyPressKind::Initial) => Shortcut::Copy,
-      (KeyPress::CONTROL, Keysym::x | Keysym::X, KeyPressKind::Initial) => Shortcut::Cut,
-      (KeyPress::CONTROL, Keysym::v | Keysym::V, KeyPressKind::Initial) => Shortcut::Paste,
-      (
-        KeyPress::CONTROL,
-        Keysym::c | Keysym::C | Keysym::x | Keysym::X | Keysym::v | Keysym::V,
-        KeyPressKind::Repeated,
-      ) => Shortcut::Repeat,
-      _ => Shortcut::Other,
-    },
-  )
+  use console_panel_user_interface_strip::keys::panel::{self, Edit};
+  let Ok(command) = panel::edit(press);
+  Ok(match (command, press.kind) {
+    (Edit::Copy, KeyPressKind::Initial) => Shortcut::Copy,
+    (Edit::Cut, KeyPressKind::Initial) => Shortcut::Cut,
+    (Edit::Paste, KeyPressKind::Initial) => Shortcut::Paste,
+    (Edit::Copy | Edit::Cut | Edit::Paste, KeyPressKind::Repeated) => Shortcut::Repeat,
+    _ => Shortcut::Other,
+  })
 }
 
 #[derive(Default)]
@@ -71,6 +66,15 @@ enum Work {
   Read(u64),
 }
 
+impl Work {
+  fn operation(&self) -> Result<Option<u64>, Never> {
+    Ok(match self {
+      Self::Read(id) => Some(*id),
+      Self::Write { cut, .. } => *cut,
+    })
+  }
+}
+
 pub enum Change {
   Paste(String),
   Cut,
@@ -92,6 +96,36 @@ impl EffectDependencies for Effect {
   }
 }
 
+impl Pending {
+  fn start(&mut self, work: impl FnOnce(u64) -> Work) -> Result<Option<Effect>, Never> {
+    Ok(Some(match self.operation.begin() {
+      Ok(id) => Effect::Clipboard(work(id)),
+      Err(error) => Effect::Rejected(error),
+    }))
+  }
+
+  fn complete(&mut self, reply: Reply) -> Result<Option<Effect>, Never> {
+    let Ok(status) = self.operation.complete(reply.id);
+
+    Ok(match status {
+      ReplyStatus::Current => reply.change.map(Effect::Edit),
+      ReplyStatus::Stale => None,
+    })
+  }
+}
+
+#[doc = "Owner = Focused text editor"]
+#[doc = "Lifetime = 1 editor clipboard session"]
+#[doc = "Cost = 1 edit awaiting a reply per editor"]
+#[doc = "Failure = A failed read or write leaves the selection unchanged."]
+#[doc = "Recovery = Reject exhausted identifiers and complete failed submissions without an edit."]
+#[doc = "Late events = Only a matching operation identifier may apply the cut or paste."]
+#[doc = "Authorize Initialize by editor host -> none"]
+#[doc = "Authorize Copy by selection owner -> Clipboard"]
+#[doc = "Authorize Cut by selection owner -> Clipboard, Rejected"]
+#[doc = "Authorize Paste by selection owner -> Clipboard, Rejected"]
+#[doc = "Authorize Cancel by focus owner -> none"]
+#[doc = "Authorize Reply by clipboard worker -> Edit"]
 impl SingleEffectMachine for Pending {
   type Input = ();
   type State = Self;
@@ -108,28 +142,24 @@ impl SingleEffectMachine for Pending {
   fn handle(mut state: Self, request: Request) -> Result<SingleTransition<Self, Effect>, Never> {
     let effect = match request {
       Request::Copy(text) => Some(Effect::Clipboard(Work::Write { text, cut: None })),
-      Request::Cut(text) => Some(match state.operation.begin() {
-        Ok(id) => Effect::Clipboard(Work::Write {
+      Request::Cut(text) => {
+        let Ok(next) = state.start(|id| Work::Write {
           text,
           cut: Some(id),
-        }),
-        Err(error) => Effect::Rejected(error),
-      }),
-      Request::Paste => Some(match state.operation.begin() {
-        Ok(id) => Effect::Clipboard(Work::Read(id)),
-        Err(error) => Effect::Rejected(error),
-      }),
+        });
+        next
+      }
+      Request::Paste => {
+        let Ok(next) = state.start(Work::Read);
+        next
+      }
       Request::Cancel => {
         let Ok(()) = state.operation.cancel();
         None
       }
       Request::Reply(reply) => {
-        let Ok(status) = state.operation.complete(reply.id);
-
-        match status {
-          ReplyStatus::Current => reply.change.map(Effect::Edit),
-          ReplyStatus::Stale => None,
-        }
+        let Ok(next) = state.complete(reply);
+        next
       }
     };
 
@@ -140,12 +170,22 @@ impl SingleEffectMachine for Pending {
 #[derive(Default)]
 pub struct Clipboard {
   pending: Pending,
-  worker: Option<Worker>,
+  worker: Connection,
+}
+
+#[derive(Default)]
+enum Connection {
+  #[default]
+  Idle,
+  Running(Worker),
 }
 
 impl Clipboard {
   pub fn descriptor(&self) -> Result<Option<BorrowedFd<'_>>, Never> {
-    Ok(self.worker.as_ref().map(|worker| worker.ready.as_fd()))
+    Ok(match &self.worker {
+      Connection::Running(worker) => Some(worker.ready.as_fd()),
+      Connection::Idle => None,
+    })
   }
 
   pub fn copy(&mut self, text: &str) -> Result<(), Never> {
@@ -166,9 +206,9 @@ impl Clipboard {
   }
 
   pub fn receive(&mut self) -> Result<Option<Change>, Never> {
-    let worker = match self.worker.as_ref() {
-      Some(worker) => worker,
-      None => return Ok(None),
+    let worker = match &self.worker {
+      Connection::Running(worker) => worker,
+      Connection::Idle => return Ok(None),
     };
     let Ok(replies) = Self::pending_replies(worker);
     self.drain_replies(replies)
@@ -215,11 +255,6 @@ impl Clipboard {
   }
 
   fn submit(&mut self, request: Request) -> Result<(), Never> {
-    enum Completion {
-      Pending,
-      Detached,
-    }
-
     let Ok(effect) = self.request(request);
     let work = match effect {
       Some(Effect::Clipboard(work)) => work,
@@ -229,22 +264,22 @@ impl Clipboard {
       }
       Some(Effect::Edit(_)) | None => return Ok(()),
     };
-    let completion = match work {
-      Work::Read(_) | Work::Write { cut: Some(_), .. } => Completion::Pending,
-      Work::Write { cut: None, .. } => Completion::Detached,
-    };
-    let sent = self.send(work);
+    self.queue(work)
+  }
 
-    match sent {
+  fn queue(&mut self, work: Work) -> Result<(), Never> {
+    let Ok(waiting) = work.operation();
+
+    match self.send(work) {
       Ok(()) => Ok(()),
       Err(fault) => {
         console_core_logging::warn!("queueing clipboard work: {fault}");
 
-        match completion {
-          Completion::Pending => {
-            let Ok(()) = self.cancel();
+        match waiting {
+          Some(id) => {
+            let Ok(_) = self.request(Request::Reply(Reply { id, change: None }));
           }
-          Completion::Detached => {}
+          None => {}
         }
 
         Ok(())
@@ -253,18 +288,25 @@ impl Clipboard {
   }
 
   fn send(&mut self, work: Work) -> io::Result<()> {
-    let worker = match self.worker.as_ref() {
-      Some(worker) => worker,
-      None => {
-        let started = HostWorkers::run(Worker::start())?;
-        self.worker.insert(started)
-      }
-    };
-    worker
+    match &self.worker {
+      Connection::Running(worker) => return worker.send(work),
+      Connection::Idle => {}
+    }
+
+    let started = HostWorkers::run(Worker::start())?;
+    let result = started.send(work);
+    self.worker = Connection::Running(started);
+    result
+  }
+}
+
+impl Worker {
+  fn send(&self, work: Work) -> io::Result<()> {
+    self
       .work
       .try_send(work)
       .map_err(|fault| io::Error::other(format!("{fault}")))?;
-    worker
+    self
       .wake
       .schedule()
       .map_err(|_| io::Error::other("clipboard worker stopped"))
@@ -316,50 +358,67 @@ fn perform(
   notify: &File,
   clipboard: &mut impl ClipboardContents,
 ) -> Result<(), Never> {
-  let reply = match work {
-    Work::Write { text, cut } => {
-      let change = match portable::Effect::run(copy_text(&text), clipboard) {
-        Ok(()) => Some(Change::Cut),
-        Err(fault) => {
-          console_core_logging::warn!("copying editor selection: {fault}");
-          None
-        }
-      };
-      cut.map(|id| Reply { id, change })
-    }
-    Work::Read(id) => {
-      let text = match portable::Effect::run(read_text(), clipboard) {
-        Ok(text) => text,
-        Err(fault) => {
-          console_core_logging::warn!("pasting into an editor: {fault}");
-          None
-        }
-      };
-      Some(Reply {
-        id,
-        change: text.map(Change::Paste),
-      })
-    }
-  };
+  let Ok(reply) = execute(work, clipboard);
 
   match reply {
     Some(answer) => match replies.send(answer) {
-      Ok(()) => match LocalPipes::run(|pipes: &mut LocalPipes| pipes.write(notify.as_fd(), &[1]))
-      {
-        Ok(_) => {}
-        Err(fault)
-          if matches!(
-            fault.kind(),
-            io::ErrorKind::WouldBlock | io::ErrorKind::BrokenPipe
-          ) =>
-        {
-          return Ok(());
-        }
-        Err(fault) => console_core_logging::warn!("waking clipboard editor: {fault}"),
-      },
+      Ok(()) => return wake_editor(notify),
       Err(_editor_closed) => return Ok(()),
     },
     None => {}
+  }
+
+  Ok(())
+}
+
+fn execute(work: Work, clipboard: &mut impl ClipboardContents) -> Result<Option<Reply>, Never> {
+  Ok(match work {
+    Work::Write { text, cut } => {
+      let Ok(change) = write_selection(&text, clipboard);
+      cut.map(|id| Reply { id, change })
+    }
+    Work::Read(id) => {
+      let Ok(change) = read_selection(clipboard);
+      Some(Reply { id, change })
+    }
+  })
+}
+
+fn write_selection(
+  text: &str,
+  clipboard: &mut impl ClipboardContents,
+) -> Result<Option<Change>, Never> {
+  Ok(match portable::Effect::run(copy_text(text), clipboard) {
+    Ok(()) => Some(Change::Cut),
+    Err(fault) => {
+      console_core_logging::warn!("copying editor selection: {fault}");
+      None
+    }
+  })
+}
+
+fn read_selection(clipboard: &mut impl ClipboardContents) -> Result<Option<Change>, Never> {
+  Ok(match portable::Effect::run(read_text(), clipboard) {
+    Ok(text) => text.map(Change::Paste),
+    Err(fault) => {
+      console_core_logging::warn!("pasting into an editor: {fault}");
+      None
+    }
+  })
+}
+
+fn wake_editor(notify: &File) -> Result<(), Never> {
+  match LocalPipes::run(|pipes: &mut LocalPipes| pipes.write(notify.as_fd(), &[1])) {
+    Ok(_) => {}
+    Err(fault) => match console_core_computer_concepts::Equality::from(matches!(
+      fault.kind(),
+      io::ErrorKind::WouldBlock | io::ErrorKind::BrokenPipe
+    )) {
+      console_core_computer_concepts::Equality::Equal => {}
+      console_core_computer_concepts::Equality::Unequal => {
+        console_core_logging::warn!("waking clipboard editor: {fault}")
+      }
+    },
   }
 
   Ok(())
@@ -434,6 +493,50 @@ fn copy_text<Dependency: ClipboardContents>(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_failed_cut_cannot_remove_the_selection_if_a_reply_arrives_late() {
+    let Ok(started) = Pending::handle(Pending::default(), Request::Cut("keep".to_owned()));
+    let Ok(failed) = Pending::handle(
+      started.state,
+      Request::Reply(Reply {
+        id: 1,
+        change: None,
+      }),
+    );
+    let Ok(late) = Pending::handle(
+      failed.state,
+      Request::Reply(Reply {
+        id: 1,
+        change: Some(Change::Cut),
+      }),
+    );
+
+    assert!(failed.effect.is_none());
+    assert!(late.effect.is_none());
+  }
+
+  #[test]
+  fn copying_does_not_replace_a_pending_edit() {
+    let Ok(started) = Pending::handle(Pending::default(), Request::Paste);
+    let Ok(copy) = Pending::handle(started.state, Request::Copy("another".to_owned()));
+    let Ok(pasted) = Pending::handle(
+      copy.state,
+      Request::Reply(Reply {
+        id: 1,
+        change: Some(Change::Paste("original".to_owned())),
+      }),
+    );
+
+    assert!(matches!(
+      copy.effect,
+      Some(Effect::Clipboard(Work::Write { cut: None, .. }))
+    ));
+    assert!(matches!(
+      pasted.effect,
+      Some(Effect::Edit(Change::Paste(_)))
+    ));
+  }
 
   #[test]
   fn only_the_current_clipboard_reply_can_edit() {

@@ -5,6 +5,7 @@
 //! folder of the test's own: a file is written, and the card's rows are woken.
 
 use std::os::fd::AsFd;
+use std::path::{Path, PathBuf};
 
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_time::Duration;
@@ -25,14 +26,46 @@ fn a_song_landing_in_a_kept_folder_asks_the_open_card_for_its_rows_again() -> Re
   let socket = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::fresh("panel-arrivals-socket"),
   )?;
+  let observed = observe_arrival(&socket);
+  let cleanup = LocalFiles::run(filesystem::remove_folder_tree(&socket));
+  let woken = observed?;
+  cleanup?;
+
+  assert_eq!(
+    woken,
+    Outcome::Happened,
+    "the rows were never asked for again"
+  );
+  Ok(())
+}
+
+fn observe_arrival(socket: &Path) -> Result<Outcome, Failure> {
   let at = socket.join("panel-arrivals.sock");
   let music = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::fresh("panel-arrivals"),
   )?;
 
-  let relay_socket = at.clone();
+  let observed = with_relay(at, &music);
+  let cleanup = LocalFiles::run(filesystem::remove_folder_tree(&music));
+  cleanup?;
+  observed
+}
+
+fn with_relay(at: PathBuf, music: &PathBuf) -> Result<Outcome, Failure> {
+  let relay = start_relay(at.clone())?;
+  let observed = song_arrival(&at, music);
+
+  match relay.interrupt() {
+    Exit::Success(()) | Exit::Failure(Cause::Interrupt) => observed,
+    Exit::Failure(fault) => Err(Failure::from(fault.to_string())),
+  }
+}
+
+type Relay = Fiber<std::fs::File, (), console_events_service::Unserved>;
+
+fn start_relay(relay_socket: PathBuf) -> std::io::Result<Relay> {
   let stop = latch::LocalWakeups::run(latch::pipe())?;
-  let relay = LocalThreads::run(Fiber::start(stop.saying, move || {
+  LocalThreads::run(Fiber::start(stop.saying, move || {
     let Ok(clock) = LiveClock::started();
 
     match serving::LocalRelay::run(serving::serve_until(
@@ -45,58 +78,51 @@ fn a_song_landing_in_a_kept_folder_asks_the_open_card_for_its_rows_again() -> Re
       Ok(()) => Exit::Success(()),
       Err(cause) => Exit::Failure(cause),
     }
-  }))?;
-  let Ok(patience) = Schedule::of(BEFORE_LONG);
+  }))
+}
+
+fn wait_for_socket(at: &Path, patience: Schedule) -> Result<(), Failure> {
   let Ok(ready) = LiveClock::run(until(patience, || {
-    Ok(match LocalFiles::run(filesystem::metadata(&at)) {
+    Ok(match LocalFiles::run(filesystem::metadata(at)) {
       Ok(_socket_is_named) => Ready::Yes,
       Err(_the_listener_is_starting) => Ready::NotYet,
     })
   }));
 
   match ready {
-    Outcome::Happened => {}
-    Outcome::RanOut => {
-      return Err(Failure::from(
-        "the test event relay did not open its socket",
-      ));
-    }
+    Outcome::Happened => Ok(()),
+    Outcome::RanOut => Err(Failure::from(
+      "the test event relay did not open its socket",
+    )),
   }
+}
 
-  let waking = frames::WakeReceiver::open()?;
-  let Ok(subscription) = arrivals::follow_at(&at, std::slice::from_ref(&music));
+fn song_arrival(at: &Path, music: &PathBuf) -> Result<Outcome, Failure> {
+  let Ok(patience) = Schedule::of(BEFORE_LONG);
+  wait_for_socket(at, patience)?;
+
+  let mut waking = frames::WakeReceiver::open()?;
+  let Ok(_subscription) = arrivals::follow_at(at, std::slice::from_ref(music));
 
   let song = music.join("Africa [x].opus");
-  let woken = console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
-    let written = LocalFiles::run(console_core_atomic_writes::whole(&song, b""));
-    let Ok(heard) = waking.state();
+  let observed = LiveClock::run(console_waiting::until_some_handed_result(
+    patience,
+    &mut waking,
+    |receiver| write_song(&song, receiver),
+  ))?;
 
-    Ok(match (written, heard.rows) {
-      (Ok(()), frames::FrameReceived::Yes) => console_waiting::Ready::Yes,
-      (Ok(()), frames::FrameReceived::No) => console_waiting::Ready::NotYet,
-      (Err(_unwritten), _) => console_waiting::Ready::NotYet,
-    })
-  }));
-  let woken_2 = match woken {
-    Ok(console_waiting::Outcome::Happened) => frames::FrameReceived::Yes,
-    Ok(console_waiting::Outcome::RanOut) => frames::FrameReceived::No,
-  };
+  Ok(match observed {
+    Some(outcome) => outcome,
+    None => Outcome::RanOut,
+  })
+}
 
-  assert_eq!(
-    woken_2,
-    frames::FrameReceived::Yes,
-    "the rows were never asked for again"
-  );
+fn write_song(song: &Path, waking: &frames::WakeReceiver) -> Result<Option<Outcome>, Failure> {
+  LocalFiles::run(console_core_atomic_writes::whole(song, b""))?;
+  let Ok(heard) = waking.state();
 
-  drop(subscription);
-
-  match relay.interrupt() {
-    Exit::Success(()) | Exit::Failure(Cause::Interrupt) => {}
-    Exit::Failure(fault) => return Err(Failure::from(fault.to_string())),
-  }
-
-  LocalFiles::run(filesystem::remove_folder_tree(&music))?;
-  LocalFiles::run(filesystem::remove_folder_tree(&socket))?;
-
-  Ok(())
+  Ok(match heard.rows {
+    frames::FrameReceived::Yes => Some(Outcome::Happened),
+    frames::FrameReceived::No => None,
+  })
 }

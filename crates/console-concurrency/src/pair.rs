@@ -26,9 +26,9 @@ impl Completions {
       (Self::Waiting, Slot::First) => Ok(Self::First),
       (Self::Waiting, Slot::Second) => Ok(Self::Second),
       (Self::First, Slot::Second) | (Self::Second, Slot::First) => Ok(Self::Both),
-      (Self::First, Slot::First) | (Self::Second, Slot::Second) | (Self::Both, _) => {
-        Err(DuplicateCompletion)
-      }
+      (Self::First, Slot::First)
+      | (Self::Second, Slot::Second)
+      | (Self::Both, Slot::First | Slot::Second) => Err(DuplicateCompletion),
     }
   }
 }

@@ -73,14 +73,10 @@
 //! is written here.
 
 use console_core_arithmetic::WithinLimits;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_iteration::reject::*;
-use console_core_time::ElapsedTime;
 #[path = "console-notify/host.rs"]
 mod host;
 
-use console_core_time::Duration;
-use std::cmp::Ordering;
+use console_waiting::clock::Instant;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
@@ -90,7 +86,6 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, SyncSender, TryRecvError, TrySendError};
-use std::time::Instant;
 
 use console_bus::connection::{
   Bus, ConnectionError, Connector, NameRequestResult, Receiver, Sender,
@@ -105,24 +100,22 @@ use console_core_geometry::{Point, Size};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_draw_painting::{Frame, Lines, Run, at_most, measure_text, onto};
-use console_draw_surface::layer_focus::Selection;
+use console_draw_surface::layer_focus::{Peer, Selection};
 use console_draw_surface::scale::Scale;
 use console_draw_surface::standing::{Anchor, Closed, Keyboard, Margin, Room, Under, Wanted};
 use console_draw_surface::{
-  KeyboardEvent, LocalSurfaces, PointerCursor, PointerEvent, Surface, SurfaceError,
-  SurfaceProvider,
+  LocalSurfaces, PointerCursor, PointerEvent, Surface, SurfaceError, SurfaceProvider,
 };
-use console_notifications_client::saying::Expiry;
 use console_notifications_service::activation::{Opened, Origin};
-use console_notifications_service::serving::{
-  self, Armed, Holding, Modified, Target, Turn, Why, closed_signals,
-};
+use console_notifications_service::serving::delivery::{Delivery, Event, Host, Pointer};
+use console_notifications_service::serving::{self, Holding, Target};
 use console_notifications_service::showing::{self, CardContent, Measured, Stack, Wearing};
 use console_onscreen::focus;
 use console_operating_system::latch::{self, Wakeups};
 use console_operating_system::{run_shared, unix_stream};
 use console_operating_system_palette::LocalPalette;
 use console_palette::{Sources, worn};
+use console_panel_user_interface::layer_input;
 
 use host::{Desktop, LocalDesktop, Services};
 
@@ -371,26 +364,55 @@ fn open_origin<Session: Connector, Compositor: Connection>(
 }
 
 struct Queue {
-  heard: Option<mpsc::Receiver<Message>>,
   woken: OwnedFd,
-  stop: UnixStream,
-  worker: Option<Worker>,
+  listener: Listener,
+}
+
+enum Listener {
+  Running {
+    heard: mpsc::Receiver<Message>,
+    stop: UnixStream,
+    worker: Worker,
+  },
+  Stopped,
 }
 
 impl Drop for Queue {
   fn drop(&mut self) {
-    drop(self.heard.take());
-
-    match run_shared(unix_stream::close_direction(Shutdown::Both), &self.stop) {
-      Ok(()) => {}
-      Err(fault) => console_core_logging::debug!("Stopping the notification listener: {fault}"),
-    }
-
-    match self.worker.take().map(Worker::join) {
-      Some(Ok(())) | None => {}
-      Some(Err(Failed)) => console_core_logging::warn!("The notification listener panicked"),
-    }
+    let active = std::mem::replace(&mut self.listener, Listener::Stopped);
+    let Ok(()) = active.stop();
   }
+}
+
+impl Listener {
+  fn stop(self) -> Result<(), Never> {
+    let (heard, stop, worker) = match self {
+      Listener::Running {
+        heard,
+        stop,
+        worker,
+      } => (heard, stop, worker),
+      Listener::Stopped => return Ok(()),
+    };
+    drop(heard);
+    let Ok(()) = interrupt_listener(&stop);
+
+    match worker.join() {
+      Ok(()) => {}
+      Err(Failed) => console_core_logging::warn!("The notification listener panicked"),
+    }
+
+    Ok(())
+  }
+}
+
+fn interrupt_listener(stop: &UnixStream) -> Result<(), Never> {
+  match run_shared(unix_stream::close_direction(Shutdown::Both), stop) {
+    Ok(()) => {}
+    Err(fault) => console_core_logging::debug!("Stopping the notification listener: {fault}"),
+  }
+
+  Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -419,10 +441,12 @@ fn spawn_listener(
     .map_err(|why| Cannot::Startup(Startup::Listener, why))?;
 
   Ok(Queue {
-    heard: Some(heard),
     woken: reading,
-    stop,
-    worker: Some(worker),
+    listener: Listener::Running {
+      heard,
+      stop,
+      worker,
+    },
   })
 }
 
@@ -522,16 +546,6 @@ fn retry_signal(fault: io::Error) -> Result<Step<(), io::Result<()>>, Never> {
   })
 }
 
-struct Waiting {
-  armed: Armed,
-  deadline: Deadline,
-}
-
-enum Deadline {
-  At(Instant),
-  Paused(Duration),
-}
-
 #[derive(PartialEq)]
 struct Rendered {
   stack: Stack,
@@ -569,15 +583,15 @@ fn run(
   asked: &Context<'_>,
   desktop: &mut impl Desktop,
 ) -> Result<(), Cannot> {
+  let Ok(controls) = layer_input::Controls::for_application(console_onscreen::NOTIFICATION);
   let running = Running {
+    controls,
     surface,
     desktop,
-    holding: Holding::default(),
-    waiting: Vec::new(),
+    delivery: Delivery::default(),
     drew: None,
     selection: Selection::Idle,
     focus_layer: FocusLayer::Passive,
-    hover: None,
   };
 
   match console_core_iteration::iterate(running, |running_2| turned(running_2, asked)) {
@@ -608,17 +622,11 @@ impl From<bool> for FocusLayer {
 struct Running<'a, System> {
   surface: &'a mut Surface,
   desktop: &'a mut System,
-  holding: Holding,
-  waiting: Vec<Waiting>,
+  delivery: Delivery,
   drew: Option<Rendered>,
   selection: Selection<Target>,
+  controls: layer_input::Controls,
   focus_layer: FocusLayer,
-  hover: Option<Hover>,
-}
-
-struct Hover {
-  application: String,
-  offset: u32,
 }
 
 struct Context<'a> {
@@ -633,26 +641,18 @@ fn turned<'a, System: Desktop>(
   mut running: Running<'a, System>,
   asked: &Context<'_>,
 ) -> Result<Step<Running<'a, System>, Result<(), Cannot>>, Never> {
-  let Ok(ended) = drain_queue(
-    asked,
-    &mut running.holding,
-    &mut running.waiting,
-    running.desktop,
-  );
+  let Ok(ended) = drain_queue(asked, &mut running.delivery, running.desktop);
 
   match ended {
     Ended::Yes => return Ok(Step::Halt(Ok(()))),
     Ended::No => {}
   }
 
-  let Ok(hover_time) = running.desktop.now();
-  let Ok(()) = pause_hovered(&mut running, hover_time);
-  let Ok(expiry_time) = running.desktop.now();
-  let Ok(()) = ran_out(
-    &mut running.holding,
-    asked.saying,
-    &mut running.waiting,
-    expiry_time,
+  let Ok(now) = running.desktop.now();
+  let Ok(()) = dispatch(
+    &mut running.delivery,
+    Event::Tick(now),
+    asked,
     running.desktop,
   );
 
@@ -668,7 +668,7 @@ fn present<'a, System: Desktop>(
   mut running: Running<'a, System>,
   asked: &Context<'_>,
 ) -> Result<Step<Running<'a, System>, Result<(), Cannot>>, Never> {
-  let Ok(mut stack) = shown(&running.holding, asked.wearing, running.hover.as_ref());
+  let Ok(mut stack) = shown(&running.delivery, asked.wearing);
   let actions: Vec<Target> = stack.touching.iter().map(|region| region.target).collect();
   let Ok(()) = running.selection.keep(&actions);
   let Ok(step) = retarget(&mut running, &mut stack, asked);
@@ -798,7 +798,7 @@ fn wait_surface<System: Desktop>(
   asked: &Context<'_>,
 ) -> Result<Proceed, Never> {
   let Ok(wait_started) = running.desktop.now();
-  let Ok(until) = soonest(&running.waiting, wait_started);
+  let Ok(until) = running.delivery.timeout(wait_started);
   let mut listening = vec![asked.queue.woken.as_fd()];
   listening.extend(asked.focus_requests.map(AsFd::as_fd));
   let Ok(focus_time) = running.desktop.now();
@@ -851,7 +851,7 @@ fn note_focus<System: Desktop>(
 
   match focus_request {
     Some(focus::Request::Release) => {
-      running.selection = Selection::Idle;
+      let Ok(()) = running.selection.release();
     }
     Some(focus::Request::Take) | None => {}
   }
@@ -864,9 +864,14 @@ fn press_keys<System: Desktop>(
   asked: &Context<'_>,
   actions: &[Target],
 ) -> Result<(), Never> {
-  let Ok(keys) = running.surface.keyboard_events();
+  let Ok(presses) = running.surface.physical_key_presses();
 
-  for KeyboardEvent::Down { key } in keys {
+  for press in presses {
+    let Ok(command) = running.controls.command(press);
+    let key = match command {
+      Some(key) => key,
+      None => continue,
+    };
     let Ok(pressed) = running.selection.pressed(key, actions);
 
     match pressed {
@@ -888,14 +893,13 @@ fn take_focus<System: Desktop>(
   match focus_request {
     Some(focus::Request::Take) => {
       let Ok(entered_at) = running.desktop.now();
-      let Ok(()) = running.selection.enter(actions, entered_at);
-      let Ok(focused_target) = running.selection.target();
+      let Ok(peer) = running.selection.request(actions, entered_at);
 
-      match FocusLayer::from(focused_target.is_some()) {
-        FocusLayer::Popups => {
+      match peer {
+        Peer::Release => {
           let _peer_may_be_absent = running.desktop.release_peer();
         }
-        FocusLayer::Passive => {}
+        Peer::Keep => {}
       }
     }
     Some(focus::Request::Release) | None => {}
@@ -906,28 +910,26 @@ fn take_focus<System: Desktop>(
 
 fn drain_queue(
   asked: &Context<'_>,
-  holding: &mut Holding,
-  waiting: &mut Vec<Waiting>,
+  delivery: &mut Delivery,
   desktop: &mut impl Desktop,
 ) -> Result<Ended, Never> {
   let Ok(()) = latch::drain(&asked.queue.woken).run(desktop.wakeups());
-  let heard = match asked.queue.heard.as_ref() {
-    Some(heard) => heard,
-    None => return Ok(Ended::Yes),
+  let heard = match &asked.queue.listener {
+    Listener::Running { heard, .. } => heard,
+    Listener::Stopped => return Ok(Ended::Yes),
   };
 
-  drain_heard(heard, asked, holding, waiting, desktop)
+  drain_heard(heard, asked, delivery, desktop)
 }
 
 fn drain_heard(
   heard: &std::sync::mpsc::Receiver<Message>,
   asked: &Context<'_>,
-  holding: &mut Holding,
-  waiting: &mut Vec<Waiting>,
+  delivery: &mut Delivery,
   desktop: &mut impl Desktop,
 ) -> Result<Ended, Never> {
   for _slot in 0..QUEUE_CAPACITY {
-    let Ok(step) = one_message(heard, asked, holding, waiting, desktop);
+    let Ok(step) = one_message(heard, asked, delivery, desktop);
 
     match step {
       Some(ended) => return Ok(ended),
@@ -941,14 +943,12 @@ fn drain_heard(
 fn one_message(
   heard: &std::sync::mpsc::Receiver<Message>,
   asked: &Context<'_>,
-  holding: &mut Holding,
-  waiting: &mut Vec<Waiting>,
+  delivery: &mut Delivery,
   desktop: &mut impl Desktop,
 ) -> Result<Option<Ended>, Never> {
   match heard.try_recv() {
     Ok(message) => {
-      let Ok(turn) = serving::handle_message(holding, &message);
-      let Ok(()) = apply_turn(turn, asked, waiting, holding, desktop);
+      let Ok(()) = dispatch(delivery, Event::Bus(message), asked, desktop);
 
       Ok(None)
     }
@@ -957,229 +957,62 @@ fn one_message(
   }
 }
 
-fn apply_turn(
-  turn: Turn,
+struct Providers<'a, 'context, System> {
+  asked: &'a Context<'context>,
+  desktop: &'a mut System,
+}
+
+fn dispatch(
+  delivery: &mut Delivery,
+  event: Event,
   asked: &Context<'_>,
-  waiting: &mut Vec<Waiting>,
-  holding: &Holding,
   desktop: &mut impl Desktop,
 ) -> Result<(), Never> {
-  let Ok(()) = send_turn(&turn, asked);
-  let Ok(()) = arm_turn(&turn, waiting, desktop);
-
-  open_turn(turn, asked, holding, desktop)
+  delivery
+    .dispatch(event)
+    .run(&mut Providers { asked, desktop })
 }
 
-fn send_turn(turn: &Turn, asked: &Context<'_>) -> Result<(), Never> {
-  for signal in &turn.signals {
-    let Ok(()) = reply(asked.saying, signal);
+impl<System: Desktop> Host for Providers<'_, '_, System> {
+  fn now(&mut self) -> Result<Instant, Never> {
+    self.desktop.now()
   }
 
-  match &turn.say {
-    Some(say) => {
-      let Ok(()) = reply(asked.saying, say);
+  fn publish(&mut self, holding: &Holding) -> Result<(), Never> {
+    let Ok(inbox) = serving::to_inbox(holding);
+    match self.desktop.save_inbox(&inbox) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("console-notify: {fault}"),
     }
-    None => {}
+
+    let Ok(signal) = serving::inbox_changed(&inbox);
+    self.send(&signal)
   }
 
-  Ok(())
-}
-
-fn arm_turn(
-  turn: &Turn,
-  waiting: &mut Vec<Waiting>,
-  desktop: &mut impl Desktop,
-) -> Result<(), Never> {
-  match turn.arm {
-    Some(armed) => arming(armed, waiting, desktop),
-    None => Ok(()),
-  }
-}
-
-fn open_turn(
-  turn: Turn,
-  asked: &Context<'_>,
-  holding: &Holding,
-  desktop: &mut impl Desktop,
-) -> Result<(), Never> {
-  let Ok(()) = submit_origin(turn.open, asked);
-
-  match turn.changed {
-    Modified::No => Ok(()),
-    Modified::Yes => persist_inbox(holding, desktop),
-  }
-}
-
-fn submit_origin(origin: Option<Origin>, asked: &Context<'_>) -> Result<(), Never> {
-  let origin_3 = match origin {
-    Some(origin_2) => origin_2,
-    None => return Ok(()),
-  };
-
-  match asked.activation.try_submit(origin_3) {
-    Ok(()) => {}
-    Err(TrySendError::Full(_)) => {
-      console_core_logging::warn!("Notification activation queue is full")
-    }
-    Err(TrySendError::Disconnected(_)) => {
-      console_core_logging::warn!("Notification activation worker stopped")
-    }
-  }
-
-  Ok(())
-}
-
-fn reply(saying: &Sender, message: &Message) -> Result<(), Never> {
-  match Sender::say(message).run(&mut { saying }) {
-    Ok(_serial) => {}
-    Err(fault) => {
-      console_core_logging::warn!("console-notify: could not send a bus reply: {fault}")
-    }
-  }
-
-  Ok(())
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit021_no_sleeping",
-  allow(
-    explicit021_no_sleeping,
-    reason = "a notification says how long it lasts and the elapsing is the whole of what it asked for; there is no event to wait on, because the thing being waited for is that nothing happened for this long"
-  )
-)]
-fn arming(armed: Armed, waiting: &mut Vec<Waiting>, desktop: &impl Desktop) -> Result<(), Never> {
-  let many = match armed.expiry {
-    Expiry::Stays => return Ok(()),
-    Expiry::Milliseconds(many) => many,
-  };
-  let Ok(armed_at) = desktop.now();
-  let until = armed_at.checked_add(Duration::from_millis(u64::from(many)));
-
-  match until {
-    Some(until_2) => waiting.push(Waiting {
-      armed,
-      deadline: Deadline::At(until_2),
-    }),
-    None => {}
-  }
-
-  Ok(())
-}
-
-fn soonest(waiting: &[Waiting], now: Instant) -> Result<Option<Duration>, Never> {
-  let soonest = waiting
-    .iter()
-    .flat_map(|one| match one.deadline {
-      Deadline::At(until) => Some(until),
-      Deadline::Paused(_) => None,
-    })
-    .min();
-
-  Ok(soonest.map(|until| {
-    let remaining = until.time_since_or_zero(now);
-
-    remaining.max(Duration::from_millis(1))
-  }))
-}
-
-fn ran_out(
-  holding: &mut Holding,
-  saying: &Sender,
-  waiting: &mut Vec<Waiting>,
-  now: Instant,
-  desktop: &mut impl Desktop,
-) -> Result<(), Never> {
-  let Ok((over, still)) = partition_waiting(waiting, now);
-  *waiting = still;
-
-  close_expired(holding, saying, &over, desktop)
-}
-
-fn partition_waiting(
-  waiting: &mut Vec<Waiting>,
-  now: Instant,
-) -> Result<(Vec<Armed>, Vec<Waiting>), Never> {
-  let mut over = Vec::new();
-  let mut still = Vec::new();
-
-  for one in std::mem::take(waiting) {
-    let expired = match one.deadline {
-      Deadline::At(until) => (until <= now).then_some(one.armed),
-      Deadline::Paused(_) => None,
-    };
-
-    match expired {
-      Some(armed) => over.push(armed),
-      None => still.push(one),
-    }
-  }
-
-  Ok((over, still))
-}
-
-fn close_expired(
-  holding: &mut Holding,
-  saying: &Sender,
-  over: &[Armed],
-  desktop: &mut impl Desktop,
-) -> Result<(), Never> {
-  for armed in over {
-    let Ok(ran_out) = holding.ran_out(armed);
-
-    match ran_out {
-      serving::Closed::No => {}
-      serving::Closed::Yes => {
-        let Ok(()) = say_ran_out(holding, saying, armed, desktop);
+  fn open(&mut self, origin: Origin) -> Result<(), Never> {
+    match self.asked.activation.try_submit(origin) {
+      Ok(()) => {}
+      Err(TrySendError::Full(_)) => {
+        console_core_logging::warn!("Notification activation queue is full")
+      }
+      Err(TrySendError::Disconnected(_)) => {
+        console_core_logging::warn!("Notification activation worker stopped")
       }
     }
+
+    Ok(())
   }
 
-  Ok(())
-}
-
-fn say_ran_out(
-  holding: &Holding,
-  saying: &Sender,
-  armed: &Armed,
-  desktop: &mut impl Desktop,
-) -> Result<(), Never> {
-  let Ok(said) = closed_signals(&[armed.id], Why::RanOut);
-
-  for closed in &said {
-    let Ok(()) = reply(saying, closed);
-  }
-
-  persist_inbox(holding, desktop)
-}
-
-fn pause_hovered(running: &mut Running<'_, impl Desktop>, now: Instant) -> Result<(), Never> {
-  let mut hovered = std::collections::BTreeSet::new();
-  let Ok(visible) = running.holding.newest_first();
-
-  match running.hover.as_ref() {
-    Some(hover) => {
-      hovered.extend(visible.flat_map(|active| {
-        let Ok(name) = showing::application(active);
-
-        (name == Some(hover.application.as_str()))
-          .then_some((active.notification.id, active.raised))
-      }));
+  fn send(&mut self, message: &Message) -> Result<(), Never> {
+    match Sender::say(message).run(&mut { self.asked.saying }) {
+      Ok(_serial) => {}
+      Err(fault) => {
+        console_core_logging::warn!("console-notify: could not send a bus reply: {fault}")
+      }
     }
-    None => {}
+
+    Ok(())
   }
-
-  running.hover = running.hover.take().reject(|_| hovered.is_empty());
-
-  for wait in &mut running.waiting {
-    let on = hovered
-      .contains(&(wait.armed.id, wait.armed.raised))
-      .then_some(());
-    let Ok(deadline) = next_deadline(&wait.deadline, on, now);
-
-    wait.deadline = deadline;
-  }
-
-  Ok(())
 }
 
 const SUMMARY_LINES: Lines = Lines(2);
@@ -1231,13 +1064,8 @@ fn clipped(words: Text<'_>) -> Result<Clipped, Never> {
   })
 }
 
-fn shown(holding: &Holding, wearing: &Wearing, hover: Option<&Hover>) -> Result<Stack, Never> {
-  let Ok(showing) = holding.newest_first();
-  let (expanded, offset) = match hover {
-    Some(open) => (Some(open.application.as_str()), open.offset),
-    None => (None, 0),
-  };
-  let Ok(banners) = showing::banners_from(showing, expanded, offset);
+fn shown(delivery: &Delivery, wearing: &Wearing) -> Result<Stack, Never> {
+  let Ok(banners) = delivery.banners();
   let Ok(said) = clip_banners(&banners);
   let Ok(cards) = card_rows(&banners, &said);
 
@@ -1290,26 +1118,6 @@ fn card_rows<'a>(
   }
 
   Ok(cards)
-}
-
-fn next_deadline(
-  deadline: &Deadline,
-  hovered: Option<()>,
-  now: Instant,
-) -> Result<Deadline, Never> {
-  match (deadline, hovered) {
-    (Deadline::At(until), Some(())) => Ok(Deadline::Paused(until.time_since_or_zero(now))),
-    (Deadline::Paused(remaining), None) => resumed(*remaining, now),
-    (Deadline::At(until), None) => Ok(Deadline::At(*until)),
-    (Deadline::Paused(remaining), Some(())) => Ok(Deadline::Paused(*remaining)),
-  }
-}
-
-fn resumed(remaining: Duration, now: Instant) -> Result<Deadline, Never> {
-  Ok(match now.checked_add(remaining) {
-    Some(until) => Deadline::At(until),
-    None => Deadline::At(now),
-  })
 }
 
 fn sized(words: &Clipped) -> Result<Measured, Never> {
@@ -1436,21 +1244,24 @@ fn on_pointer<System: Desktop>(
   asked: &Context<'_>,
   event: PointerEvent,
 ) -> Result<(), Never> {
-  match event {
-    PointerEvent::Cancelled | PointerEvent::Left => {
-      running.hover = None;
-
-      Ok(())
-    }
+  let pointer = match event {
+    PointerEvent::Cancelled | PointerEvent::Left => Pointer::Leave,
     PointerEvent::Moved { at } => {
       let Ok(target) = popup_at(stack, at);
 
-      hovered(running, target)
+      Pointer::Hover(target)
     }
-    PointerEvent::Scrolled { by } => scroll_group(running, by.partial_cmp(&0.0)),
-    PointerEvent::Down { at } => press_pointer(running, stack, asked, at),
-    PointerEvent::Up | PointerEvent::Pinched { .. } => Ok(()),
-  }
+    PointerEvent::Scrolled { by } => Pointer::Scroll(by.partial_cmp(&0.0)),
+    PointerEvent::Down { at } => return press_pointer(running, stack, asked, at),
+    PointerEvent::Up | PointerEvent::Pinched { .. } => return Ok(()),
+  };
+
+  dispatch(
+    &mut running.delivery,
+    Event::Pointer(pointer),
+    asked,
+    running.desktop,
+  )
 }
 
 fn press_pointer<System: Desktop>(
@@ -1464,7 +1275,7 @@ fn press_pointer<System: Desktop>(
   match target {
     Some(pressed) => activated(pressed, running, asked),
     None => {
-      running.selection = Selection::Idle;
+      let Ok(()) = running.selection.release();
 
       Ok(())
     }
@@ -1507,89 +1318,17 @@ fn show_pointer(
   surface.set_pointer_cursor(cursor)
 }
 
-fn hovered(running: &mut Running<'_, impl Desktop>, hit: Option<Target>) -> Result<(), Never> {
-  let active = hit.and_then(|target| {
-    let Ok(notice) = running.holding.current(target.id, target.raised);
-    notice
-  });
-  let application = match active {
-    Some(notice) => {
-      let Ok(name) = showing::application(notice);
-
-      name
-    }
-    None => return Ok(()),
-  };
-  let previous = running
-    .hover
-    .as_ref()
-    .map(|hover| hover.application.as_str());
-
-  match previous.cmp(&application) {
-    Ordering::Less | Ordering::Greater => {
-      running.hover = application.map(|name| Hover {
-        application: name.to_owned(),
-        offset: 0,
-      });
-    }
-    Ordering::Equal => {}
-  }
-
-  Ok(())
-}
-
-fn scroll_group(
-  running: &mut Running<'_, impl Desktop>,
-  direction: Option<std::cmp::Ordering>,
-) -> Result<(), Never> {
-  let hover = match running.hover.as_mut() {
-    Some(hover) => hover,
-    None => return Ok(()),
-  };
-  let Ok(waiting) = running.holding.waiting();
-  let Ok(count) = console_core_number_conversion::fitted::<_, u32>(
-    waiting
-      .iter()
-      .reject(|active| {
-        let Ok(application) = showing::application(active);
-
-        application != Some(hover.application.as_str())
-      })
-      .count(),
-  );
-  let limit = count.within_limits_subtract(showing::MOST);
-  hover.offset = match direction {
-    Some(std::cmp::Ordering::Greater) => hover.offset.within_limits_add(1).min(limit),
-    Some(std::cmp::Ordering::Less) => hover.offset.within_limits_subtract(1),
-    Some(std::cmp::Ordering::Equal) | None => hover.offset.min(limit),
-  };
-
-  Ok(())
-}
-
 fn activated(
   target: Target,
   running: &mut Running<'_, impl Desktop>,
   asked: &Context<'_>,
 ) -> Result<(), Never> {
-  let Ok(turn) = running.holding.activated(target);
-
-  apply_turn(
-    turn,
+  dispatch(
+    &mut running.delivery,
+    Event::Activate(target),
     asked,
-    &mut running.waiting,
-    &running.holding,
     running.desktop,
   )
-}
-
-fn persist_inbox(holding: &Holding, desktop: &mut impl Desktop) -> Result<(), Never> {
-  match desktop.save_inbox(holding) {
-    Ok(()) => {}
-    Err(fault) => console_core_logging::warn!("console-notify: {fault}"),
-  }
-
-  Ok(())
 }
 
 #[cfg(test)]

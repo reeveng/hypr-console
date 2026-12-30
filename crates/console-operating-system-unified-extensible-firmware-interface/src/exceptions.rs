@@ -90,6 +90,7 @@ const SCHEDULED: u8 = 1;
 #[cfg(not(feature = "native-task-scheduling"))]
 const SCHEDULED: u8 = 0;
 
+// SAFETY REVIEW: owner=interrupt entry | bounds=one stub per vector and explicit register save frame | lifetime=kernel text resident while gates installed | synchronization=per-CPU interrupt stack and return frame
 global_asm!(
     ".balign 16",
     ".global CONSOLE_KERNEL_INTERRUPT_STUBS",
@@ -206,6 +207,7 @@ fn handle_arrival(frame: &Frame) -> Result<(), Never> {
 
       // SAFETY: the interrupt entry has saved these registers. Clearing both
       // makes the boot check depend on the interrupt return restoring them.
+      // SAFETY REVIEW: owner=breakpoint handler | bounds=saved EAX and XMM15 only | lifetime=until interrupt return | synchronization=entry stub saved both before dispatch
       unsafe {
         asm!(
           "mov eax, 0",
@@ -258,6 +260,7 @@ fn last_page_fault() -> Result<Address, Never> {
   let accessed: u64;
 
   // SAFETY: reading CR2 is allowed at the privilege the kernel runs at and changes nothing; it holds the address of the last page fault, or zero before the first.
+  // SAFETY REVIEW: owner=faulting CPU | bounds=one CR2 snapshot | lifetime=fatal exception report | synchronization=local register read
   unsafe { asm!("mov {}, cr2", out(reg) accessed, options(nomem, nostack, preserves_flags)) };
 
   Ok(Address(accessed))
@@ -287,6 +290,7 @@ fn first_stub() -> Result<Address, Never> {
   let stub: u64;
 
   // SAFETY: the symbol is the first interrupt stub, assembled above into this program's own text, and `lea` only computes where it is.
+  // SAFETY REVIEW: owner=kernel text | bounds=first interrupt stub address | lifetime=while IDT targets this image | synchronization=RIP-relative address calculation only
   unsafe {
     asm!("lea {}, [rip + CONSOLE_KERNEL_INTERRUPT_STUBS]", out(reg) stub, options(nomem, nostack, preserves_flags))
   };
@@ -303,6 +307,7 @@ fn first_stub() -> Result<Address, Never> {
 )]
 fn load_segments(pointer: &[u8; 10]) -> Result<(), Never> {
   // SAFETY: `pointer` names a leaked table whose second and third entries are flat long-mode code and data and whose fourth is a leaked task state, interrupts are masked, and the far return lands on the next instruction in the same code under the new selector.
+  // SAFETY REVIEW: owner=local CPU | bounds=10-byte descriptor pointer and GDT selectors | lifetime=permanent GDT and task state | synchronization=interrupts masked across segment reload
   unsafe {
     asm!(
         "lgdt [{pointer}]",
@@ -337,6 +342,7 @@ fn load_segments(pointer: &[u8; 10]) -> Result<(), Never> {
 )]
 fn load_gates(pointer: &[u8; 10]) -> Result<(), Never> {
   // SAFETY: `pointer` names a leaked table of one gate per vector, each into a stub assembled above, reached through the code selector that was just loaded.
+  // SAFETY REVIEW: owner=local CPU | bounds=10-byte pointer to all 256 gates | lifetime=permanent IDT | synchronization=interrupts masked after segment installation
   unsafe {
     asm!("lidt [{}]", in(reg) pointer.as_ptr(), options(readonly, nostack, preserves_flags))
   };
@@ -360,6 +366,7 @@ pub fn breakpoint() -> Result<Breakpoint, Never> {
 
   // SAFETY: the installed breakpoint gate resumes at the next instruction.
   // The declared outputs cover the seeded registers and the comparison scratch.
+  // SAFETY REVIEW: owner=boot trap test | bounds=declared integer and SIMD clobbers | lifetime=until breakpoint return | synchronization=installed synchronous INT3 gate
   unsafe {
     asm!(
       "pcmpeqb xmm15, xmm15",

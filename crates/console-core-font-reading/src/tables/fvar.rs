@@ -1,6 +1,6 @@
 //! The [Font Variations](https://docs.microsoft.com/en-us/typography/opentype/spec/fvar) table
 
-use console_core_iteration::reject::*;
+use console_core_schema::{Identity, Schema};
 
 include!("../../../../generated/console-core-font-reading/generated_fvar.rs");
 
@@ -35,17 +35,18 @@ fn normalize_user_coords<T>(
   coords: &mut [T],
   convert: impl Fn(Fixed) -> T,
 ) -> core::result::Result<(), console_core_never::Never> {
-  {
-    for user_coord in user_coords {
-      for (axis, coord) in axes.iter().zip(coords.iter_mut()).reject(|(axis, _)| {
-        let Ok(axis_tag) = axis.axis_tag();
+  for (tag, value) in user_coords {
+    for (axis, coord) in axes.iter().zip(coords.iter_mut()) {
+      let Ok(axis_tag) = axis.axis_tag();
+      let Ok(mapped) = Identity::<Tag>::SCHEMA
+        .when_equivalent(&axis_tag, &tag, || convert(axis.normalize(value)));
 
-        axis_tag != user_coord.0
-      }) {
-        *coord = convert(axis.normalize(user_coord.1));
+      match mapped {
+        Some(normalized) => *coord = normalized,
+        None => {}
       }
     }
-  };
+  }
 
   Ok(())
 }

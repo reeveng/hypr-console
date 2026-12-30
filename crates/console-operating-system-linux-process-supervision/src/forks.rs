@@ -28,7 +28,11 @@
 //! number of the process at its head, and that number cannot be handed to
 //! anybody else while the head is unreaped. So [`Forked::wait`] waits for the
 //! head to end without reaping it, ends what is left in its group, and only
-//! then reaps -- and nothing else here signals a group at all.
+//! then reaps. If inspection or reaping reports ECHILD, the guard has lost
+//! ownership. Later polls return that error and drop sends no signal.
+//! During cancellation an interrupted or temporarily unavailable group stop
+//! gets one immediate retry. A persistent failure is logged and bounded
+//! cleanup of the leader still runs. Descendants may survive that failure.
 //!
 //! **Asking twice is insisting.** An interrupt asks with SIGTERM, which a
 //! program can meet by finishing what it was writing. A program that is
@@ -41,6 +45,9 @@
 //! shares one inode, the comparison always agrees, and an interrupt is as good
 //! as the pid it carries -- which is what every `kill` before pidfds was.
 
+mod lifecycle;
+
+use lifecycle::{Cleanup, Group, Phase};
 use std::cmp::Ordering;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
@@ -57,7 +64,7 @@ use rustix::process::{
 };
 
 use super::{COMMAND_TIMEOUT, ProcessHandle, ProcessSignals, wait_for_exit};
-use crate::Effect;
+use crate::{Effect, Exit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProcessIdentity {
@@ -67,16 +74,15 @@ pub struct ProcessIdentity {
 
 #[derive(Debug)]
 pub struct Forked {
-  child: Child,
-  descriptor: OwnedFd,
+  group: ProcessGroup,
   identity: ProcessIdentity,
-  state: State,
+  phase: Phase,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum State {
-  Running,
-  Reaped(ExitStatus),
+#[derive(Debug)]
+struct ProcessGroup {
+  child: Child,
+  descriptor: OwnedFd,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,14 +113,12 @@ pub(super) fn start_fork(command: &mut Command) -> io::Result<Forked> {
 
   match named {
     Ok((descriptor, inode)) => Ok(Forked {
-      child,
-      descriptor,
+      group: ProcessGroup { child, descriptor },
       identity: ProcessIdentity { process, inode },
-      state: State::Running,
+      phase: Phase::Running,
     }),
     Err(fault) => {
-      let Ok(()) = end_the_group(process);
-      let Ok(()) = super::kill_and_reap(&mut child);
+      let Ok(()) = Phase::Running.cancel().run(&mut child);
 
       Err(io::Error::from(fault))
     }
@@ -127,7 +131,7 @@ impl Forked {
   }
 
   pub fn cancellation(&self) -> io::Result<ProcessHandle> {
-    let descriptor = self.descriptor.try_clone()?;
+    let descriptor = self.group.descriptor.try_clone()?;
     Ok(ProcessHandle {
       number: self.identity.process.as_raw_nonzero(),
       descriptor,
@@ -135,59 +139,73 @@ impl Forked {
   }
 
   pub fn take_stdout(&mut self) -> Result<Option<ChildStdout>, Never> {
-    Ok(self.child.stdout.take())
+    Ok(self.group.child.stdout.take())
   }
 
   pub fn take_stderr(&mut self) -> Result<Option<ChildStderr>, Never> {
-    Ok(self.child.stderr.take())
+    Ok(self.group.child.stderr.take())
   }
 
   #[must_use = "this effect does nothing until it is run"]
   pub fn wait<TimeSource: Clock>(&mut self) -> impl Effect<ExitStatus, io::Error, TimeSource> {
     move |clock: &mut TimeSource| {
-      drop(self.child.stdin.take());
+      drop(self.group.child.stdin.take());
 
       wait_for_exit(self, COMMAND_TIMEOUT, Self::try_wait, clock)
     }
   }
 
   pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-    match self.state {
-      State::Reaped(status) => return Ok(Some(status)),
-      State::Running => {}
-    }
+    self.phase.poll().run(&mut self.group)
+  }
+}
 
+impl Group for ProcessGroup {
+  fn inspect(&mut self) -> io::Result<Exit> {
     let ended = waitid(
       WaitId::PidFd(self.descriptor.as_fd()),
       WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG,
     );
 
     match ended {
-      Ok(Some(_ended)) => self.reap_group().map(Some),
-      Ok(None) | Err(Errno::INTR) => Ok(None),
+      Ok(Some(_ended)) => Ok(Exit::Exited),
+      Ok(None) | Err(Errno::INTR) => Ok(Exit::Pending),
       Err(fault) => Err(io::Error::from(fault)),
     }
   }
 
-  fn reap_group(&mut self) -> io::Result<ExitStatus> {
-    let Ok(()) = end_the_group(self.identity.process);
+  fn reap(&mut self) -> io::Result<ExitStatus> {
     let exited = self.child.try_wait()?;
-    let status =
-      exited.ok_or_else(|| io::Error::other("the exited fork was not ready to reap"))?;
-    self.state = State::Reaped(status);
-    Ok(status)
+    exited.ok_or_else(|| io::Error::other("the exited fork was not ready to reap"))
+  }
+}
+
+impl Cleanup for ProcessGroup {
+  fn stop_group(&mut self) -> io::Result<()> {
+    self.child.stop_group()
+  }
+
+  fn abandon(&mut self) -> Result<(), Never> {
+    self.child.abandon()
+  }
+}
+
+impl Cleanup for Child {
+  fn stop_group(&mut self) -> io::Result<()> {
+    match kill_process_group(Pid::from_child(self), Signal::KILL) {
+      Ok(()) | Err(Errno::SRCH) => Ok(()),
+      Err(fault) => Err(io::Error::from(fault)),
+    }
+  }
+
+  fn abandon(&mut self) -> Result<(), Never> {
+    super::kill_and_reap(self)
   }
 }
 
 impl Drop for Forked {
   fn drop(&mut self) {
-    match self.state {
-      State::Reaped(_) => {}
-      State::Running => {
-        let Ok(()) = end_the_group(self.identity.process);
-        let Ok(()) = super::kill_and_reap(&mut self.child);
-      }
-    }
+    let Ok(()) = self.phase.cancel().run(&mut self.group);
   }
 }
 
@@ -240,16 +258,6 @@ impl ProcessIdentity {
   }
 }
 
-fn end_the_group(head: Pid) -> Result<(), Never> {
-  match kill_process_group(head, Signal::KILL) {
-    Ok(()) => {}
-    Err(Errno::SRCH) => return Ok(()),
-    Err(fault) => console_core_logging::warn!("could not stop process group {head:?}: {fault}"),
-  }
-
-  Ok(())
-}
-
 #[cfg(test)]
 mod tests {
   use console_core_bounded_reads::{Line, LineEnding};
@@ -267,18 +275,10 @@ mod tests {
 
   type Failure = Box<dyn Error>;
 
-  #[cfg_attr(
-    dylint_lib = "explicit082_no_built_shell_line",
-    expect(
-      explicit082_no_built_shell_line,
-      reason = "the test fixture passes a complete shell program written by the test"
-    )
-  )]
-  fn saying(script: &str) -> Result<Command, Never> {
+  fn shell_fixture() -> Result<Command, Never> {
     let Ok(mut command) = Program::Sh.command();
 
     command
-      .args(["-c", script])
       .stdin(Stdio::null())
       .stdout(Stdio::piped())
       .stderr(Stdio::null());
@@ -320,7 +320,8 @@ mod tests {
 
   #[test]
   fn an_interrupted_fork_ends_of_the_signal_it_was_asked_with() -> Result<(), Failure> {
-    let Ok(mut command) = saying("echo up; exec sleep 600");
+    let Ok(mut command) = shell_fixture();
+    command.args(["-c", "echo up; exec sleep 600"]);
     let mut fork = crate::Effect::run(forked(), &mut command)?;
     let up = first_line(&mut fork)?;
     let Ok(identity) = fork.identity();
@@ -340,7 +341,8 @@ mod tests {
 
   #[test]
   fn what_a_fork_started_is_ended_when_it_ends() -> Result<(), Failure> {
-    let Ok(mut command) = saying("sleep 600 & echo $!");
+    let Ok(mut command) = shell_fixture();
+    command.args(["-c", "sleep 600 & echo $!"]);
     let mut fork = crate::Effect::run(forked(), &mut command)?;
     let left = first_line(&mut fork)?;
     let started = child_pid(&left)?;
@@ -365,7 +367,8 @@ mod tests {
 
   #[test]
   fn dropping_a_fork_ends_it_and_what_it_started() -> Result<(), Failure> {
-    let Ok(mut command) = saying("sleep 600 & echo $!; exec sleep 600");
+    let Ok(mut command) = shell_fixture();
+    command.args(["-c", "sleep 600 & echo $!; exec sleep 600"]);
     let mut fork = crate::Effect::run(forked(), &mut command)?;
     let left = first_line(&mut fork)?;
     let Ok(identity) = fork.identity();
@@ -389,7 +392,8 @@ mod tests {
 
   #[test]
   fn a_fork_that_will_not_be_asked_is_ended_when_it_is_asked_again() -> Result<(), Failure> {
-    let Ok(mut command) = saying("trap '' TERM; echo up; exec sleep 600");
+    let Ok(mut command) = shell_fixture();
+    command.args(["-c", "trap '' TERM; echo up; exec sleep 600"]);
     let mut fork = crate::Effect::run(forked(), &mut command)?;
     let _up = first_line(&mut fork)?;
     let Ok(identity) = fork.identity();
@@ -416,7 +420,8 @@ mod tests {
 
   #[test]
   fn an_identity_reaches_only_the_process_it_was_written_down_for() -> Result<(), Failure> {
-    let Ok(mut command) = saying("echo up; exec sleep 600");
+    let Ok(mut command) = shell_fixture();
+    command.args(["-c", "echo up; exec sleep 600"]);
     let mut fork = crate::Effect::run(forked(), &mut command)?;
     let _up = first_line(&mut fork)?;
     let Ok(identity) = fork.identity();

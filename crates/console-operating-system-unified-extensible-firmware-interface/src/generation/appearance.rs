@@ -58,7 +58,7 @@ impl Settings {
 
 impl<S: SessionFiles> Session<'_, S> {
   pub(super) fn restore_appearance(&mut self) -> Result<(), Never> {
-    match self.configuration.appearance() {
+    match self.runtime.configuration.appearance() {
       Ok(value) => value.apply(),
       Err(fault) => {
         let Ok(()) = line(format_args!("Using default display settings ({fault})"));
@@ -67,8 +67,10 @@ impl<S: SessionFiles> Session<'_, S> {
     }
   }
 
+  #[doc = "Preview immediately, then restore confirmed settings if publication fails."]
   pub(super) fn change_display(&mut self, change: DisplayChange) -> Result<(), Never> {
     let next = match self
+      .runtime
       .configuration
       .appearance()
       .and_then(|current| current.change(change))
@@ -78,14 +80,33 @@ impl<S: SessionFiles> Session<'_, S> {
       Err(fault) => return line(format_args!("Display preferences unavailable ({fault})")),
     };
 
-    match self.configuration.set_appearance(next) {
-      Ok(()) => {
-        let Ok(()) = next.apply();
-        let Ok(()) = launcher(self.state.calculator);
-        let Ok([size, intensity]) = next.bytes();
-        line(format_args!("Text {size}x | Intensity {intensity}%"))
+    let Ok(()) = next.apply();
+    let Ok(()) = launcher(self.runtime.state.calculator);
+    let Ok([size, intensity]) = next.bytes();
+    let message = format_args!("Text {size}x | Intensity {intensity}%");
+    let Ok(()) = FirmwareDisplay::run(display::print(message));
+
+    match &mut self.viewer {
+      Some(viewer) => {
+        let Ok(()) = viewer.publish();
       }
-      Err(fault) => line(format_args!("Display preferences unconfirmed ({fault})")),
+      None => {}
+    }
+
+    match self.runtime.configuration.set_appearance(next) {
+      Ok(()) => Ok(()),
+      Err(fault) => {
+        match &mut self.viewer {
+          Some(viewer) => {
+            let Ok(()) = viewer.begin();
+          }
+          None => {}
+        }
+
+        let Ok(()) = self.restore_appearance();
+        let Ok(()) = launcher(self.runtime.state.calculator);
+        line(format_args!("Display preferences unconfirmed ({fault})"))
+      }
     }
   }
 }

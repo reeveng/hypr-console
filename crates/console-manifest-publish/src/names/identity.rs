@@ -131,11 +131,15 @@ fn collect_identities(
   Ok((names, missing))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, console_core_words::Words)]
 enum Probe {
+  #[words(label = "the local account name")]
   Account,
+  #[words(label = "the local hostname")]
   Hostname,
+  #[words(label = "the configured Git name")]
   GitName,
+  #[words(label = "the configured Git email")]
   GitEmail,
 }
 
@@ -152,15 +156,6 @@ fn read(
 }
 
 impl Probe {
-  fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Account => "the local account name",
-      Self::Hostname => "the local hostname",
-      Self::GitName => "the configured Git name",
-      Self::GitEmail => "the configured Git email",
-    })
-  }
-
   fn command_of(self) -> Result<(Program, &'static [&'static str]), Never> {
     Ok(match self {
       Self::Account => (Program::Id, &["-un"]),

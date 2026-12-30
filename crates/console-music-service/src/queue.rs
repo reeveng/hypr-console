@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_state_machine::{
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition,
+};
 pub(crate) use console_music_client::queue::{
   ENQUEUE, GET, INTERFACE, JUMP, Placement, REMOVE, path, uri,
 };
@@ -30,7 +32,17 @@ impl EffectDependencies for Effect {
 
 pub(crate) struct PlaybackQueue;
 
-impl Machine for PlaybackQueue {
+#[doc = "Owner = the playlist owns its cursor"]
+#[doc = "Lifetime = 1 turn per queue edit"]
+#[doc = "Cost = 1 playback start per edit"]
+#[doc = "Failure = leave playback unchanged for an invalid position"]
+#[doc = "Recovery = accept a later valid edit"]
+#[doc = "Late events = serialize edits at the current cursor"]
+#[doc = "Authorize Initialize by player -> none"]
+#[doc = "Authorize Insert by queue controller -> Start"]
+#[doc = "Authorize Jump by queue controller -> Start"]
+#[doc = "Authorize Remove by queue controller -> Start"]
+impl SingleEffectMachine for PlaybackQueue {
   type Input = ();
   type State = Playlist;
   type Request = Request;
@@ -39,27 +51,32 @@ impl Machine for PlaybackQueue {
   fn initialize(
     _: &(),
     previous: Option<Playlist>,
-    _: &mut Queue<Effect>,
-  ) -> Result<Playlist, Never> {
-    Ok(match previous {
+  ) -> Result<SingleTransition<Playlist, Effect>, Never> {
+    let state = match previous {
       Some(list) => list,
       None => Playlist::default(),
+    };
+
+    Ok(SingleTransition {
+      state,
+      effect: None,
     })
   }
 
   fn handle(
     mut list: Playlist,
     request: Request,
-    effects: &mut Queue<Effect>,
-  ) -> Result<Playlist, Never> {
+  ) -> Result<SingleTransition<Playlist, Effect>, Never> {
     let Ok(moved) = apply_request(&mut list, request);
+    let effect = match moved {
+      Moved::Yes => Some(Effect::Start),
+      Moved::No => None,
+    };
 
-    match moved {
-      Moved::Yes => effects.offer(Effect::Start)?,
-      Moved::No => {}
-    }
-
-    Ok(list)
+    Ok(SingleTransition {
+      state: list,
+      effect,
+    })
   }
 }
 
@@ -72,5 +89,42 @@ fn apply_request(list: &mut Playlist, request: Request) -> Result<Moved, Never> 
 
       Ok(Moved::No)
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::path::Path;
+
+  #[test]
+  fn editing_the_queue_only_starts_playback_when_requested_by_the_playlist() {
+    let Ok(initial) = PlaybackQueue::initialize(&(), None);
+    let mut list = initial.state;
+    let insert = |name| Request::Insert {
+      path: PathBuf::from(name),
+      placement: Placement::Last,
+    };
+    assert_eq!(
+      PlaybackQueue::apply_to(&mut list, insert("first")),
+      Ok(Some(Effect::Start))
+    );
+    assert_eq!(PlaybackQueue::apply_to(&mut list, insert("next")), Ok(None));
+    assert_eq!(
+      PlaybackQueue::apply_to(&mut list, Request::Jump(2)),
+      Ok(None)
+    );
+    assert_eq!(list.song(), Ok(Some(Path::new("first"))));
+    assert_eq!(
+      PlaybackQueue::apply_to(&mut list, Request::Jump(1)),
+      Ok(Some(Effect::Start))
+    );
+    assert_eq!(
+      PlaybackQueue::apply_to(&mut list, Request::Remove(0)),
+      Ok(None)
+    );
+    let Ok(restored) = PlaybackQueue::initialize(&(), Some(list));
+    assert_eq!(restored.effect, None);
+    assert_eq!(restored.state.song(), Ok(Some(Path::new("next"))));
   }
 }

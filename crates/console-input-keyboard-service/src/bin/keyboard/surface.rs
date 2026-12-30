@@ -59,9 +59,9 @@
 use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
-use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+use console_core_state_machine::SingleEffectMachine;
 use console_operating_system::wayland::buffer::{
   PaintScratch, PaintStart, PreparedFrame, ShmBuffer,
 };
@@ -96,12 +96,9 @@ use protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_sur
 
 pub const NAMESPACE: &str = "console-keyboard";
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum PointerEvent {
-  Down { x: f64, y: f64 },
-  Moved { x: f64, y: f64 },
-  Up,
-}
+#[path = "surface/pointer.rs"]
+mod pointer;
+pub use pointer::PointerEvent;
 
 pub struct Screen {
   connection: Connection,
@@ -121,8 +118,7 @@ pub struct Board {
   closed: Closed,
   pub typing: Option<zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1>,
   pub pointer_events: Vec<PointerEvent>,
-  pointer_at: (f64, f64),
-  pointer_button: PointerButton,
+  pointer: pointer::State,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,15 +131,6 @@ pub enum Showing {
 pub enum Closed {
   Yes,
   No,
-}
-
-impl From<bool> for Closed {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::Yes,
-      false => Self::No,
-    }
-  }
 }
 
 struct Up {
@@ -342,7 +329,7 @@ impl Screen {
 
     let Ok(()) = up.destroy();
     self.board.pointer_events.clear();
-    self.board.pointer_button = PointerButton::Released;
+    let Ok(_) = self.board.pointer.observe(pointer::Request::Hide);
     self.board.frames.scratch = PaintScratch::default();
 
     Ok(())
@@ -715,8 +702,7 @@ fn bind_board(
     closed: Closed::No,
     typing,
     pointer_events: Vec::new(),
-    pointer_at: (0.0, 0.0),
-    pointer_button: PointerButton::Released,
+    pointer: pointer::State::default(),
   })
 }
 
@@ -853,10 +839,13 @@ impl Board {
 
   fn prepared_target(&self, prepared: &PreparedFrame) -> Result<Option<(&Up, Target)>, Never> {
     let Ok(target) = self.target();
-    let matched = target.reject(|candidate| {
+    let matched = target.and_then(|candidate| {
       let Ok(equality) = same_size(candidate.device, prepared);
 
-      equality != Equality::Equal
+      match equality {
+        Equality::Equal => Some(candidate),
+        Equality::Unequal => None,
+      }
     });
 
     Ok(self.up.as_ref().zip(matched))
@@ -948,10 +937,15 @@ impl HandleEvent<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Board {
     _held: &(),
     _hand: &QueueHandle<Self>,
   ) -> EventResult {
-    let up = match board.up.as_mut().reject(|current| &current.layer != layer) {
+    let up = match board.up.as_mut() {
       Some(current) => current,
       None => return Ok(()),
     };
+
+    match Equality::from(&up.layer == layer) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(()),
+    }
 
     let Ok(heard) = console_operating_system::wayland::heard::layer_surface(event);
 
@@ -988,11 +982,18 @@ impl HandleEvent<wl_surface::WlSurface, ()> for Board {
 
     match heard {
       console_operating_system::wayland::heard::Surface::PreferredBufferScale { factor } => {
-        let integer_surface = board
-          .up
-          .as_ref()
-          .reject(|up| up.fractional.is_some())
-          .map(|up| &up.surface);
+        let integer_surface = match &board.up {
+          Some(Up {
+            surface: integer,
+            fractional: None,
+            ..
+          }) => Some(integer),
+          Some(Up {
+            fractional: Some(_),
+            ..
+          })
+          | None => None,
+        };
 
         match Equality::from(integer_surface == Some(surface)) {
           Equality::Equal => {
@@ -1162,87 +1163,32 @@ impl HandleEvent<wl_pointer::WlPointer, ()> for Board {
     _held: &(),
     _hand: &QueueHandle<Self>,
   ) -> EventResult {
+    use console_operating_system::wayland::heard::Pointer;
+    use pointer::Request;
+
     let Ok(heard) = console_operating_system::wayland::heard::pointer(event);
-
-    match heard {
-      console_operating_system::wayland::heard::Pointer::Enter {
+    let request = match heard {
+      Pointer::Enter {
         surface_x,
         surface_y,
         ..
-      } => {
-        board.pointer_at = (surface_x, surface_y);
-      }
-      console_operating_system::wayland::heard::Pointer::Motion {
+      } => Request::Enter(surface_x, surface_y),
+      Pointer::Motion {
         surface_x,
         surface_y,
         ..
-      } => {
-        return board.move_pointer((surface_x, surface_y));
-      }
-      console_operating_system::wayland::heard::Pointer::Button { state, .. } => {
-        let button = PointerButton::from(matches!(
-          state,
-          client::WEnum::Value(wl_pointer::ButtonState::Pressed)
-        ));
-
-        return board.button_changed(button);
-      }
-      console_operating_system::wayland::heard::Pointer::Leave { .. } => {
-        return board.leave_pointer();
-      }
-      console_operating_system::wayland::heard::Pointer::Axis { .. }
-      | console_operating_system::wayland::heard::Pointer::Other => {}
-    }
+      } => Request::Move(surface_x, surface_y),
+      Pointer::Button { state, .. } => match state {
+        client::WEnum::Value(wl_pointer::ButtonState::Pressed) => Request::Press,
+        client::WEnum::Value(_) | client::WEnum::Unknown(_) => Request::Release,
+      },
+      Pointer::Leave { .. } => Request::Leave,
+      Pointer::Axis { .. } | Pointer::Other => return Ok(()),
+    };
+    let Ok(delivery) = board.pointer.observe(request);
+    board.pointer_events.extend(delivery);
 
     Ok(())
-  }
-}
-
-impl Board {
-  fn move_pointer(&mut self, position: (f64, f64)) -> Result<(), Never> {
-    self.pointer_at = position;
-
-    match self.pointer_button {
-      PointerButton::Pressed => {
-        let (x, y) = position;
-        self.pointer_events.push(PointerEvent::Moved { x, y });
-      }
-      PointerButton::Released => {}
-    }
-
-    Ok(())
-  }
-
-  fn button_changed(&mut self, button: PointerButton) -> Result<(), Never> {
-    self.pointer_button = button;
-    let (x, y) = self.pointer_at;
-    self.pointer_events.push(match self.pointer_button {
-      PointerButton::Pressed => PointerEvent::Down { x, y },
-      PointerButton::Released => PointerEvent::Up,
-    });
-
-    Ok(())
-  }
-
-  fn leave_pointer(&mut self) -> Result<(), Never> {
-    match self.pointer_button {
-      PointerButton::Pressed => self.button_changed(PointerButton::Released),
-      PointerButton::Released => Ok(()),
-    }
-  }
-}
-
-enum PointerButton {
-  Pressed,
-  Released,
-}
-
-impl ::core::convert::From<bool> for PointerButton {
-  fn from(pressed: bool) -> Self {
-    match pressed {
-      true => Self::Pressed,
-      false => Self::Released,
-    }
   }
 }
 

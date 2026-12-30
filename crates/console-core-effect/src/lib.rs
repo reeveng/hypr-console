@@ -16,6 +16,10 @@
 //! when release can also fail. Hosted `AsyncLayer` constructors share the
 //! runtime's scope, so their finalizers run after the children stop.
 //!
+//! A [`stream::pump`] drives a [`pull::Pull`] into a [`sink::Sink`] for a
+//! bounded turn. Use [`transaction::atomic`] to stage local updates before
+//! committing a machine's state. Run external work after commit.
+//!
 //! The `host` feature adds reusable async recipes, scoped children, and a
 //! runtime clock. A pipeline can set one inherited concurrency limit for
 //! multiple collections. Each collection admits work as slots free up and
@@ -45,15 +49,19 @@
 
 pub use console_core_failures::{Audience, Classification, Classified, Recovery};
 
-pub mod budget;
-mod iteration;
+pub use console_core_effect_context::service_bundle;
 pub mod portable;
-mod supervisor;
-pub use console_core_reconnect::{Wait, retry_scheduled};
-pub use iteration::{Step, iterate_effect};
-pub use supervisor::{StopReason, Supervisor, Worker, WorkerEvent};
+pub use console_core_effect_iteration::{Step, iterate_effect, iterate_effect_with};
+pub use console_core_effect_supervisor::{StopReason, Supervisor, Worker, WorkerEvent};
 
-pub use console_core_schedules::Schedule;
+pub mod reconnect {
+  pub use console_core_effect_reconnect::*;
+}
+
+pub use reconnect::{Wait, retry_scheduled};
+
+pub use console_core_schedules::{Policy, Schedule};
+
 pub use console_program_lifetime::layer::{Context, Layer, Merged};
 #[cfg(feature = "host")]
 pub use console_program_lifetime::threads::{Fiber, Scope, ScopeStatus};
@@ -62,9 +70,22 @@ pub use console_program_lifetime::{Cause, Defect, Exit, Resource, acquire_releas
 pub use console_waiting::clock::{Clock, LiveClock, TestClock};
 
 #[cfg(feature = "host")]
-extern crate std;
-
-#[cfg(feature = "host")]
-pub mod async_effect;
-#[cfg(feature = "host")]
 pub use async_effect::{AsyncLayer, Concurrency, Effect, Runtime};
+
+mod platform_services;
+pub use platform_services::*;
+
+mod observation;
+pub use observation::*;
+
+mod time_and_recovery;
+pub use time_and_recovery::*;
+
+mod channels;
+pub use channels::*;
+
+mod resources;
+pub use resources::*;
+
+mod execution;
+pub use execution::*;

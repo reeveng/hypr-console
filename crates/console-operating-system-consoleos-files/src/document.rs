@@ -2,7 +2,7 @@
 //! also the logical save ID. The sole outstanding operation may be retried
 //! until another replacement is published, even across a service restart.
 
-use super::{BlockDevice, Configuration, Error, File};
+use super::{BlockSynchronization, BlockWriting, Configuration, Error, File};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Revision {
@@ -16,9 +16,11 @@ pub enum Receipt {
   Recovered,
 }
 
-pub trait Documents {
+pub trait DocumentReading {
   fn reopen(&mut self) -> Result<Option<Revision>, Error>;
+}
 
+pub trait DocumentWriting {
   fn save(&mut self, edit: Revision) -> Result<Receipt, Error>;
 }
 
@@ -30,17 +32,17 @@ impl Revision {
   }
 
   pub fn contents(&self) -> Result<&str, Error> {
-    let mut parts = self.text.splitn(2, |byte| *byte == 0);
-    let text = parts.next().ok_or(Error::InvalidData)?;
-    let padding = parts.next();
-    let printable = text.iter().all(|byte| matches!(byte, 10 | 32..=126));
-    printable.then_some(()).ok_or(Error::InvalidData)?;
-    padding
-      .is_none_or(|rest| rest.iter().all(|byte| *byte == 0))
-      .then_some(())
-      .ok_or(Error::InvalidData)?;
+    let field = core::str::from_utf8(&self.text).map_err(|_| Error::InvalidData)?;
+    let text = field.trim_end_matches('\0');
 
-    core::str::from_utf8(text).map_err(|_| Error::InvalidData)
+    for byte in text.bytes() {
+      match byte {
+        b'\n' | b' '..=b'~' => {}
+        _ => return Err(Error::InvalidData),
+      }
+    }
+
+    Ok(text)
   }
 
   fn decide(self, base: Option<Self>) -> Result<Receipt, Error> {
@@ -58,10 +60,10 @@ impl Revision {
   }
 }
 
-impl<D: BlockDevice> Documents for Configuration<D> {
+impl<D> DocumentReading for Configuration<D> {
   fn reopen(&mut self) -> Result<Option<Revision>, Error> {
     let sequence = self.revision()?;
-    let stored = self.read()?;
+    let stored = self.confirmed()?;
 
     match (sequence, stored) {
       (Some(number), Some(text)) => Revision::checked(number, text).map(Some),
@@ -69,7 +71,9 @@ impl<D: BlockDevice> Documents for Configuration<D> {
       (None, Some(_)) | (Some(_), None) => Err(Error::InvalidData),
     }
   }
+}
 
+impl<D: BlockWriting + BlockSynchronization> DocumentWriting for Configuration<D> {
   fn save(&mut self, edit: Revision) -> Result<Receipt, Error> {
     let base = self.reopen()?;
     let outcome = edit.decide(base)?;
@@ -145,6 +149,18 @@ impl EffectDependencies for Action {
   }
 }
 
+#[doc = "Owner = The document session owns the edit and one pending write attempt."]
+#[doc = "Lifetime = 1 prompt through denial, restart or settlement of its write"]
+#[doc = "Cost = 1 pending edit and at most one action per event"]
+#[doc = "Failure = A failed write or exhausted attempt counter reports failure without confirming the edit."]
+#[doc = "Recovery = Restarting a write requests fresh consent before another attempt."]
+#[doc = "Late events = Only a reply for the current attempt can settle the write."]
+#[doc = "Authorize Initialize by document session -> none"]
+#[doc = "Authorize Request by editor -> Prompt"]
+#[doc = "Authorize AllowOnce by prompted user -> Write, Failed"]
+#[doc = "Authorize Deny by prompted user -> Denied"]
+#[doc = "Authorize Restart by storage supervisor -> Prompt"]
+#[doc = "Authorize Reply by write attempt -> Confirm, Failed"]
 impl SingleEffectMachine for Save {
   type Input = ();
   type State = Self;
@@ -270,6 +286,26 @@ mod tests {
     phase: Phase::Pending(CURRENT),
     ..EDITING
   };
+
+  #[test]
+  fn only_trailing_zeroes_are_padding_in_a_document() -> Result<(), Error> {
+    let mut edit = Revision {
+      text: [0; 64],
+      ..EDIT
+    };
+    assert_eq!(edit.contents(), Ok(""));
+    let prefix = edit.text.first_chunk_mut::<3>().ok_or(Error::Full)?;
+    *prefix = *b" ~\n";
+    assert_eq!(edit.contents(), Ok(" ~\n"));
+
+    for invalid in [*b"x\0y", *b"x\ty", *b"x\x7fy", *b"x\xffy", *b"x\xc3\xa9"] {
+      let start = edit.text.first_chunk_mut::<3>().ok_or(Error::Full)?;
+      *start = invalid;
+      assert_eq!(edit.contents(), Err(Error::InvalidData));
+    }
+
+    Ok(())
+  }
 
   #[test]
   fn every_phase_accepts_only_its_own_events() {

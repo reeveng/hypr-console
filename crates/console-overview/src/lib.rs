@@ -551,43 +551,59 @@ pub fn dropped(overview: &Overview, moving: &str, at: Point<f64>) -> Result<Drop
     None => return Ok(Drop::Back),
   };
 
-  for card in &overview.cards {
+  let marker = overview.cards.iter().find_map(|card| {
     let Ok(target) = marker_drop(card, moving, at);
+    target
+  });
 
-    match target {
-      Some(placement) => return Ok(placement),
-      None => {}
-    }
+  match marker {
+    Some(placement) => Ok(placement),
+    None => drop_at(overview, moving, source, at),
   }
+}
 
+fn drop_at(
+  overview: &Overview,
+  moving: &str,
+  source: Target,
+  at: Point<f64>,
+) -> Result<Drop, Never> {
   let Ok(landed) = hit(overview, at);
 
-  let target = match landed {
-    Hit::Close => return Ok(Drop::Close),
-    Hit::None => return Ok(Drop::Back),
-    Hit::Card(target) => target,
+  match landed {
+    Hit::Close => Ok(Drop::Close),
+    Hit::None => Ok(Drop::Back),
+    Hit::Card(target) => target.drop_from(source),
     Hit::Tile { address, frame, .. } => {
       let Ok(side) = Side::nearest(frame, at);
-
-      return dropped_for_tile(moving, address, side);
+      dropped_for_tile(moving, address, side)
     }
-    Hit::Divider(_) => match overview
-      .cards
-      .iter()
-      .find(|card| card.frame.holds(at) == Ok(Holds::Yes))
-    {
-      Some(card) => card.target,
-      None => return Ok(Drop::Back),
-    },
-  };
+    Hit::Divider(_) => divider_drop(overview, source, at),
+  }
+}
 
-  Ok(match target {
-    Target::New => Drop::New,
-    Target::Place(id) => match Equality::from(source == target) {
-      Equality::Equal => Drop::Back,
-      Equality::Unequal => Drop::Onto(id),
-    },
-  })
+fn divider_drop(overview: &Overview, source: Target, at: Point<f64>) -> Result<Drop, Never> {
+  let containing = overview
+    .cards
+    .iter()
+    .find(|card| card.frame.holds(at) == Ok(Holds::Yes));
+
+  match containing {
+    Some(card) => card.target.drop_from(source),
+    None => Ok(Drop::Back),
+  }
+}
+
+impl Target {
+  fn drop_from(self, source: Target) -> Result<Drop, Never> {
+    Ok(match self {
+      Target::New => Drop::New,
+      Target::Place(id) => match Equality::from(source == self) {
+        Equality::Equal => Drop::Back,
+        Equality::Unequal => Drop::Onto(id),
+      },
+    })
+  }
 }
 
 fn dropped_for_tile(moving: &str, address: String, side: Side) -> Result<Drop, Never> {
@@ -711,22 +727,7 @@ pub fn carried(address: &str, drop: Drop) -> Result<Option<Script>, Never> {
       side,
       below,
     } => {
-      let Ok(direction) = side.direction();
-      let mut operations = vec![Operation::PlaceBeside {
-        address,
-        anchor: &window,
-        side: direction,
-      }];
-
-      for stacked in below.iter().rev() {
-        operations.push(Operation::PlaceBeside {
-          address: stacked,
-          anchor: &window,
-          side: Direction::Down,
-        });
-      }
-
-      Script::operations(&operations)
+      return place_beside(address, &window, side, &below);
     }
     Drop::New => Script::operations(&[Operation::ChangeWindow {
       address,
@@ -740,6 +741,30 @@ pub fn carried(address: &str, drop: Drop) -> Result<Option<Script>, Never> {
   };
 
   script.map(Some)
+}
+
+fn place_beside(
+  address: &str,
+  window: &String,
+  side: Side,
+  below: &[String],
+) -> Result<Option<Script>, Never> {
+  let Ok(direction) = side.direction();
+  let mut operations = vec![Operation::PlaceBeside {
+    address,
+    anchor: window,
+    side: direction,
+  }];
+
+  for stacked in below.iter().rev() {
+    operations.push(Operation::PlaceBeside {
+      address: stacked,
+      anchor: window,
+      side: Direction::Down,
+    });
+  }
+
+  Script::operations(&operations).map(Some)
 }
 
 pub fn resized(overview: &Overview, divider: &Divider, stroke: Stroke) -> Result<Script, Never> {
@@ -890,118 +915,114 @@ fn untouched(key: Key) -> Result<(Choosing, Chose), Never> {
 
 fn browse(overview: &Overview, at: u32, key: Key) -> Result<(Choosing, Chose), Never> {
   let Ok(windows) = every_window(overview);
-  let Ok(ring) = Ring::of(&windows);
-
-  let (ring_3, here) = match ring {
-    Some(ring_2) => {
-      let Ok(here) = ring_2.at(at);
-
-      (ring_2, here)
-    }
+  let Ok(available) = Ring::of(&windows);
+  let ring = match available {
+    Some(value) => value,
     None => {
-      return Ok(match key {
-        Key::Back => (Choosing::Untouched, Chose::PutAway),
-        Key::Left | Key::Right | Key::Up | Key::Down | Key::Choose | Key::More => {
-          (Choosing::Untouched, Chose::Stay)
-        }
-      });
+      let Ok((_, action)) = untouched(key);
+      return Ok((Choosing::Untouched, action));
     }
   };
-
+  let Ok(here) = ring.at(at);
   let Ok(position) = index(here);
-  let standing = windows.get(position);
 
+  match key {
+    Key::Left => browse_step(ring, here, Step::Back),
+    Key::Right => browse_step(ring, here, Step::Forward),
+    Key::Back | Key::Up | Key::Down | Key::Choose | Key::More => {
+      window_action(windows.get(position), here, key)
+    }
+  }
+}
+
+fn browse_step(ring: Ring, here: u32, step: Step) -> Result<(Choosing, Chose), Never> {
+  let Ok(next) = ring.step(here, step);
+  Ok((Choosing::Window(next), Chose::Stay))
+}
+
+fn window_action(
+  standing: Option<&Standing>,
+  here: u32,
+  key: Key,
+) -> Result<(Choosing, Chose), Never> {
   Ok(match (key, standing) {
-    (Key::Left, _) => {
-      let Ok(before) = ring_3.step(here, Step::Back);
-
-      (Choosing::Window(before), Chose::Stay)
-    }
-    (Key::Right, _) => {
-      let Ok(after) = ring_3.step(here, Step::Forward);
-
-      (Choosing::Window(after), Chose::Stay)
-    }
     (Key::Back, _) => (Choosing::Window(here), Chose::PutAway),
-    (Key::Choose, Some(standing_2)) => {
+    (Key::Choose, Some(selected)) => {
       let target = Hit::Tile {
-        address: standing_2.tile.address.clone(),
-        from: standing_2.place,
-        frame: standing_2.tile.frame,
+        address: selected.tile.address.clone(),
+        from: selected.place,
+        frame: selected.tile.frame,
       };
       let Ok(went) = activate(console_draw_surface::Activation::Focused, Some(&target));
 
       (Choosing::Window(here), went)
     }
-    (Key::More, Some(standing_3)) => (
+    (Key::More, Some(selected)) => (
       Choosing::Carrying(Carried {
-        address: standing_3.tile.address.clone(),
-        from: standing_3.place,
-        frame: standing_3.tile.frame,
-        aim: Aim::Card(standing_3.card),
-        home: standing_3.card,
+        address: selected.tile.address.clone(),
+        from: selected.place,
+        frame: selected.tile.frame,
+        aim: Aim::Card(selected.card),
+        home: selected.card,
         was: here,
       }),
       Chose::Stay,
     ),
-    (Key::Up | Key::Down, _) | (Key::Choose | Key::More, None) => {
+    (Key::Left | Key::Right | Key::Up | Key::Down, _) | (Key::Choose | Key::More, None) => {
       (Choosing::Window(here), Chose::Stay)
     }
   })
 }
 
 fn carry(overview: &Overview, carried: &Carried, key: Key) -> Result<(Choosing, Chose), Never> {
-  let Ok(cards) = Ring::of(&overview.cards);
-  let aimed = |aim: Aim| {
-    Choosing::Carrying(Carried {
-      aim,
-      ..carried.clone()
-    })
-  };
-
-  Ok(match (key, carried.aim, cards) {
-    (Key::Left, Aim::Card(on), Some(cards_2)) => {
-      let Ok(before) = cards_2.step(on, Step::Back);
-
-      (aimed(Aim::Card(before)), Chose::Stay)
-    }
-    (Key::Right, Aim::Card(on), Some(cards_3)) => {
-      let Ok(after) = cards_3.step(on, Step::Forward);
-
-      (aimed(Aim::Card(after)), Chose::Stay)
-    }
-    (Key::Up, _, _) => (aimed(Aim::Close), Chose::Stay),
-    (Key::Down, Aim::Close, _) => (aimed(Aim::Card(carried.home)), Chose::Stay),
-    (Key::Choose, aim, _) => {
-      let Ok(drop) = aim_dropped(overview, carried, aim);
+  match key {
+    Key::Choose => {
+      let Ok(drop) = aim_dropped(overview, carried, carried.aim);
       let Ok(asked) = carried_to(&carried.address, drop);
 
-      (Choosing::Window(carried.was), asked)
+      Ok((Choosing::Window(carried.was), asked))
     }
-    (Key::Back, _, _) => (Choosing::Window(carried.was), Chose::Stay),
-    (Key::Left | Key::Right, Aim::Close, _)
-    | (Key::Left | Key::Right, Aim::Card(_), None)
-    | (Key::Down, Aim::Card(_), _)
-    | (Key::More, _, _) => (Choosing::Carrying(carried.clone()), Chose::Stay),
-  })
+    Key::Back => Ok((Choosing::Window(carried.was), Chose::Stay)),
+    Key::Left | Key::Right | Key::Up | Key::Down | Key::More => {
+      let Ok(cards) = Ring::of(&overview.cards);
+      let Ok(aim) = carried.aim_at(key, cards);
+      Ok((
+        Choosing::Carrying(Carried {
+          aim,
+          ..carried.clone()
+        }),
+        Chose::Stay,
+      ))
+    }
+  }
+}
+
+impl Carried {
+  fn aim_at(&self, key: Key, cards: Option<Ring>) -> Result<Aim, Never> {
+    match (key, self.aim, cards) {
+      (Key::Left, Aim::Card(on), Some(ring)) => ring.step(on, Step::Back).map(Aim::Card),
+      (Key::Right, Aim::Card(on), Some(ring)) => ring.step(on, Step::Forward).map(Aim::Card),
+      (Key::Up, _, _) => Ok(Aim::Close),
+      (Key::Down, Aim::Close, _) => Ok(Aim::Card(self.home)),
+      (Key::Left | Key::Right, Aim::Close, _)
+      | (Key::Left | Key::Right, Aim::Card(_), None)
+      | (Key::Down, Aim::Card(_), _)
+      | (Key::Choose | Key::Back | Key::More, _, _) => Ok(self.aim),
+    }
+  }
 }
 
 fn aim_dropped(overview: &Overview, carried: &Carried, aim: Aim) -> Result<Drop, Never> {
-  Ok(match aim {
-    Aim::Close => Drop::Close,
-    Aim::Card(on) => {
-      let Ok(position) = index(on);
+  let on = match aim {
+    Aim::Close => return Ok(Drop::Close),
+    Aim::Card(on) => on,
+  };
+  let Ok(position) = index(on);
 
-      match overview.cards.get(position).map(|card| card.target) {
-        Some(Target::New) => Drop::New,
-        Some(Target::Place(id)) => match Equality::from(id == carried.from) {
-          Equality::Equal => Drop::Back,
-          Equality::Unequal => Drop::Onto(id),
-        },
-        None => Drop::Back,
-      }
-    }
-  })
+  match overview.cards.get(position) {
+    Some(card) => card.target.drop_from(Target::Place(carried.from)),
+    None => Ok(Drop::Back),
+  }
 }
 
 fn carried_to(address: &str, drop: Drop) -> Result<Chose, Never> {
@@ -1310,7 +1331,7 @@ fn render_card<'a>(
         color: wearing.soft,
       },
     };
-    let Ok(()) = render_tile(drawn, tile.frame, tile, edge_2, measure, plan);
+    let Ok(()) = render_tile(drawn, (tile.frame, edge_2), tile, measure, plan);
   }
 
   let Ok(handles) = controls(card, drawn);
@@ -1342,9 +1363,8 @@ fn render_panel<'a>(drawn: &Scene<'a>, card: &Card, wearing: &Wearing) -> Result
 
 fn render_tile<'a>(
   drawn: &Scene<'a>,
-  frame: Frame,
+  (frame, edge): (Frame, Edge),
   tile: &Tile,
-  edge: Edge,
   measure: &dyn Measure,
   plan: &mut Painting<'a>,
 ) -> Result<(), Never> {
@@ -1492,12 +1512,14 @@ fn append_moving<'a>(
     Some(tile_2) => {
       let Ok(()) = render_tile(
         drawn,
-        following,
+        (
+          following,
+          Edge::Of {
+            wide: CARD_EDGE,
+            color: wearing.pink,
+          },
+        ),
         tile_2,
-        Edge::Of {
-          wide: CARD_EDGE,
-          color: wearing.pink,
-        },
         measure,
         plan,
       );

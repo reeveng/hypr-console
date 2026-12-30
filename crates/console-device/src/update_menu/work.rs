@@ -71,6 +71,16 @@ impl EffectDependencies for Effect {
 
 struct Menu;
 
+#[doc = "Owner = the update menu owns its current check attempt"]
+#[doc = "Lifetime = 1 turn per menu request"]
+#[doc = "Cost = 1 update check at a time"]
+#[doc = "Failure = show the check failure for the current attempt"]
+#[doc = "Recovery = allow another check after settlement"]
+#[doc = "Late events = accept only the attempt currently being checked"]
+#[doc = "Authorize Initialize by menu owner -> ReadPrevious"]
+#[doc = "Authorize Check by menu user -> Check"]
+#[doc = "Authorize Checked by check worker -> none"]
+#[doc = "Authorize Previous by release reader -> none"]
 impl SingleEffectMachine for Menu {
   type Input = ();
   type State = View;
@@ -101,14 +111,7 @@ impl SingleEffectMachine for Menu {
         selected
       }
       Request::Checked(finished, result) => {
-        match next.check {
-          Check::Checking(attempt) => match Equality::from(attempt == finished) {
-            Equality::Equal => next.check = Check::Ready { attempt, result },
-            Equality::Unequal => {}
-          },
-          Check::Ready { .. } => {}
-        }
-
+        let Ok(()) = next.check.complete(finished, result);
         None
       }
       Request::Previous(status) => {
@@ -125,18 +128,33 @@ impl SingleEffectMachine for Menu {
   }
 }
 
+impl Check {
+  fn complete(&mut self, attempt: u64, result: CheckResult) -> Result<(), Never> {
+    match self {
+      Self::Checking(pending) => match Equality::from(*pending == attempt) {
+        Equality::Equal => *self = Self::Ready { attempt, result },
+        Equality::Unequal => {}
+      },
+      Self::Ready { .. } => {}
+    }
+
+    Ok(())
+  }
+}
+
 impl Menu {
   fn handle_seen(next: &mut View, seen: u64) -> Result<Option<Effect>, Never> {
     Ok(match next.check {
-      Check::Ready { attempt, .. } => match Equality::from(attempt == seen) {
-        Equality::Equal => {
-          let started = attempt.wrapping_add(1);
-          next.check = Check::Checking(started);
+      Check::Ready { attempt, .. } => {
+        match (Equality::from(attempt == seen), attempt.checked_add(1)) {
+          (Equality::Equal, Some(started)) => {
+            next.check = Check::Checking(started);
 
-          Some(Effect::Check(started))
+            Some(Effect::Check(started))
+          }
+          (Equality::Unequal, _) | (Equality::Equal, None) => None,
         }
-        Equality::Unequal => None,
-      },
+      }
       Check::Checking(_) => None,
     })
   }
@@ -213,7 +231,7 @@ impl Work {
       Ok(driver) => driver,
       Err(fault) => {
         console_core_logging::warn!("Console Updates: could not read update work: {fault}");
-        let mut recovered = fault.into_inner();
+        let mut recovered = console_core_synchronization::nonpoison::unpoison(Err(fault));
         *recovered = None;
 
         recovered
@@ -327,18 +345,27 @@ impl Work {
       Effect::Check(attempt) => {
         let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Update.command());
         command.arg(AVAILABLE_UPDATE);
-        Request::Checked(
-          attempt,
-          match self.capture(&mut command) {
-            Ok(tag) => match tag.as_str() {
-              "" => CheckResult::Current,
-              _tag => CheckResult::Available(tag),
-            },
-            Err(fault) => CheckResult::Failed(fault.to_string()),
-          },
-        )
+        let Ok(result) = Self::check_result(self.capture(&mut command));
+        Request::Checked(attempt, result)
       }
     })
+  }
+
+  fn check_result(reply: Result<String, UpdateError>) -> Result<CheckResult, Never> {
+    Ok(match reply {
+      Ok(tag) => match tag.as_str() {
+        "" => CheckResult::Current,
+        _tag => CheckResult::Available(tag),
+      },
+      Err(fault) => CheckResult::Failed(fault.to_string()),
+    })
+  }
+
+  fn children(&self, update: impl FnOnce(&mut Vec<ProcessIdentity>)) -> Result<(), UpdateError> {
+    let Ok(mut held) = self.driver();
+    let driver = held.as_mut().ok_or("the updates panel closed")?;
+    update(&mut driver.children);
+    Ok(())
   }
 
   fn capture(&self, command: &mut Command) -> Result<String, UpdateError> {
@@ -351,31 +378,22 @@ impl Work {
     )?;
     let Ok(identity) = process.identity();
 
-    {
-      let Ok(mut held) = self.driver();
-
-      match held.as_mut() {
-        Some(driver) => driver.children.push(identity),
-        None => return Err(UpdateError::from("the updates panel closed")),
-      }
-    }
-
+    self.children(|children| children.push(identity))?;
     let completed = finished(process, None);
-
-    {
-      let Ok(mut held) = self.driver();
-
-      match held.as_mut() {
-        Some(driver) => driver.children.retain(|child| *child != identity),
-        None => return Err(UpdateError::from("the updates panel closed")),
-      }
-    }
-
+    self.children(|children| children.retain(|child| *child != identity))?;
     let reply = completed?;
 
-    match reply.status {
-      ExitStatus::Success => Ok(reply.output.trim().to_owned()),
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => match reply.error_output.trim() {
+    Self::output(command, reply.status, (&reply.output, &reply.error_output))
+  }
+
+  fn output(
+    command: &Command,
+    status: ExitStatus,
+    (output, error_output): (&str, &str),
+  ) -> Result<String, UpdateError> {
+    match status {
+      ExitStatus::Success => Ok(output.trim().to_owned()),
+      ExitStatus::Failure(_) | ExitStatus::Interrupt => match error_output.trim() {
         "" => Err(UpdateError::from(format!(
           "{command:?} ended before returning its result"
         ))),
@@ -388,6 +406,25 @@ impl Work {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn check_ids_are_never_reused_after_exhaustion() {
+    let Ok(mut view) = Menu::initialize(&(), None);
+    view.state.check = Check::Ready {
+      attempt: u64::MAX,
+      result: CheckResult::NotChecked,
+    };
+
+    let Ok(turn) = Menu::handle(view.state, Request::Check(u64::MAX));
+    assert_eq!(turn.effect, None);
+    assert!(matches!(
+      turn.state.check,
+      Check::Ready {
+        attempt: u64::MAX,
+        ..
+      }
+    ));
+  }
 
   #[test]
   fn checking_for_updates_can_finish_before_the_previous_release_lookup() {

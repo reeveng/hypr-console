@@ -13,14 +13,17 @@
 //! nothing above it is the pad going onto the bar, and a finger put down on the
 //! ring takes away a row the bar had down.
 
+use crate::session::PatternAction;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, Transition,
+};
 use console_input_event_devices::presses::ButtonPress;
 use console_login_pattern::{Clicked, Direction, LOGIN_SIZE, Pattern, Target, Touch};
 use console_login_window::protocol::{FromGreeter, ToGreeter};
-use console_program_contract::{Effect, Event, Exit};
+use console_program_contract::Exit;
 use console_status_bar::lock_screen::{LockScreenBar, LockScreenBarEffect, LockScreenBarEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,12 +104,13 @@ impl From<bool> for FingerprintHit {
 }
 
 fn fingerprint_hit(at: Point<i32>) -> Result<FingerprintHit, Never> {
-  let inside = at.x.abs_diff(FINGERPRINT_BUTTON.x)
-    <= ::core::primitive::u32::wrapping_div(FINGERPRINT_SIZE.width, 2)
-    && at.y.abs_diff(FINGERPRINT_BUTTON.y)
-      <= ::core::primitive::u32::wrapping_div(FINGERPRINT_SIZE.height, 2);
-
-  Ok(FingerprintHit::from(inside))
+  let half_width = u32::wrapping_div(FINGERPRINT_SIZE.width, 2);
+  let half_height = u32::wrapping_div(FINGERPRINT_SIZE.height, 2);
+  let x = at.x.abs_diff(FINGERPRINT_BUTTON.x);
+  let y = at.y.abs_diff(FINGERPRINT_BUTTON.y);
+  Ok(FingerprintHit::from(
+    (x <= half_width, y <= half_height) == (true, true),
+  ))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,12 +125,14 @@ pub enum GreeterEvent {
 pub enum GreeterEffect {
   Send(FromGreeter),
   Bar(LockScreenBarEffect),
+  Stop(Exit),
 }
 
 impl EffectDependencies for GreeterEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
       Self::Send(_) => &[Service::Session],
+      Self::Stop(_) => &[],
       Self::Bar(effect) => return effect.services(),
     })
   }
@@ -134,16 +140,27 @@ impl EffectDependencies for GreeterEffect {
 
 pub struct Greeter;
 
-impl Machine for Greeter {
+#[doc = "Owner = Login or lock-screen session"]
+#[doc = "Lifetime = 1 ordered greeter session"]
+#[doc = "Cost = 1 input event and its immediate bar or authentication actions per turn"]
+#[doc = "Failure = A failed attempt clears the pattern and shows the reason."]
+#[doc = "Recovery = The user can enter a fresh pattern or retry an available fingerprint."]
+#[doc = "Late events = The session reader delivers messages in order. While checking, ignore pattern input."]
+#[doc = "Authorize Initialize by session host -> none"]
+#[doc = "Authorize Pressed by input device -> Bar, Send"]
+#[doc = "Authorize Touched by input device -> Bar, Send"]
+#[doc = "Authorize Received by login session -> Send, Stop"]
+#[doc = "Authorize Bar by lock-screen bar -> Bar"]
+impl MultiEffectMachine for Greeter {
   type Input = Status;
   type State = GreeterState;
-  type Request = Event<GreeterEvent>;
-  type Effect = Effect<GreeterEffect>;
+  type Request = GreeterEvent;
+  type Effect = GreeterEffect;
 
   fn initialize(
     status: &Status,
     _previous: Option<GreeterState>,
-    _effects: &mut Effects,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<GreeterState, Never> {
     let Ok(pattern) = Pattern::new();
 
@@ -160,43 +177,31 @@ impl Machine for Greeter {
 
   fn handle(
     state: GreeterState,
-    event: Event<GreeterEvent>,
-    effects: &mut Effects,
+    event: GreeterEvent,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<GreeterState, Never> {
-    match (&state.greeting.status, event) {
-      (_, Event::Custom(GreeterEvent::Received(received))) => on_reply(state, received, effects),
-      (_, Event::Custom(GreeterEvent::Bar(asked))) => barred(state, asked, effects),
-      (Status::Checking, Event::Custom(GreeterEvent::Pressed(_) | GreeterEvent::Touched(_))) => {
-        Ok(state)
-      }
-      (
-        Status::Waiting | Status::Fell | Status::Failed(_) | Status::Message(_),
-        Event::Custom(GreeterEvent::Pressed(press)),
-      ) => on_pad(state, press, effects),
-      (
-        Status::Waiting | Status::Fell | Status::Failed(_) | Status::Message(_),
-        Event::Custom(GreeterEvent::Touched(touch)),
-      ) => on_touch(state, touch, effects),
-      (
-        _,
-        Event::Opened
-        | Event::Modified(_)
-        | Event::Tick(..)
-        | Event::Replied(_)
-        | Event::Written(_)
-        | Event::Chosen(_)
-        | Event::Stopping,
-      ) => Ok(state),
-    }
+    on_event(state, event, effects)
   }
 }
 
-type Effects = Queue<Effect<GreeterEffect>>;
+fn on_event(
+  state: GreeterState,
+  input: GreeterEvent,
+  effects: &mut impl EffectCollector<GreeterEffect>,
+) -> Result<GreeterState, Never> {
+  match (&state.greeting.status, input) {
+    (_, GreeterEvent::Received(received)) => session_message(state, received, effects),
+    (_, GreeterEvent::Bar(asked)) => barred(state, asked, effects),
+    (Status::Checking, GreeterEvent::Pressed(_) | GreeterEvent::Touched(_)) => Ok(state),
+    (_, GreeterEvent::Pressed(press)) => on_pad(state, press, effects),
+    (_, GreeterEvent::Touched(touch)) => on_touch(state, touch, effects),
+  }
+}
 
 fn on_touch(
   state: GreeterState,
   touch: Touch,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<GreeterEffect>,
 ) -> Result<GreeterState, Never> {
   let mut touching = match touch {
     Touch::Down(at) => {
@@ -227,7 +232,7 @@ fn on_touch(
 fn barred(
   mut state: GreeterState,
   asked: LockScreenBarEvent,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<GreeterEffect>,
 ) -> Result<GreeterState, Never> {
   match (&asked, state.fingerprint_focus) {
     (LockScreenBarEvent::Tapped(_), FingerprintFocus::Initial) => {
@@ -242,7 +247,7 @@ fn barred(
   }) = LockScreenBar::transition(state.bar, asked);
 
   for effect in wanted {
-    let Ok(()) = effects.offer(Effect::Custom(GreeterEffect::Bar(effect)));
+    let Ok(()) = effects.offer(GreeterEffect::Bar(effect));
   }
 
   Ok(GreeterState { bar, ..state })
@@ -251,35 +256,42 @@ fn barred(
 fn on_pad(
   mut state: GreeterState,
   press: ButtonPress,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<GreeterEffect>,
 ) -> Result<GreeterState, Never> {
   let Ok(pattern_focus) = on_pad_pattern_focus(&mut state);
 
-  match (
-    state.bar.focus,
-    state.fingerprint_focus,
-    press,
-    pattern_focus,
-    state.fingerprint,
-  ) {
-    (Some(_), _, _, _, _) => barred(state, LockScreenBarEvent::Pressed(press), effects),
-    (None, FingerprintFocus::Focused, ButtonPress::Choose, _, _) => scan(state, effects),
-    (None, FingerprintFocus::Focused, ButtonPress::Up | ButtonPress::Back, _, _) => {
-      Ok(GreeterState {
-        fingerprint_focus: FingerprintFocus::Elsewhere,
-        ..state
-      })
+  match (state.bar.focus, state.fingerprint_focus) {
+    (Some(_), _) => barred(state, LockScreenBarEvent::Pressed(press), effects),
+    (None, FingerprintFocus::Focused) => fingerprint_press(state, press, effects),
+    (None, FingerprintFocus::Initial | FingerprintFocus::Elsewhere) => {
+      pattern_press(state, press, pattern_focus, effects)
     }
+  }
+}
+
+fn fingerprint_press(
+  state: GreeterState,
+  press: ButtonPress,
+  effects: &mut impl EffectCollector<GreeterEffect>,
+) -> Result<GreeterState, Never> {
+  match press {
+    ButtonPress::Choose => scan(state, effects),
+    ButtonPress::Up | ButtonPress::Back => Ok(GreeterState {
+      fingerprint_focus: FingerprintFocus::Elsewhere,
+      ..state
+    }),
+    ButtonPress::Left | ButtonPress::Right | ButtonPress::Down => Ok(state),
+  }
+}
+
+fn pattern_press(
+  state: GreeterState,
+  press: ButtonPress,
+  focus: PatternFocus,
+  effects: &mut impl EffectCollector<GreeterEffect>,
+) -> Result<GreeterState, Never> {
+  match (press, focus, state.fingerprint) {
     (
-      None,
-      FingerprintFocus::Focused,
-      ButtonPress::Left | ButtonPress::Right | ButtonPress::Down,
-      _,
-      _,
-    ) => Ok(state),
-    (
-      None,
-      FingerprintFocus::Initial | FingerprintFocus::Elsewhere,
       ButtonPress::Down,
       PatternFocus::Submit,
       Fingerprint::Available | Fingerprint::Scanning | Fingerprint::Retry,
@@ -287,7 +299,7 @@ fn on_pad(
       fingerprint_focus: FingerprintFocus::Focused,
       ..state
     }),
-    (None, FingerprintFocus::Initial | FingerprintFocus::Elsewhere, ButtonPress::Up, _, _) => {
+    (ButtonPress::Up, _, _) => {
       let Ok(pattern) = state.greeting.pattern.moved(Direction::Up);
 
       match Equality::from(pattern.at == state.greeting.pattern.at) {
@@ -302,8 +314,6 @@ fn on_pad(
       }
     }
     (
-      None,
-      FingerprintFocus::Initial | FingerprintFocus::Elsewhere,
       ButtonPress::Down
       | ButtonPress::Left
       | ButtonPress::Right
@@ -327,13 +337,14 @@ fn on_pad_pattern_focus(state: &mut GreeterState) -> Result<PatternFocus, Never>
   state.pattern_focus()
 }
 
-fn scan(mut state: GreeterState, effects: &mut Effects) -> Result<GreeterState, Never> {
+fn scan(
+  mut state: GreeterState,
+  effects: &mut impl EffectCollector<GreeterEffect>,
+) -> Result<GreeterState, Never> {
   match state.fingerprint {
     Fingerprint::Available | Fingerprint::Retry => {
       let Ok(pattern) = state.greeting.pattern.lifted();
-      let Ok(()) = effects.offer(Effect::Custom(GreeterEffect::Send(
-        FromGreeter::Fingerprint,
-      )));
+      let Ok(()) = effects.offer(GreeterEffect::Send(FromGreeter::Fingerprint));
 
       state.greeting.pattern = pattern;
       state.fingerprint = Fingerprint::Scanning;
@@ -356,14 +367,11 @@ fn moved(greeting: Greeting, direction: Direction) -> Result<Greeting, Never> {
 fn on_press(
   greeting: Greeting,
   press: ButtonPress,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<GreeterEffect>,
 ) -> Result<Greeting, Never> {
-  match press {
-    ButtonPress::Up => moved(greeting, Direction::Up),
-    ButtonPress::Down => moved(greeting, Direction::Down),
-    ButtonPress::Left => moved(greeting, Direction::Left),
-    ButtonPress::Right => moved(greeting, Direction::Right),
-    ButtonPress::Back => {
+  match PatternAction::from(press) {
+    PatternAction::Move(direction) => moved(greeting, direction),
+    PatternAction::Back => {
       let Ok(pattern) = greeting.pattern.undone();
 
       Ok(Greeting {
@@ -371,7 +379,7 @@ fn on_press(
         ..greeting
       })
     }
-    ButtonPress::Choose => {
+    PatternAction::Choose => {
       let Ok(clicked) = greeting.pattern.click();
 
       on_click(greeting, clicked, effects)
@@ -382,7 +390,7 @@ fn on_press(
 fn on_click(
   greeting: Greeting,
   clicked: Clicked,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<GreeterEffect>,
 ) -> Result<Greeting, Never> {
   match clicked {
     Clicked::Traced(pattern) => Ok(Greeting {
@@ -393,7 +401,7 @@ fn on_click(
       let Ok(spelled) = secret.as_str();
       let login = FromGreeter::Login(spelled.to_string());
       let Ok(pattern) = greeting.pattern.lifted();
-      let Ok(()) = effects.offer(Effect::Custom(GreeterEffect::Send(login)));
+      let Ok(()) = effects.offer(GreeterEffect::Send(login));
 
       Ok(Greeting {
         pattern,
@@ -403,17 +411,13 @@ fn on_click(
   }
 }
 
-fn on_reply(
+fn session_message(
   state: GreeterState,
   received: ToGreeter,
-  effects: &mut Effects,
+  effects: &mut impl EffectCollector<GreeterEffect>,
 ) -> Result<GreeterState, Never> {
   match received {
-    ToGreeter::Welcome => {
-      let Ok(()) = effects.offer(Effect::Stop(Exit::Success));
-
-      Ok(state)
-    }
+    ToGreeter::Welcome => authenticated(state, effects),
     ToGreeter::Failed(why) => {
       let Ok(cleared) = state.greeting.pattern.cleared();
 
@@ -432,27 +436,51 @@ fn on_reply(
       },
       ..state
     }),
-    ToGreeter::FingerprintAvailable => match (state.fingerprint, state.fingerprint_focus) {
-      (Fingerprint::Hidden, FingerprintFocus::Initial) => scan(
-        GreeterState {
-          fingerprint: Fingerprint::Available,
-          fingerprint_focus: FingerprintFocus::Focused,
-          ..state
-        },
-        effects,
-      ),
-      (Fingerprint::Hidden, FingerprintFocus::Elsewhere | FingerprintFocus::Focused) => {
-        Ok(GreeterState {
-          fingerprint: Fingerprint::Available,
-          ..state
-        })
-      }
-      (Fingerprint::Available | Fingerprint::Scanning | Fingerprint::Retry, _) => Ok(state),
-    },
+    ToGreeter::FingerprintAvailable => fingerprint_available(state, effects),
     ToGreeter::FingerprintFailed => Ok(GreeterState {
       fingerprint: Fingerprint::Retry,
       ..state
     }),
+  }
+}
+
+fn authenticated(
+  state: GreeterState,
+  effects: &mut impl EffectCollector<GreeterEffect>,
+) -> Result<GreeterState, Never> {
+  match (&state.greeting.status, state.fingerprint) {
+    (Status::Checking, _) | (_, Fingerprint::Scanning) => {
+      let Ok(()) = effects.offer(GreeterEffect::Stop(Exit::Success));
+    }
+    (
+      Status::Waiting | Status::Failed(_) | Status::Fell | Status::Message(_),
+      Fingerprint::Hidden | Fingerprint::Available | Fingerprint::Retry,
+    ) => {}
+  }
+
+  Ok(state)
+}
+
+fn fingerprint_available(
+  state: GreeterState,
+  effects: &mut impl EffectCollector<GreeterEffect>,
+) -> Result<GreeterState, Never> {
+  match (state.fingerprint, state.fingerprint_focus) {
+    (Fingerprint::Hidden, FingerprintFocus::Initial) => scan(
+      GreeterState {
+        fingerprint: Fingerprint::Available,
+        fingerprint_focus: FingerprintFocus::Focused,
+        ..state
+      },
+      effects,
+    ),
+    (Fingerprint::Hidden, FingerprintFocus::Elsewhere | FingerprintFocus::Focused) => {
+      Ok(GreeterState {
+        fingerprint: Fingerprint::Available,
+        ..state
+      })
+    }
+    (Fingerprint::Available | Fingerprint::Scanning | Fingerprint::Retry, _) => Ok(state),
   }
 }
 
@@ -464,11 +492,11 @@ mod tests {
   use console_status_bar::lock_screen::{Menu, Power};
   use console_status_bar::showing::BarAction;
 
-  fn press_events(presses: &[ButtonPress]) -> Result<Vec<Event<GreeterEvent>>, Never> {
+  fn press_events(presses: &[ButtonPress]) -> Result<Vec<GreeterEvent>, Never> {
     Ok(
       presses
         .iter()
-        .map(|press| Event::Custom(GreeterEvent::Pressed(*press)))
+        .map(|press| GreeterEvent::Pressed(*press))
         .collect(),
     )
   }
@@ -491,9 +519,7 @@ mod tests {
     assert_eq!(trace.state.greeting.status, Status::Checking);
     assert_eq!(
       effects,
-      vec![Effect::Custom(GreeterEffect::Send(FromGreeter::Login(
-        String::from("ab")
-      )))]
+      vec![GreeterEffect::Send(FromGreeter::Login(String::from("ab")))]
     );
   }
 
@@ -505,9 +531,9 @@ mod tests {
     let e = over('e').ok_or("no dot for e")?;
     let c = over('c').ok_or("no dot for c")?;
     let touches = [Touch::Down(a), Touch::Moved(e), Touch::Moved(c), Touch::Up];
-    let events: Vec<Event<GreeterEvent>> = touches
+    let events: Vec<GreeterEvent> = touches
       .iter()
-      .map(|touch| Event::Custom(GreeterEvent::Touched(*touch)))
+      .map(|touch| GreeterEvent::Touched(*touch))
       .collect();
     let Ok(trace) = run::<Greeter>(&Status::Waiting, &events);
     let Ok(effects) = trace.effects();
@@ -516,9 +542,7 @@ mod tests {
     assert_eq!(trace.state.greeting.pattern.finger, None);
     assert_eq!(
       effects,
-      vec![Effect::Custom(GreeterEffect::Send(FromGreeter::Login(
-        String::from("aec")
-      )))]
+      vec![GreeterEffect::Send(FromGreeter::Login(String::from("aec")))]
     );
 
     Ok(())
@@ -544,18 +568,18 @@ mod tests {
 
   #[test]
   fn the_fingerprint_button_requires_enrollment_and_leaves_pattern_input_live() {
-    let tapped = Event::Custom(GreeterEvent::Touched(Touch::Down(FINGERPRINT_BUTTON)));
+    let tapped = GreeterEvent::Touched(Touch::Down(FINGERPRINT_BUTTON));
     let Ok(hidden) = run::<Greeter>(&Status::Waiting, std::slice::from_ref(&tapped));
     let Ok(effects) = hidden.effects();
 
     assert!(effects.is_empty());
 
     let events = [
-      Event::Custom(GreeterEvent::Received(ToGreeter::FingerprintAvailable)),
+      GreeterEvent::Received(ToGreeter::FingerprintAvailable),
       tapped,
-      Event::Custom(GreeterEvent::Touched(Touch::Down(Point { x: 220, y: 18 }))),
-      Event::Custom(GreeterEvent::Received(ToGreeter::FingerprintFailed)),
-      Event::Custom(GreeterEvent::Touched(Touch::Up)),
+      GreeterEvent::Touched(Touch::Down(Point { x: 220, y: 18 })),
+      GreeterEvent::Received(ToGreeter::FingerprintFailed),
+      GreeterEvent::Touched(Touch::Up),
     ];
     let Ok(retried) = run::<Greeter>(&Status::Waiting, &events);
     let Ok(effects_2) = retried.effects();
@@ -566,33 +590,28 @@ mod tests {
     assert_eq!(
       effects_2,
       vec![
-        Effect::Custom(GreeterEffect::Send(FromGreeter::Fingerprint)),
-        Effect::Custom(GreeterEffect::Send(FromGreeter::Login("a".to_owned()))),
+        GreeterEffect::Send(FromGreeter::Fingerprint),
+        GreeterEffect::Send(FromGreeter::Login("a".to_owned())),
       ]
     );
   }
 
   #[test]
   fn an_idle_greeter_focuses_and_starts_fingerprint_as_soon_as_it_is_available() {
-    let available = Event::Custom(GreeterEvent::Received(ToGreeter::FingerprintAvailable));
+    let available = GreeterEvent::Received(ToGreeter::FingerprintAvailable);
     let Ok(trace) = run::<Greeter>(&Status::Waiting, &[available.clone(), available]);
     let Ok(effects) = trace.effects();
 
     assert_eq!(trace.state.fingerprint_focus, FingerprintFocus::Focused);
     assert_eq!(trace.state.fingerprint, Fingerprint::Scanning);
-    assert_eq!(
-      effects,
-      vec![Effect::Custom(GreeterEffect::Send(
-        FromGreeter::Fingerprint
-      ))]
-    );
+    assert_eq!(effects, vec![GreeterEffect::Send(FromGreeter::Fingerprint)]);
   }
 
   #[test]
   fn late_fingerprint_availability_does_not_interrupt_a_pattern_in_progress() {
     let events = [
-      Event::Custom(GreeterEvent::Pressed(ButtonPress::Choose)),
-      Event::Custom(GreeterEvent::Received(ToGreeter::FingerprintAvailable)),
+      GreeterEvent::Pressed(ButtonPress::Choose),
+      GreeterEvent::Received(ToGreeter::FingerprintAvailable),
     ];
     let Ok(trace) = run::<Greeter>(&Status::Waiting, &events);
     let Ok(effects) = trace.effects();
@@ -618,8 +637,8 @@ mod tests {
       fingerprint: Fingerprint::Hidden,
       fingerprint_focus: FingerprintFocus::Elsewhere,
     };
-    let events = [Event::Custom(GreeterEvent::Received(ToGreeter::Failed(
-      String::from("no"),
+    let events = [GreeterEvent::Received(ToGreeter::Failed(String::from(
+      "no",
     )))];
     let Ok(trace) = run_from::<Greeter>(drawn, &events);
 
@@ -638,6 +657,25 @@ mod tests {
   }
 
   #[test]
+  fn welcome_requires_an_active_pattern_or_fingerprint_check() {
+    let welcome = GreeterEvent::Received(ToGreeter::Welcome);
+    let Ok(idle) = run::<Greeter>(&Status::Waiting, &[welcome.clone()]);
+    let Ok(ignored) = idle.effects();
+    assert!(ignored.is_empty());
+
+    let available = GreeterEvent::Received(ToGreeter::FingerprintAvailable);
+    let Ok(scanning) = run::<Greeter>(&Status::Waiting, &[available, welcome]);
+    let Ok(effects) = scanning.effects();
+    assert_eq!(
+      effects,
+      vec![
+        GreeterEffect::Send(FromGreeter::Fingerprint),
+        GreeterEffect::Stop(Exit::Success),
+      ]
+    );
+  }
+
+  #[test]
   fn a_welcome_stops_the_greeter() {
     let Ok(start) = Pattern::new();
     let checking = GreeterState {
@@ -649,13 +687,10 @@ mod tests {
       fingerprint: Fingerprint::Hidden,
       fingerprint_focus: FingerprintFocus::Elsewhere,
     };
-    let Ok(trace) = run_from::<Greeter>(
-      checking,
-      &[Event::Custom(GreeterEvent::Received(ToGreeter::Welcome))],
-    );
+    let Ok(trace) = run_from::<Greeter>(checking, &[GreeterEvent::Received(ToGreeter::Welcome)]);
     let Ok(effects) = trace.effects();
 
-    assert_eq!(effects, vec![Effect::Stop(Exit::Success)]);
+    assert_eq!(effects, vec![GreeterEffect::Stop(Exit::Success)]);
   }
 
   #[test]
@@ -724,8 +759,8 @@ mod tests {
 
     assert_eq!(
       effects,
-      vec![Effect::Custom(GreeterEffect::Bar(
-        LockScreenBarEffect::Power(Power::ShutDown)
+      vec![GreeterEffect::Bar(LockScreenBarEffect::Power(
+        Power::ShutDown
       ))]
     );
   }
@@ -736,10 +771,8 @@ mod tests {
     let Ok(state) = at_the_top();
     let a = DOTS.first().map(|dot| dot.centre).ok_or("no dots")?;
     let events = [
-      Event::Custom(GreeterEvent::Bar(LockScreenBarEvent::Tapped(
-        BarAction::Menu(Menu::Power),
-      ))),
-      Event::Custom(GreeterEvent::Touched(Touch::Down(a))),
+      GreeterEvent::Bar(LockScreenBarEvent::Tapped(BarAction::Menu(Menu::Power))),
+      GreeterEvent::Touched(Touch::Down(a)),
     ];
     let Ok(trace) = run_from::<Greeter>(state, &events);
 

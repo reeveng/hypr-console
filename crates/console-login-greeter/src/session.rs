@@ -15,9 +15,10 @@
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_i32;
-use console_draw_surface::{Keysym, PointerEvent};
-use console_input_event_devices::presses::ButtonPress;
-use console_login_pattern::Touch;
+use console_draw_surface::{KeyPress, KeyPressKind, PointerEvent};
+use console_input_configuration::panel;
+use console_input_event_devices::presses::{ButtonAction, ButtonPress, Movement, Selection};
+use console_login_pattern::{Direction, Touch};
 use console_status_bar::lock_screen::LockScreenBarEvent;
 use console_status_bar::showing::Rendered;
 
@@ -73,14 +74,110 @@ pub fn touch(event: PointerEvent, logical: Option<Size<u32>>) -> Result<Option<T
   })
 }
 
-pub fn press(key: Keysym) -> Result<Option<ButtonPress>, Never> {
-  Ok(match key {
-    Keysym::Up => Some(ButtonPress::Up),
-    Keysym::Down => Some(ButtonPress::Down),
-    Keysym::Left => Some(ButtonPress::Left),
-    Keysym::Right => Some(ButtonPress::Right),
-    Keysym::Return | Keysym::KP_Enter | Keysym::space => Some(ButtonPress::Choose),
-    Keysym::Escape | Keysym::BackSpace => Some(ButtonPress::Back),
-    _ => None,
+pub fn press(key: KeyPress) -> Result<Option<ButtonPress>, Never> {
+  let Ok(command) = panel::symbol(key.key);
+
+  match (command, key.kind) {
+    (panel::Command::Activate, KeyPressKind::Initial) => Ok(Some(ButtonPress::Choose)),
+    (panel::Command::Cancel | panel::Command::Back, KeyPressKind::Initial) => {
+      Ok(Some(ButtonPress::Back))
+    }
+    (other, _) => arrow(other),
+  }
+}
+
+fn arrow(command: panel::Command) -> Result<Option<ButtonPress>, Never> {
+  use panel::Command::*;
+  Ok(match command {
+    Up => Some(ButtonPress::Up),
+    Down => Some(ButtonPress::Down),
+    Left => Some(ButtonPress::Left),
+    Right => Some(ButtonPress::Right),
+    Cancel | Back | Activate | More | PageUp | PageDown | PreviousTab | NextTab | Prefix
+    | Forward | Backward | Shift | Count(_) | Other => None,
   })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PatternAction {
+  Move(Direction),
+  Choose,
+  Back,
+}
+
+impl From<ButtonPress> for PatternAction {
+  fn from(press: ButtonPress) -> Self {
+    match ButtonAction::from(press) {
+      ButtonAction::Movement(motion) => {
+        let Ok(next) = direction(motion);
+        Self::Move(next)
+      }
+      ButtonAction::Selection(Selection::Choose) => Self::Choose,
+      ButtonAction::Selection(Selection::Back) => Self::Back,
+    }
+  }
+}
+
+fn direction(motion: Movement) -> Result<Direction, Never> {
+  Ok(match motion {
+    Movement::Up => Direction::Up,
+    Movement::Down => Direction::Down,
+    Movement::Left => Direction::Left,
+    Movement::Right => Direction::Right,
+  })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_draw_surface::Keysym;
+
+  #[test]
+  fn held_buttons_only_move_the_cursor() {
+    for (symbol, expected) in [
+      (Keysym::Right, Some(ButtonPress::Right)),
+      (Keysym::Return, None),
+      (Keysym::space, None),
+      (Keysym::BackSpace, None),
+      (Keysym::Escape, None),
+    ] {
+      let Ok(mut key) = KeyPress::unmodified(symbol);
+      key.kind = KeyPressKind::Repeated;
+      assert_eq!(press(key), Ok(expected));
+    }
+  }
+
+  #[test]
+  fn text_and_panel_shortcuts_do_not_enter_a_pattern() {
+    for symbol in [
+      Keysym::h,
+      Keysym::j,
+      Keysym::k,
+      Keysym::l,
+      Keysym::Tab,
+      Keysym::Page_Down,
+      Keysym::F18,
+    ] {
+      let Ok(key) = KeyPress::unmodified(symbol);
+      assert_eq!(press(key), Ok(None));
+    }
+  }
+
+  #[test]
+  fn pattern_keys_keep_movement_separate_from_selection() {
+    for (symbol, action) in [
+      (Keysym::Up, PatternAction::Move(Direction::Up)),
+      (Keysym::Down, PatternAction::Move(Direction::Down)),
+      (Keysym::Left, PatternAction::Move(Direction::Left)),
+      (Keysym::Right, PatternAction::Move(Direction::Right)),
+      (Keysym::space, PatternAction::Choose),
+      (Keysym::KP_Enter, PatternAction::Choose),
+      (Keysym::BackSpace, PatternAction::Back),
+      (Keysym::Escape, PatternAction::Back),
+    ] {
+      let Ok(key) = KeyPress::unmodified(symbol);
+      let Ok(button) = press(key);
+      assert_eq!(button.map(PatternAction::from), Some(action));
+    }
+  }
 }

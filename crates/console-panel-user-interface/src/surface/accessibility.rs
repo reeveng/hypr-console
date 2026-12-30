@@ -19,7 +19,10 @@ use console_core_geometry::Point;
 use console_core_never::Never;
 use console_draw_surface::KeyboardFocus;
 
-use super::{Beside, Card, HitRegion, Lands, Owner, Panelled, Secret, State, Viewport, nth};
+use super::{
+  Beside, Card, HitRegion, HitTarget, Lands, Owner, PageHit, PanelHit, Panelled, RowHit, Secret,
+  State, TrackHit, Viewport, nth,
+};
 use crate::frames::{self, Notice};
 use crate::page::{self, ActionOutcome, Control, Face, Heading, Row};
 
@@ -343,13 +346,24 @@ impl Snapshot {
     children.extend(prompt);
 
     for hit in &view.touching {
-      let Ok(()) = snapshot.record_hit(ids, state, *hit, &mut rows, &mut children);
+      let Ok(()) = snapshot.record_hit(ids, state, *hit, (&mut rows, &mut children));
     }
 
+    let Ok(()) = snapshot.attach_rows(rows, &mut children);
+    window.set_children(children);
+    let _prior_root = snapshot.nodes.insert(ROOT, window);
+    Ok(snapshot)
+  }
+
+  fn attach_rows(
+    &mut self,
+    rows: BTreeMap<u32, RowNodes>,
+    children: &mut Vec<NodeId>,
+  ) -> Result<(), Never> {
     for (_, row) in rows {
       match row.parent {
         Some(id) => {
-          match snapshot.nodes.get_mut(&id) {
+          match self.nodes.get_mut(&id) {
             Some(node) => node.set_children(row.controls),
             None => {}
           }
@@ -360,9 +374,7 @@ impl Snapshot {
       }
     }
 
-    window.set_children(children);
-    let _prior_root = snapshot.nodes.insert(ROOT, window);
-    Ok(snapshot)
+    Ok(())
   }
 
   fn prompt_node(&mut self, ids: &RandomState, state: &State) -> Result<Option<NodeId>, Never> {
@@ -415,8 +427,7 @@ impl Snapshot {
     ids: &RandomState,
     state: &State,
     hit: HitRegion,
-    rows: &mut BTreeMap<u32, RowNodes>,
-    children: &mut Vec<NodeId>,
+    (rows, children): (&mut BTreeMap<u32, RowNodes>, &mut Vec<NodeId>),
   ) -> Result<(), Never> {
     let Ok((_, owner)) = hit.lands.label_and_owner();
     let Ok(row) = Self::record_row(state, owner);
@@ -433,30 +444,7 @@ impl Snapshot {
       x1: f64::from(at.x) + f64::from(size.width),
       y1: f64::from(at.y) + f64::from(size.height),
     });
-    let Ok(region) = slot(hit.lands);
-
-    match (hit.lands, row) {
-      (Lands::Picker { .. }, Some((index, selected))) => {
-        let Ok(key) = row_key(selected, index);
-        let Ok(children_2) = self.picker_choices(ids, (state.here, key), hit, selected);
-        node.set_children(children_2);
-      }
-      _ => {}
-    }
-
-    let Ok(inserted) = match (row, hit.lands) {
-      (Some((index, selected)), _) => {
-        let Ok(key) = row_key(selected, index);
-        self.insert(ids, ("row", state.here, key, region), node)
-      }
-      (None, Lands::Reveal) => self.insert(ids, ("reveal", state.prompt_identity), node),
-      (None, Lands::Search) => self.insert(ids, ("search", state.here), node),
-      (None, Lands::Answer(_)) => {
-        let label = node.label().map_or("", |text| text).to_owned();
-        self.insert(ids, ("answer", region, label), node)
-      }
-      (None, _) => self.insert(ids, ("panel", region), node),
-    };
+    let Ok(inserted) = self.insert_hit((ids, state), hit, row, node);
     let id = match inserted {
       Some(accessible) => accessible,
       None => return Ok(()),
@@ -468,6 +456,71 @@ impl Snapshot {
     let Ok(focus) = focused(state, hit.lands);
 
     self.record_focus(id, focus)
+  }
+
+  fn insert_hit(
+    &mut self,
+    (ids, state): (&RandomState, &State),
+    hit: HitRegion,
+    row: Option<(u32, &Row)>,
+    mut node: Node,
+  ) -> Result<Option<NodeId>, Never> {
+    let Ok(region) = slot(hit.lands);
+
+    match row {
+      Some((index, selected)) => {
+        let Ok(key) = row_key(selected, index);
+
+        match hit.lands {
+          Lands::Picker { .. } => {
+            let Ok(options) = self.picker_choices(ids, (state.here, key), hit, selected);
+            node.set_children(options);
+          }
+          Lands::Row(_)
+          | Lands::Nudge { .. }
+          | Lands::Else(_)
+          | Lands::ButtonPress { .. }
+          | Lands::Seek { .. }
+          | Lands::Slider { .. }
+          | Lands::Tab(_)
+          | Lands::More(_)
+          | Lands::Search
+          | Lands::Answer(_)
+          | Lands::Back
+          | Lands::Reveal => {}
+        }
+
+        self.insert(ids, ("row", state.here, key, region), node)
+      }
+      None => self.insert_panel_hit(ids, state, (hit.lands, region), node),
+    }
+  }
+
+  fn insert_panel_hit(
+    &mut self,
+    ids: &RandomState,
+    state: &State,
+    (lands, region): (Lands, Slot),
+    node: Node,
+  ) -> Result<Option<NodeId>, Never> {
+    match lands {
+      Lands::Reveal => self.insert(ids, ("reveal", state.prompt_identity), node),
+      Lands::Search => self.insert(ids, ("search", state.here), node),
+      Lands::Answer(_) => {
+        let label = node.label().map_or("", |text| text).to_owned();
+        self.insert(ids, ("answer", region, label), node)
+      }
+      Lands::Row(_)
+      | Lands::Nudge { .. }
+      | Lands::Else(_)
+      | Lands::ButtonPress { .. }
+      | Lands::Seek { .. }
+      | Lands::Slider { .. }
+      | Lands::Picker { .. }
+      | Lands::Tab(_)
+      | Lands::More(_)
+      | Lands::Back => self.insert(ids, ("panel", region), node),
+    }
   }
 
   fn record_row(state: &State, owner: Owner) -> Result<Option<(u32, &Row)>, Never> {
@@ -634,7 +687,7 @@ impl Snapshot {
   }
 }
 
-#[derive(Hash)]
+#[derive(Clone, Copy, Hash)]
 enum RowKey<'a> {
   Key(&'a str),
   At(u32, &'a str, &'a str),
@@ -650,25 +703,56 @@ fn row_key(row: &Row, index: u32) -> Result<RowKey<'_>, Never> {
   )
 }
 
-#[must_use]
-fn slot(
-  lands: Lands,
-) -> ::core::result::Result<(&'static str, i64), ::console_core_never::Never> {
-  ::core::result::Result::Ok(match lands {
-    Lands::Row(_) => ("row", 0),
-    Lands::Answer(index) => ("answer", i64::from(index)),
-    Lands::Nudge { step, .. } => ("step", i64::from(step)),
-    Lands::Else(_) => ("else", 0),
-    Lands::ButtonPress { which, .. } => ("button", i64::from(which)),
-    Lands::Seek { .. } => ("seek", 0),
-    Lands::Slider { .. } => ("slider", 0),
-    Lands::Picker { .. } => ("picker", 0),
-    Lands::Tab(index) => ("tab", i64::from(index)),
-    Lands::More(step) => ("more", i64::from(step)),
-    Lands::Back => ("back", 0),
-    Lands::Search => ("search", 0),
-    Lands::Reveal => ("reveal", 0),
-  })
+type Slot = (&'static str, i64);
+
+fn slot(lands: Lands) -> Result<Slot, Never> {
+  match HitTarget::from(lands) {
+    HitTarget::RowHit(target) => target.slot(),
+    HitTarget::TrackHit(target) => target.slot(),
+    HitTarget::PageHit(target) => target.slot(),
+    HitTarget::PanelHit(target) => target.slot(),
+  }
+}
+
+impl RowHit {
+  fn slot(self) -> Result<Slot, Never> {
+    Ok(match self {
+      Self::Row(_) => ("row", 0),
+      Self::Nudge { step, .. } => ("step", i64::from(step)),
+      Self::Else(_) => ("else", 0),
+      Self::ButtonPress { which, .. } => ("button", i64::from(which)),
+    })
+  }
+}
+
+impl TrackHit {
+  fn slot(self) -> Result<Slot, Never> {
+    Ok(match self {
+      Self::Seek { .. } => ("seek", 0),
+      Self::Slider { .. } => ("slider", 0),
+      Self::Picker { .. } => ("picker", 0),
+    })
+  }
+}
+
+impl PageHit {
+  fn slot(self) -> Result<Slot, Never> {
+    Ok(match self {
+      Self::Tab(index) => ("tab", i64::from(index)),
+      Self::More(step) => ("more", i64::from(step)),
+      Self::Search => ("search", 0),
+    })
+  }
+}
+
+impl PanelHit {
+  fn slot(self) -> Result<Slot, Never> {
+    Ok(match self {
+      Self::Answer(index) => ("answer", i64::from(index)),
+      Self::Back => ("back", 0),
+      Self::Reveal => ("reveal", 0),
+    })
+  }
 }
 
 #[must_use]
@@ -693,74 +777,79 @@ fn button(name: &str) -> Result<Node, Never> {
 
 #[must_use]
 fn hit_node(state: &State, lands: Lands, row: Option<&Row>) -> Result<Option<Node>, Never> {
-  let Ok(node) = match lands {
-    Lands::Tab(index) => {
-      let Ok(found) = nth(&state.pages, index);
-      let page = match found {
-        Some(current) => current,
-        None => return Ok(None),
-      };
-      let Ok(mut tab) = named(Role::Tab, &page.title);
-      tab.set_selected(state.here == index);
-      tab.add_action(Action::Click);
-      Ok(tab)
-    }
-    Lands::Answer(index) => {
-      let prompt = match state.sure.as_ref() {
-        Some(confirming) => confirming,
-        None => return Ok(None),
-      };
-      let Ok(found) = nth(&prompt.answers, index);
-      let answer = match found {
-        Some(value) => value,
-        None => return Ok(None),
-      };
-      button(answer)
-    }
-    Lands::Back => button("Back"),
-    Lands::Search => {
-      let Ok(search) = state.search();
-      let field = match search {
-        Some(field) => field,
-        None => return Ok(None),
-      };
-      let Ok(mut node) = named(Role::SearchInput, &field.about);
-      let Ok(value) = state.typed.text();
-      let Ok(text) = safe_text(value);
-      node.set_value(text);
-      node.add_action(Action::Click);
-      node.add_action(Action::Focus);
-      Ok(node)
-    }
-    Lands::Reveal => {
-      let prompt = match state.asking.as_ref() {
-        Some(value) => value,
-        None => return Ok(None),
-      };
+  match HitTarget::from(lands) {
+    HitTarget::PageHit(hit) => page_node(state, hit),
+    HitTarget::PanelHit(hit) => panel_node(state, hit),
+    HitTarget::RowHit(hit) => row.map_or(Ok(None), |selected| hit_row_node(state, hit, selected)),
+    HitTarget::TrackHit(hit) => row.map_or(Ok(None), |selected| track_node(hit, selected)),
+  }
+}
 
-      match prompt.secret {
-        Secret::Hidden => button("Show password"),
-        Secret::Shown => button("Hide password"),
-        Secret::No => return Ok(None),
-      }
-    }
-    Lands::More(step) => hit_node_button(step),
-    Lands::Seek { .. } => return Ok(None),
-    Lands::Row(_)
-    | Lands::Else(_)
-    | Lands::ButtonPress { .. }
-    | Lands::Nudge { .. }
-    | Lands::Slider { .. }
-    | Lands::Picker { .. } => {
-      let selected = match row {
-        Some(value) => value,
-        None => return Ok(None),
-      };
-      return hit_row_node(state, lands, selected);
-    }
+fn page_node(state: &State, target: PageHit) -> Result<Option<Node>, Never> {
+  match target {
+    PageHit::Tab(index) => tab_node(state, index),
+    PageHit::Search => search_node(state),
+    PageHit::More(step) => hit_node_button(step).map(Some),
+  }
+}
+
+fn panel_node(state: &State, target: PanelHit) -> Result<Option<Node>, Never> {
+  match target {
+    PanelHit::Back => button("Back").map(Some),
+    PanelHit::Answer(index) => answer_node(state, index),
+    PanelHit::Reveal => reveal_node(state),
+  }
+}
+
+fn tab_node(state: &State, index: u32) -> Result<Option<Node>, Never> {
+  let Ok(found) = nth(&state.pages, index);
+  let page = match found {
+    Some(current) => current,
+    None => return Ok(None),
+  };
+  let Ok(mut tab) = named(Role::Tab, &page.title);
+  tab.set_selected(state.here == index);
+  tab.add_action(Action::Click);
+
+  Ok(Some(tab))
+}
+
+fn answer_node(state: &State, index: u32) -> Result<Option<Node>, Never> {
+  let prompt = match state.sure.as_ref() {
+    Some(confirming) => confirming,
+    None => return Ok(None),
+  };
+  let Ok(found) = nth(&prompt.answers, index);
+  let answer = match found {
+    Some(value) => value,
+    None => return Ok(None),
   };
 
+  button(answer).map(Some)
+}
+
+fn search_node(state: &State) -> Result<Option<Node>, Never> {
+  let Ok(search) = state.search();
+  let field = match search {
+    Some(field) => field,
+    None => return Ok(None),
+  };
+  let Ok(mut node) = named(Role::SearchInput, &field.about);
+  let Ok(value) = state.typed.text();
+  let Ok(text) = safe_text(value);
+  node.set_value(text);
+  node.add_action(Action::Click);
+  node.add_action(Action::Focus);
+
   Ok(Some(node))
+}
+
+fn reveal_node(state: &State) -> Result<Option<Node>, Never> {
+  match state.asking.as_ref().map(|prompt| prompt.secret) {
+    Some(Secret::Hidden) => button("Show password").map(Some),
+    Some(Secret::Shown) => button("Hide password").map(Some),
+    Some(Secret::No) | None => Ok(None),
+  }
 }
 
 fn hit_node_button(step: i32) -> core::result::Result<Node, Never> {
@@ -775,98 +864,79 @@ fn hit_node_button(step: i32) -> core::result::Result<Node, Never> {
   )
 }
 
-fn hit_row_node(state: &State, lands: Lands, row: &Row) -> Result<Option<Node>, Never> {
-  let Ok(node) = match lands {
-    Lands::Row(_) => row_node(row, &state.selected),
-    Lands::Else(_) => button(&format!("More options for {}", row.says)),
-    Lands::ButtonPress { which, .. } => {
-      let buttons = match row.buttons.as_ref() {
-        Some(group) => group,
-        None => return Ok(None),
-      };
-      let Ok(found) = nth(&buttons.presses, which);
-      let press = match found {
-        Some(selected) => selected,
-        None => return Ok(None),
-      };
-      let label = match press.face {
-        Face::Written(text) => text.to_owned(),
-        Face::Swatch(_) => format!("Color {}", which.within_limits_add(1)),
-        Face::Glyph(icon) => {
-          let Ok(name) = icon.name();
-          name.trim_end_matches("-symbolic").replace('-', " ")
-        }
-      };
+fn hit_row_node(state: &State, hit: RowHit, row: &Row) -> Result<Option<Node>, Never> {
+  match hit {
+    RowHit::Row(_) => row_node(row, &state.selected).map(Some),
+    RowHit::Else(_) => button(&format!("More options for {}", row.says)).map(Some),
+    RowHit::ButtonPress { which, .. } => press_node(row, which),
+    RowHit::Nudge { step, .. } => nudge_node(row, step).map(Some),
+  }
+}
 
-      button(&label)
-    }
-    Lands::Nudge { step, .. } => {
-      let Ok((less, more)) = crate::page::ends_of(row);
-      button(
-        match ::core::cmp::Ord::cmp(
-          &::core::convert::identity(step),
-          &::core::convert::identity(0),
-        ) {
-          ::core::cmp::Ordering::Less => less,
-          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => more,
-        },
-      )
-    }
-    Lands::Slider { .. } => {
-      let slider = match row.control {
-        Some(Control::Slider(value)) => value,
-        Some(Control::Switch(_)) | None => return Ok(None),
-      };
-      let Ok(mut slider_node) = named(Role::Slider, &row.says);
-      let Ok(at) = slider.at();
-      let Ok(most) = slider.most();
-      slider_node.set_numeric_value(f64::from(at));
-      slider_node.set_min_numeric_value(0.0);
-      slider_node.set_max_numeric_value(f64::from(most.get()));
-      slider_node.set_numeric_value_step(1.0);
-      slider_node.add_action(Action::SetValue);
-      slider_node.add_action(Action::Increment);
-      slider_node.add_action(Action::Decrement);
-      Ok(slider_node)
-    }
-    Lands::Picker { .. } => named(Role::RadioGroup, &row.says),
-    Lands::Tab(_)
-    | Lands::Answer(_)
-    | Lands::Back
-    | Lands::Search
-    | Lands::Reveal
-    | Lands::More(_)
-    | Lands::Seek { .. } => return Ok(None),
+fn nudge_node(row: &Row, step: i32) -> Result<Node, Never> {
+  let Ok((less, more)) = crate::page::ends_of(row);
+  button(match step {
+    ..0 => less,
+    0.. => more,
+  })
+}
+
+fn press_node(row: &Row, which: u32) -> Result<Option<Node>, Never> {
+  let buttons = match row.buttons.as_ref() {
+    Some(group) => group,
+    None => return Ok(None),
+  };
+  let Ok(found) = nth(&buttons.presses, which);
+  let press = match found {
+    Some(selected) => selected,
+    None => return Ok(None),
   };
 
-  Ok(Some(node))
+  let Ok(label) = press_label(press.face, which);
+  button(&label).map(Some)
+}
+
+fn press_label(face: Face, which: u32) -> Result<String, Never> {
+  Ok(match face {
+    Face::Written(text) => text.to_owned(),
+    Face::Swatch(_) => format!("Color {}", which.within_limits_add(1)),
+    Face::Glyph(icon) => {
+      let Ok(name) = icon.name();
+      name.trim_end_matches("-symbolic").replace('-', " ")
+    }
+  })
+}
+
+fn track_node(hit: TrackHit, row: &Row) -> Result<Option<Node>, Never> {
+  match hit {
+    TrackHit::Seek { .. } => Ok(None),
+    TrackHit::Picker { .. } => named(Role::RadioGroup, &row.says).map(Some),
+    TrackHit::Slider { .. } => slider_node(row),
+  }
+}
+
+fn slider_node(row: &Row) -> Result<Option<Node>, Never> {
+  let slider = match row.control {
+    Some(Control::Slider(value)) => value,
+    Some(Control::Switch(_)) | None => return Ok(None),
+  };
+  let Ok(mut slider_node) = named(Role::Slider, &row.says);
+  let Ok(at) = slider.at();
+  let Ok(most) = slider.most();
+  slider_node.set_numeric_value(f64::from(at));
+  slider_node.set_min_numeric_value(0.0);
+  slider_node.set_max_numeric_value(f64::from(most.get()));
+  slider_node.set_numeric_value_step(1.0);
+  slider_node.add_action(Action::SetValue);
+  slider_node.add_action(Action::Increment);
+  slider_node.add_action(Action::Decrement);
+
+  Ok(Some(slider_node))
 }
 
 #[must_use]
 fn row_node(row: &Row, selected: &[String]) -> Result<Node, Never> {
-  let Ok(heading) = row.heading();
-  let Ok(interaction) = row.interaction();
-  let title = row
-    .headline
-    .as_ref()
-    .map_or(row.says.as_str(), |headline| &headline.title);
-  let Ok(mut node) = match row.control {
-    Some(Control::Switch(switch)) => {
-      let Ok(mut toggle) = named(Role::Switch, title);
-      toggle.set_toggled(match switch {
-        Switch::On => Toggled::True,
-        Switch::Off => Toggled::False,
-      });
-      Ok(toggle)
-    }
-    Some(Control::Slider(_)) | None => named(
-      match heading {
-        Heading::Yes => Role::Heading,
-        Heading::No => Role::ListItem,
-      },
-      title,
-    ),
-  };
+  let Ok(mut node) = row_identity(row);
 
   match row.aside.as_str() {
     "" => {}
@@ -881,6 +951,34 @@ fn row_node(row: &Row, selected: &[String]) -> Result<Node, Never> {
     None => {}
   }
 
+  let Ok(()) = row_actions(row, &mut node);
+  Ok(node)
+}
+
+fn row_identity(row: &Row) -> Result<Node, Never> {
+  let Ok(heading) = row.heading();
+  let title = row
+    .headline
+    .as_ref()
+    .map_or(row.says.as_str(), |headline| &headline.title);
+
+  match (row.control, heading) {
+    (Some(Control::Switch(switch)), _) => {
+      let Ok(mut toggle) = named(Role::Switch, title);
+      toggle.set_toggled(match switch {
+        Switch::On => Toggled::True,
+        Switch::Off => Toggled::False,
+      });
+      Ok(toggle)
+    }
+    (Some(Control::Slider(_)) | None, Heading::Yes) => named(Role::Heading, title),
+    (Some(Control::Slider(_)) | None, Heading::No) => named(Role::ListItem, title),
+  }
+}
+
+fn row_actions(row: &Row, node: &mut Node) -> Result<(), Never> {
+  let Ok(interaction) = row.interaction();
+
   match interaction {
     page::Action::Yes => node.add_action(Action::Focus),
     page::Action::None => {}
@@ -891,41 +989,45 @@ fn row_node(row: &Row, selected: &[String]) -> Result<Node, Never> {
     None => {}
   }
 
-  Ok(node)
+  Ok(())
 }
 
 #[must_use]
 fn focused(state: &State, lands: Lands) -> Result<KeyboardFocus, Never> {
   let Ok(mode) = super::driving(state);
-  let matches = match (mode, lands) {
-    (super::Driving::Search, target) => target == Lands::Search,
-    (_, Lands::Search) => false,
-    (_, Lands::Row(row)) => {
+  let matched = match (mode, HitTarget::from(lands)) {
+    (super::Driving::Search, _) => lands == Lands::Search,
+    (_, HitTarget::PanelHit(PanelHit::Answer(index))) => {
+      state.sure.as_ref().is_some_and(|sure| sure.at == index)
+    }
+    (_, HitTarget::RowHit(hit)) => return row_focus(state, hit),
+    _ => false,
+  };
+
+  focus_of(matched.then_some(KeyboardFocus::Here))
+}
+
+fn focus_of(focus: Option<KeyboardFocus>) -> Result<KeyboardFocus, Never> {
+  Ok(match focus {
+    Some(current) => current,
+    None => KeyboardFocus::Elsewhere,
+  })
+}
+
+fn row_focus(state: &State, hit: RowHit) -> Result<KeyboardFocus, Never> {
+  let matched = match hit {
+    RowHit::Row(row) => {
       let Ok(focus) = super::selectable_row(&state.rows, row);
       focus.is_some_and(|target| {
         (state.at, state.beside, state.pressing) == (Some(target), Beside::No, None)
       })
     }
-    (_, Lands::Else(row)) => (&state.at, &state.beside) == (&Some(row), &Beside::Yes),
-    (_, Lands::ButtonPress { row, which }) => state.pressing == Some((row, which)),
-    (_, Lands::Answer(index)) => state.sure.as_ref().is_some_and(|sure| sure.at == index),
-    (
-      _,
-      Lands::Nudge { .. }
-      | Lands::Seek { .. }
-      | Lands::Slider { .. }
-      | Lands::Picker { .. }
-      | Lands::Tab(_)
-      | Lands::More(_)
-      | Lands::Back
-      | Lands::Reveal,
-    ) => false,
+    RowHit::Else(row) => (state.at, state.beside) == (Some(row), Beside::Yes),
+    RowHit::ButtonPress { row, which } => state.pressing == Some((row, which)),
+    RowHit::Nudge { .. } => false,
   };
 
-  Ok(match matches.then_some(KeyboardFocus::Here) {
-    Some(focused) => focused,
-    None => KeyboardFocus::Elsewhere,
-  })
+  focus_of(matched.then_some(KeyboardFocus::Here))
 }
 
 pub(super) fn perform(
@@ -938,8 +1040,34 @@ pub(super) fn perform(
     data,
   }: Requested,
 ) -> Result<ActionOutcome, Never> {
-  Ok(match (action, target) {
-    (Action::Click, Some(Target::Region(target_2))) => {
+  match action {
+    Action::Click => click(state, card, target),
+    Action::Focus => focus_target(state, target),
+    Action::Increment | Action::Decrement | Action::SetValue => {
+      adjust_target(state, action, target, data)
+    }
+    Action::ScrollDown | Action::ScrollUp => scroll_target(state, room, action, target),
+    Action::Blur
+    | Action::Collapse
+    | Action::Expand
+    | Action::CustomAction
+    | Action::HideTooltip
+    | Action::ShowTooltip
+    | Action::ReplaceSelectedText
+    | Action::ScrollLeft
+    | Action::ScrollRight
+    | Action::ScrollIntoView
+    | Action::ScrollToPoint
+    | Action::SetScrollOffset
+    | Action::SetTextSelection
+    | Action::SetSequentialFocusNavigationStartingPoint
+    | Action::ShowContextMenu => Ok(ActionOutcome::Stay),
+  }
+}
+
+fn click(state: &mut State, card: &Card, target: Option<Target>) -> Result<ActionOutcome, Never> {
+  Ok(match target {
+    Some(Target::Region(target_2)) => {
       let at = target_2.panel.at;
       let Ok(half_width) = console_core_number_conversion::fitted::<_, i32>(
         target_2.panel.size.width.within_limits_divide(2),
@@ -954,16 +1082,13 @@ pub(super) fn perform(
       let Ok(outcome) = super::tapped(state, Some(target_2.lands), point, card);
       outcome
     }
-    (
-      Action::Click,
-      Some(Target::Choice {
-        picker: HitRegion {
-          lands: Lands::Picker { row, .. },
-          ..
-        },
-        which,
-      }),
-    ) => {
+    Some(Target::Choice {
+      picker: HitRegion {
+        lands: Lands::Picker { row, .. },
+        ..
+      },
+      which,
+    }) => {
       state.at = Some(row);
       state.beside = Beside::No;
       let Ok(outcome) = super::carried_out(
@@ -973,13 +1098,16 @@ pub(super) fn perform(
       );
       outcome
     }
-    (
-      Action::Focus,
-      Some(Target::Region(HitRegion {
-        lands: Lands::Row(row),
-        ..
-      })),
-    ) => {
+    Some(Target::Choice { .. }) | None => ActionOutcome::Stay,
+  })
+}
+
+fn focus_target(state: &mut State, target: Option<Target>) -> Result<ActionOutcome, Never> {
+  Ok(match target {
+    Some(Target::Region(HitRegion {
+      lands: Lands::Row(row),
+      ..
+    })) => {
       let Ok(focus) = super::selectable_row(&state.rows, row);
       let at = match focus {
         Some(at) => at,
@@ -992,16 +1120,24 @@ pub(super) fn perform(
       state.pressing = None;
       ActionOutcome::Stay
     }
-    (
-      Action::Focus,
-      Some(Target::Region(HitRegion {
-        lands: Lands::Search,
-        ..
-      })),
-    ) => {
+    Some(Target::Region(HitRegion {
+      lands: Lands::Search,
+      ..
+    })) => {
       let Ok(()) = state.model.focus_search(super::SearchFocus::Input);
       ActionOutcome::Stay
     }
+    Some(Target::Region(_) | Target::Choice { .. }) | None => ActionOutcome::Stay,
+  })
+}
+
+fn adjust_target(
+  state: &mut State,
+  action: Action,
+  target: Option<Target>,
+  data: Option<ActionData>,
+) -> Result<ActionOutcome, Never> {
+  Ok(match (action, target) {
     (
       Action::Increment | Action::Decrement,
       Some(Target::Region(HitRegion {
@@ -1027,6 +1163,17 @@ pub(super) fn perform(
 
       ActionOutcome::Stay
     }
+    _ => ActionOutcome::Stay,
+  })
+}
+
+fn scroll_target(
+  state: &mut State,
+  room: i32,
+  action: Action,
+  target: Option<Target>,
+) -> Result<ActionOutcome, Never> {
+  Ok(match (action, target) {
     (Action::ScrollUp | Action::ScrollDown, None) => {
       let page = room.max(crate::fitting::ROW);
       let Ok(offset) = perform_offset(action, page);
@@ -1068,6 +1215,30 @@ fn set_level(
   data: Option<ActionData>,
   held: &mut Option<super::HeldLevel>,
 ) -> Result<(), Never> {
+  let Ok(value) = requested_level(data);
+  let requested = match value {
+    Some(requested) => requested,
+    None => return Ok(()),
+  };
+  let Ok(selected) = nth(rows, row);
+
+  let (slider, level) = match selected.map(|entry| (entry.control, entry.level.as_ref())) {
+    Some((Some(Control::Slider(slider)), Some(level))) => (slider, level),
+    Some((Some(Control::Slider(_)), None) | (Some(Control::Switch(_)) | None, _)) | None => {
+      return Ok(());
+    }
+  };
+
+  let Ok(most) = slider.most();
+  let Ok(range) = Range::through(most);
+  let Ok(base) = super::resumed(held, row, slider);
+  let Ok((adjustment, asked)) = base.place(range, requested.min(most.get()));
+  let Ok(()) = super::carry_out(level, asked);
+  let Ok(()) = super::remember(held, row, adjustment, asked);
+  Ok(())
+}
+
+fn requested_level(data: Option<ActionData>) -> Result<Option<u32>, Never> {
   let value = match data {
     Some(ActionData::NumericValue(value)) => value,
     Some(
@@ -1079,15 +1250,7 @@ fn set_level(
       | ActionData::SetScrollOffset(_)
       | ActionData::SetTextSelection(_),
     )
-    | None => return Ok(()),
-  };
-  let Ok(selected) = nth(rows, row);
-
-  let (slider, level) = match selected.map(|entry| (entry.control, entry.level.as_ref())) {
-    Some((Some(Control::Slider(slider)), Some(level))) => (slider, level),
-    Some((Some(Control::Slider(_)), None) | (Some(Control::Switch(_)) | None, _)) | None => {
-      return Ok(());
-    }
+    | None => return Ok(None),
   };
 
   match (value).classify() {
@@ -1095,17 +1258,10 @@ fn set_level(
     | ::core::num::FpCategory::Subnormal
     | ::core::num::FpCategory::Zero => {
       let Ok(requested) = console_core_number_conversion::whole_u32(value);
-      let Ok(most) = slider.most();
-      let Ok(range) = Range::through(most);
-      let Ok(base) = super::resumed(held, row, slider);
-      let Ok((adjustment, asked)) = base.place(range, requested.min(most.get()));
-      let Ok(()) = super::carry_out(level, asked);
-      let Ok(()) = super::remember(held, row, adjustment, asked);
+      Ok(Some(requested))
     }
-    ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => {}
+    ::core::num::FpCategory::Nan | ::core::num::FpCategory::Infinite => Ok(None),
   }
-
-  Ok(())
 }
 
 #[cfg(test)]

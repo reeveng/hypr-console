@@ -1,4 +1,5 @@
-//! One configuration file per two-sector grant. A replacement writes the
+//! [Versioned volumes](versioned) and two-sector configuration grants.
+//! A configuration replacement writes the
 //! alternate sector and waits for a flush. Reopen checks both sequences and
 //! flushes again before exposing a possibly unacknowledged replacement.
 //! The checksum detects damage. The volume is trusted for authenticity.
@@ -6,8 +7,12 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 pub mod directory;
 pub mod document;
+mod journal;
+pub mod versioned;
 
 pub use console_operating_system_files::{
   Effect, ReadAt, ReadFailure, ReadProgress, read_exact_at,
@@ -16,7 +21,9 @@ pub use console_operating_system_files::{
 use console_core_checksums::sha256;
 use console_core_computer_concepts::Equality;
 use console_program_contract::configuration::{Error, File};
-use console_program_contract::services::storage::{Block, BlockDevice};
+use console_program_contract::services::storage::{
+  Block, BlockReading, BlockSynchronization, BlockWriting,
+};
 
 const MAGIC: [u8; 8] = *b"CONF-001";
 type Sector = [u8; 512];
@@ -93,13 +100,16 @@ pub struct Configuration<D> {
   current: Result<Option<Record>, Error>,
 }
 
-impl<D: BlockDevice> Configuration<D> {
+impl<D> Configuration<D> {
   pub fn revision(&self) -> Result<Option<u64>, Error> {
     let current = self.current.as_ref().map_err(|error| *error)?;
     Ok(current.as_ref().map(|record| record.sequence))
   }
 
-  pub fn open(mut device: D) -> Result<Self, Error> {
+  pub fn open(mut device: D) -> Result<Self, Error>
+  where
+    D: BlockReading + BlockSynchronization,
+  {
     let mut even = [0; 512];
     let mut odd = [0; 512];
     device
@@ -127,7 +137,7 @@ impl<D: BlockDevice> Configuration<D> {
 }
 
 fn recover(
-  device: &mut impl BlockDevice,
+  device: &mut impl BlockSynchronization,
   even: Sector,
   odd: Sector,
 ) -> Result<Option<Record>, Error> {
@@ -138,7 +148,7 @@ fn recover(
 }
 
 fn confirm(
-  device: &mut impl BlockDevice,
+  device: &mut impl BlockSynchronization,
   selected: Option<Record>,
 ) -> Result<Option<Record>, Error> {
   match selected {
@@ -171,7 +181,7 @@ fn latest(even: Record, odd: Record) -> Result<Record, Error> {
 
 #[doc = "Only the confirmed record may be observed. An uncertain replacement"]
 #[doc = "blocks range reads just as it blocks a full configuration read."]
-impl<D: BlockDevice> ReadAt for Configuration<D> {
+impl<D> ReadAt for Configuration<D> {
   type Error = Error;
 
   fn read_at(&mut self, offset: u64, into: &mut [u8]) -> Result<ReadProgress, Error> {
@@ -202,8 +212,8 @@ impl Record {
   }
 }
 
-impl<D: BlockDevice> File for Configuration<D> {
-  fn read<const N: usize>(&mut self) -> Result<Option<[u8; N]>, Error> {
+impl<D> Configuration<D> {
+  fn confirmed<const N: usize>(&self) -> Result<Option<[u8; N]>, Error> {
     let current = self.current.as_ref().map_err(|error| *error)?;
 
     match current {
@@ -214,6 +224,12 @@ impl<D: BlockDevice> File for Configuration<D> {
         Ok(Some(value))
       }
     }
+  }
+}
+
+impl<D: BlockWriting + BlockSynchronization> File for Configuration<D> {
+  fn read<const N: usize>(&mut self) -> Result<Option<[u8; N]>, Error> {
+    self.confirmed()
   }
 
   #[doc = "A lost completion forbids further writes through this grant until reopen."]
@@ -284,10 +300,10 @@ mod tests {
     let odd = slot(b)?;
     let decision = select(even, odd).map(|record| record.map(|r| r.sequence));
 
-    let expected = match histories.iter().position(|pair| *pair == (a, b)) {
-      Some(0) => Ok(None),
-      Some(_) => Ok(Some(a.max(b))),
-      None => Err(Error::InvalidData),
+    let expected = match histories.binary_search(&(a, b)) {
+      Ok(0) => Ok(None),
+      Ok(_) => Ok(Some(a.max(b))),
+      Err(_unreachable_pair) => Err(Error::InvalidData),
     };
     assert_eq!(decision, expected, "sectors ({a}, {b})");
     Ok(())
@@ -308,7 +324,7 @@ mod tests {
     failure: Failure,
   }
 
-  impl BlockDevice for Disk {
+  impl BlockReading for Disk {
     type Error = Error;
 
     fn read_blocks(&mut self, Block(number): Block, into: &mut [u8]) -> Result<(), Error> {
@@ -318,6 +334,10 @@ mod tests {
       *output = *source;
       Ok(())
     }
+  }
+
+  impl BlockWriting for Disk {
+    type Error = Error;
 
     fn write_blocks(&mut self, Block(number): Block, bytes: &[u8]) -> Result<(), Error> {
       match self.failure {
@@ -331,6 +351,10 @@ mod tests {
       *output = sector;
       Ok(())
     }
+  }
+
+  impl BlockSynchronization for Disk {
+    type Error = Error;
 
     fn flush(&mut self) -> Result<(), Error> {
       match self.failure {
@@ -425,7 +449,7 @@ mod tests {
 
   #[test]
   fn interrupted_replacement_recovers_text_and_receipt_together() -> Result<(), Error> {
-    use document::{Documents, Receipt, Revision};
+    use document::{DocumentReading, DocumentWriting, Receipt, Revision};
     let first = Revision {
       number: 1,
       text: [b'a'; 64],

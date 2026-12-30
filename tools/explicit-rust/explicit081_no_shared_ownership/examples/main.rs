@@ -36,3 +36,9 @@ fn main() {
 
     let _ = (held.count, held.seen, held.gone, lent(&owned), named.0);
 }
+
+impl std::task::Wake for Owned {
+    fn wake(self: Arc<Self>) {}
+
+    fn wake_by_ref(self: &Arc<Self>) {}
+}

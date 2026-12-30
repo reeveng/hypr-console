@@ -7,6 +7,7 @@
 //! can redirect the animation smoothly.
 
 use console_core_atomic_writes::LocalFiles;
+use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
@@ -52,7 +53,7 @@ pub(super) fn prepare(command: &mut Command) -> io::Result<()> {
       let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
       let directory = runtime.ok_or(io::ErrorKind::NotFound)?;
       let plugin = directory.join("console-cursor").join("console-cursor.so");
-      let worker = std::env::current_exe()?;
+      let worker = LocalInternalPrograms.current_executable()?;
       LocalFiles::run(console_core_atomic_writes::whole_with_folders(
         &plugin, PLUGIN,
       ))
@@ -312,6 +313,15 @@ impl EffectDependencies for Effect {
 
 struct Cursor;
 
+#[doc = "Owner = cursor animation owner"]
+#[doc = "Lifetime = 1 motion update or frame turn"]
+#[doc = "Cost = 1 redraw or scheduled frame"]
+#[doc = "Failure = Quiesce when the motion settles"]
+#[doc = "Recovery = New motion can schedule another frame"]
+#[doc = "Late events = Check the current motion before drawing"]
+#[doc = "Authorize Initialize by cursor host -> none"]
+#[doc = "Authorize Frame by animation clock -> Draw"]
+#[doc = "Authorize Moved by pointer input -> ScheduleFrame"]
 impl SingleEffectMachine for Cursor {
   type Input = ();
   type State = State;
@@ -407,21 +417,18 @@ enum Output {
 }
 
 fn publish(socket: impl AsFd, Scale(scale): Scale) -> io::Result<Output> {
-  match console_operating_system::sockets::send_packet(socket, &scale.to_le_bytes()) {
+  let sent = console_operating_system::sockets::send_packet(socket, &scale.to_le_bytes());
+
+  match sent.map_err(|fault| (fault.kind(), fault)) {
     Ok(8) => Ok(Output::Sent),
     Ok(_) => Err(io::Error::new(
       io::ErrorKind::WriteZero,
       "incomplete cursor scale",
     )),
-    Err(fault)
-      if matches!(
-        fault.kind(),
-        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
-      ) =>
-    {
+    Err((io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset, _disconnected)) => {
       Ok(Output::Closed)
     }
-    Err(fault) => Err(io::Error::from(fault)),
+    Err((_kind, fault)) => Err(fault),
   }
 }
 
@@ -712,7 +719,7 @@ mod tests {
     assert!(matches!(
       frame.effect,
       Some(Effect::Draw { scale, next: Some(due) })
-        if (1.0..1.07).contains(&scale.0) && due == Duration::from_millis(26)
+        if ((1.0..1.07).contains(&scale.0), due) == (true, Duration::from_millis(26))
     ));
     let Ok(late) = Cursor::handle(frame.state, Request::Frame(Duration::from_millis(150)));
     assert!(matches!(

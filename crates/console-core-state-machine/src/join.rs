@@ -38,6 +38,14 @@ impl<Left, Right> EffectDependencies for Joined<Left, Right> {
   }
 }
 
+#[doc = "Owner = The parent owns two branches and the join retains the first unmatched value."]
+#[doc = "Lifetime = 1 operation until both outcomes arrive or the parent cancels"]
+#[doc = "Cost = 1 identity comparison and at most one paired result per reply"]
+#[doc = "Failure = Cancellation drops the held result and closes the join."]
+#[doc = "Recovery = Start a new join with a fresh ID after cancellation or failure."]
+#[doc = "Late events = The first value per branch wins and other identities cannot settle the join."]
+#[doc = "Authorize Initialize by branch owner -> none"]
+#[doc = "Authorize Tagged by branch owner or its workers -> Tagged"]
 impl<Id: Copy + Eq, Left, Right> SingleEffectMachine for Join<Id, Left, Right> {
   type Input = Id;
   type State = Self;

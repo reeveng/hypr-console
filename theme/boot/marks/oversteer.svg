@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="-4 -4 320 320" fill="currentColor">
+  <title>Oversteer</title>
+  <style>
+    .oversteer-shell { fill: #faeac4 }
+    .oversteer-visor { fill: #60c5c6 }
+    .oversteer-stripe { fill: #f4542a }
+  </style>
+  <path class="oversteer-shell" fill-rule="evenodd" d="M31 221Q10 169 19 131L106 101L10 112L86 68L46 65Q104 10 199 43Q247 60 268 98L150 112C99 121 163 190 277 177L307 239L178 270L97 261Z
+      M66 129H87V151H110V172H87V194H66V172H44V151H66Z
+      M166 231L281 210L194 245Z"/>
+  <path class="oversteer-visor" d="M149 131L289 112L281 152L195 161Z"/>
+  <path class="oversteer-stripe" d="M10 112L86 68Q145 37 199 43Q156 45 106 101Z"/>
+</svg>

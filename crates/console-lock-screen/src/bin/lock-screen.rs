@@ -35,10 +35,12 @@ use console_core_internal_programs::LOCK_RECOVER;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_shapes::{Edge, Panel, Round, Shape};
-use console_core_state_machine::{Machine, Transition, portable::Effect};
+use console_core_state_machine::{MultiEffectMachine, Transition, portable::Effect};
 use console_core_time::MonotonicClock;
 use console_draw_painting::{Rendered, painter};
-use console_draw_surface::{Closed, Lock, Surface, SurfaceError, Unlocked};
+use console_draw_surface::{
+  Closed, Lock, PhysicalKeyPress, PointerEvent, Surface, SurfaceError, Unlocked,
+};
 use console_lock_screen::{LockScreen, Method, PATTERN_UNAVAILABLE, respond};
 use console_login_greeter::bar;
 use console_login_greeter::greeting::{
@@ -48,7 +50,7 @@ use console_login_greeter::picture::{Worn, over_a_session};
 use console_login_greeter::session::{heard, press};
 use console_login_window::Availability;
 use console_login_window::stored_pattern::{Hash, PatternAttempts, StoredPattern};
-use console_program_contract::{Event, Exit};
+use console_program_contract::Exit;
 use console_status_bar::clock::{self, Standing};
 use console_status_bar::showing;
 
@@ -119,45 +121,45 @@ fn main() -> ExitCode {
   let arguments: Vec<_> = std::env::args_os().skip(1).collect();
   let options = arguments.split_first();
   let command = options.map(|(mode, rest)| (mode.to_str(), rest));
-  let result = match command {
-    None => {
-      let _installed = install_journal();
-      let Ok(status) = show_lock::<LocalHost>(Request::Lock)
-        .provide_default()
-        .run(&mut ());
+  let request = match command {
+    None => Request::Lock,
+    Some((Some(RECOVER), [])) => Request::Recover,
+    Some((Some("idle"), [])) => {
+      let Ok(status) = run_idle();
       return status;
     }
-    Some((Some(RECOVER), [])) => {
-      let _installed = install_journal();
-      let Ok(status) = show_lock::<LocalHost>(Request::Recover)
-        .provide_default()
-        .run(&mut ());
-      return status;
-    }
-    Some((Some("idle"), [])) => install_journal()
-      .map_err(|_installed| {
-        Box::<dyn std::error::Error>::from(std::io::Error::other(
-          "a log destination is already installed",
-        ))
-      })
-      .and_then(|()| {
-        idle_daemon::run::<idle_daemon::LocalServices>()
-          .provide_default()
-          .run(&mut ())
-      }),
     Some(_) => {
       eprintln!("Usage: {WHO} [idle]");
       return ExitCode::FAILURE;
     }
   };
+  let _installed = install_journal();
+  let Ok(status) = show_lock::<LocalHost>(request)
+    .provide_default()
+    .run(&mut ());
+  status
+}
 
-  match result {
+fn run_idle() -> Result<ExitCode, Never> {
+  let result = install_journal()
+    .map_err(|_installed| {
+      Box::<dyn std::error::Error>::from(std::io::Error::other(
+        "a log destination is already installed",
+      ))
+    })
+    .and_then(|()| {
+      idle_daemon::run::<idle_daemon::LocalServices>()
+        .provide_default()
+        .run(&mut ())
+    });
+
+  Ok(match result {
     Ok(()) => ExitCode::SUCCESS,
     Err(fault) => {
       eprintln!("{WHO}: {fault}");
       ExitCode::FAILURE
     }
-  }
+  })
 }
 
 fn install_journal() -> Result<(), console_core_logging::AlreadyInstalled> {
@@ -191,34 +193,42 @@ fn show_lock<Dependency: Services>(request: Request) -> impl Effect<ExitCode, Ne
 
 #[doc = "During recovery, claim the inherited Wayland descriptor before starting helpers. The connector marks it close-on-exec."]
 fn lock_session(request: Request, services: &mut impl Services) -> Result<(), LockScreenError> {
-  let inherited = match request {
+  match request {
     Request::Lock => {
       let Ok(protection) = services.protection();
 
       match protection {
-        Some(Protection::Locked) => {
-          return console_readiness::ready()
-            .run(services.manager())
-            .map_err(LockScreenError::Ready);
-        }
-        Some(Protection::Securing | Protection::Unlocked) | None => None,
+        Some(Protection::Locked) => ready(services),
+        Some(Protection::Securing | Protection::Unlocked) | None => prepare(None, services),
       }
     }
-    Request::Recover => {
-      let Ok(socket) = services.recovery_socket();
+    Request::Recover => recover(services),
+  }
+}
 
-      match socket {
-        RecoverySocket::Inherited => {
-          let recovered = Surface::connect()
-            .run(services.wayland())
-            .map_err(LockScreenError::Surface)?;
+fn recover(services: &mut impl Services) -> Result<(), LockScreenError> {
+  let Ok(socket) = services.recovery_socket();
 
-          Some(recovered)
-        }
-        RecoverySocket::Absent => return Err(LockScreenError::Denied),
-      }
+  match socket {
+    RecoverySocket::Inherited => {
+      let recovered = connect(None, services)?;
+
+      prepare(Some(recovered), services)
     }
-  };
+    RecoverySocket::Absent => Err(LockScreenError::Denied),
+  }
+}
+
+fn ready(services: &mut impl Services) -> Result<(), LockScreenError> {
+  console_readiness::ready()
+    .run(services.manager())
+    .map_err(LockScreenError::Ready)
+}
+
+fn prepare(
+  inherited: Option<Surface>,
+  services: &mut impl Services,
+) -> Result<(), LockScreenError> {
   let Ok(stored) = console_lock_screen::session_pattern().run(services.preferences());
   let Ok(preferred) = console_lock_screen::preferred().run(services.preferences());
   let Ok(chosen) =
@@ -226,18 +236,13 @@ fn lock_session(request: Request, services: &mut impl Services) -> Result<(), Lo
 
   match (chosen, &inherited) {
     (LockScreen::Off, None) => {
-      return console_readiness::ready()
-        .run(services.manager())
-        .map_err(LockScreenError::Ready);
+      return ready(services);
     }
     (LockScreen::On, _) | (LockScreen::Off, Some(_)) => {}
   }
 
-  let (hash, opening, pattern, pattern_state) = {
-    let Ok(selected_stored) = lock_session_stored(&stored);
-    selected_stored
-  };
-  let Ok(unlock) = Unlock::prepare(preferred, pattern).run(services.credentials());
+  let Ok((hash, opening, pattern, pattern_state)) = lock_session_stored(&stored);
+  let Ok(unlock) = Unlock::prepare(preferred, pattern).run(services);
   let Ok(first) = unlock.first_method();
 
   match (first, pattern_state) {
@@ -293,20 +298,7 @@ fn lock(
   unlock: Unlock,
   services: &mut impl Services,
 ) -> Result<(), LockScreenError> {
-  let mut surface = match inherited {
-    Some(surface) => surface,
-    None => Surface::connect()
-      .run(services.wayland())
-      .map_err(LockScreenError::Surface)?,
-  };
-  let locking = surface.perform(Surface::lock(WHO));
-  let lock = locking.map_err(LockScreenError::Surface)?;
-
-  match lock {
-    Lock::Denied => return Err(LockScreenError::Denied),
-    Lock::Waiting | Lock::Acquired => {}
-  }
-
+  let surface = acquire(inherited, services)?;
   let (ring, bar) = worn(services.palette()).map_err(LockScreenError::Palette)?;
   let worn_2 = Worn {
     ring: &ring,
@@ -343,9 +335,18 @@ fn lock(
     unlock,
   };
 
-  let ended = iterate((locked, services), |(locked_2, host)| {
-    Ok(match round(locked_2, worn_2, hash, host) {
-      Ok(Step::Again(locked_3)) => Step::Again((locked_3, host)),
+  drive(locked, worn_2, hash, services)
+}
+
+fn drive(
+  session: LockBehavior,
+  worn: Worn<'_>,
+  hash: Option<&Hash>,
+  services: &mut impl Services,
+) -> Result<(), LockScreenError> {
+  let ended = iterate((session, services), |(locked, host)| {
+    Ok(match round(locked, worn, hash, host) {
+      Ok(Step::Again(next)) => Step::Again((next, host)),
       Ok(Step::Halt(())) => Step::Halt(Ok(())),
       Err(fault) => Step::Halt(Err(fault)),
     })
@@ -354,6 +355,32 @@ fn lock(
   match ended {
     Ok(ended_2) => ended_2,
     Err(Endless) => Ok(()),
+  }
+}
+
+fn connect(
+  inherited: Option<Surface>,
+  services: &mut impl Services,
+) -> Result<Surface, LockScreenError> {
+  match inherited {
+    Some(surface) => Ok(surface),
+    None => Surface::connect()
+      .run(services.wayland())
+      .map_err(LockScreenError::Surface),
+  }
+}
+
+fn acquire(
+  inherited: Option<Surface>,
+  services: &mut impl Services,
+) -> Result<Surface, LockScreenError> {
+  let mut surface = connect(inherited, services)?;
+  let locking = surface.perform(Surface::lock(WHO));
+  let lock = locking.map_err(LockScreenError::Surface)?;
+
+  match lock {
+    Lock::Denied => Err(LockScreenError::Denied),
+    Lock::Waiting | Lock::Acquired => Ok(surface),
   }
 }
 
@@ -373,155 +400,183 @@ fn round(
   hash: Option<&Hash>,
   services: &mut impl Services,
 ) -> Result<Step<LockBehavior, ()>, LockScreenError> {
-  let LockBehavior {
-    mut surface,
-    mut greeting,
-    standing,
-    mut rendered,
-    bar,
-    mut notified,
-    mut unlock,
-  } = locked;
-  let Ok(bar_2) = draw(
-    &mut surface,
+  let mut session = locked;
+  let Ok(bar) = draw(
+    &mut session.surface,
     Drawing {
-      state: &greeting.state,
+      state: &session.greeting.state,
       worn,
-      rendered: &mut rendered,
-      bar,
-      unlock: &unlock,
+      rendered: &mut session.rendered,
+      bar: session.bar,
+      unlock: &session.unlock,
     },
   );
-  let Ok(lock) = surface.locked();
+  session.bar = bar;
 
-  match (lock, notified) {
-    (Lock::Acquired, Notified::No) => {
-      let readied = console_readiness::ready().run(services.manager());
+  let unlocked = session.advance_lock(services)?;
 
-      readied.map_err(LockScreenError::Ready)?;
-
-      notified = Notified::Yes;
-      let Ok(()) = unlock.acquired();
-    }
-    (Lock::Acquired, Notified::Yes) | (Lock::Waiting, Notified::Yes | Notified::No) => {}
-    (Lock::Denied, Notified::Yes | Notified::No) => return Err(LockScreenError::Denied),
+  match unlocked {
+    Unlocked::Yes => return Ok(Step::Halt(())),
+    Unlocked::NotYet => {}
   }
 
-  match (lock, greeting.welcomed) {
-    (Lock::Acquired, Welcomed::Yes) => {
-      let unlocking = surface.perform(Surface::unlock());
-      let unlocked = unlocking.map_err(LockScreenError::Surface)?;
-
-      match unlocked {
-        Unlocked::Yes => return Ok(Step::Halt(())),
-        Unlocked::NotYet => {}
-      }
-    }
-    (Lock::Acquired, Welcomed::No)
-    | (Lock::Waiting | Lock::Denied, Welcomed::Yes | Welcomed::No) => {}
-  }
-
-  let Ok(patience) = clock::until_the_minute_turns().run(services.clock());
-  let waited = surface.perform(Surface::wait(
-    &({
-      let Ok(explicit_value) = unlock.descriptors();
-      explicit_value
-    }),
-    Some(patience),
-  ));
-
-  waited.map_err(LockScreenError::Surface)?;
-
-  let Ok(closed) = surface.closed();
-
-  match closed {
-    Closed::Yes => return Err(LockScreenError::Denied),
-    Closed::No => {}
-  }
-
-  let Ok(keys) = surface.physical_key_presses();
-  let Ok(pointer) = surface.pointer_events();
-  let Ok(logical) = surface.logical();
-  let mut events = Vec::new();
-  let Ok(held) = surface.locked();
-
-  match (notified, held) {
-    (Notified::Yes, Lock::Acquired) => {
-      let Ok(method) = unlock.method();
-      let state = &mut greeting.state;
-
-      for key in keys {
-        let Ok(disposition) = match Equality::from(state.bar.focus.is_some()) {
-          Equality::Equal => Ok(InputDisposition::ForwardToGreeter),
-          Equality::Unequal => {
-            let Ok(focus) = state.pattern_focus();
-            unlock.key(key, focus, services.credentials())
-          }
-        };
-
-        match disposition {
-          InputDisposition::ForwardToGreeter => {
-            let Ok(pressed) = press(key.translated.key);
-            events.extend(pressed.map(GreeterEvent::Pressed));
-          }
-          InputDisposition::Handled => {}
-        }
-      }
-
-      for event in pointer {
-        let Ok(heard) = heard(event, logical, &bar_2);
-        let Ok(disposition) = match heard {
-          Some(GreeterEvent::Bar(_)) => Ok(InputDisposition::ForwardToGreeter),
-          Some(
-            GreeterEvent::Touched(_) | GreeterEvent::Pressed(_) | GreeterEvent::Received(_),
-          )
-          | None => unlock.pointer(event, logical, services.credentials()),
-        };
-
-        match disposition {
-          InputDisposition::ForwardToGreeter => {
-            events.extend(heard);
-          }
-          InputDisposition::Handled => {}
-        }
-      }
-
-      let Ok(selected) = unlock.method();
-
-      match Equality::from(method == selected) {
-        Equality::Unequal => {
-          let Ok(pattern) = state.greeting.pattern.cleared();
-          state.greeting.pattern = pattern;
-          events.retain(|event| matches!(event, GreeterEvent::Bar(_)));
-        }
-        Equality::Equal => {}
-      }
-
-      let Ok(confirmation) = unlock.verified();
-
-      match confirmation {
-        Confirmation::Accepted => {
-          greeting.welcomed = Welcomed::Yes;
-        }
-        Confirmation::AwaitingInput => {}
-      }
-    }
-    (Notified::No, _) | (Notified::Yes, Lock::Waiting | Lock::Denied) => {}
-  }
-
-  let Ok((standing_2, read_out)) = bar::again(standing).run(services.bar());
+  session.wait(services)?;
+  let Ok(mut events) = session.input(services);
+  let Ok((standing, read_out)) = bar::again(session.standing).run(services.bar());
   events.extend(read_out);
-  let Ok(greeting_2) = answered(greeting, events, hash).run(services);
+  let Ok(greeting) = answered(session.greeting, events, hash).run(services);
 
   Ok(Step::Again(LockBehavior {
-    surface,
-    greeting: greeting_2,
-    standing: standing_2,
-    rendered,
-    bar: bar_2,
-    notified,
-    unlock,
+    greeting,
+    standing,
+    ..session
   }))
+}
+
+impl LockBehavior {
+  fn advance_lock(&mut self, services: &mut impl Services) -> Result<Unlocked, LockScreenError> {
+    let Ok(lock) = self.surface.locked();
+
+    match lock {
+      Lock::Denied => return Err(LockScreenError::Denied),
+      Lock::Waiting => return Ok(Unlocked::NotYet),
+      Lock::Acquired => {}
+    }
+
+    self.notify(services)?;
+    self.release_if_welcomed()
+  }
+
+  fn release_if_welcomed(&mut self) -> Result<Unlocked, LockScreenError> {
+    match self.greeting.welcomed {
+      Welcomed::Yes => self
+        .surface
+        .perform(Surface::unlock())
+        .map_err(LockScreenError::Surface),
+      Welcomed::No => Ok(Unlocked::NotYet),
+    }
+  }
+
+  fn notify(&mut self, services: &mut impl Services) -> Result<(), LockScreenError> {
+    match self.notified {
+      Notified::No => {
+        ready(services)?;
+        self.notified = Notified::Yes;
+        let Ok(()) = self.unlock.acquired();
+      }
+      Notified::Yes => {}
+    }
+
+    Ok(())
+  }
+
+  fn wait(&mut self, services: &mut impl Services) -> Result<(), LockScreenError> {
+    let Ok(patience) = clock::until_the_minute_turns().run(services.clock());
+    let Ok(descriptors) = self.unlock.descriptors();
+    let waited = self
+      .surface
+      .perform(Surface::wait(&descriptors, Some(patience)));
+
+    waited.map_err(LockScreenError::Surface)?;
+
+    let Ok(closed) = self.surface.closed();
+
+    match closed {
+      Closed::Yes => Err(LockScreenError::Denied),
+      Closed::No => Ok(()),
+    }
+  }
+
+  fn input(&mut self, services: &mut impl Services) -> Result<Vec<GreeterEvent>, Never> {
+    let Ok(keys) = self.surface.physical_key_presses();
+    let Ok(pointer) = self.surface.pointer_events();
+    let Ok(held) = self.surface.locked();
+    let mut events = Vec::new();
+
+    match (self.notified, held) {
+      (Notified::Yes, Lock::Acquired) => {
+        let Ok(method) = self.unlock.method();
+        let Ok(()) = self.keys(keys, &mut events, services);
+        let Ok(()) = self.pointer(pointer, &mut events, services);
+        let Ok(()) = self.confirm(method, &mut events);
+      }
+      (Notified::No, _) | (Notified::Yes, Lock::Waiting | Lock::Denied) => {}
+    }
+
+    Ok(events)
+  }
+
+  fn keys(
+    &mut self,
+    keys: Vec<PhysicalKeyPress>,
+    events: &mut Vec<GreeterEvent>,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
+    for key in keys {
+      let Ok(disposition) = match Equality::from(self.greeting.state.bar.focus.is_some()) {
+        Equality::Equal => Ok(InputDisposition::ForwardToGreeter),
+        Equality::Unequal => self.unlock.key(key, services.credentials()),
+      };
+
+      match disposition {
+        InputDisposition::ForwardToGreeter => {
+          let Ok(pressed) = press(key.translated);
+          events.extend(pressed.map(GreeterEvent::Pressed));
+        }
+        InputDisposition::Handled => {}
+      }
+    }
+
+    Ok(())
+  }
+
+  fn pointer(
+    &mut self,
+    pointer: Vec<PointerEvent>,
+    events: &mut Vec<GreeterEvent>,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
+    let Ok(logical) = self.surface.logical();
+
+    for event in pointer {
+      let Ok(heard) = heard(event, logical, &self.bar);
+      let Ok(disposition) = match heard {
+        Some(GreeterEvent::Bar(_)) => Ok(InputDisposition::ForwardToGreeter),
+        Some(GreeterEvent::Touched(_) | GreeterEvent::Pressed(_) | GreeterEvent::Received(_))
+        | None => self.unlock.pointer(event, logical, services.credentials()),
+      };
+
+      match disposition {
+        InputDisposition::ForwardToGreeter => events.extend(heard),
+        InputDisposition::Handled => {}
+      }
+    }
+
+    Ok(())
+  }
+
+  fn confirm(&mut self, method: Method, events: &mut Vec<GreeterEvent>) -> Result<(), Never> {
+    let Ok(selected) = self.unlock.method();
+
+    match Equality::from(method == selected) {
+      Equality::Unequal => {
+        let greeting = &mut self.greeting.state.greeting;
+        let Ok(pattern) = greeting.pattern.cleared();
+        greeting.pattern = pattern;
+        events.retain(|event| matches!(event, GreeterEvent::Bar(_)));
+      }
+      Equality::Equal => {}
+    }
+
+    let Ok(confirmation) = self.unlock.verified();
+
+    match confirmation {
+      Confirmation::Accepted => self.greeting.welcomed = Welcomed::Yes,
+      Confirmation::AwaitingInput => {}
+    }
+
+    Ok(())
+  }
 }
 
 #[derive(Clone)]
@@ -578,8 +633,8 @@ fn answering_round(
     |(
       Answering {
         state,
-        mut welcomed,
-        mut attempts,
+        welcomed,
+        attempts,
       },
       mut replies,
       host,
@@ -588,50 +643,51 @@ fn answering_round(
       let Ok(Transition {
         state: state_2,
         effects,
-      }) = Greeter::transition(state, Event::Custom(event));
+      }) = Greeter::transition(state, event);
+
+      let mut next = Answering {
+        state: state_2,
+        welcomed,
+        attempts,
+      };
 
       for effect in effects {
-        match effect {
-          console_program_contract::Effect::Custom(GreeterEffect::Send(said)) => {
-            let Ok(now) = host.monotonic().now();
-            let Ok(reply) = respond(&said, hash, &mut attempts, now);
-
-            replies.extend(reply.map(GreeterEvent::Received));
-          }
-          console_program_contract::Effect::Custom(GreeterEffect::Bar(asked)) => {
-            let Ok(heard) = bar::carried(asked).run(host.bar());
-
-            replies.extend(heard);
-          }
-          console_program_contract::Effect::Stop(Exit::Success) => welcomed = Welcomed::Yes,
-          console_program_contract::Effect::Stop(Exit::Failure(_)) => {}
-          console_program_contract::Effect::Run(_)
-          | console_program_contract::Effect::Stream(_)
-          | console_program_contract::Effect::Fork(_)
-          | console_program_contract::Effect::Interrupt(_)
-          | console_program_contract::Effect::Prompt(_)
-          | console_program_contract::Effect::Spawn(_)
-          | console_program_contract::Effect::Subscribe(_)
-          | console_program_contract::Effect::Unsubscribe(_)
-          | console_program_contract::Effect::Write(_)
-          | console_program_contract::Effect::Notify(_)
-          | console_program_contract::Effect::Print(_) => {}
-        }
+        let Ok(()) = next.carry(effect, hash, &mut replies, host);
       }
 
-      (
-        Answering {
-          state: state_2,
-          welcomed,
-          attempts,
-        },
-        replies,
-        host,
-      )
+      (next, replies, host)
     },
   );
 
   answering_round_with_replies(answering_2, replies)
+}
+
+impl Answering {
+  fn carry(
+    &mut self,
+    effect: GreeterEffect,
+    hash: Option<&Hash>,
+    replies: &mut Vec<GreeterEvent>,
+    host: &mut impl Services,
+  ) -> Result<(), Never> {
+    match effect {
+      GreeterEffect::Send(said) => {
+        let Ok(now) = host.monotonic().now();
+        let Ok(reply) = respond(&said, hash, &mut self.attempts, now);
+
+        replies.extend(reply.map(GreeterEvent::Received));
+      }
+      GreeterEffect::Bar(asked) => {
+        let Ok(heard) = bar::carried(asked).run(host.bar());
+
+        replies.extend(heard);
+      }
+      GreeterEffect::Stop(Exit::Success) => self.welcomed = Welcomed::Yes,
+      GreeterEffect::Stop(Exit::Failure(_)) => {}
+    }
+
+    Ok(())
+  }
 }
 
 fn answering_round_with_replies(
@@ -665,38 +721,23 @@ fn draw(surface: &mut Surface, drawing: Drawing<'_>) -> Result<showing::Rendered
     Some(logical_2) => logical_2,
     None => return Ok(bar),
   };
-  let (mut shapes, bar_2) = match unlock.method() {
-    Ok(Method::Pattern) => {
-      let Ok((shapes, bar_3)) = over_a_session(state, worn, logical_3, UNLOCK);
-      (shapes, bar_3)
-    }
-    Ok(Method::Fingerprint | Method::Password) => {
-      let Ok(bar_4) = state.bar.pictured(worn.bar, logical_3);
-      let shapes = vec![Shape::Panel(Panel {
-        at: Point { x: 0, y: 0 },
-        size: logical_3,
-        round: Round(0),
-        fill: worn.ring.ground,
-        edge: Edge::None,
-      })];
-      (shapes, bar_4)
-    }
-  };
-  let Ok(()) = unlock.paint(logical_3, worn.ring, &mut shapes);
-  let Ok(method) = unlock.method();
+  let Ok((shapes, bar_2)) = lock_shapes(state, worn, logical_3, unlock);
+  let Ok(()) = redraw(surface, rendered, logical_3, shapes);
 
-  match method {
-    Method::Fingerprint | Method::Password => {
-      shapes.extend(bar_2.shapes.iter().cloned());
-    }
-    Method::Pattern => {}
-  }
+  Ok(bar_2)
+}
 
+fn redraw(
+  surface: &mut Surface,
+  rendered: &mut Rendered,
+  logical: Size<u32>,
+  shapes: Vec<Shape>,
+) -> Result<(), Never> {
   let Ok(wanted) = rendered.wanted(shapes);
 
   match wanted {
     Some(shapes_2) => {
-      let Ok(painting) = painter(logical_3, shapes_2, "lock-screen");
+      let Ok(painting) = painter(logical, shapes_2, "lock-screen");
 
       match surface.perform(Surface::redraw(painting)) {
         Ok(()) => {}
@@ -710,5 +751,41 @@ fn draw(surface: &mut Surface, drawing: Drawing<'_>) -> Result<showing::Rendered
     None => {}
   }
 
-  Ok(bar_2)
+  Ok(())
+}
+
+fn lock_shapes(
+  state: &GreeterState,
+  worn: Worn<'_>,
+  logical: Size<u32>,
+  unlock: &Unlock,
+) -> Result<(Vec<Shape>, showing::Rendered), Never> {
+  let Ok(method) = unlock.method();
+  let (mut shapes, bar_2) = match method {
+    Method::Pattern => {
+      let Ok((shapes, bar_3)) = over_a_session(state, worn, logical, UNLOCK);
+      (shapes, bar_3)
+    }
+    Method::Fingerprint | Method::Password => {
+      let Ok(bar_4) = state.bar.pictured(worn.bar, logical);
+      let shapes = vec![Shape::Panel(Panel {
+        at: Point { x: 0, y: 0 },
+        size: logical,
+        round: Round(0),
+        fill: worn.ring.ground,
+        edge: Edge::None,
+      })];
+      (shapes, bar_4)
+    }
+  };
+  let Ok(()) = unlock.paint(logical, worn.ring, &mut shapes);
+
+  match method {
+    Method::Fingerprint | Method::Password => {
+      shapes.extend(bar_2.shapes.iter().cloned());
+    }
+    Method::Pattern => {}
+  }
+
+  Ok((shapes, bar_2))
 }

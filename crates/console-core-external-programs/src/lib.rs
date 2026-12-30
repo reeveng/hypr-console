@@ -16,10 +16,8 @@
 //! base Arch, development tools, the handheld's preinstalled session tools,
 //! and optional integrations that handle a missing executable in their UI.
 //!
-//! What the enum cannot reach is a program named inside another program's
-//! arguments: `sh -c`, and the word after `stdbuf`. Those are written with
-//! [`Program::name`], which is why it is public -- the program is still a
-//! variant, it is simply spelled into an argument rather than run directly.
+//! Use [`Program::name`] when another program takes an executable as an
+//! argument, including in commands passed to `sh -c`.
 //! [`Program::command_from`] puts bare names under the specified directory and
 //! keeps registered absolute paths. Neither case searches PATH.
 
@@ -159,7 +157,6 @@ programs! {
     Bootctl, "bootctl", Origin::Arch;
     Bubblewrap, "bwrap", Origin::Package("bubblewrap");
     Busctl, "busctl", Origin::Arch;
-    Calendar, "cal", Origin::Arch;
     Cargo, "cargo", Origin::Package("rust");
     CargoNextest, "cargo-nextest", Origin::Developing;
     Cat, "cat", Origin::Arch;
@@ -242,7 +239,6 @@ programs! {
     Sqlite3, "sqlite3", Origin::Optional;
     Ssh, "ssh", Origin::Developing;
     StartHyprland, "start-hyprland", Origin::Package("hyprland");
-    Stdbuf, "stdbuf", Origin::Arch;
     Steam, "steam", Origin::Handheld;
     SteamSetSession, "/usr/lib/steamos/steam-set-session", Origin::Handheld;
     StockSessionSelect, "/usr/bin/steamos-session-select", Origin::Handheld;

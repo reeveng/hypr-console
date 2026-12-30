@@ -55,3 +55,9 @@ fn main() {
     let _ = trailing();
     let _ = slashes_in_a_string();
 }
+
+// SAFETY REVIEW: owner=caller | bounds=one byte | lifetime=call | synchronization=borrow
+unsafe fn read_byte(p: *const u8) -> u8 {
+    // SAFETY: the caller guarantees a readable byte for this call.
+    unsafe { *p }
+}

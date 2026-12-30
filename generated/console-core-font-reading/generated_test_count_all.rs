@@ -69,7 +69,7 @@ impl<'a> CountAll16<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(CountAll16::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - CountAll16::MIN_SIZE;
 
 impl Default for CountAll16<'_> {
     fn default() -> Self {
@@ -172,7 +172,7 @@ impl<'a> CountAll32<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(CountAll32::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - CountAll32::MIN_SIZE;
 
 impl Default for CountAll32<'_> {
     fn default() -> Self {

@@ -21,7 +21,7 @@ pub(super) enum Request {
   OutputsChanged,
   Blocked,
   Refresh(Option<i64>),
-  Resolved(Temperature),
+  ScheduledTemperature(Temperature),
   Committed,
 }
 
@@ -46,6 +46,18 @@ impl EffectDependencies for Work {
   }
 }
 
+#[doc = "Owner = the display connection owns the desired and confirmed temperatures"]
+#[doc = "Lifetime = 1 turn per display event"]
+#[doc = "Cost = 1 operation per turn"]
+#[doc = "Failure = block changes on refusal"]
+#[doc = "Recovery = invalidate the confirmation on output changes"]
+#[doc = "Late events = blocked displays discard commit confirmations"]
+#[doc = "Authorize Initialize by display driver -> none"]
+#[doc = "Authorize Blocked by display driver -> none"]
+#[doc = "Authorize Committed by display driver -> none"]
+#[doc = "Authorize OutputsChanged by display driver -> none"]
+#[doc = "Authorize Refresh by clock driver -> Resolve, Commit, Stop"]
+#[doc = "Authorize ScheduledTemperature by schedule reader -> Commit, Stop"]
 impl SingleEffectMachine for Transforms {
   type Input = Temperature;
   type State = State;
@@ -76,7 +88,7 @@ impl SingleEffectMachine for Transforms {
         effect: Some(Work::Resolve(now)),
       }),
       (State::Active { applied, desired }, Request::Refresh(None))
-      | (State::Active { applied, .. }, Request::Resolved(desired)) => {
+      | (State::Active { applied, .. }, Request::ScheduledTemperature(desired)) => {
         let work = Tagged {
           id: (),
           value: Work::Commit(desired),
@@ -118,7 +130,7 @@ fn update(
 fn blocked(request: Request) -> Result<SingleTransition<State, Work>, Never> {
   let effect = match request {
     Request::Blocked | Request::OutputsChanged | Request::Committed => None,
-    Request::Refresh(_) | Request::Resolved(_) => Some(Work::Stop),
+    Request::Refresh(_) | Request::ScheduledTemperature(_) => Some(Work::Stop),
   };
 
   Ok(SingleTransition {
@@ -170,11 +182,11 @@ mod tests {
         desired: current,
         applied: confirmed::State::Current(current),
       },
-      Request::Resolved(current),
+      Request::ScheduledTemperature(current),
     );
     assert_eq!(steady.effect, None);
     let Ok(hotplug) = Transforms::handle(steady.state, Request::OutputsChanged);
-    let Ok(refresh) = Transforms::handle(hotplug.state, Request::Resolved(current));
+    let Ok(refresh) = Transforms::handle(hotplug.state, Request::ScheduledTemperature(current));
     assert_eq!(refresh.effect, Some(Work::Commit(current)));
     let Ok(blocked) = Transforms::handle(refresh.state, Request::Blocked);
     let Ok(late) = Transforms::handle(blocked.state, Request::Committed);

@@ -452,13 +452,13 @@ impl Compute {
       ready: Condvar::new(),
     });
     let receiving = Arc::clone(&mailbox);
-    let (done, stopped) = deferred();
+    let Ok((done, stopped)) = deferred();
     let builder = thread::Builder::new().name(String::from("console-compute"));
     let thread = console_program_lifetime::threads::spawn(builder, move || {
       let owner = Owner { mailbox: receiving };
       let Ok(()) = drive(&owner.mailbox);
       let Ok(()) = owner.mailbox.close();
-      done.complete(());
+      let Ok(()) = done.send(());
     });
     let worker = console_program_lifetime::threads::LocalThreads::run(thread)?;
     let Ok(()) = console_program_lifetime::threads::let_go(worker);
@@ -538,7 +538,7 @@ impl Compute {
   where
     T: Send + 'static,
   {
-    let (send, reply) = deferred();
+    let Ok((send, reply)) = deferred();
     let ticket = Arc::new(Ticket::default());
     let job = Task {
       ticket: Arc::clone(&ticket),
@@ -550,7 +550,7 @@ impl Compute {
           Ok(()) => result,
           Err(interrupted) => Err(ComputeError::from(interrupted)),
         };
-        send.complete(answer);
+        let Ok(()) = send.send(answer);
       }),
     };
     self.owner.mailbox.submit(job)?;

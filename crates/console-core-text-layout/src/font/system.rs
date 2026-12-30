@@ -720,7 +720,8 @@ mod tests {
   }
 
   #[test]
-  fn complete_run_does_not_load_a_fallback_shaper() -> Result<(), console_core_never::Never> {
+  fn a_run_with_full_coverage_does_not_load_a_fallback_shaper()
+  -> Result<(), console_core_never::Never> {
     let Ok(mut db) = console_core_font_database::Database::new();
     let Ok(()) = db.load_font_data(include_bytes!("../../fonts/Inter-Regular.ttf").to_vec());
     let Ok(()) = db.load_font_data(include_bytes!("../../fonts/NotoSans-Regular.ttf").to_vec());

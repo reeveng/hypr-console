@@ -333,7 +333,7 @@ fn nested_dagre_edges_only_inherit_matching_native_nodes_selectors() {
 }
 
 #[test]
-fn structural_edge_ownership_uses_emitted_safe_css_and_catalog_order() {
+fn structural_edge_ownership_uses_emitted_safe_css_and_catalogue_order() {
     let theme =
         theme([ThemeStylePatch::default().with_stroke(CanvasPaint::solid(TYPED_STROKE).unwrap())]);
     for (definitions, applied, absent, residual) in [

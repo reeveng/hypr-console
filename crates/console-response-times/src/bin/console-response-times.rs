@@ -89,104 +89,136 @@ fn main() -> ExitCode {
       return ExitCode::from(code);
     }
   };
-  let window = match window(&line) {
+  let Ok(exit) = report(&line);
+  exit
+}
+
+enum Report {
+  Raw,
+  Searches,
+  Summary,
+}
+
+fn report(line: &CommandLine<NoSubcommand>) -> Result<ExitCode, Never> {
+  let window = match window(line) {
     Ok(window) => window,
     Err(refusal) => {
       let Ok(code) = refusal.print();
-
-      return ExitCode::from(code);
+      return Ok(ExitCode::from(code));
+    }
+  };
+  let Ok(file) = line.value(FILE);
+  let Ok(store) = LocalPlaces::run(where_());
+  let at = match file.map(std::path::PathBuf::from).or(store) {
+    Some(path) => path,
+    None => {
+      eprintln!("console-response-times: nothing says where a wait would be written");
+      return Ok(ExitCode::FAILURE);
     }
   };
   let Ok(raw) = line.presence(RAW);
   let Ok(searches) = line.presence(SEARCHES);
-  let Ok(file) = line.value(FILE);
-  let Ok(store) = LocalPlaces::run(where_());
-  let at = match file {
-    Some(file_2) => Some(std::path::PathBuf::from(file_2)),
-    None => store,
-  };
+  let Ok(mode) = Report::selected(raw, searches);
+  let Ok(()) = mode.show(&at, window);
+  Ok(ExitCode::SUCCESS)
+}
 
-  let at_3 = match at {
-    Some(at_2) => at_2,
-    None => {
-      eprintln!("console-response-times: nothing says where a wait would be written");
-
-      return ExitCode::FAILURE;
-    }
-  };
-
-  let store_3 = match LocalFiles::run(filesystem::open_read_only(&at_3)) {
-    Ok(store_2) => store_2,
-    Err(_unreadable) => {
-      println!("nothing waited for yet: {}", at_3.display());
-      return ExitCode::SUCCESS;
-    }
-  };
-
-  let Ok((kept, whole)) = read_lines(store_3, window);
-
-  match raw {
-    Presence::Present => {
-      for said in &kept {
-        println!("{said}");
-      }
-
-      return ExitCode::SUCCESS;
-    }
-    Presence::Absent => {}
-  }
-
-  let entries: Vec<line::Entry> = kept
-    .iter()
-    .flat_map(|said| {
-      let Ok(entry) = line::read(said);
-
-      entry
+impl Report {
+  fn selected(raw: Presence, searches: Presence) -> Result<Self, Never> {
+    Ok(match (raw, searches) {
+      (Presence::Present, Presence::Present | Presence::Absent) => Self::Raw,
+      (Presence::Absent, Presence::Present) => Self::Searches,
+      (Presence::Absent, Presence::Absent) => Self::Summary,
     })
-    .collect();
-
-  match searches {
-    Presence::Present => {
-      let Ok(pairs) = observation::presented_searches(&entries);
-
-      for pair in pairs {
-        let Ok(search) = line::serialize(pair.search);
-        let frame = match pair.presentation {
-          Some(presented) => {
-            let Ok(said) = line::serialize(presented);
-
-            said
-          }
-          None => "null".to_owned(),
-        };
-        println!(
-          "{{\"search\":{},\"presentation\":{}}}",
-          search.trim_end(),
-          frame.trim_end()
-        );
-      }
-
-      return ExitCode::SUCCESS;
-    }
-    Presence::Absent => {}
   }
 
+  fn show(self, at: &std::path::Path, window: Option<u32>) -> Result<(), Never> {
+    let store = match LocalFiles::run(filesystem::open_read_only(at)) {
+      Ok(file) => file,
+      Err(_unreadable) => {
+        println!("nothing waited for yet: {}", at.display());
+        return Ok(());
+      }
+    };
+    let Ok((kept, whole)) = read_lines(store, window);
+
+    match self {
+      Self::Raw => raw_lines(kept),
+      Self::Searches => {
+        let Ok(entries) = decoded(kept);
+        searches(&entries)
+      }
+      Self::Summary => {
+        let Ok(shown) = fitted::<_, u64>(kept.len());
+        let Ok(entries) = decoded(kept);
+        summarize(at, entries, (whole, shown))
+      }
+    }
+  }
+}
+
+fn raw_lines(kept: VecDeque<String>) -> Result<(), Never> {
+  for said in kept {
+    println!("{said}");
+  }
+
+  Ok(())
+}
+
+fn decoded(kept: VecDeque<String>) -> Result<Vec<line::Entry>, Never> {
+  Ok(
+    kept
+      .into_iter()
+      .flat_map(|said| {
+        let Ok(entry) = line::read(&said);
+        entry
+      })
+      .collect(),
+  )
+}
+
+fn searches(entries: &[line::Entry]) -> Result<(), Never> {
+  let Ok(pairs) = observation::presented_searches(entries);
+
+  for pair in pairs {
+    let Ok(search) = line::serialize(pair.search);
+    let frame = match pair.presentation {
+      Some(presented) => {
+        let Ok(said) = line::serialize(presented);
+
+        said
+      }
+      None => "null".to_owned(),
+    };
+    println!(
+      "{{\"search\":{},\"presentation\":{}}}",
+      search.trim_end(),
+      frame.trim_end()
+    );
+  }
+
+  Ok(())
+}
+
+fn summarize(
+  at: &std::path::Path,
+  entries: Vec<line::Entry>,
+  (whole, shown): (u64, u64),
+) -> Result<(), Never> {
   match entries.len() {
     0 => {
-      println!("nothing readable in {}", at_3.display());
-      return ExitCode::SUCCESS;
+      println!("nothing readable in {}", at.display());
+      return Ok(());
     }
     1.. => {}
   }
 
-  let Ok(shown) = fitted::<_, u64>(kept.len());
-
-  match ::core::cmp::PartialOrd::partial_cmp(&(whole), &(shown)) {
-    Some(::core::cmp::Ordering::Greater) => println!(
+  match whole.checked_sub(shown) {
+    Some(1..) => println!(
       "the last {} waits of {whole}. --all reads the rest\n",
-      kept.len()
+      shown
     ),
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+    Some(0) | None => {}
   }
 
   let Ok(gathered) = summary::about(&entries);
@@ -197,7 +229,7 @@ fn main() -> ExitCode {
     print!("{said}");
   }
 
-  ExitCode::SUCCESS
+  Ok(())
 }
 
 fn window(line: &CommandLine<NoSubcommand>) -> Result<Option<u32>, ValidationError> {

@@ -5,6 +5,7 @@ use console_application_settings_navigation::Navigation;
 use console_application_settings_navigation::choosing::Settings;
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
+use console_core_state_machine::Queued;
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::Page;
 
@@ -29,7 +30,7 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
 }
 
 pub fn card_with<P: Platform>(arguments: &[String]) -> Result<Card, Never> {
-  let Ok(card) = Card::supervised::<Settings, _>((), move |looking| {
+  let Ok(card) = Card::supervised::<Queued<Settings>, _>((), move |looking| {
     pages::<P>(&Navigation {
       address: looking.clone(),
       save_workspace: P::General::save_workspace,

@@ -4,7 +4,7 @@ use std::thread::sleep as wait;
 use std::time::Duration;
 
 use console_actor::{Actor, Completions};
-use console_core_state_machine::{Machine, Never, Queue, SingleEffectMachine, SingleTransition};
+use console_core_state_machine::{EffectCollector, Never, SingleEffectMachine, SingleTransition};
 
 const WAIT: Duration = Duration::from_millis(1);
 
@@ -16,18 +16,18 @@ pub struct Request {
     completions: Completions<u32, ()>,
 }
 
-impl Machine for Service {
+impl console_core_state_machine::MultiEffectMachine for Service {
     type Input = ();
     type State = ();
     type Request = Box<Request>;
     type Effect = Never;
 
-    fn initialize(_: &(), _: Option<()>, _: &mut Queue<Never>) -> Result<(), Never> {
+    fn initialize(_: &(), _: Option<()>, _: &mut impl EffectCollector<Never>) -> Result<(), Never> {
         startup();
         Ok(())
     }
 
-    fn handle(_: (), mut request: Self::Request, _: &mut Queue<Never>) -> Result<(), Never> {
+    fn handle(_: (), mut request: Self::Request, _: &mut impl EffectCollector<Never>) -> Result<(), Never> {
         wait(WAIT);
         let _ = request.events.recv_timeout(WAIT);
         let _ = Receiver::recv_timeout(&request.events, WAIT);

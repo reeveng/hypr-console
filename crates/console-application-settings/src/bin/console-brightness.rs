@@ -76,7 +76,7 @@ const COMMAND: console_core_arguments::Command = console_core_arguments::Command
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
-enum Brightness {
+enum Manual {
   #[words(
     word = "up",
     about = "one step brighter, and learn it for the light this is"
@@ -96,6 +96,10 @@ enum Brightness {
     about = "go back to the level dim remembers, and put the panel back on"
   )]
   Undim,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
+enum Adaptive {
   #[words(
     word = "follow",
     about = "wear what it learns for the light there is now"
@@ -110,17 +114,35 @@ enum Brightness {
   FollowOrNot,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Brightness {
+  Manual(Manual),
+  Adaptive(Adaptive),
+}
+
 impl Subcommand for Brightness {
   fn variants() -> Result<impl Iterator<Item = Self>, Never> {
-    Ok(Brightness::VARIANTS.iter().copied())
+    Ok(
+      Manual::VARIANTS
+        .iter()
+        .copied()
+        .map(Self::Manual)
+        .chain(Adaptive::VARIANTS.iter().copied().map(Self::Adaptive)),
+    )
   }
 
   fn spelling(self) -> Result<&'static str, Never> {
-    self.word()
+    match self {
+      Self::Manual(command) => command.word(),
+      Self::Adaptive(command) => command.word(),
+    }
   }
 
   fn about(self) -> Result<&'static str, Never> {
-    Brightness::about(self)
+    match self {
+      Self::Manual(command) => command.about(),
+      Self::Adaptive(command) => command.about(),
+    }
   }
 }
 
@@ -212,7 +234,7 @@ fn run<
 }
 
 enum PanelFound {
-  Ready(Panel),
+  Ready(Panel, i64),
   Done(ExitCode),
 }
 
@@ -229,35 +251,65 @@ fn run_with<
 ) -> Result<ExitCode, Never> {
   let Ok(()) = wake_if_undim(asked, services);
   let Ok(found) = screen::here().run(&mut services.files);
-  let Ok(found_panel) = found_panel(asked, found);
-  let panel = match found_panel {
-    PanelFound::Ready(panel) => panel,
+  let Ok(found_panel) = found_panel(asked, found, &mut services.files);
+  let (panel, now) = match found_panel {
+    PanelFound::Ready(panel, now) => (panel, now),
     PanelFound::Done(code) => return Ok(code),
-  };
-  let Ok(reading) = panel.now().run(&mut services.files);
-  let now = match reading {
-    Some(now) => now,
-    None => return missing_reading(&panel),
   };
 
   match asked {
-    Brightness::Get => print_points(&panel, now),
-    Brightness::Dim => dim(&panel, now, &mut services.places, &mut services.files),
-    Brightness::Undim => undim(&panel, now, &mut services.places, &mut services.files),
-    Brightness::Follow => follow(
-      &panel,
+    Brightness::Manual(command) => manual(command, &panel, now, services),
+    Brightness::Adaptive(command) => adaptive(command, &panel, services),
+  }
+}
+
+fn manual<
+  Places: Locations,
+  Files: FileSystem + Reader + Writer + BacklightControl,
+  Time: Clock,
+  Compositor: Connection,
+  Notices: NotificationServices,
+  Restart: FnMut() -> std::io::Result<ExitStatus>,
+>(
+  asked: Manual,
+  panel: &Panel,
+  now: i64,
+  services: &mut Services<Places, Files, Time, Compositor, Notices, Restart>,
+) -> Result<ExitCode, Never> {
+  match asked {
+    Manual::Get => print_points(panel, now),
+    Manual::Dim => dim(panel, now, &mut services.places, &mut services.files),
+    Manual::Undim => undim(panel, now, &mut services.places, &mut services.files),
+    Manual::Up => apply_step(panel, now, Way::Up, services),
+    Manual::Down => apply_step(panel, now, Way::Down, services),
+  }
+}
+
+fn adaptive<
+  Places: Locations,
+  Files: FileSystem + Reader + Writer + BacklightControl,
+  Time: Clock,
+  Compositor: Connection,
+  Notices: NotificationServices,
+  Restart: FnMut() -> std::io::Result<ExitStatus>,
+>(
+  asked: Adaptive,
+  panel: &Panel,
+  services: &mut Services<Places, Files, Time, Compositor, Notices, Restart>,
+) -> Result<ExitCode, Never> {
+  match asked {
+    Adaptive::Follow => follow(
+      panel,
       &mut services.places,
       &mut services.files,
       &mut services.clock,
     ),
-    Brightness::SwitchedOn => switched_on(&mut services.places, &mut services.files),
-    Brightness::FollowOrNot => follow_or_not(
+    Adaptive::SwitchedOn => switched_on(&mut services.places, &mut services.files),
+    Adaptive::FollowOrNot => follow_or_not(
       &mut services.places,
       &mut services.files,
       &mut services.restart,
     ),
-    Brightness::Up => apply_step(&panel, now, Way::Up, services),
-    Brightness::Down => apply_step(&panel, now, Way::Down, services),
   }
 }
 
@@ -273,29 +325,33 @@ fn wake_if_undim<
   services: &mut Services<Places, Files, Time, Compositor, Notices, Restart>,
 ) -> Result<(), Never> {
   match asked {
-    Brightness::Undim => panel_on(&mut services.compositor),
-    Brightness::Up
-    | Brightness::Down
-    | Brightness::Get
-    | Brightness::Dim
-    | Brightness::Follow
-    | Brightness::SwitchedOn
-    | Brightness::FollowOrNot => Ok(()),
+    Brightness::Manual(Manual::Undim) => panel_on(&mut services.compositor),
+    Brightness::Manual(Manual::Up | Manual::Down | Manual::Get | Manual::Dim)
+    | Brightness::Adaptive(_) => Ok(()),
   }
 }
 
-fn found_panel(asked: Brightness, found: Option<Panel>) -> Result<PanelFound, Never> {
+fn found_panel(
+  asked: Brightness,
+  found: Option<Panel>,
+  files: &mut impl FileSystem,
+) -> Result<PanelFound, Never> {
   Ok(match (asked, found) {
-    (_, Some(panel)) => PanelFound::Ready(panel),
-    (Brightness::Undim, None) => PanelFound::Done(ExitCode::SUCCESS),
+    (_, Some(panel)) => {
+      let Ok(reading) = panel.now().run(files);
+
+      match reading {
+        Some(now) => PanelFound::Ready(panel, now),
+        None => {
+          let Ok(code) = missing_reading(&panel);
+          PanelFound::Done(code)
+        }
+      }
+    }
+    (Brightness::Manual(Manual::Undim), None) => PanelFound::Done(ExitCode::SUCCESS),
     (
-      Brightness::Up
-      | Brightness::Down
-      | Brightness::Get
-      | Brightness::Dim
-      | Brightness::Follow
-      | Brightness::SwitchedOn
-      | Brightness::FollowOrNot,
+      Brightness::Manual(Manual::Up | Manual::Down | Manual::Get | Manual::Dim)
+      | Brightness::Adaptive(_),
       None,
     ) => {
       eprintln!("console-brightness: no backlight under {}", screen::UNDER);
@@ -1198,8 +1254,11 @@ mod tests {
     let asking = read_with::<Brightness, &str>(&COMMAND, &["follow-or-not"])?;
     let shouted = read_with::<Brightness, &str>(&COMMAND, &["Up"]);
 
-    assert_eq!(up.require_subcommand(), Ok(Brightness::Up));
-    assert_eq!(asking.require_subcommand(), Ok(Brightness::FollowOrNot));
+    assert_eq!(up.require_subcommand(), Ok(Brightness::Manual(Manual::Up)));
+    assert_eq!(
+      asking.require_subcommand(),
+      Ok(Brightness::Adaptive(Adaptive::FollowOrNot))
+    );
     assert_eq!(
       read_with::<Brightness, &str>(&COMMAND, &["set"]).map_err(|refusal| refusal.reason),
       Err(Reason::NoSuchSubcommand("set".to_string()))

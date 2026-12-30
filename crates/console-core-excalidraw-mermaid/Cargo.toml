@@ -11,6 +11,7 @@ console-core-arithmetic.workspace = true
 console-core-bytes.workspace = true
 console-core-geometry = { workspace = true, features = ["serde"] }
 console-core-mermaid.workspace = true
+console-core-finite-numbers.workspace = true
 console-core-number-conversion.workspace = true
 console-core-state-machine.workspace = true
 console-core-time.workspace = true

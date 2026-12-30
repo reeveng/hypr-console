@@ -64,9 +64,12 @@ pub fn is_fork(name: &str) -> Result<Fork, Never> {
 }
 
 fn among(forks: &[&str], name: &str) -> Result<Fork, Never> {
-  let built = forks
-    .iter()
-    .any(|fork| name == fork.trim_start_matches('/') || name.ends_with(fork));
+  let built = forks.iter().any(|fork| {
+    matches!(
+      (name == fork.trim_start_matches('/'), name.ends_with(fork)),
+      (true, _) | (_, true)
+    )
+  });
 
   Ok(Fork::from(built))
 }

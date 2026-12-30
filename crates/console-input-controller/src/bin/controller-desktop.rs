@@ -48,10 +48,10 @@ use console_operating_system_descriptors::{Conditions, WatchSource};
 
 use console_central_processing_unit_boost::{Boost, HighPowerMode};
 use console_compositor::{events::CompositorEvent, socket::Connection};
-use console_core_atomic_writes::Stored;
+use console_core_atomic_writes::{LocalFiles, Reader, Stored};
 use console_core_internal_programs::InternalProgram;
 use console_core_internal_programs::LocalInternalPrograms;
-use console_core_iteration::{Reject, Step};
+use console_core_iteration::Step;
 use console_core_never::Never;
 use console_events_client::again::{self, Worth};
 use console_events_client::subscription::{self, Delivery, Received, Subscriptions};
@@ -72,7 +72,7 @@ use console_operating_system::descriptor_wait;
 use console_operating_system::input::{self, Device, InputId, Setup, Unmade, VirtualDevice};
 use console_operating_system::latch::{self, Activity, Latch};
 use console_operating_system::{Effect, run_shared};
-use console_program_contract::EventGroup;
+use console_program_contract::{Change, EventGroup};
 use console_program_lifetime::threads::{Exit, Fiber, LocalThreads};
 use console_program_lifetime::{Detached, let_go};
 use console_response_times::{LocalTiming, Note, Wait};
@@ -80,6 +80,8 @@ use host::{Host, LocalHost, Notifications};
 
 #[path = "desktop/host.rs"]
 mod host;
+#[path = "desktop/preferences.rs"]
+mod preferences;
 
 console_core_failures::failure! {
   #[derive(Debug)]
@@ -131,7 +133,7 @@ struct Ready {
   desktop: Desktop,
   _watching: Subscriptions,
   _reloading: Subscriptions,
-  _closing: Option<Fiber<Subscriptions, (), Never>>,
+  _session: Option<Fiber<Subscriptions, (), Never>>,
   changed: Receiver<()>,
   reloaded: Receiver<()>,
   saying: Sender,
@@ -177,7 +179,7 @@ fn opened_rest(
   let Ok(home) = console_core_places::home().run(host.places());
   let Ok(mut bound) = Bound::of(home.as_deref());
   let Ok(saying) = Sender::of(home.as_deref());
-  let Ok(()) = started_using(&mut turning, &saying, home.as_deref());
+  let Ok(()) = started_using(&mut turning, &saying, home.as_deref(), host.files());
 
   match bound.look(&mut turning, host) {
     Ok(()) => {}
@@ -186,7 +188,7 @@ fn opened_rest(
 
   let Ok((watching, changed)) = subscribe(waking.binds_ringing);
   let Ok((reloading_2, reloaded)) = reloading(waking.ringing);
-  let Ok(closing_2) = closing();
+  let Ok(session) = session_events();
   let Ok(binding_path) = bound.watch.path();
   let Ok(plugging) = host.changes(binding_path);
   let listening = Subscription {
@@ -205,7 +207,7 @@ fn opened_rest(
     desktop,
     _watching: watching,
     _reloading: reloading_2,
-    _closing: closing_2,
+    _session: session,
     changed,
     reloaded,
     saying,
@@ -217,9 +219,10 @@ fn started_using(
   turning: &mut Turning,
   saying: &Sender,
   home: Option<&Path>,
+  files: &mut impl Reader,
 ) -> Result<(), Never> {
   let Ok(was) = match home {
-    Some(home_2) => console_input_bindings::active::read(home_2),
+    Some(home_2) => console_input_bindings::active::read(home_2).run(files),
     None => Ok(console_input_bindings::active::FIRST),
   };
   let Ok(()) = turning.held.using(was);
@@ -677,12 +680,9 @@ mod wait_tests {
       let which = match Equality::from(std::ptr::eq(from, &self.listening.rung)) {
         Equality::Equal => Drained::Compositor,
         Equality::Unequal => {
-          assert!(
-            self
-              .listening
-              .plugging
-              .as_ref()
-              .is_some_and(|watch| std::ptr::eq(from, watch))
+          assert_eq!(
+            self.listening.plugging.as_ref().map(std::ptr::from_ref),
+            Some(std::ptr::from_ref(from))
           );
 
           Drained::Changes
@@ -1246,9 +1246,11 @@ fn reloading(ringing: File) -> Result<(Subscriptions, Receiver<()>), Never> {
   Ok((subscription, heard))
 }
 
-fn closing() -> Result<Option<Fiber<Subscriptions, (), Never>>, Never> {
-  let Ok(subscriber) =
-    subscription::LocalSubscriptions::run(subscription::connect(&[EventGroup::Compositor]));
+fn session_events() -> Result<Option<Fiber<Subscriptions, (), Never>>, Never> {
+  let Ok(mut settings) = preferences::Session::read();
+  let Ok(mut groups) = preferences::groups();
+  groups.push(EventGroup::Compositor);
+  let Ok(subscriber) = subscription::LocalSubscriptions::run(subscription::connect(&groups));
   let Ok((stop, received)) = subscriber.split();
   let started = LocalThreads::run(Fiber::start(stop, move || {
     let mut compositor = console_compositor::LocalCompositor::default();
@@ -1263,7 +1265,7 @@ fn closing() -> Result<Option<Fiber<Subscriptions, (), Never>>, Never> {
       )
     )]
     for event in received.iter() {
-      let Ok(()) = followed(&event, &mut compositor, &mut placed);
+      let Ok(()) = session_change(&event, &mut settings, &mut compositor, &mut placed);
     }
 
     Exit::Success(())
@@ -1272,10 +1274,29 @@ fn closing() -> Result<Option<Fiber<Subscriptions, (), Never>>, Never> {
   Ok(match started {
     Ok(worker) => Some(worker),
     Err(fault) => {
-      console_core_logging::warn!("controller-desktop: could not watch closing windows: {fault}");
+      console_core_logging::warn!("controller-desktop: could not watch session changes: {fault}");
       None
     }
   })
+}
+
+fn session_change(
+  event: &Received,
+  settings: &mut preferences::Session,
+  compositor: &mut impl Connection,
+  placed: &mut BTreeMap<String, i64>,
+) -> Result<(), Never> {
+  match event {
+    Received::Event(Change {
+      event_group: EventGroup::Default(key),
+      ..
+    }) => settings.changed(key, compositor),
+    Received::Connected => {
+      let Ok(()) = settings.reconnected(compositor);
+      followed(event, compositor, placed)
+    }
+    Received::Event(_) => followed(event, compositor, placed),
+  }
 }
 
 fn followed(
@@ -1537,18 +1558,19 @@ fn filled(
 }
 
 fn stick_of(told: &BTreeMap<u16, (i32, i32)>) -> Result<Range, Never> {
-  let reported = [AbsoluteAxisCode::ABS_RX, AbsoluteAxisCode::ABS_RY]
-    .iter()
-    .flat_map(|axis| told.get(&axis.0))
-    .find(|(low, high)| high > low);
+  for axis in [AbsoluteAxisCode::ABS_RX, AbsoluteAxisCode::ABS_RY] {
+    let (low, high) = match told.get(&axis.0).copied() {
+      Some(limits) => limits,
+      None => continue,
+    };
 
-  Ok(match reported {
-    Some((low, high)) => Range {
-      low: *low,
-      high: *high,
-    },
-    None => Ranges::default().thumbstick,
-  })
+    match high.cmp(&low) {
+      std::cmp::Ordering::Greater => return Ok(Range { low, high }),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
+    }
+  }
+
+  Ok(Ranges::default().thumbstick)
 }
 
 fn trigger_of(told: &BTreeMap<u16, (i32, i32)>) -> Result<(i32, i32), Never> {
@@ -1596,17 +1618,24 @@ fn say_what_changed(holding: &mut Vec<(From, String)>, turning: &Turning) -> Res
   let was: BTreeSet<&str> = holding.iter().map(|(_, at)| at.as_str()).collect();
   let is: BTreeSet<&str> = now.iter().map(|(_, at)| at.as_str()).collect();
 
-  for (which, path) in now.iter().reject(|(_, path)| was.contains(path.as_str())) {
-    let Ok(name) = which.said();
-    eprintln!("controller-desktop: reading the {name} at {path}");
+  for (which, path) in &now {
+    match was.get(path.as_str()) {
+      Some(_) => continue,
+      None => {
+        let Ok(name) = which.said();
+        eprintln!("controller-desktop: reading the {name} at {path}");
+      }
+    }
   }
 
-  for (which, path) in holding
-    .iter()
-    .reject(|(_, path)| is.contains(path.as_str()))
-  {
-    let Ok(name) = which.said();
-    eprintln!("controller-desktop: the {name} at {path} has gone");
+  for (which, path) in holding.iter() {
+    match is.get(path.as_str()) {
+      Some(_) => continue,
+      None => {
+        let Ok(name) = which.said();
+        eprintln!("controller-desktop: the {name} at {path} has gone");
+      }
+    }
   }
 
   *holding = now;
@@ -1654,16 +1683,17 @@ fn perform(
       Ok(None)
     }
     effect::Effect::Tell(said) => performed_tell(*said),
-    effect::Effect::Input(effect::InputNotice::Using(on)) => {
-      let Ok(()) = saying.using(*on);
-
+    effect::Effect::Input(notice) => {
+      let Ok(()) = input_notice(notice, saying);
       Ok(None)
     }
-    effect::Effect::Input(effect::InputNotice::Reconnected(back)) => {
-      let Ok(()) = reconnected(*back);
+  }
+}
 
-      Ok(None)
-    }
+fn input_notice(notice: &effect::InputNotice, saying: &Sender) -> Result<(), Never> {
+  match notice {
+    effect::InputNotice::Using(on) => saying.using(*on),
+    effect::InputNotice::Reconnected(back) => reconnected(*back),
   }
 }
 
@@ -1748,7 +1778,7 @@ impl Sender {
       None => return Ok(()),
     };
 
-    match console_input_bindings::active::remember(home, on) {
+    match LocalFiles::run(console_input_bindings::active::remember(home, on)) {
       Ok(()) => {}
       Err(fault) => eprintln!("controller-desktop: {fault}"),
     }

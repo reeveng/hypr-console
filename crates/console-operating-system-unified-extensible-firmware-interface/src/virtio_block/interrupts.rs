@@ -80,6 +80,7 @@ pub(super) fn timestamp() -> Result<u64, Never> {
 
   // SAFETY: the test runs entirely on the x86-64 bootstrap CPU. The fences
   // order the timestamp against the block queue accesses being measured.
+  // SAFETY REVIEW: owner=boot processor | bounds=one fenced counter read | lifetime=one queue timing observation | synchronization=fences order the read against queue accesses
   unsafe {
     asm!("lfence", "rdtsc", "lfence", out("eax") low, out("edx") high,
       options(nostack, preserves_flags));
@@ -196,6 +197,7 @@ fn program_entry(address: u64) -> Result<(), Never> {
 
   // SAFETY: QEMU places entry zero in a firmware-mapped memory BAR. The
   // capability supplies the aligned table offset and MSI-X is function-masked.
+  // SAFETY REVIEW: owner=VirtIO interrupt route | bounds=aligned MSI-X table entry zero in mapped BAR | lifetime=while installing route | synchronization=function mask blocks delivery during update
   unsafe {
     pointer.add(3).write_volatile(1);
     pointer.write_volatile(LAPIC_BOOT_CPU);

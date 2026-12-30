@@ -407,19 +407,15 @@ enum HexDigits {
   Invalid,
 }
 
-impl From<bool> for HexDigits {
-  fn from(valid: bool) -> Self {
-    match valid {
-      true => Self::Valid,
-      false => Self::Invalid,
+fn hexadecimal(digits: &str) -> Result<HexDigits, console_core_never::Never> {
+  for byte in digits.bytes() {
+    match uppercase_hex(byte) {
+      Ok(crate::Presence::Present) => {}
+      Ok(crate::Presence::Absent) => return Ok(HexDigits::Invalid),
     }
   }
-}
 
-fn hexadecimal(digits: &str) -> Result<HexDigits, console_core_never::Never> {
-  Ok(HexDigits::from(digits.bytes().all(|byte| {
-    matches!(uppercase_hex(byte), Ok(crate::Presence::Present))
-  })))
+  Ok(HexDigits::Valid)
 }
 
 enum CharIter<'a> {

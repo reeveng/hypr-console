@@ -1,7 +1,6 @@
 //! Lua values and commands sent to Hyprland.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_iteration::reject::*;
 use console_core_never::Never;
 mod monitor;
 
@@ -65,10 +64,12 @@ impl LaunchRules {
     let rules = prefix
       .split(';')
       .map(str::trim)
-      .reject(|rule| rule.is_empty())
-      .map(|rule| match rule.split_once(' ') {
-        Some((key, value)) => (key.to_owned(), Some(value.to_owned())),
-        None => (rule.to_owned(), None),
+      .filter_map(|rule| match rule.split_once(' ') {
+        Some((key, value)) => Some((key.to_owned(), Some(value.to_owned()))),
+        None => match rule {
+          "" => None,
+          key => Some((key.to_owned(), None)),
+        },
       })
       .collect();
     Ok(Self(rules))
@@ -185,6 +186,58 @@ pub fn window(address: &str) -> Result<String, Never> {
   quote(&format!("address:{address}"))
 }
 
+#[doc = "Hyprland exposes live geometry but no split tree. Keep the read and dispatch in one binding callback so a shared split moves only once."]
+pub(crate) fn resize_aligned(direction: crate::RequestedDirection) -> Result<String, Never> {
+  let Ok((x, y)) = direction.resize_delta();
+  let (axis, across) = match direction {
+    crate::RequestedDirection::Left | crate::RequestedDirection::Right => ("x", "y"),
+    crate::RequestedDirection::Up | crate::RequestedDirection::Down => ("y", "x"),
+  };
+  Ok(format!(
+    r#"function()
+local focus = hl.get_active_window()
+if not focus or not focus.workspace or not focus.layout or focus.layout.name ~= "dwindle" then return end
+local function tiled(w)
+  return w.mapped and not w.hidden and not w.floating and w.fullscreen == 0 and not w.group
+    and w.workspace and w.workspace.id == focus.workspace.id
+end
+if not tiled(focus) then return end
+local function resize(w)
+  hl.dispatch(hl.dsp.window.resize({{window = w, x = {x}, y = {y}, relative = true}}))
+end
+local function edges(w)
+  return w.at.{axis}, w.at.{axis} + w.size.{axis}
+end
+local near, far = edges(focus)
+local tiles = {{}}
+for _, w in ipairs(hl.get_windows()) do
+  if tiled(w) then
+    local a, b = edges(w)
+    if a == near or b == far then
+      table.insert(tiles, {{window = w, a = a, b = b, start = w.at.{across}, finish = w.at.{across} + w.size.{across}}})
+    end
+  end
+end
+resize(focus)
+local first, last = edges(focus)
+if first == near and last == far then return end
+local start, finish = focus.at.{across}, focus.at.{across} + focus.size.{across}
+local gap = 2 * (hl.get_config("general.border_size") or 0) + 1
+table.sort(tiles, function(a, b) return a.start < b.start end)
+local function extend(tile)
+  local w = tile.window
+  if (first ~= near and tile.a ~= near) or (last ~= far and tile.b ~= far) then return end
+  if tile.start > finish + gap or tile.finish < start - gap then return end
+  start, finish = math.min(start, tile.start), math.max(finish, tile.finish)
+  local a, b = edges(w)
+  if a == tile.a and b == tile.b and w.address ~= focus.address then resize(w) end
+end
+for _, tile in ipairs(tiles) do if tile.start >= focus.at.{across} then extend(tile) end end
+for i = #tiles, 1, -1 do if tiles[i].start < focus.at.{across} then extend(tiles[i]) end end
+end"#
+  ))
+}
+
 pub(crate) struct Anchor<'a>(pub(crate) &'a str);
 
 #[doc = "Moving to the current workspace is a no-op, so reinsert the tile at the preselected edge."]
@@ -286,7 +339,10 @@ fn resize_window(
   ResizeWindowArguments { x, y }: ResizeWindowArguments,
   coordinates: Coordinates,
 ) -> Result<String, Never> {
-  let relative = coordinates == Coordinates::Relative;
+  let relative = match coordinates {
+    Coordinates::Absolute => "false",
+    Coordinates::Relative => "true",
+  };
 
   Ok(format!(
     "hl.dsp.window.resize({{ window = {window}, x = {x}, y = {y}, relative = {relative} }})"

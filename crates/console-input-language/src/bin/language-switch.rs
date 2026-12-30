@@ -36,13 +36,22 @@
 //! half of keeping a habit per board. What a second board is wearing is still
 //! its own, because only one of them can be the one being typed on.
 
+use console_compositor::{
+  Devices, DispatchResult, Effect, Keyboard, Layouts, Leading, LocalCompositor, ask, set_layouts,
+  switch_layout,
+};
 use console_core_atomic_writes::LocalFiles;
+use console_core_never::Never;
 use console_core_places::LocalPlaces;
 use console_defaults::LocalDefaults;
+use console_input_alphabets::Alphabet;
 use console_input_alphabets::wearing;
 use console_input_language::{COMMAND, LocalLanguage, Switch, along, at, layouts, reload_screen};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::ExitCode;
 
-fn main() -> std::process::ExitCode {
+fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
   let switch =
     match console_core_arguments::read(&COMMAND, &words).and_then(|line| Switch::of(&line)) {
@@ -50,19 +59,23 @@ fn main() -> std::process::ExitCode {
       Err(refusal) => {
         let Ok(code) = refusal.print();
 
-        return std::process::ExitCode::from(code);
+        return ExitCode::from(code);
       }
     };
 
-  let keyboards = match console_compositor::LocalCompositor::run(console_compositor::ask(
-    console_compositor::Devices,
-  )) {
+  let keyboards = match LocalCompositor::run(ask(Devices)) {
     Ok(keyboards) => keyboards,
     Err(fault) => {
       eprintln!("language-switch: {fault}");
-      return std::process::ExitCode::FAILURE;
+      return ExitCode::FAILURE;
     }
   };
+
+  let Ok(result) = switch_all(switch, &keyboards);
+  result
+}
+
+fn switch_all(switch: Switch, keyboards: &[Keyboard]) -> Result<ExitCode, Never> {
   let Ok(walk) = LocalDefaults::run(console_input_alphabets::current());
   let Ok(said) = layouts(&walk);
   let Ok(found_home) = LocalPlaces::run(console_core_places::home());
@@ -71,76 +84,143 @@ fn main() -> std::process::ExitCode {
     Some(directory) => directory,
     None => {
       eprintln!("language-switch: no one's home is known, so nothing can be remembered");
-      return std::process::ExitCode::FAILURE;
+      return Ok(ExitCode::FAILURE);
     }
   };
 
-  let Ok(every) = LocalFiles::run(wearing::every(&home));
+  let Ok(previous) = LocalFiles::run(wearing::every(&home));
+  let cycle = Cycle {
+    walk,
+    said,
+    switch,
+    previous,
+  };
 
-  for keyboard in &keyboards {
-    let Ok(worn) = wearing::among(&every, &keyboard.name, &walk);
-
-    let Ok(wants) = match switch {
-      Switch::Settle => Ok(worn),
-      Switch::Along(way) => along(&walk, worn, way),
-    };
-
-    let Ok(told) = console_compositor::LocalCompositor::run(console_compositor::set_layouts(
-      &keyboard.name,
-      console_compositor::Layouts(&said),
-    ));
-
-    match told {
-      console_compositor::DispatchResult::Success => {}
-      console_compositor::DispatchResult::Failure(why) => {
-        eprintln!(
-          "language-switch: {} would not take {said:?}: {why}",
-          keyboard.name
-        );
-        continue;
-      }
-    }
-
-    let Ok(which) = at(&walk, wants);
-    let Ok(switched) = console_compositor::LocalCompositor::run(
-      console_compositor::switch_layout(&keyboard.name, which),
-    );
-
-    match switched {
-      console_compositor::DispatchResult::Success => {}
-      console_compositor::DispatchResult::Failure(why) => {
-        eprintln!(
-          "language-switch: {} would not wear {}: {why}",
-          keyboard.name, wants.key
-        );
-        continue;
-      }
-    }
-
-    match LocalFiles::run(wearing::remember(&home, &keyboard.name, wants)) {
-      Ok(()) => {}
-      Err(fault) => eprintln!("language-switch: {fault}"),
-    }
-
-    match keyboard.leading {
-      console_compositor::Leading::No => {}
-      console_compositor::Leading::Yes => {
-        match LocalFiles::run(wearing::remember(&home, wearing::SCREEN, wants)) {
-          Ok(()) => {}
-          Err(fault) => eprintln!("language-switch: {fault}"),
-        }
-      }
-    }
-
-    println!("{} is typing {}", keyboard.name, wants.says);
+  for keyboard in keyboards {
+    let Ok(()) = cycle.change(keyboard, &home);
   }
 
   let Ok(()) = LocalLanguage::run(reload_screen());
 
-  match keyboards.as_slice() {
+  match keyboards {
     [] => eprintln!("language-switch: the compositor lists no keyboard at all"),
     [_first, ..] => {}
   }
 
-  std::process::ExitCode::SUCCESS
+  Ok(ExitCode::SUCCESS)
+}
+
+struct Cycle {
+  walk: Vec<&'static Alphabet>,
+  said: String,
+  switch: Switch,
+  previous: BTreeMap<String, String>,
+}
+
+enum Refused {
+  Layouts(String),
+  Switch(String),
+}
+
+impl Cycle {
+  fn requested(&self, name: &str) -> Result<&'static Alphabet, Never> {
+    let Ok(worn) = wearing::among(&self.previous, name, &self.walk);
+
+    match self.switch {
+      Switch::Settle => Ok(worn),
+      Switch::Along(way) => along(&self.walk, worn, way),
+    }
+  }
+
+  #[must_use]
+  fn apply<'a, Connection: console_compositor::socket::Connection>(
+    &'a self,
+    name: &'a str,
+    wants: &'a Alphabet,
+  ) -> impl Effect<(), Refused, Connection> + 'a {
+    move |connection: &mut Connection| {
+      let Ok(told) = set_layouts(name, Layouts(&self.said)).run(connection);
+
+      match told {
+        DispatchResult::Success => {}
+        DispatchResult::Failure(why) => return Err(Refused::Layouts(why)),
+      }
+
+      let Ok(which) = at(&self.walk, wants);
+      let Ok(switched) = switch_layout(name, which).run(connection);
+
+      match switched {
+        DispatchResult::Success => Ok(()),
+        DispatchResult::Failure(why) => Err(Refused::Switch(why)),
+      }
+    }
+  }
+
+  fn change(&self, keyboard: &Keyboard, home: &Path) -> Result<(), Never> {
+    let name = &keyboard.name;
+    let Ok(wants) = self.requested(name);
+
+    match LocalCompositor::run(self.apply(name, wants)) {
+      Ok(()) => {
+        let Ok(()) = remember(home, name, wants);
+
+        match keyboard.leading {
+          Leading::No => {}
+          Leading::Yes => {
+            let Ok(()) = remember(home, wearing::SCREEN, wants);
+          }
+        }
+
+        println!("{name} is typing {}", wants.says);
+      }
+      Err(Refused::Layouts(why)) => eprintln!(
+        "language-switch: {name} would not take {:?}: {why}",
+        self.said
+      ),
+      Err(Refused::Switch(why)) => eprintln!(
+        "language-switch: {name} would not wear {}: {why}",
+        wants.key
+      ),
+    }
+
+    Ok(())
+  }
+}
+
+fn remember(home: &Path, name: &str, wants: &Alphabet) -> Result<(), Never> {
+  match LocalFiles::run(wearing::remember(home, name, wants)) {
+    Ok(()) => {}
+    Err(fault) => eprintln!("language-switch: {fault}"),
+  }
+
+  Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_core_walking::Step;
+
+  #[test]
+  fn settling_and_stepping_use_each_keyboards_own_saved_position() {
+    let Ok(walk) = console_input_alphabets::read("latin,greek,thai");
+    let Ok(said) = layouts(&walk);
+    let Ok(previous) = wearing::of("desk = greek\nsecond = thai\n");
+    let mut cycle = Cycle {
+      walk,
+      said,
+      switch: Switch::Settle,
+      previous,
+    };
+    let Ok(settled) = cycle.requested("desk");
+    assert_eq!(settled.key, "greek");
+    cycle.switch = Switch::Along(Step::Forward);
+    let Ok(desk) = cycle.requested("desk");
+    let Ok(second) = cycle.requested("second");
+    assert_eq!(desk.key, "thai");
+    assert_eq!(second.key, "latin");
+    cycle.switch = Switch::Along(Step::Back);
+    let Ok(new) = cycle.requested("new");
+    assert_eq!(new.key, "thai");
+  }
 }

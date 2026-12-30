@@ -2856,13 +2856,13 @@ mod tests {
     }
 
     #[test]
-    fn executable_theme_programs_cover_typed_catalog() {
+    fn executable_theme_programs_cover_typed_catalogue() {
         assert!(
             THEME_PROGRAMS
                 .iter()
                 .map(|program| program.id)
                 .eq(MermaidThemeId::ALL.iter().copied()),
-            "the executable theme programs must cover the typed catalog exactly"
+            "the executable theme programs must cover the typed catalogue exactly"
         );
     }
 

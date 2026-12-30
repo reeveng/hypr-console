@@ -26,7 +26,14 @@ const IDLE_MILLISECONDS: u32 = 300_000;
 pub struct Idle {
   state: Arc<Seat>,
   stop: UnixStream,
-  worker: Option<Worker>,
+  worker: Monitor,
+}
+
+#[derive(Default)]
+enum Monitor {
+  Watching(Worker),
+  #[default]
+  Stopped,
 }
 
 pub trait MonitorServices {
@@ -78,7 +85,7 @@ pub fn with_monitor<Value, Dependency: MonitorServices>(
     let idle = Idle {
       state,
       stop,
-      worker: Some(worker),
+      worker: Monitor::Watching(worker),
     };
     record(&idle)
   }
@@ -100,11 +107,24 @@ impl Drop for Idle {
       }
     }
 
-    match self.worker.take().map(Worker::join) {
-      Some(Ok(())) | None => {}
-      Some(Err(console_core_parallel_execution::Failed)) => {
+    let Ok(()) = std::mem::take(&mut self.worker).join();
+  }
+}
+
+impl Monitor {
+  fn join(self) -> core::result::Result<(), Never> {
+    let worker = match self {
+      Monitor::Watching(worker) => worker,
+      Monitor::Stopped => return Ok(()),
+    };
+
+    match worker.join() {
+      Ok(()) => {}
+      Err(console_core_parallel_execution::Failed) => {
         console_core_logging::warn!("The Habits idle monitor panicked while shutting down");
       }
     }
+
+    Ok(())
   }
 }

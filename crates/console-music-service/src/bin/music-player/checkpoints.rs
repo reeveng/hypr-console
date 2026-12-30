@@ -1,6 +1,8 @@
 use super::{CHECKPOINT_SECONDS, Completion, SECOND};
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service,
+};
 
 pub(super) struct Checkpoints;
 
@@ -27,17 +29,33 @@ impl EffectDependencies for Work {
   }
 }
 
-impl Machine for Checkpoints {
+#[doc = "Owner = the player owns its checkpoint counter"]
+#[doc = "Lifetime = 1 turn per playback observation"]
+#[doc = "Cost = 2 effects per observation"]
+#[doc = "Failure = the player handles save failure"]
+#[doc = "Recovery = use the next playback observation"]
+#[doc = "Late events = consume observations in playback order"]
+#[doc = "Authorize Initialize by player -> none"]
+#[doc = "Authorize Request by playback monitor -> Advance, Moved, NotifyChange, Save"]
+impl MultiEffectMachine for Checkpoints {
   type State = u8;
   type Request = (Completion, [u8; 1]);
   type Effect = Work;
   type Input = ();
 
-  fn initialize(_: &(), _: Option<u8>, _: &mut Queue<Work>) -> Result<u8, Never> {
+  fn initialize(
+    _: &(),
+    _: Option<u8>,
+    _: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<u8, Never> {
     Ok(0)
   }
 
-  fn handle(seconds: u8, request: Self::Request, effects: &mut Queue<Work>) -> Result<u8, Never> {
+  fn handle(
+    seconds: u8,
+    request: Self::Request,
+    effects: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<u8, Never> {
     match request {
       (Completion::Ended, _) => {
         effects.offer_all([Work::Advance, Work::NotifyChange])?;
@@ -49,7 +67,7 @@ impl Machine for Checkpoints {
   }
 }
 
-fn second_played(seconds: u8, effects: &mut Queue<Work>) -> Result<u8, Never> {
+fn second_played(seconds: u8, effects: &mut impl EffectCollector<Work>) -> Result<u8, Never> {
   let elapsed = seconds.within_limits_add(1);
 
   match elapsed.cmp(&CHECKPOINT_SECONDS) {

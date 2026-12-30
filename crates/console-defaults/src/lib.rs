@@ -1,11 +1,7 @@
-//! The settings no one else owns, in one file of `key=value` lines.
-//!
-//! Which engine a question is asked of, where the battery starts saying
-//! something, how the clock is written, which alphabets and which languages
-//! are offered: each belongs to a crate that knows what the value means, and
-//! none of them has a file of its own to keep it in. So there is one, named
-//! for what Apple calls the same thing, and this reads and writes it. What a
-//! key means is the caller's; this knows a key, a value and where they live.
+//! Shared preferences in the user-owned `defaults` file and the installed
+//! `factory-defaults` file. Reads prefer the first assignment for a key.
+//! Updates read only user assignments so inherited values remain adjustable.
+//! The input schema also understands preferences from older installations.
 //!
 //! Settings, the bar and the browser all write here, and a write is a read of
 //! the whole file, one line changed and the whole file put back. Two of those
@@ -15,12 +11,23 @@
 //! leaves every other line as it was, comments and all, because a file that
 //! says it may be written by hand is one somebody did.
 
+pub mod input;
+mod machine;
+mod preference;
+mod profile;
+mod toggle;
+pub use machine::Failure;
+pub use preference::{Preference, snapshot};
+pub use profile::{Changed, Changes, FACTORY, Profile};
+pub use toggle::Toggle;
+
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{Effect, LocalFiles, Stored};
+use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
 use console_core_places::{Base, LocalPlaces};
+use console_core_schema::{Identity, Schema};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unread {
@@ -36,19 +43,6 @@ impl fmt::Display for Unread {
 
 impl std::error::Error for Unread {}
 
-fn read_file(at: &std::path::Path) -> Result<String, Unread> {
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(at));
-
-  match held {
-    Stored::Text(said) => Ok(said),
-    Stored::Absent => Ok(String::new()),
-    Stored::Failed(fault) => Err(Unread {
-      at: at.to_path_buf(),
-      fault,
-    }),
-  }
-}
-
 pub const NAMED: &str = "defaults";
 
 pub trait Store {
@@ -57,6 +51,11 @@ pub trait Store {
   fn read(&mut self, at: &Path) -> Result<String, Unread>;
 
   fn set(&mut self, at: &Path, setting: Setting<'_>) -> Result<(), Never>;
+
+  fn try_set(&mut self, at: &Path, setting: Setting<'_>) -> std::io::Result<()> {
+    let Ok(()) = self.set(at, setting);
+    Ok(())
+  }
 }
 
 pub struct LocalDefaults;
@@ -77,11 +76,28 @@ impl Store for LocalDefaults {
   }
 
   fn read(&mut self, at: &Path) -> Result<String, Unread> {
-    read_file(at)
+    let user = profile::text(at, &mut LocalFiles)?;
+    let factory = match profile::text(&at.with_file_name(FACTORY), &mut LocalFiles) {
+      Ok(factory) => factory,
+      Err(fault) => {
+        console_core_logging::warn!("console-defaults: {fault}");
+        return Ok(user);
+      }
+    };
+    Ok(format!("{user}\n{factory}"))
+  }
+
+  fn try_set(&mut self, at: &Path, setting: Setting<'_>) -> std::io::Result<()> {
+    update_file(at, setting)
   }
 
   fn set(&mut self, at: &Path, setting: Setting<'_>) -> Result<(), Never> {
-    update_file(at, setting)
+    match self.try_set(at, setting) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("console-defaults: {}: {fault}", at.display()),
+    }
+
+    Ok(())
   }
 }
 
@@ -106,14 +122,29 @@ pub struct Setting<'a> {
   pub value: &'a str,
 }
 
+struct SettingKey<'a>(&'a str);
+
+impl SettingKey<'_> {
+  fn assigned_value(&self, line: &str) -> Result<Option<String>, Never> {
+    let Ok(pair) = console_core_initialization_files::assignment(line);
+
+    match pair {
+      Some((name, value)) => {
+        Identity::<&str>::SCHEMA.when_equivalent(&name.as_str(), &self.0, || value)
+      }
+      None => Ok(None),
+    }
+  }
+}
+
 pub fn with_setting(said: &str, setting: Setting<'_>) -> Result<String, Never> {
   let Setting { key, value } = setting;
   let mut lines: Vec<String> = said.lines().map(str::to_string).collect();
   let line = format!("{key}={value}");
 
-  let found = lines.iter_mut().find(|held| {
-    let Ok(pair) = console_core_initialization_files::assignment(held);
-    pair.is_some_and(|(named, _)| named == key)
+  let found = lines.iter_mut().find_map(|held| {
+    let Ok(previous) = SettingKey(key).assigned_value(held);
+    previous.map(|_value| held)
   });
 
   match found {
@@ -124,29 +155,6 @@ pub fn with_setting(said: &str, setting: Setting<'_>) -> Result<String, Never> {
   Ok(lines.iter().map(|held| format!("{held}\n")).collect())
 }
 
-pub struct Choice<T: 'static> {
-  pub setting: &'static str,
-  pub unless_told: &'static str,
-  pub known: fn(&str) -> Result<Option<&'static T>, Never>,
-}
-
-#[must_use = "this effect does nothing until it is run"]
-pub fn current_value<Item, SettingsStore: Store>(
-  choice: Choice<Item>,
-) -> impl Effect<String, Never, SettingsStore> {
-  move |store: &mut SettingsStore| {
-    let Ok(told) = setting(choice.setting).run(store);
-
-    let said = match told {
-      Some(said) => said,
-      None => String::new(),
-    };
-    let Ok(known) = (choice.known)(&said);
-
-    Ok(known.map_or_else(|| choice.unless_told.to_string(), |_recognised| said))
-  }
-}
-
 #[must_use = "this effect does nothing until it is run"]
 pub fn setting<SettingsStore: Store>(
   key: &str,
@@ -155,29 +163,26 @@ pub fn setting<SettingsStore: Store>(
 }
 
 fn read_setting<S: Store>(store: &mut S, key: &str) -> Result<Option<String>, Never> {
-  let Ok(at) = store.path();
+  match lookup(store, key) {
+    Ok(value) => Ok(value),
+    Err(fault) => {
+      console_core_logging::warn!("console-defaults: {fault}; answering {key} as never chosen");
+      Ok(None)
+    }
+  }
+}
 
-  let path = match at.as_deref() {
+fn lookup<S: Store>(store: &mut S, key: &str) -> Result<Option<String>, Unread> {
+  let Ok(at) = store.path();
+  let path = match at {
     Some(path) => path,
     None => return Ok(None),
   };
-  let said = match store.read(path) {
-    Ok(said) => said,
-    Err(fault) => {
-      console_core_logging::warn!("console-defaults: {fault}; answering {key} as never chosen");
-
-      return Ok(None);
-    }
-  };
-
-  let settings = read(&said)?;
-
-  Ok(
-    settings
-      .into_iter()
-      .find(|(named, _)| named == key)
-      .map(|(_, value)| value),
-  )
+  let said = store.read(&path)?;
+  Ok(said.lines().find_map(|line| {
+    let Ok(value) = SettingKey(key).assigned_value(line);
+    value
+  }))
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -207,79 +212,53 @@ pub fn set_in<SettingsStore: Store>(
   move |store: &mut SettingsStore| store.set(at, setting)
 }
 
-fn update_file(at: &Path, setting: Setting<'_>) -> Result<(), Never> {
-  let parent = match at.parent() {
-    Some(parent) => parent,
-    None => {
-      console_core_logging::warn!(
-        "console-defaults: {} is in no directory; leaving it as it is",
-        at.display()
-      );
-
-      return Ok(());
-    }
-  };
-
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(parent),
-  ) {
-    Ok(()) => {}
-    Err(fault) => {
-      console_core_logging::warn!(
-        "console-defaults: {}: creating the settings directory: {fault}; leaving it as it is",
-        parent.display()
-      );
-
-      return Ok(());
-    }
-  }
-
-  let alone = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::open_read_only(parent),
-  )
-  .and_then(|directory| {
-    console_core_atomic_writes::run_shared(
-      console_core_atomic_writes::filesystem::lock(),
-      &directory,
-    )
-    .map(|()| directory)
-  }) {
-    Ok(alone) => alone,
-    Err(fault) => {
-      console_core_logging::warn!(
-        "console-defaults: {}: waiting to be the only writer: {fault}; leaving it as it is",
-        parent.display()
-      );
-
-      return Ok(());
-    }
-  };
-
-  let said = match read_file(at) {
-    Ok(said) => said,
-    Err(fault) => {
-      console_core_logging::warn!("console-defaults: {fault}; leaving it as it is");
-
-      return Ok(());
-    }
-  };
-
-  let Ok(()) = update_with_setting(at, setting, &said);
-
-  drop(alone);
-
-  Ok(())
+#[must_use = "run the effect to save the preference"]
+fn save_in(at: &Path, setting: Setting<'_>) -> impl Effect<(), std::io::Error, LocalDefaults> {
+  move |_: &mut LocalDefaults| update_file(at, setting)
 }
 
-fn update_with_setting(at: &Path, setting: Setting<'_>, said: &str) -> Result<(), Never> {
-  let written = with_setting(said, setting)?;
+fn update_file(at: &Path, setting: Setting<'_>) -> std::io::Result<()> {
+  edit_file(at, |said| {
+    let Ok(updated) = with_setting(said, setting);
+    Ok(updated)
+  })
+}
 
-  match LocalFiles::run(console_core_atomic_writes::whole(at, written.as_bytes())) {
-    Ok(()) => {}
-    Err(fault) => console_core_logging::warn!("console-defaults: {}: {fault}", at.display()),
+fn edit_file(
+  at: &Path,
+  edit: impl FnOnce(&str) -> std::io::Result<String>,
+) -> std::io::Result<()> {
+  use console_core_atomic_writes::filesystem;
+
+  let parent = at
+    .parent()
+    .ok_or_else(|| std::io::Error::other("missing defaults directory"))?;
+  LocalFiles::run(filesystem::create_folders(parent))?;
+  let directory = LocalFiles::run(filesystem::open_read_only(parent))?;
+  console_core_atomic_writes::run_shared(filesystem::lock(), &directory)?;
+
+  edit_locked(at, edit)
+}
+
+fn edit_locked(
+  at: &Path,
+  edit: impl FnOnce(&str) -> std::io::Result<String>,
+) -> std::io::Result<()> {
+  let said = profile::text(at, &mut LocalFiles).map_err(std::io::Error::other)?;
+  let written = edit(&said)?;
+  commit(at, &written)
+}
+
+fn commit(at: &Path, written: &str) -> std::io::Result<()> {
+  let length = u32::try_from(written.len()).map_err(|_| std::io::ErrorKind::FileTooLarge)?;
+
+  match length.cmp(&console_core_atomic_writes::MAX_TEXT_BYTES) {
+    std::cmp::Ordering::Greater => Err(std::io::Error::from(std::io::ErrorKind::FileTooLarge)),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
+      LocalFiles::run(console_core_atomic_writes::whole(at, written.as_bytes()))
+        .map_err(std::io::Error::other)
+    }
   }
-
-  Ok(())
 }
 
 #[cfg(test)]
@@ -318,6 +297,21 @@ mod tests {
       ),
       Ok("browser=librewolf.desktop\nsearch=startpage\n".to_string())
     );
+  }
+
+  #[test]
+  fn an_empty_first_value_still_owns_the_setting() {
+    let said = "# search=ignored\n search =  \nsearch=later\n";
+    let Ok(value) = SettingKey("search").assigned_value(" search =  ");
+    assert_eq!(value.as_deref(), Some(""));
+    let Ok(updated) = with_setting(
+      said,
+      Setting {
+        key: "search",
+        value: "next",
+      },
+    );
+    assert_eq!(updated, "# search=ignored\nsearch=next\nsearch=later\n");
   }
 
   #[test]

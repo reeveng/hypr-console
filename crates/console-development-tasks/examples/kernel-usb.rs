@@ -1,6 +1,6 @@
 //! Boots Console with an xHCI keyboard and types through the guest's USB path.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::Program;
@@ -19,10 +19,12 @@ use std::io::{Error, ErrorKind, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 #[path = "kernel-usb/distribution/mod.rs"]
 mod distribution;
+#[path = "kernel-usb/graphical.rs"]
+mod graphical;
 #[path = "kernel-usb/resolver.rs"]
 mod resolver;
 #[path = "kernel-usb/workspace.rs"]
@@ -595,7 +597,8 @@ fn visible_lines(frame: &[u8], text: &str) -> Result<u32, Failure> {
     count = count.within_limits_add(u32::from(matched == Equality::Equal));
   }
 
-  Ok(count)
+  let graphical = graphical::count(pixels, graphical::Panel::Rotated, text)?;
+  Ok(count.within_limits_add(graphical))
 }
 
 fn line_matches(
@@ -628,7 +631,7 @@ fn glyph_matches(
   for dot in [1, 2, 4, 8, 16, 32, 64, 128] {
     let expected = glyph
       .iter()
-      .flat_map(|row| [u8::from(row & dot != 0).saturating_mul(255); 6]);
+      .flat_map(|row| [u8::from(row & dot != 0).within_limits_multiply(255); 6]);
 
     for _copy in 0..2 {
       let cell = line
@@ -788,7 +791,7 @@ impl Seat<'_> {
   ) -> Result<(), Failure> {
     match generation {
       GenerationCheck::ConsoleOs => {
-        expect_visible(self.monitor, self.serial, "Console launcher", 2)?;
+        expect_visible(self.monitor, self.serial, "ConsoleOS", 1)?;
         println!("P0-01 verified rotated framebuffer for {answer}, error and launcher");
         workspace::verify(self, boot)
       }

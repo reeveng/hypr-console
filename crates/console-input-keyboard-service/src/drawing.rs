@@ -255,23 +255,19 @@ mod tests {
 
     drop(surface);
 
-    assert!(
-      bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .all(|pixel| pixel.get(3) == Some(&255)),
-      "a label cleared its key"
-    );
-    assert!(
-      bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .any(|pixel| *pixel != [0, 0, 255, 255]),
+    let (pixels, rest) = bytes.as_chunks::<4>();
+    assert!(rest.is_empty());
+
+    for [_, _, _, alpha] in pixels {
+      assert_eq!(*alpha, 255, "a label cleared its key");
+    }
+
+    assert_ne!(
+      pixels.iter().min(),
+      pixels.iter().max(),
       "the label drew no text"
     );
-    assert_eq!(bytes.as_chunks::<4>().0.first(), Some(&[0, 0, 255, 255]));
+    assert_eq!(pixels.first(), Some(&[0, 0, 255, 255]));
 
     Ok(())
   }
@@ -314,10 +310,7 @@ mod tests {
 
     drop(surface);
 
-    assert!(
-      bytes.iter().all(|byte| *byte == 0),
-      "a pixel was left behind"
-    );
+    assert_eq!(bytes.iter().max(), Some(&0), "a pixel was left behind");
 
     Ok(())
   }
@@ -339,12 +332,7 @@ mod tests {
       "the height went backwards: {inner:?}"
     );
     assert!(
-      [
-        (inner.origin.x, cell.origin.x),
-        (inner.origin.y, cell.origin.y)
-      ]
-      .into_iter()
-      .all(|(upper, lower)| upper >= lower),
+      inner.origin.x >= cell.origin.x && inner.origin.y >= cell.origin.y,
       "the corner moved out: {inner:?}"
     );
   }

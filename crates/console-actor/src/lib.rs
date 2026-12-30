@@ -56,18 +56,27 @@ use std::num::NonZeroU16;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 
-use console_concurrency::{WorkerId, Workers};
 pub use console_concurrency::{Effect, HostWorkers};
+use console_concurrency::{WorkerId, Workers};
 use console_core_atomic_writes::Writer;
 use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_bytes::Bytes;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_parallel_execution::{Failed, Worker};
-use console_core_state_machine::{Machine, Queue, SerializableMachine, restore, snapshot};
+use console_core_schema::{Codec, Snapshot};
+use console_core_state_machine::{
+  MultiEffectMachine, Queue, SerializableMachine, SingleEffectMachine,
+};
 
 mod events;
 mod key_value_store;
+#[doc = "Uses no services."]
+mod mailbox;
+#[cfg(test)]
+mod mailbox_tests;
+
+use mailbox::{Action, Phase};
 
 pub use events::{Completion, Completions, SubmitError};
 pub use key_value_store::{KeyValueStore, PlatformError};
@@ -131,18 +140,18 @@ enum ReplyTo<E> {
 
 type Read<S> = Box<dyn FnOnce(&S) + Send>;
 
-enum Envelope<M: Machine> {
+enum Envelope<M: MultiEffectMachine> {
   Send(M::Request, ReplyTo<M::Effect>),
   Read(Read<M::State>),
   End,
 }
 
-pub struct Actor<M: Machine> {
+pub struct Actor<M: MultiEffectMachine> {
   worker: WorkerId,
   mailbox: SyncSender<Envelope<M>>,
 }
 
-impl<M: Machine> Clone for Actor<M> {
+impl<M: MultiEffectMachine> Clone for Actor<M> {
   fn clone(&self) -> Self {
     Actor {
       worker: self.worker,
@@ -151,7 +160,7 @@ impl<M: Machine> Clone for Actor<M> {
   }
 }
 
-impl<M: Machine> Actor<M> {
+impl<M: MultiEffectMachine> Actor<M> {
   pub fn worker_id(&self) -> Result<WorkerId, Never> {
     Ok(self.worker)
   }
@@ -186,15 +195,29 @@ impl<M: Machine> Actor<M> {
   where
     M::State: Clone + Send + 'static,
   {
+    self.project(|state| Ok(state.clone()))
+  }
+
+  #[doc = "Read just the required fields in one mailbox turn. The projection must"]
+  #[doc = "be bounded, free of I/O and never call back into the actor."]
+  #[doc = "Only the selected value crosses threads. If the projection unwinds,"]
+  #[doc = "its reply channel closes and the actor keeps the current state."]
+  pub fn project<T: Send + 'static>(
+    &self,
+    select: impl FnOnce(&M::State) -> Result<T, Never> + Send + 'static,
+  ) -> Result<T, Closed> {
     let (reply, replied) = sync_channel(1);
-    let read: Read<M::State> =
-      Box::new(move |state: &M::State| match reply.send(state.clone()) {
+    let read: Read<M::State> = Box::new(move |state: &M::State| {
+      let Ok(value) = select(state);
+
+      match reply.send(value) {
         Ok(()) => {}
         Err(_reader_gone) => console_core_logging::warn!(
           "{}: the reader ended before its state was returned",
           type_name::<M>()
         ),
-      });
+      }
+    });
 
     match self.mailbox.send(Envelope::Read(read)) {
       Ok(()) => {}
@@ -238,7 +261,7 @@ impl Scope {
   }
 }
 
-pub struct Booted<M: Machine> {
+pub struct Booted<M: MultiEffectMachine> {
   pub actor: Actor<M>,
   pub scope: Scope,
   pub effects: Vec<M::Effect>,
@@ -247,7 +270,7 @@ pub struct Booted<M: Machine> {
 #[must_use = "this effect does nothing until it is run"]
 pub fn boot<M, Dependency>(input: M::Input) -> impl Effect<Booted<M>, BootError, Dependency>
 where
-  M: Machine<
+  M: MultiEffectMachine<
       Input: Send + 'static,
       State: Send + 'static,
       Request: Send + 'static,
@@ -264,7 +287,7 @@ pub fn boot_buffered<M, Dependency>(
   mailbox_capacity: NonZeroU16,
 ) -> impl Effect<Booted<M>, BootError, Dependency>
 where
-  M: Machine<
+  M: MultiEffectMachine<
       Input: Send + 'static,
       State: Send + 'static,
       Request: Send + 'static,
@@ -322,7 +345,7 @@ fn start<M, K>(
   workers: &impl Workers<StartError = io::Error>,
 ) -> Result<Booted<M>, BootError>
 where
-  M: Machine<
+  M: MultiEffectMachine<
       Input: Send + 'static,
       State: Send + 'static,
       Request: Send + 'static,
@@ -345,65 +368,66 @@ where
   };
   let ending = mailbox.clone();
   let end = Box::new(move || {
-    #[cfg_attr(
-      dylint_lib = "explicit060_no_reasonless_discard",
-      expect(
-        explicit060_no_reasonless_discard,
-        reason = "a disconnected mailbox means the actor has already ended; close still joins its thread and reports any panic"
-      )
-    )]
-    let _ = ending.send(Envelope::End);
+    match ending.send(Envelope::End) {
+      Ok(()) => {}
+      Err(_disconnected) => {
+        console_core_logging::debug!("{}: actor already ended before join", type_name::<M>())
+      }
+    }
 
     Ok(())
   });
 
   let Ok(id) = worker.id();
   Ok(Booted {
-    actor: Actor { mailbox, worker: id },
+    actor: Actor {
+      mailbox,
+      worker: id,
+    },
     scope: Scope { end, worker },
     effects,
   })
 }
 
-struct Serving<M: Machine, K> {
+struct Serving<M: MultiEffectMachine, K> {
   input: M::Input,
   keeper: K,
 }
 
-fn serve<M: Machine, K: Keeper<M>>(
+fn serve<M: MultiEffectMachine, K: Keeper<M>>(
   mut serving: Serving<M, K>,
   initialized: M::State,
   received: Receiver<Envelope<M>>,
 ) -> Result<(), Never> {
   let mut state = initialized;
+  let Ok(arrivals) = Arrivals::new(received);
 
-  for arrival in (Arrivals {
-    received,
-    since: Since::Handled,
-  }) {
-    state = match arrival {
-      Arrival::Idle => {
+  for action in arrivals {
+    match action {
+      Action::Save => {
         let Ok(()) = serving.keeper.idle(&state);
-
-        state
       }
-      Arrival::Send(request, reply) => {
+      Action::Handle(request, reply) => {
         let Ok(next) = handled::<M, K>(&serving, state, request, reply);
-
-        next
+        state = next;
       }
-      Arrival::Read(read) => {
+      Action::Project(read) => {
         let Ok(()) = read_state::<M>(&state, read);
-
-        state
       }
-    };
+      Action::Close(refused) => {
+        drop(refused);
+        break;
+      }
+    }
   }
 
   serving.keeper.idle(&state)
 }
 
-fn read_state<M: Machine>(state: &M::State, read: Read<M::State>) -> Result<(), Never> {
+fn read_state<M: MultiEffectMachine>(
+  state: &M::State,
+  read: Read<M::State>,
+) -> Result<(), Never> {
   match catch_unwind(AssertUnwindSafe(|| read(state))) {
     Ok(()) => {}
     Err(_defect) => console_core_logging::warn!(
@@ -415,7 +439,7 @@ fn read_state<M: Machine>(state: &M::State, read: Read<M::State>) -> Result<(), 
   Ok(())
 }
 
-fn handled<M: Machine, K: Keeper<M>>(
+fn handled<M: MultiEffectMachine, K: Keeper<M>>(
   serving: &Serving<M, K>,
   state: M::State,
   request: M::Request,
@@ -434,13 +458,13 @@ fn handled<M: Machine, K: Keeper<M>>(
       (next, Ok(decided))
     }
     Err(defect) => {
-      let reason = match (
-        defect.downcast_ref::<&str>(),
-        defect.downcast_ref::<String>(),
-      ) {
-        (Some(reason), _) => *reason,
-        (None, Some(reason)) => reason.as_str(),
-        (None, None) => "panic carried no text",
+      let text = defect
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| defect.downcast_ref::<String>().map(String::as_str));
+      let reason = match text {
+        Some(reason) => reason,
+        None => "panic carried no text",
       };
       console_core_logging::error!(
         "{}: the machine fell handling a request and will restart from saved state: {reason}",
@@ -461,7 +485,10 @@ fn handled<M: Machine, K: Keeper<M>>(
   Ok(next)
 }
 
-fn deliver<M: Machine>(reply: ReplyTo<M::Effect>, answer: Reply<M::Effect>) -> Result<(), Never> {
+fn deliver<M: MultiEffectMachine>(
+  reply: ReplyTo<M::Effect>,
+  answer: Reply<M::Effect>,
+) -> Result<(), Never> {
   match reply {
     ReplyTo::Waiting(waiting) => match waiting.send(answer) {
       Ok(()) => {}
@@ -478,27 +505,25 @@ fn deliver<M: Machine>(reply: ReplyTo<M::Effect>, answer: Reply<M::Effect>) -> R
   Ok(())
 }
 
-enum Since {
-  Handled,
-  Retained,
-}
-
-enum Arrival<M: Machine> {
-  Idle,
-  Send(M::Request, ReplyTo<M::Effect>),
-  Read(Read<M::State>),
-}
-
-struct Arrivals<M: Machine> {
+struct Arrivals<M: MultiEffectMachine> {
   received: Receiver<Envelope<M>>,
-  since: Since,
+  phase: Phase,
 }
 
-impl<M: Machine> Arrivals<M> {
+impl<M: MultiEffectMachine> Arrivals<M> {
+  fn new(received: Receiver<Envelope<M>>) -> Result<Self, Never> {
+    let Ok(initial) = Self::initialize(&(), None);
+    Ok(Self {
+      received,
+      phase: initial.state,
+    })
+  }
+
   fn receive(&self) -> Result<Envelope<M>, TryRecvError> {
-    match self.since {
-      Since::Handled => self.received.try_recv(),
-      Since::Retained => {
+    match self.phase {
+      Phase::Closed => Err(TryRecvError::Disconnected),
+      Phase::Polling => self.received.try_recv(),
+      Phase::Waiting => {
         #[cfg_attr(
           dylint_lib = "explicit057_no_unbounded_wait",
           expect(
@@ -514,29 +539,17 @@ impl<M: Machine> Arrivals<M> {
   }
 }
 
-impl<M: Machine> Iterator for Arrivals<M> {
-  type Item = Arrival<M>;
+impl<M: MultiEffectMachine> Iterator for Arrivals<M> {
+  type Item = Action<M>;
 
-  fn next(&mut self) -> Option<Arrival<M>> {
-    match self.receive() {
-      Ok(Envelope::Send(request, reply)) => {
-        self.since = Since::Handled;
-
-        Some(Arrival::Send(request, reply))
-      }
-      Ok(Envelope::Read(read)) => Some(Arrival::Read(read)),
-      Ok(Envelope::End) => None,
-      Err(TryRecvError::Empty) => {
-        self.since = Since::Retained;
-
-        Some(Arrival::Idle)
-      }
-      Err(TryRecvError::Disconnected) => None,
-    }
+  fn next(&mut self) -> Option<Action<M>> {
+    let observed = self.receive();
+    let Ok(action) = Self::apply_to(&mut self.phase, observed);
+    action
   }
 }
 
-trait Keeper<M: Machine>: Send + 'static {
+trait Keeper<M: MultiEffectMachine>: Send + 'static {
   fn previous(&self) -> Result<Option<M::State>, Never>;
 
   fn idle(&mut self, state: &M::State) -> Result<(), Never>;
@@ -544,7 +557,7 @@ trait Keeper<M: Machine>: Send + 'static {
 
 struct Forgets;
 
-impl<M: Machine> Keeper<M> for Forgets {
+impl<M: MultiEffectMachine> Keeper<M> for Forgets {
   fn previous(&self) -> Result<Option<M::State>, Never> {
     Ok(None)
   }
@@ -565,7 +578,7 @@ impl<M: SerializableMachine, Files: Writer + Send + 'static> Keeper<M> for Saves
   fn previous(&self) -> Result<Option<M::State>, Never> {
     Ok(match &self.last {
       None => None,
-      Some(bytes) => match restore::<M>(bytes) {
+      Some(bytes) => match Snapshot::<M>::SCHEMA.decode(bytes) {
         Ok(state) => Some(state),
         Err(fault) => {
           console_core_logging::warn!(
@@ -580,7 +593,13 @@ impl<M: SerializableMachine, Files: Writer + Send + 'static> Keeper<M> for Saves
   }
 
   fn idle(&mut self, state: &M::State) -> Result<(), Never> {
-    let Ok(bytes) = snapshot::<M>(state);
+    let bytes = match Snapshot::<M>::SCHEMA.encode(state) {
+      Ok(encoded) => Bytes::from(encoded),
+      Err(fault) => {
+        console_core_logging::warn!("{}: snapshot encoding failed: {fault}", self.key);
+        return Ok(());
+      }
+    };
     let saved = self
       .last
       .as_ref()

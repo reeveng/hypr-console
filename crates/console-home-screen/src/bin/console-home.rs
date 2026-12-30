@@ -138,10 +138,11 @@
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-use console_core_iteration::reject::*;
+use console_core_schema::{Equivalence, Identity, Schema};
 use console_core_time::ElapsedTime;
 use console_core_time::{Duration, MonotonicClock};
 use console_operating_system::{Effect, descriptor_wait, latch, run_shared, unix_datagram};
+use console_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::io;
@@ -149,7 +150,6 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixDatagram;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError, TrySendError};
-use std::time::Instant;
 
 use console_applications::entry::Application;
 use console_applications::found::{self, DiscoveryServices};
@@ -215,21 +215,6 @@ const A_MOUTHFUL: [u8; 1024] = [0; 1024];
 enum Showing {
   Yes,
   No,
-}
-
-#[derive(Clone, Copy)]
-enum Change {
-  Unchanged,
-  Modified,
-}
-
-impl From<bool> for Change {
-  fn from(changed: bool) -> Self {
-    match changed {
-      true => Self::Modified,
-      false => Self::Unchanged,
-    }
-  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -762,9 +747,11 @@ impl Screen {
   fn reshaped(&mut self, services: &mut impl Services) -> Result<(), Never> {
     let grid = asked_shape(services)?;
 
-    match Change::from(self.grid != grid) {
-      Change::Unchanged => {}
-      Change::Modified => {
+    let Ok(layout) = Identity::SCHEMA.equivalent(&self.grid, &grid);
+
+    match layout {
+      Equivalence::Equal => {}
+      Equivalence::Different => {
         self.grid = grid;
         self.labels.clear();
       }
@@ -825,12 +812,14 @@ impl Screen {
     mut home: HomeScreen,
     services: &mut impl Services,
   ) -> Result<(), Never> {
-    let Ok(()) = home.update_application_names(|name| self.applications.contains_key(name));
+    let Ok(()) = home.update_application_names(|name| self.applications.get(name));
     let fitted = home.fitted(self.grid)?;
 
-    match Change::from(self.home != fitted) {
-      Change::Unchanged => Ok(()),
-      Change::Modified => {
+    let Ok(layout) = Identity::SCHEMA.equivalent(&self.home, &fitted);
+
+    match layout {
+      Equivalence::Equal => Ok(()),
+      Equivalence::Different => {
         self.home = fitted;
         self.content_revision = self.content_revision.wrapping_add(1);
 
@@ -913,9 +902,12 @@ impl Screen {
       Holds::NoWindows => Showing::Yes,
     };
 
-    match Change::from(self.settled.replace(showing) != Some(showing)) {
-      Change::Unchanged => {}
-      Change::Modified => {
+    let before = self.settled.replace(showing);
+    let Ok(visibility) = Identity::SCHEMA.equivalent(&before, &Some(showing));
+
+    match visibility {
+      Equivalence::Equal => {}
+      Equivalence::Different => {
         let Ok(()) = self.change_surface(showing, surface, drew);
       }
     }
@@ -1839,7 +1831,7 @@ const SEARCHES: [Discovery; 2] = [Discovery::Quick, Discovery::Complete];
 #[path = "console-home/search.rs"]
 #[doc = "Uses no services."]
 mod search;
-use console_core_state_machine::{Machine, Transition};
+use console_core_state_machine::{MultiEffectMachine, Transition};
 
 struct AppSearch {
   wake: OwnedFd,
@@ -2084,13 +2076,17 @@ fn ready(
     watch
       .iter()
       .enumerate()
-      .reject(|(_, fd)| {
-        fd.observed & (Conditions::READABLE | Conditions::CLOSED) == Conditions::EMPTY
-      })
-      .map(|(which, _)| {
-        let Ok(which_2) = fitted(which);
+      .flat_map(|(which, fd)| {
+        let observed = fd.observed & (Conditions::READABLE | Conditions::CLOSED);
+        let Ok(relation) = Identity::SCHEMA.equivalent(&observed, &Conditions::EMPTY);
 
-        which_2
+        match relation {
+          Equivalence::Equal => None,
+          Equivalence::Different => {
+            let Ok(position) = fitted(which);
+            Some(position)
+          }
+        }
       })
       .collect(),
   )
@@ -2497,15 +2493,6 @@ enum Refresh {
   Highlight,
 }
 
-impl From<bool> for Refresh {
-  fn from(grid_needs_redraw: bool) -> Self {
-    match grid_needs_redraw {
-      true => Self::Grid,
-      false => Self::Highlight,
-    }
-  }
-}
-
 struct Presented {
   scene: Scene,
   drawing: Drawing,
@@ -2528,104 +2515,160 @@ fn present(
   ask: PresentAsk<'_>,
   services: &mut impl Services,
 ) -> Result<(), SurfaceError> {
-  let wears = ask.wears;
-  let size = ask.size;
-  let room = ask.room;
-  let now = ask.now;
   let Ok(scale) = surface.scale();
-  let Ok(scene) = Scene::current(screen, size, scale);
-  let resized = Change::from(
-    drew
-      .as_ref()
-      .is_none_or(|old| (&old.scene.size, &old.scene.grid) != (&size, &screen.grid)),
-  );
-  let refresh = match drew.as_ref() {
-    Some(old) => match Refresh::from(old.scene != scene) {
-      Refresh::Grid => Refresh::Grid,
-      Refresh::Highlight => Refresh::from(old.retry.is_some_and(|retry| now >= retry)),
-    },
-    None => Refresh::Grid,
+  let Ok(scene) = Scene::current(screen, ask.size, scale);
+  let before = drew.as_ref().map(|old| (old.scene.size, old.scene.grid));
+  let Ok(resized) = Identity::SCHEMA.equivalent(&before, &Some((scene.size, scene.grid)));
+  let Ok(refresh) = match drew.as_ref() {
+    Some(old) => old.refresh(scene, ask.now),
+    None => Ok(Refresh::Grid),
   };
-
   let mut frame = match (drew.take(), refresh) {
     (Some(old), Refresh::Highlight) => old,
     (None, _) | (_, Refresh::Grid) => {
-      match resized {
-        Change::Modified => screen.labels.clear(),
-        Change::Unchanged => {}
-      }
-
-      let Ok(drawing) = drawing(screen, wears, room, services);
-      let Ok(scene_2) = Scene::current(screen, size, scale);
-      let Ok(layer) = surface.layer_support();
-      let retry = match drawing.waiting {
-        Waiting::ForAPicture => now.checked_add(SOON),
-        Waiting::Ready => None,
-      };
-      Presented {
-        scene: scene_2,
-        drawing,
-        focus: None,
-        layer,
-        retry,
-      }
+      let Ok(()) = screen.invalidate_labels(&resized);
+      let Ok(new_frame) = Presented::rebuild(surface, screen, &ask, scale, services);
+      new_frame
     }
   };
 
-  let Ok(pointer) = surface.pointer_pixel();
-  let pointed = pointer.and_then(|at| {
-    let Ok(hit) = under(&frame.drawing.touching, at);
-    hit
-  });
-  let clickable =
-    pointed.reject(|tile| tile.holding != Holding::Application && screen.carrying.is_none());
-  let cursor = clickable.map_or(PointerCursor::Default, |_| PointerCursor::Hand);
-  let Ok(()) = surface.set_pointer_cursor(cursor);
-
-  let Ok(position) = surface.pointer_position();
-
-  match (resized, screen.carrying.as_ref(), position) {
-    (Change::Modified, None, Some(at)) => match pointed {
-      Some(tile) => {
-        let Ok(()) = screen.pointed(tile.spot, (at.x, at.y));
-      }
-      None => {
-        let Ok(()) = screen.nothing_pointed();
-      }
-    },
-    (Change::Unchanged, _, _)
-    | (Change::Modified, Some(_), _)
-    | (Change::Modified, None, None) => {}
-  }
-
-  let Ok(shows) = screen.shows();
-  let focus = match shows {
-    Shows::AHighlight => frame.drawing.touching.iter().find(|tile| {
-      (&tile.spot, &tile.carried) == (&screen.here, &Carried::No)
-        && tile.plate.size.width >= 4
-        && tile.plate.size.height >= 4
-    }),
-    Shows::Unhighlighted => None,
-  };
-  let focused = focus.map(|tile| tile.spot);
-
-  let refresh_change = match Change::from(refresh == Refresh::Grid) {
-    Change::Modified => Change::Modified,
-    Change::Unchanged => Change::from(frame.focus != focused),
-  };
-
-  match refresh_change {
-    Change::Modified => {
-      let Ok(highlight) = focus.map(|tile| highlight(tile, wears)).transpose();
-      frame.show(surface, highlight.as_ref(), refresh)?;
-      frame.focus = focused;
-    }
-    Change::Unchanged => {}
-  }
-
+  let Ok(()) = frame.update_pointer(surface, screen, resized);
+  frame.update_focus(surface, screen, ask.wears, refresh)?;
   *drew = Some(frame);
-
   Ok(())
+}
+
+impl Screen {
+  fn invalidate_labels(&mut self, resized: &Equivalence) -> Result<(), Never> {
+    match resized {
+      Equivalence::Different => self.labels.clear(),
+      Equivalence::Equal => {}
+    }
+
+    Ok(())
+  }
+}
+
+impl Presented {
+  fn refresh(&self, scene: Scene, now: Instant) -> Result<Refresh, Never> {
+    let Ok(content) = Identity::SCHEMA.equivalent(&self.scene, &scene);
+
+    match (content, self.retry) {
+      (Equivalence::Different, _) => Ok(Refresh::Grid),
+      (Equivalence::Equal, None) => Ok(Refresh::Highlight),
+      (Equivalence::Equal, Some(deadline)) => {
+        let Ok(order) = Identity::SCHEMA.compare(&now, &deadline);
+        Ok(match order {
+          Ordering::Less => Refresh::Highlight,
+          Ordering::Equal | Ordering::Greater => Refresh::Grid,
+        })
+      }
+    }
+  }
+
+  fn rebuild(
+    surface: &Surface,
+    screen: &mut Screen,
+    ask: &PresentAsk<'_>,
+    scale: Scale,
+    services: &mut impl Services,
+  ) -> Result<Self, Never> {
+    let Ok(drawing) = drawing(screen, ask.wears, ask.room, services);
+    let Ok(scene) = Scene::current(screen, ask.size, scale);
+    let Ok(layer) = surface.layer_support();
+    let retry = match drawing.waiting {
+      Waiting::ForAPicture => ask.now.checked_add(SOON),
+      Waiting::Ready => None,
+    };
+    Ok(Self {
+      scene,
+      drawing,
+      focus: None,
+      layer,
+      retry,
+    })
+  }
+
+  fn update_pointer(
+    &self,
+    surface: &mut Surface,
+    screen: &mut Screen,
+    resized: Equivalence,
+  ) -> Result<(), Never> {
+    let Ok(pointer) = surface.pointer_pixel();
+    let pointed = pointer.and_then(|at| {
+      let Ok(hit) = under(&self.drawing.touching, at);
+      hit
+    });
+    let cursor = match (pointed.map(|tile| tile.holding), &screen.carrying) {
+      (Some(Holding::Application), _) | (Some(Holding::Empty), Some(_)) => PointerCursor::Hand,
+      (None, _) | (Some(Holding::Empty), None) => PointerCursor::Default,
+    };
+    let Ok(()) = surface.set_pointer_cursor(cursor);
+
+    let Ok(position) = surface.pointer_position();
+
+    match (resized, screen.carrying.as_ref(), position) {
+      (Equivalence::Different, None, Some(at)) => match pointed {
+        Some(tile) => {
+          let Ok(()) = screen.pointed(tile.spot, (at.x, at.y));
+        }
+        None => {
+          let Ok(()) = screen.nothing_pointed();
+        }
+      },
+      (Equivalence::Equal, _, _)
+      | (Equivalence::Different, Some(_), _)
+      | (Equivalence::Different, None, None) => {}
+    }
+
+    Ok(())
+  }
+
+  fn focused_tile(&self, screen: &Screen) -> Result<Option<&Tile>, Never> {
+    let Ok(shows) = screen.shows();
+
+    match shows {
+      Shows::Unhighlighted => Ok(None),
+      Shows::AHighlight => Identity::<Option<(Spot, Carried)>>::SCHEMA
+        .first_by_key(
+          &self.drawing.touching,
+          &Some((screen.here, Carried::No)),
+          |tile| match tile.plate.size.width.min(tile.plate.size.height) {
+            4.. => Some((tile.spot, tile.carried)),
+            _ => None,
+          },
+        )
+        .run(&mut ()),
+    }
+  }
+
+  fn update_focus(
+    &mut self,
+    surface: &mut Surface,
+    screen: &Screen,
+    wears: &Wears,
+    refresh: Refresh,
+  ) -> Result<(), SurfaceError> {
+    let Ok(focus) = self.focused_tile(screen);
+    let focused = focus.map(|tile| tile.spot);
+
+    let Ok(refresh_change) = match refresh {
+      Refresh::Grid => Ok(Equivalence::Different),
+      Refresh::Highlight => Identity::SCHEMA.equivalent(&self.focus, &focused),
+    };
+
+    match refresh_change {
+      Equivalence::Different => {
+        let Ok(highlight) = focus.map(|tile| highlight(tile, wears)).transpose();
+        self.show(surface, highlight.as_ref(), refresh)?;
+        self.focus = focused;
+      }
+      Equivalence::Equal => {}
+    }
+
+    Ok(())
+  }
 }
 
 struct Highlight {
@@ -3017,34 +3060,29 @@ impl Turning {
       clock_reading,
       clock_reading.time_since_or_zero(self.started),
     );
-    let mut watching: Vec<(Watching, BorrowedFd<'_>)> = Vec::new();
-
-    match around.stopping.as_ref() {
-      Some(fd) => watching.push((Watching::Signal, fd.as_fd())),
-      None => {}
-    }
-
-    match around.listening.as_ref() {
-      Some(socket) => watching.push((Watching::Subscriber, socket.as_fd())),
-      None => {}
-    }
-
-    match &self.app_changes {
-      Some(changes) => watching.push((Watching::AppsChanged, changes.reading.as_fd())),
-      None => {}
-    }
-
     let Ok(active) = self.searching.current();
-
-    match active {
-      Some(search) => watching.push((Watching::Searching, search.wake.as_fd())),
-      None => {}
-    }
-
-    match self.stirring.as_ref() {
-      Some(fd) => watching.push((Watching::Stirred, fd.reading.as_fd())),
-      None => {}
-    }
+    let watching: Vec<_> = [
+      around
+        .stopping
+        .as_ref()
+        .map(|fd| (Watching::Signal, fd.as_fd())),
+      around
+        .listening
+        .as_ref()
+        .map(|socket| (Watching::Subscriber, socket.as_fd())),
+      self
+        .app_changes
+        .as_ref()
+        .map(|changes| (Watching::AppsChanged, changes.reading.as_fd())),
+      active.map(|search| (Watching::Searching, search.wake.as_fd())),
+      self
+        .stirring
+        .as_ref()
+        .map(|fd| (Watching::Stirred, fd.reading.as_fd())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
 
     let also: Vec<BorrowedFd<'_>> = watching.iter().map(|(_, fd)| *fd).collect();
 

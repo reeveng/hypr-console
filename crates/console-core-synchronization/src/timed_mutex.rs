@@ -1,6 +1,5 @@
 use console_core_time::ElapsedTime;
 use std::sync::Condvar;
-use std::time::Instant;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -53,10 +52,10 @@ impl<T> TimedMutex<T> {
       reason = "the timed acquisition interface preserves the optional callback answer used by existing callers"
     )
   )]
-  pub fn with_until<R>(
+  pub fn with_until<R, Time: Copy + ElapsedTime>(
     &self,
-    deadline: Instant,
-    now: impl Fn() -> Instant,
+    deadline: Time,
+    now: impl Fn() -> Time,
     work: impl FnOnce(&mut T) -> R,
   ) -> Option<R> {
     let Ok(acquired) = self.take_until(deadline, now);
@@ -68,7 +67,11 @@ impl<T> TimedMutex<T> {
     held.value.as_mut().map(work)
   }
 
-  fn take_until(&self, deadline: Instant, now: impl Fn() -> Instant) -> Result<Option<T>, Never> {
+  fn take_until<Time: Copy + ElapsedTime>(
+    &self,
+    deadline: Time,
+    now: impl Fn() -> Time,
+  ) -> Result<Option<T>, Never> {
     let initial_slot = self.value.lock();
 
     let outcome = iterate(initial_slot, |mut slot| {
@@ -115,6 +118,17 @@ impl ::core::convert::From<bool> for WaitStatus {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_supplied_deadline_refuses_expired_work_without_taking_the_value() {
+    let Ok(lock) = TimedMutex::new(1);
+    let deadline = Duration::from_secs(2);
+    assert_eq!(lock.with_until(deadline, || deadline, |value| *value = 2), None);
+    assert_eq!(
+      lock.with_until(deadline, || Duration::from_secs(1), |value| *value),
+      Some(1)
+    );
+  }
 
   #[test]
   #[cfg_attr(

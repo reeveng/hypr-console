@@ -1,0 +1,16 @@
+[package]
+name = "console-core-effect-iteration"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-iteration.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+
+[dev-dependencies]
+console-core-arithmetic.workspace = true
+
+[lints]
+workspace = true

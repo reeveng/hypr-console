@@ -1,0 +1,18 @@
+error: use `console_core_time::Duration` for spans of time
+  --> $DIR/group.rs:6:1
+   |
+LL | pub use std::time::{Instant, Duration as Interval};
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: use the workspace duration alias: `pub use {std::time::Instant, ::console_core_time::Duration as Interval};`
+   |
+   = note: `#[deny(explicit109_owned_duration)]` on by default
+
+error: use `console_core_time::Duration` for spans of time
+  --> $DIR/group.rs:9:29
+   |
+LL |     let _: Option<(Instant, Interval)> = None;
+   |                             ^^^^^^^^
+   |
+   = help: import the duration through `console_core_time`
+
+error: aborting due to 2 previous errors
+

@@ -109,9 +109,7 @@ impl<'a> MajorMinorVersion<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    MajorMinorVersion::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MajorMinorVersion::MIN_SIZE;
 
 impl Default for MajorMinorVersion<'_> {
     fn default() -> Self {
@@ -541,7 +539,7 @@ impl<'a> FlagDay<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(FlagDay::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - FlagDay::MIN_SIZE;
 
 impl Default for FlagDay<'_> {
     fn default() -> Self {

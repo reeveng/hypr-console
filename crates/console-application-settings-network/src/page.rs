@@ -6,7 +6,7 @@ use console_core_never::Never;
 use console_events_client::again::always;
 use console_panel_user_interface::page::{ActionOutcome, Page, Showing};
 use console_panel_user_interface::tasks::Task;
-use console_program_contract::{Effect, Event, EventGroup};
+use console_program_contract::EventGroup;
 
 use console_application_settings_controls::rows::previewed;
 use console_application_settings_navigation::choosing::{
@@ -198,13 +198,10 @@ pub fn wifi_page_with<P: crate::WifiSettings>(
   let sharing = looking.clone();
   let Ok(page) = previewed(title, move |reading| wifi_tab::<P>(&drawing, reading));
   let Ok(sharing_page) = page.on_back(move |showing| {
-    let back = match sharing
-      .address
-      .send(Event::Custom(SettingsEvent::HideNetwork))
-    {
+    let back = match sharing.address.send(SettingsEvent::HideNetwork) {
       Ok(effects) => effects
         .iter()
-        .find(|effect| matches!(effect, Effect::Custom(SettingsEffect::NetworkHidden)))
+        .find(|effect| matches!(effect, SettingsEffect::NetworkHidden))
         .map_or(ActionOutcome::Close, |_| ActionOutcome::Stay),
       Err(fault) => {
         console_core_logging::warn!("could not close the active Wi-Fi share: {fault}");

@@ -127,7 +127,7 @@ impl<'a> CffHeader<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(CffHeader::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - CffHeader::MIN_SIZE;
 
 impl Default for CffHeader<'_> {
     fn default() -> Self {
@@ -265,7 +265,7 @@ impl<'a> Index<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Index::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Index::MIN_SIZE;
 
 impl Default for Index<'_> {
     fn default() -> Self {
@@ -482,9 +482,7 @@ impl<'a> FdSelectFormat0<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    FdSelectFormat0::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - FdSelectFormat0::MIN_SIZE;
 
 impl Default for FdSelectFormat0<'_> {
     fn default() -> Self {
@@ -659,10 +657,10 @@ pub struct FdSelectRange3 {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<FdSelectRange3>() == 3);
-  assert!(core::mem::align_of::<FdSelectRange3>() == 1);
-  assert!(core::mem::offset_of!(FdSelectRange3, first) == 0);
-  assert!(core::mem::offset_of!(FdSelectRange3, fd) == 2);
+  let _: [(); 3] = [(); core::mem::size_of::<FdSelectRange3>()];
+  let _: [(); 1] = [(); core::mem::align_of::<FdSelectRange3>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(FdSelectRange3, first)];
+  let _: [(); 2] = [(); core::mem::offset_of!(FdSelectRange3, fd)];
 };
 
 impl FdSelectRange3 {
@@ -835,10 +833,10 @@ pub struct FdSelectRange4 {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<FdSelectRange4>() == 6);
-  assert!(core::mem::align_of::<FdSelectRange4>() == 1);
-  assert!(core::mem::offset_of!(FdSelectRange4, first) == 0);
-  assert!(core::mem::offset_of!(FdSelectRange4, fd) == 4);
+  let _: [(); 6] = [(); core::mem::size_of::<FdSelectRange4>()];
+  let _: [(); 1] = [(); core::mem::align_of::<FdSelectRange4>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(FdSelectRange4, first)];
+  let _: [(); 4] = [(); core::mem::offset_of!(FdSelectRange4, fd)];
 };
 
 impl FdSelectRange4 {
@@ -1051,7 +1049,7 @@ impl<'a> CharsetFormat0<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(CharsetFormat0::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - CharsetFormat0::MIN_SIZE;
 
 impl Default for CharsetFormat0<'_> {
     fn default() -> Self {
@@ -1158,7 +1156,7 @@ impl<'a> CharsetFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(CharsetFormat1::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - CharsetFormat1::MIN_SIZE;
 
 impl Default for CharsetFormat1<'_> {
     fn default() -> Self {
@@ -1208,10 +1206,10 @@ pub struct CharsetRange1 {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<CharsetRange1>() == 3);
-  assert!(core::mem::align_of::<CharsetRange1>() == 1);
-  assert!(core::mem::offset_of!(CharsetRange1, first) == 0);
-  assert!(core::mem::offset_of!(CharsetRange1, n_left) == 2);
+  let _: [(); 3] = [(); core::mem::size_of::<CharsetRange1>()];
+  let _: [(); 1] = [(); core::mem::align_of::<CharsetRange1>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(CharsetRange1, first)];
+  let _: [(); 2] = [(); core::mem::offset_of!(CharsetRange1, n_left)];
 };
 
 impl CharsetRange1 {
@@ -1354,10 +1352,10 @@ pub struct CharsetRange2 {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<CharsetRange2>() == 4);
-  assert!(core::mem::align_of::<CharsetRange2>() == 1);
-  assert!(core::mem::offset_of!(CharsetRange2, first) == 0);
-  assert!(core::mem::offset_of!(CharsetRange2, n_left) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<CharsetRange2>()];
+  let _: [(); 1] = [(); core::mem::align_of::<CharsetRange2>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(CharsetRange2, first)];
+  let _: [(); 2] = [(); core::mem::offset_of!(CharsetRange2, n_left)];
 };
 
 impl CharsetRange2 {
@@ -1397,10 +1395,10 @@ pub struct EncodingRange1 {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<EncodingRange1>() == 2);
-  assert!(core::mem::align_of::<EncodingRange1>() == 1);
-  assert!(core::mem::offset_of!(EncodingRange1, first) == 0);
-  assert!(core::mem::offset_of!(EncodingRange1, n_left) == 1);
+  let _: [(); 2] = [(); core::mem::size_of::<EncodingRange1>()];
+  let _: [(); 1] = [(); core::mem::align_of::<EncodingRange1>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(EncodingRange1, first)];
+  let _: [(); 1] = [(); core::mem::offset_of!(EncodingRange1, n_left)];
 };
 
 impl EncodingRange1 {
@@ -1440,10 +1438,10 @@ pub struct EncodingSupplement {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<EncodingSupplement>() == 3);
-  assert!(core::mem::align_of::<EncodingSupplement>() == 1);
-  assert!(core::mem::offset_of!(EncodingSupplement, code) == 0);
-  assert!(core::mem::offset_of!(EncodingSupplement, glyph) == 1);
+  let _: [(); 3] = [(); core::mem::size_of::<EncodingSupplement>()];
+  let _: [(); 1] = [(); core::mem::align_of::<EncodingSupplement>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(EncodingSupplement, code)];
+  let _: [(); 1] = [(); core::mem::offset_of!(EncodingSupplement, glyph)];
 };
 
 impl EncodingSupplement {

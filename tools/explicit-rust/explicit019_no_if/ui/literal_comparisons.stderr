@@ -13,6 +13,14 @@ LL +         _ => { count },
 LL +     }
    |
 
+error: a comparison reduces the decision to a boolean
+  --> $DIR/literal_comparisons.rs:5:14
+   |
+LL |     if count == 0 { 4 } else { count }
+   |              ^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
 error: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/literal_comparisons.rs:9:5
    |
@@ -26,6 +34,14 @@ LL +         ':' => { "separator" },
 LL +         _ => { "text" },
 LL +     }
    |
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/literal_comparisons.rs:9:12
+   |
+LL |     if ':' != character { "text" } else { "separator" }
+   |            ^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
 
 error: a match over a boolean needs an enum that names the outcomes
   --> $DIR/literal_comparisons.rs:13:5
@@ -43,6 +59,14 @@ LL ~         b'!' => "bang",
 LL ~         _ => "other",
    |
 
+error: a comparison reduces the decision to a boolean
+  --> $DIR/literal_comparisons.rs:13:16
+   |
+LL |     match byte == b'!' {
+   |                ^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
 error: a match over a boolean needs an enum that names the outcomes
   --> $DIR/literal_comparisons.rs:20:5
    |
@@ -58,5 +82,13 @@ LL ~     match code {
 LL ~         0 => "stop",
    |
 
-error: aborting due to 4 previous errors
+error: a comparison reduces the decision to a boolean
+  --> $DIR/literal_comparisons.rs:20:16
+   |
+LL |     match code != 0 {
+   |                ^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: aborting due to 8 previous errors
 

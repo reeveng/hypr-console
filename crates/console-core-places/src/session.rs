@@ -1,6 +1,7 @@
 //! Launch arguments published by an open Console app for the session saver.
 //! The process start time prevents stale files from following a reused PID.
 
+use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_iteration::reject::*;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -122,6 +123,54 @@ pub fn publish<SessionService: Sessions>(
   move |sessions: &mut SessionService| sessions.publish(application, arguments)
 }
 
+#[doc = "Publish the app's reopen arguments and require a matching record for this live process."]
+#[doc = "A missing runtime directory or an ignored best-effort publication cannot prove coverage."]
+#[must_use = "this effect does nothing until it is run"]
+pub fn publish_verified<SessionService: Sessions>(
+  application: &str,
+  arguments: &[&str],
+) -> impl Effect<(), io::Error, SessionService> {
+  move |sessions: &mut SessionService| {
+    let canonical = validated(application, arguments)?;
+    publish(application, arguments)
+      .run(sessions)
+      .map_err(io::Error::other)?;
+    confirm(sessions, canonical, arguments)
+  }
+}
+
+#[doc = "Recheck a previously published record without replacing it."]
+#[must_use = "this effect does nothing until it is run"]
+pub fn verify<SessionService: Sessions>(
+  application: &str,
+  arguments: &[&str],
+) -> impl Effect<(), io::Error, SessionService> {
+  move |sessions: &mut SessionService| {
+    let canonical = validated(application, arguments)?;
+    confirm(sessions, canonical, arguments)
+  }
+}
+
+fn validated(name: &str, arguments: &[&str]) -> io::Result<&'static str> {
+  let Ok(canonical) = application(name);
+
+  match ArgumentEncoding::from(arguments.iter().any(|argument| argument.contains('\0'))) {
+    ArgumentEncoding::ContainsNul => Err(io::Error::from(io::ErrorKind::InvalidInput)),
+    ArgumentEncoding::Encodable => {
+      canonical.ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
+    }
+  }
+}
+
+fn confirm(sessions: &mut impl Sessions, canonical: &str, expected: &[&str]) -> io::Result<()> {
+  let Ok(stored) = sessions.arguments(std::process::id(), canonical);
+
+  stored
+    .is_some_and(|arguments| arguments == expected)
+    .then_some(())
+    .ok_or_else(|| io::Error::other("could not confirm the session record for this process"))
+}
+
 fn write_launch(application: &str, arguments: &[&str]) -> Result<(), Unwritten> {
   let Ok(canonical_application) = self::application(application);
   let canonical_name = match canonical_application {
@@ -129,23 +178,24 @@ fn write_launch(application: &str, arguments: &[&str]) -> Result<(), Unwritten> 
     None => return Ok(()),
   };
 
-  let executable = match std::env::current_exe() {
+  let Ok(launched) = launched_application();
+
+  match launched.reject(|candidate| *candidate != canonical_name) {
+    Some(name) => write_process_record(arguments, name),
+    None => Ok(()),
+  }
+}
+
+fn launched_application() -> Result<Option<&'static str>, Never> {
+  let executable = match LocalInternalPrograms.current_executable() {
     Ok(executable) => executable,
-    Err(_unavailable) => return Ok(()),
-  };
-  let executable_name = executable
-    .file_name()
-    .and_then(|filename| filename.to_str());
-
-  let name = match executable_name.and_then(|binary| {
-    let Ok(known) = self::application(binary);
-    known.reject(|candidate| *candidate != canonical_name)
-  }) {
-    Some(name) => name,
-    None => return Ok(()),
+    Err(_unavailable) => return Ok(None),
   };
 
-  write_process_record(arguments, name)
+  match executable.file_name().and_then(|name| name.to_str()) {
+    Some(binary) => application(binary),
+    None => Ok(None),
+  }
 }
 
 fn write_process_record(arguments: &[&str], name: &str) -> Result<(), Unwritten> {
@@ -231,4 +281,66 @@ fn clear_launch() -> Result<(), Never> {
   }
 
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[derive(Default)]
+  struct Records {
+    published: Vec<Vec<String>>,
+    readback: Option<Vec<String>>,
+  }
+
+  impl Sessions for Records {
+    fn publish(&mut self, application: &str, arguments: &[&str]) -> Result<(), Unwritten> {
+      assert_eq!(application, "console-application-files");
+      self
+        .published
+        .push(arguments.iter().map(|arg| (*arg).to_owned()).collect());
+      Ok(())
+    }
+
+    fn arguments(&mut self, pid: u32, application: &str) -> Result<Option<Vec<String>>, Never> {
+      assert_eq!(pid, std::process::id());
+      assert_eq!(application, "files");
+      Ok(self.readback.clone())
+    }
+
+    fn forget(&mut self) -> Result<(), Never> {
+      self.readback = None;
+      Ok(())
+    }
+  }
+
+  #[test]
+  fn verifying_a_live_record_requires_exact_arguments_and_never_republishes() -> io::Result<()> {
+    let mut store = Records::default();
+    let words = ["--open", "/path", ""];
+    let application = "console-application-files";
+    let ignored = publish_verified(application, &words).run(&mut store);
+    assert!(matches!(ignored, Err(fault) if fault.kind() == io::ErrorKind::Other));
+    store.readback = Some(vec!["--open".to_owned(), "/path".to_owned()]);
+    let stale = verify(application, &words).run(&mut store);
+    assert!(matches!(stale, Err(fault) if fault.kind() == io::ErrorKind::Other));
+    store.readback = store.published.first().cloned();
+    verify("files", &words).run(&mut store)?;
+    assert_eq!(store.published.len(), 1);
+    publish_verified(application, &words).run(&mut store)?;
+    assert_eq!(store.published.len(), 2);
+    Ok(())
+  }
+
+  #[test]
+  fn invalid_launch_arguments_fail_before_publication() {
+    let mut store = Records::default();
+    let unknown = publish_verified("unknown", &[]).run(&mut store);
+    assert!(matches!(unknown, Err(fault) if fault.kind() == io::ErrorKind::InvalidInput));
+    let embedded_separator = publish_verified("files", &["a\0b"]).run(&mut store);
+    assert!(
+      matches!(embedded_separator, Err(fault) if fault.kind() == io::ErrorKind::InvalidInput)
+    );
+    assert!(store.published.is_empty());
+  }
 }

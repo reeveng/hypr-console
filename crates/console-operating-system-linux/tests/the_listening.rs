@@ -8,7 +8,9 @@
 //! and stops when the interpreter says the thing it was waiting on has gone.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service,
+};
 use console_operating_system_linux::program_runtime::{
   Clock, Delivery, Interpreter, Subscribed, Tell, execute, run,
 };
@@ -34,7 +36,23 @@ impl EffectDependencies for Logged {
   }
 }
 
-impl Machine for Pad {
+#[doc = "Owner = The listener test interpreter owns the press log and input channel."]
+#[doc = "Lifetime = 1 listener run through shutdown"]
+#[doc = "Cost = 1 log effect per initial press or received press"]
+#[doc = "Failure = Listener failure ends the run without generating synthetic presses."]
+#[doc = "Recovery = A new run replays only the supplied initial presses."]
+#[doc = "Late events = Stopping and unrelated events generate no press entries."]
+#[doc = "Authorize Initialize by test harness -> Custom"]
+#[doc = "Authorize Custom by input listener -> Custom"]
+#[doc = "Authorize Opened by runtime -> none"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Tick by runtime -> none"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Authorize Chosen by runtime -> none"]
+#[doc = "Authorize Stopping by runtime -> none"]
+#[doc = "Authorize Replied by runtime -> none"]
+#[doc = "Forbid Fork, Interrupt, Notify, Print, Prompt, Run, Spawn, Stop, Stream, Subscribe, Unsubscribe, Write"]
+impl MultiEffectMachine for Pad {
   type Input = Vec<u32>;
   type State = Pad;
   type Request = Event<u32>;
@@ -43,7 +61,7 @@ impl Machine for Pad {
   fn initialize(
     input: &Vec<u32>,
     _previous: Option<Pad>,
-    effects: &mut Queue<Effect<Logged>>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Pad, Never> {
     let Ok(()) = effects.offer_all(
       input
@@ -57,7 +75,7 @@ impl Machine for Pad {
   fn handle(
     state: Pad,
     event: Event<u32>,
-    effects: &mut Queue<Effect<Logged>>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Pad, Never> {
     match event {
       Event::Custom(pressed) => {

@@ -26,10 +26,11 @@ use console_core_atomic_writes::LocalFiles;
 use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::Program;
 use console_core_never::Never;
+use console_core_synchronization::nonpoison::{try_guard, unpoison};
 use console_core_time::DurationArithmetic;
 use console_core_time::ElapsedTime;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, TryLockError, Weak};
+use std::sync::{Arc, Mutex};
 
 use crate::doing::{self, Carrying, FileAction, Holding, ProgramUse};
 use crate::listing::{self, Entry, Room, Worth};
@@ -38,8 +39,8 @@ use crate::mount_watch;
 use crate::paths::{self, ChildName, InvalidName, NonTextPath};
 use crate::places::{self, Mount, MountChange, Place, WANTED};
 use crate::standing::{
-  self, Closes, Destination, Files, FilesEffect, FilesEvent, HERE_START, LINE, Line, Standing,
-  WAYS_START, closes, first_thing,
+  self, Closes, Destination, Files, FilesEffect, FilesEvent, HERE_START, LINE, Line,
+  ListingEvent, NavigationEvent, Standing, WAYS_START, closes, first_thing,
 };
 use crate::thumbnails;
 use console_core_state_machine::portable;
@@ -49,11 +50,11 @@ use console_program_contract::message_storage::{self, Owned, Storage};
 const FILES_APP: console_notifications_client::Application =
   console_notifications_client::Application("Files");
 use console_actor::Actor;
-use console_concurrency::{LatestValue, Unsubmitted};
+mod positions;
+mod search;
 use console_core_internal_programs::InternalProgram;
 use console_core_places::Folder;
 use console_core_places::LocalPlaces;
-use console_core_places::session::LocalSessions;
 use console_default_applications::editors::{self, Application};
 use console_panel_user_interface::card::Card;
 use console_panel_user_interface::icons::Icon;
@@ -64,11 +65,22 @@ use console_panel_user_interface::page::{
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::Command;
 use console_program_contract::{Effect, Event};
+use positions::PositionWriter;
 
-type ActorAddress = Actor<Files>;
+#[derive(Clone)]
+struct ActorAddress {
+  actor: Actor<Files>,
+  saving: positions::Address,
+}
+
+impl ActorAddress {
+  fn remember(&self, revision: u64, view: String) -> Result<(), Never> {
+    self.saving.save(revision, view)
+  }
+}
 
 fn standing_of(held: &ActorAddress) -> Result<Standing, Never> {
-  match held.get() {
+  match held.actor.get() {
     Ok(standing) => Ok(standing),
     Err(_the_actor_has_gone) => {
       console_core_logging::warn!("the panel's own state is missing, so it drew nothing");
@@ -79,7 +91,7 @@ fn standing_of(held: &ActorAddress) -> Result<Standing, Never> {
 }
 
 fn decided(held: &ActorAddress, heard: FilesEvent) -> Result<Vec<Effect<FilesEffect>>, Never> {
-  Ok(match held.send(Event::Custom(heard)) {
+  Ok(match held.actor.send(Event::Custom(heard)) {
     Ok(effects) => effects,
     Err(_the_actor_has_gone) => {
       console_core_logging::warn!("the panel's own state is missing, so the press did nothing");
@@ -93,13 +105,17 @@ fn press(held: &ActorAddress, heard: FilesEvent, showing: &dyn Showing) -> Resul
   let effects = decided(held, heard)?;
 
   for effect in effects {
-    let Ok(()) = one_effect(showing, effect);
+    let Ok(()) = one_effect(held, showing, effect);
   }
 
   Ok(())
 }
 
-fn one_effect(showing: &dyn Showing, effect: Effect<FilesEffect>) -> Result<(), Never> {
+fn one_effect(
+  held: &ActorAddress,
+  showing: &dyn Showing,
+  effect: Effect<FilesEffect>,
+) -> Result<(), Never> {
   match effect {
     Effect::Custom(FilesEffect::Replace(row)) => {
       let Ok(row_2) = console_core_number_conversion::fitted(row);
@@ -113,8 +129,9 @@ fn one_effect(showing: &dyn Showing, effect: Effect<FilesEffect>) -> Result<(), 
       Ok(())
     }
     Effect::Custom(FilesEffect::WantingPictures(here)) => wanting_pictures(showing, &here),
-    Effect::Custom(FilesEffect::Remember(view)) => remember(&view),
-    Effect::Run(_)
+    Effect::Custom(FilesEffect::Remember { revision, view }) => held.remember(revision, view),
+    Effect::Custom(FilesEffect::Find(_) | FilesEffect::RefreshSearch)
+    | Effect::Run(_)
     | Effect::Stream(_)
     | Effect::Fork(_)
     | Effect::Interrupt(_)
@@ -130,7 +147,12 @@ fn one_effect(showing: &dyn Showing, effect: Effect<FilesEffect>) -> Result<(), 
 }
 
 fn quietly(held: &ActorAddress, heard: FilesEvent) -> Result<(), Never> {
-  let _ = decided(held, heard)?;
+  let Ok(effects) = decided(held, heard);
+  let Ok(updates) = standing::session_updates(effects);
+
+  for (revision, view) in updates {
+    let Ok(()) = held.remember(revision, view);
+  }
 
   Ok(())
 }
@@ -147,123 +169,16 @@ fn called(held: &ActorAddress, tab: u32) -> Result<String, Never> {
   standing::called(&standing, tab)
 }
 
-fn typed_in(held: &ActorAddress, tab: u32) -> Result<String, Never> {
-  let standing = standing_of(held)?;
-
-  standing::search_text(&standing, tab)
-}
-
-fn remember(view: &str) -> Result<(), Never> {
-  let Ok(length) = console_core_number_conversion::fitted::<_, u32>(view.len());
-
-  match length.cmp(&65_536) {
-    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => return Ok(()),
-    std::cmp::Ordering::Less => {}
-  }
-
-  match LocalSessions::run(console_core_places::session::publish(
-    crate::COMMAND.name,
-    &[crate::session::RESUME.spelling, view],
-  )) {
-    Ok(()) => {}
-    Err(fault) => console_core_logging::warn!("files: saving the open folders: {fault}"),
-  }
-
-  Ok(())
-}
-
-struct PositionWriter {
-  worker: Mutex<Option<LatestValue<String>>>,
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "page callbacks do not retain the position writer; the card finalizer owns and closes it"
-  )
-)]
-type PositionUpdates = Weak<PositionWriter>;
-
-impl PositionWriter {
-  fn start() -> Result<Self, Never> {
-    let worker = match console_concurrency::HostWorkers::run(LatestValue::<String>::start(
-      "Files scroll position".to_owned(),
-      |view| remember(&view),
-    )) {
-      Ok(worker) => Some(worker),
-      Err(fault) => {
-        console_core_logging::warn!("files: starting the scroll position writer: {fault}");
-        None
-      }
-    };
-
-    Ok(Self {
-      worker: Mutex::new(worker),
-    })
-  }
-
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the guard protects submission and shutdown; storage and joining occur after release"
-    )
-  )]
-  fn locked(&self) -> Result<std::sync::MutexGuard<'_, Option<LatestValue<String>>>, Never> {
-    Ok(match self.worker.lock() {
-      Ok(guard) => guard,
-      Err(poisoned) => {
-        console_core_logging::warn!("files: recovering the scroll position writer after a panic");
-
-        poisoned.into_inner()
-      }
-    })
-  }
-
-  fn save(&self, view: String) -> Result<(), Never> {
-    let Ok(mut slot) = self.locked();
-    let submitted = match slot.as_mut() {
-      Some(worker) => worker.try_submit(view),
-      None => {
-        drop(slot);
-        return remember(&view);
-      }
-    };
-    drop(slot);
-
-    match submitted {
-      Ok(()) => Ok(()),
-      Err(Unsubmitted(returned)) => {
-        console_core_logging::warn!("files: the scroll position writer stopped");
-        remember(&returned)
-      }
-    }
-  }
-
-  fn close(&self) -> Result<(), Never> {
-    let worker = {
-      let Ok(mut slot) = self.locked();
-      slot.take()
-    };
-
-    match worker.map(LatestValue::close) {
-      Some(Err(_panicked)) => {
-        console_core_logging::warn!("files: the scroll position writer failed")
-      }
-      Some(Ok(())) | None => {}
-    }
-
-    Ok(())
-  }
-}
-
 fn stand_where_asked(held: &ActorAddress, tab: u32, showing: &dyn Showing) -> Result<(), Never> {
   let here = here_of(held, tab)?;
   let Ok(things) = LocalFiles::run(listing::read(&here, None));
   let names = things.into_iter().map(|thing| thing.name).collect();
 
-  press(held, FilesEvent::Arrived { tab, names }, showing)
+  press(
+    held,
+    FilesEvent::Listing(ListingEvent::Arrived { tab, names }),
+    showing,
+  )
 }
 
 fn look(
@@ -275,11 +190,11 @@ fn look(
 ) -> Result<(), Never> {
   press(
     held,
-    FilesEvent::Opened {
+    FilesEvent::Navigation(NavigationEvent::Opened {
       tab,
       onto,
       row: row.0,
-    },
+    }),
     showing,
   )
 }
@@ -445,20 +360,6 @@ impl From<bool> for FolderRows {
   }
 }
 
-fn folder_rows(
-  held: &ActorAddress,
-  tab: u32,
-  here: &Path,
-  jobs: &background_job::Snapshot,
-) -> Result<Vec<Row>, Never> {
-  let word = typed_in(held, tab)?;
-
-  match word.trim().as_bytes() {
-    [] => plain_rows(held, tab, here, jobs),
-    [_, ..] => found_rows(held, tab, here, &word),
-  }
-}
-
 fn plain_rows(
   held: &ActorAddress,
   tab: u32,
@@ -555,7 +456,7 @@ fn job_rows(
     None => return Ok(()),
   };
 
-  append_file_jobs(here, rows, jobs, &listing)
+  append_file_jobs(here, rows, jobs, listing)
 }
 
 fn append_file_jobs(
@@ -727,13 +628,48 @@ fn with_the_room(rows: Vec<Row>, room: Room) -> Result<Vec<Row>, Never> {
   Ok(kept)
 }
 
-fn found_rows(held: &ActorAddress, tab: u32, here: &Path, word: &str) -> Result<Vec<Row>, Never> {
-  let folder = called(held, tab)?;
-  let Ok(way_back) = search_back(held, tab, &folder);
-  let rows = vec![way_back];
-  let Ok(search) = begin_search(here, word);
+fn found_rows(
+  held: &ActorAddress,
+  tab: u32,
+  here: &Path,
+  folder: &str,
+  view: standing::search::View,
+) -> Result<Vec<Row>, Never> {
+  let Ok(way_back) = search_back(held, tab, folder);
+  let mut rows = vec![way_back];
+  use crate::standing::search::View;
 
-  listed_found(held, tab, here, search, rows)
+  let found = match view {
+    View::Idle => Vec::new(),
+    View::Searching(found) => found,
+    View::Ready(found) => return ready_results(held, tab, here, rows, found),
+    View::Unavailable => {
+      let Ok(unavailable) = Row::placeholder("Search unavailable");
+      rows.push(unavailable);
+      return Ok(rows);
+    }
+  };
+  let Ok(mut shown) = filled_results(held, tab, here, rows, found);
+  let Ok(progress) = Row::placeholder("Searching…");
+  shown.push(progress);
+  Ok(shown)
+}
+
+fn ready_results(
+  held: &ActorAddress,
+  tab: u32,
+  here: &Path,
+  mut rows: Vec<Row>,
+  found: Vec<Found>,
+) -> Result<Vec<Row>, Never> {
+  match found.as_slice() {
+    [] => {
+      let Ok(empty) = Row::placeholder("No Results");
+      rows.push(empty);
+      Ok(rows)
+    }
+    [_, ..] => filled_results(held, tab, here, rows, found),
+  }
 }
 
 fn search_back(held: &ActorAddress, tab: u32, folder: &str) -> Result<Row, Never> {
@@ -744,63 +680,13 @@ fn search_back(held: &ActorAddress, tab: u32, folder: &str) -> Result<Row, Never
   })
 }
 
-struct SearchRun {
-  timing: console_response_times::Waiting,
-  searched: looking::Searched,
-}
-
-fn begin_search(here: &Path, word: &str) -> Result<SearchRun, Never> {
+fn timing(what: &'static str) -> Result<console_response_times::Waiting, Never> {
   use console_response_times::{LocalTiming, Wait, Waiting, observation};
 
   let Ok(context) = LocalTiming::run(observation::here());
-  let Ok(mut timing) = LocalTiming::run(Waiting::here(Wait {
-    who: "files",
-    what: "search",
-  }));
+  let Ok(mut timing) = LocalTiming::run(Waiting::here(Wait { who: "files", what }));
   let Ok(()) = timing.observed(context);
-  let Ok(searched) = LocalFiles::run(looking::search(here, word));
-  let Ok(()) = LocalTiming::run(timing.mark("search"));
-  let Ok(()) = search_notes(&mut timing, &searched);
-
-  Ok(SearchRun { timing, searched })
-}
-
-enum FoundCount {
-  None,
-  Some,
-}
-
-impl From<bool> for FoundCount {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::None,
-      false => Self::Some,
-    }
-  }
-}
-
-fn listed_found(
-  held: &ActorAddress,
-  tab: u32,
-  here: &Path,
-  search: SearchRun,
-  rows: Vec<Row>,
-) -> Result<Vec<Row>, Never> {
-  match FoundCount::from(search.searched.found.is_empty()) {
-    FoundCount::None => empty_results(rows, search.timing),
-    FoundCount::Some => filled_results(held, tab, here, rows, search),
-  }
-}
-
-fn empty_results(
-  mut rows: Vec<Row>,
-  timing: console_response_times::Waiting,
-) -> Result<Vec<Row>, Never> {
-  let Ok(row) = Row::placeholder("No Results");
-  rows.push(row);
-  let Ok(()) = finish_search_timing(timing);
-
-  Ok(rows)
+  Ok(timing)
 }
 
 fn filled_results(
@@ -808,17 +694,18 @@ fn filled_results(
   tab: u32,
   here: &Path,
   rows: Vec<Row>,
-  mut search: SearchRun,
+  found: Vec<Found>,
 ) -> Result<Vec<Row>, Never> {
   use console_response_times::LocalTiming;
 
+  match found.as_slice() {
+    [] => return Ok(rows),
+    [_, ..] => {}
+  }
+
+  let Ok(mut elapsed) = timing("search rows");
   let Ok(store) = cache_store();
-  let things: Vec<Entry> = search
-    .searched
-    .found
-    .iter()
-    .map(|one| one.thing.clone())
-    .collect();
+  let things: Vec<Entry> = found.iter().map(|one| one.thing.clone()).collect();
   let room = listing::wants_room(&things)?;
   let mut thumbnails = console_core_time::Duration::ZERO;
   let mut rows_2 = rows;
@@ -830,15 +717,15 @@ fn filled_results(
       store: &store,
       room,
     },
-    search.searched.found,
+    found,
     &mut rows_2,
     &mut thumbnails,
   )?;
   let Ok(adjusted) = with_the_room(rows_2, room);
-  let Ok(()) = LocalTiming::run(search.timing.mark("result rows"));
+  let Ok(()) = LocalTiming::run(elapsed.mark("result rows"));
   let Ok(thumbnail_us) = console_core_number_conversion::fitted::<_, u64>(thumbnails.as_micros());
-  let Ok(()) = search.timing.counted("thumbnail_lookup_us", thumbnail_us);
-  let Ok(()) = finish_search_timing(search.timing);
+  let Ok(()) = elapsed.counted("thumbnail_lookup_us", thumbnail_us);
+  let Ok(()) = finish_search_timing(elapsed);
 
   Ok(adjusted)
 }
@@ -1003,10 +890,10 @@ fn folder_found(held: &ActorAddress, tab: u32, one: &Found, aside: &str) -> Resu
 
     let Ok(()) = press(
       &held_2,
-      FilesEvent::Walked {
+      FilesEvent::Navigation(NavigationEvent::Walked {
         tab,
         steps: steps_2,
-      },
+      }),
       showing,
     );
   });
@@ -1028,7 +915,11 @@ fn file_found(one: &Found, path: &Path, aside: &str) -> Result<Row, Never> {
 }
 
 fn stopped_looking(held: &ActorAddress, tab: u32, showing: &dyn Showing) -> Result<(), Never> {
-  press(held, FilesEvent::Back { tab }, showing)
+  press(
+    held,
+    FilesEvent::Navigation(NavigationEvent::Back { tab }),
+    showing,
+  )
 }
 
 fn picture(store: &Path, here: &Path, thing: &Entry, room: Room) -> Result<Picture, Never> {
@@ -1097,13 +988,11 @@ struct ThingRow<'a> {
 }
 
 fn thing_row(row: ThingRow<'_>) -> Result<Row, Never> {
-  let held = row.held;
   let tab = row.tab;
   let here = row.here;
   let thing = row.thing;
   let at = row.at;
   let picture = row.picture;
-  let Ok(aside) = listing::aside(thing);
   let child = match ChildName::new(&thing.name) {
     Ok(child) => child,
     Err(InvalidName) => return Row::placeholder("Invalid file name"),
@@ -1114,52 +1003,56 @@ fn thing_row(row: ThingRow<'_>) -> Result<Row, Never> {
     Err(_unavailable) => return Row::placeholder("This path cannot be passed to a file action"),
   };
 
-  let Ok(location) = thing.kind();
-  let row_4 = match location {
-    places::Is::AFolder => {
-      let held_2 = held.clone();
-      let name = thing.name.clone();
+  let Ok(opening) = opening_row(&row, key);
 
-      let Ok(enters) = Handler::and_stay(move |showing| {
-        let name_2 = name.clone();
+  let actor = row.held.clone();
+  let selected = thing.clone();
+  let Ok(pictured) = opening.picturing(picture.clone());
+  let Ok(selectable) = pictured.selectable(key);
 
-        let Ok(()) = press(
-          &held_2,
-          FilesEvent::Entered {
-            tab,
-            name: name_2,
-            at: at.0,
-          },
-          showing,
-        );
-      });
-      let Ok(row_2) = Row::new(&thing.name, Aside(&aside), enters);
-      let Ok(opens) = row_2.opening();
-
-      opens
-    }
-    places::Is::AFile => {
-      let Ok(opens) = console_default_applications::opening::arguments(key);
-      let Ok(row_3) = Row::new(&thing.name, Aside(&aside), Handler::Run(opens));
-      row_3
-    }
-  };
-
-  let held_3 = held.clone();
-  let thing_2 = thing.clone();
-  let Ok(pictured) = row_4.picturing(picture.clone());
-  let Ok(pictured_2) = pictured.selectable(key);
-
-  pictured_2.offering(move |showing| {
+  selectable.offering(move |showing| {
     let onto = Destination::Ways {
-      thing: thing_2.clone(),
+      thing: selected.clone(),
       from: at.0,
     };
 
-    let Ok(()) = look(&held_3, tab, onto, showing, Line(WAYS_START));
+    let Ok(()) = look(&actor, tab, onto, showing, Line(WAYS_START));
 
     ActionOutcome::Stay
   })
+}
+
+fn opening_row(row: &ThingRow<'_>, key: &str) -> Result<Row, Never> {
+  let Ok(aside) = listing::aside(row.thing);
+  let tab = row.tab;
+  let at = row.at;
+  let thing = row.thing;
+  let Ok(location) = thing.kind();
+
+  match location {
+    places::Is::AFolder => {
+      let actor = row.held.clone();
+      let name = thing.name.clone();
+
+      let Ok(enters) = Handler::and_stay(move |showing| {
+        let Ok(()) = press(
+          &actor,
+          FilesEvent::Navigation(NavigationEvent::Entered {
+            tab,
+            name: name.clone(),
+            at: at.0,
+          }),
+          showing,
+        );
+      });
+      let Ok(folder) = Row::new(&thing.name, Aside(&aside), enters);
+      folder.opening()
+    }
+    places::Is::AFile => {
+      let Ok(opens) = console_default_applications::opening::arguments(key);
+      Row::new(&thing.name, Aside(&aside), Handler::Run(opens))
+    }
+  }
 }
 
 enum PasteFailure<'a, E> {
@@ -1433,39 +1326,19 @@ fn way_rows(
   let path = here.join(name);
   let Ok(ways) = doing::ways(thing);
   let Ok((detected, editors)) = way_rows_detected(thing);
-  let preferred = match detected {
-    Some(mime) => match editors::Kind::of(mime) {
-      Ok(Some(kind)) => editors::LocalDefaults::run(kind.preferred(mime, &editors))?,
-      Ok(None) => None,
-    },
-    None => None,
-  };
+  let Ok(preferred) = preferred_editor(detected, &editors);
 
   for deed in ways {
-    let row = match (deed, editors.as_slice()) {
-      (FileAction::Edit, _) => {
-        let editor = match preferred {
-          Some(matched_editor) => matched_editor,
-          ::core::option::Option::None => continue,
-        };
-
-        let Ok(says) = deed.says();
-        let Ok(launch) = launch_with(editor, &path);
-
-        Row::new(says, Aside(&editor.says), launch)?
-      }
-      (FileAction::EditWith, []) => continue,
-      _ => deed_row(DeedRow {
-        held,
-        tab,
-        thing,
-        from,
-        path: &path,
-        deed,
-      })?,
+    let request = DeedRow {
+      held,
+      tab,
+      thing,
+      from,
+      path: &path,
+      deed,
     };
-
-    rows.push(row);
+    let Ok(action) = action_row(request, &editors, preferred);
+    rows.extend(action);
   }
 
   let Ok(new_folder) = new_folder_row(held, tab, here, from);
@@ -1478,6 +1351,38 @@ fn way_rows(
   rows.push(downloads_format);
 
   Ok(rows)
+}
+
+fn preferred_editor<'a>(
+  detected: Option<&console_content_types::MimeType>,
+  editors: &'a [Application],
+) -> Result<Option<&'a Application>, Never> {
+  let mime = match detected {
+    Some(mime) => mime,
+    None => return Ok(None),
+  };
+  let Ok(kind) = editors::Kind::of(mime);
+
+  match kind {
+    Some(category) => editors::LocalDefaults::run(category.preferred(mime, editors)),
+    None => Ok(None),
+  }
+}
+
+fn action_row(
+  row: DeedRow<'_>,
+  choices: &[Application],
+  preferred: Option<&Application>,
+) -> Result<Option<Row>, Never> {
+  match (row.deed, choices, preferred) {
+    (FileAction::Edit, _, Some(editor)) => {
+      let Ok(says) = row.deed.says();
+      let Ok(launch) = launch_with(editor, row.path);
+      Row::new(says, Aside(&editor.says), launch).map(Some)
+    }
+    (FileAction::Edit, _, None) | (FileAction::EditWith, [], _) => Ok(None),
+    _ => deed_row(row).map(Some),
+  }
 }
 
 fn way_rows_detected(
@@ -1616,23 +1521,33 @@ fn send_row(thing: &Entry, path: &Path, says: &str) -> Result<Row, Never> {
     }
   }
 
+  let Ok((aside, handler)) = share_handler(thing, target);
+  Row::new(says, aside, handler)
+}
+
+fn share_handler(thing: &Entry, target: &str) -> Result<(Aside<'static>, Handler), Never> {
   let Ok(still) = thing.a_picture();
 
   match still {
     listing::Still::APicture => {
       let Ok(screenshot) = InternalProgram::Screenshot.name();
       let Ok(send) = Handler::run(&[screenshot, "--share-image", target]);
-      Row::new(says, Aside("Still PNG without metadata"), send)
+      Ok((Aside("Still PNG without metadata"), send))
     }
     listing::Still::NotOne => {
       let Ok(arguments) = Program::LocalSend.arguments(&[target]);
-      Row::new(
-        says,
-        Aside("LocalSend · original file"),
-        Handler::Run(arguments),
-      )
+      Ok((Aside("LocalSend · original file"), Handler::Run(arguments)))
     }
   }
+}
+
+fn open_row(path: &Path, says: &str) -> Result<Row, Never> {
+  let target = match paths::text(path) {
+    Ok(target) => target,
+    Err(_unavailable) => return Row::placeholder("This file name cannot be opened"),
+  };
+  let Ok(opens) = console_default_applications::opening::arguments(target);
+  Row::new(says, Aside(""), Handler::Run(opens))
 }
 
 fn deed_row(row: DeedRow<'_>) -> Result<Row, Never> {
@@ -1645,15 +1560,7 @@ fn deed_row(row: DeedRow<'_>) -> Result<Row, Never> {
   let Ok(says) = deed.says();
 
   match deed {
-    FileAction::Open => {
-      let target = match paths::text(path) {
-        Ok(target) => target,
-        Err(_unavailable) => return Row::placeholder("This file name cannot be opened"),
-      };
-      let Ok(opens) = console_default_applications::opening::arguments(target);
-
-      return Row::new(says, Aside(""), Handler::Run(opens));
-    }
+    FileAction::Open => return open_row(path, says),
     FileAction::SendToDevice => return send_row(thing, path, says),
     FileAction::Copy
     | FileAction::Delete
@@ -1714,138 +1621,166 @@ struct Deed<'a> {
 }
 
 fn perform(deed: Deed<'_>) -> Result<(), Never> {
-  let held = deed.held;
-  let tab = deed.tab;
-  let thing = deed.thing;
-  let from = deed.from;
-  let path = deed.path;
-  let action = deed.deed;
-  let showing = deed.showing;
-  let target = match paths::text(path) {
-    Ok(target) => target,
-    Err(unavailable) => {
-      let Ok(()) = showing.notify(
-        FILES_APP,
-        "Could not use that path",
-        Some(&unavailable.to_string()),
-      );
-      return Ok(());
-    }
-  };
+  match paths::text(deed.path) {
+    Ok(target) => deed.apply(target),
+    Err(unavailable) => deed.showing.notify(
+      FILES_APP,
+      "Could not use that path",
+      Some(&unavailable.to_string()),
+    ),
+  }
+}
 
-  match action {
-    FileAction::Open | FileAction::Edit | FileAction::SendToDevice => (),
-    FileAction::OpenWith | FileAction::EditWith => {
-      let use_ = ProgramUse::from(action == FileAction::EditWith);
-      let onto = Destination::Programs {
-        thing: thing.clone(),
-        from: from.0,
-        use_,
-      };
+impl Deed<'_> {
+  fn apply(&self, target: &str) -> Result<(), Never> {
+    match self.deed {
+      FileAction::OpenWith | FileAction::EditWith => {
+        let onto = Destination::Programs {
+          thing: self.thing.clone(),
+          from: self.from.0,
+          use_: ProgramUse::from(self.deed == FileAction::EditWith),
+        };
 
-      let Ok(()) = look(held, tab, onto, showing, Line(WAYS_START));
-    }
-    FileAction::Delete => {
-      let held_2 = held.clone();
-      let at = target.to_owned();
-      let Ok(says) = action.says();
-
-      let Ok(then) = on_chosen(move |showing_2, _| {
-        let Ok(()) = back_to_the_folder(&held_2, tab, showing_2, from);
-
-        let Ok(trashing) = console_operating_system::gio::trash_command(&[at]);
-        let Ok(task) = Task::of(trashing);
-
-        showing_2.run(task);
-      });
-
-      showing.sure(doing::SURE, Subject(&thing.name), &[says], then);
-    }
-    FileAction::Copy | FileAction::Move => {
-      let carrying = Carrying::from(action == FileAction::Move);
-      let Ok(holding) = Holding::of(thing, path.to_path_buf(), carrying);
-
-      let Ok(()) = quietly(held, FilesEvent::Copy(holding));
-      let Ok(()) = back_to_the_folder(held, tab, showing, from);
-    }
-    FileAction::Select => {
-      let Ok(()) = back_to_the_folder(held, tab, showing, from);
-
-      showing.select(vec![target.to_owned()]);
-    }
-    FileAction::Unzip => {
-      let Ok(()) = back_to_the_folder(held, tab, showing, from);
-
-      let Ok(()) = showing.notify(FILES_APP, &format!("{UNZIPPING} {}…", thing.name), None);
-
-      let Ok(work) = extraction(path);
-
-      match work {
-        Some(work_2) => schedule(showing, FILES_APP, work_2)?,
-        None => {
-          let Ok(()) = showing.notify(FILES_APP, "No available folder for this archive", None);
-        }
+        look(self.held, self.tab, onto, self.showing, Line(WAYS_START))
       }
-    }
-    FileAction::Wallpaper => {
-      let Ok(()) = back_to_the_folder(held, tab, showing, from);
-
-      let Ok(()) = showing.notify(
-        FILES_APP,
-        &format!("{SETTING} {} {AS_WALLPAPER}…", thing.name),
-        None,
-      );
-
-      let Ok(()) = schedule(
-        showing,
-        FILES_APP,
-        Work::File {
-          path: target.to_owned(),
-          operation: FileOperation::RenderWallpaper,
-        },
-      );
-    }
-    FileAction::Rename => {
-      let held_3 = held.clone();
-      let path_3 = path.to_path_buf();
-      let was = target.to_owned();
-
-      let Ok(answer) = answer(move |showing_3, word| {
-        let Ok(name) = console_core_file_names::a_name(word);
-
-        let name_3 = match name {
-          Some(name_2) => name_2,
-          None => return,
-        };
-
-        let child = match ChildName::new(&name_3) {
-          Ok(child) => child,
-          Err(InvalidName) => return,
-        };
-        let beside = path_3.with_file_name(child.as_ref().as_os_str());
-        let now = match paths::text(&beside) {
-          Ok(now) => now,
-          Err(fault) => {
-            let Ok(()) = showing_3.notify(
-              FILES_APP,
-              "Could not rename the item",
-              Some(&fault.to_string()),
-            );
-            return;
-          }
-        };
-        let Ok(()) = back_to_the_folder(&held_3, tab, showing_3, from);
-        let Ok(renaming) = Command::external(Program::Mv, &["--", &was, now]);
-        let Ok(task) = Task::of(renaming);
-
-        showing_3.run(task);
-      });
-
-      showing.ask_aloud(&format!("Rename {}", thing.name), Initial(""), answer);
+      FileAction::Delete => self.confirm_trash(target),
+      FileAction::Rename => self.ask_name(target),
+      FileAction::Open | FileAction::Edit | FileAction::SendToDevice => Ok(()),
+      FileAction::Copy
+      | FileAction::Move
+      | FileAction::Select
+      | FileAction::Unzip
+      | FileAction::Wallpaper => self.in_folder(target),
     }
   }
 
-  Ok(())
+  fn in_folder(&self, target: &str) -> Result<(), Never> {
+    match self.deed {
+      FileAction::Copy | FileAction::Move => {
+        let carrying = Carrying::from(self.deed == FileAction::Move);
+        let Ok(holding) = Holding::of(self.thing, self.path.to_path_buf(), carrying);
+        let Ok(()) = quietly(self.held, FilesEvent::Copy(holding));
+        back_to_the_folder(self.held, self.tab, self.showing, self.from)
+      }
+      FileAction::Select => {
+        let Ok(()) = back_to_the_folder(self.held, self.tab, self.showing, self.from);
+        self.showing.select(vec![target.to_owned()]);
+        Ok(())
+      }
+      FileAction::Unzip => {
+        let Ok(()) = back_to_the_folder(self.held, self.tab, self.showing, self.from);
+        self.unpack()
+      }
+      FileAction::Wallpaper => {
+        let Ok(()) = back_to_the_folder(self.held, self.tab, self.showing, self.from);
+        let Ok(()) = self.showing.notify(
+          FILES_APP,
+          &format!("{SETTING} {} {AS_WALLPAPER}…", self.thing.name),
+          None,
+        );
+        schedule(
+          self.showing,
+          FILES_APP,
+          Work::File {
+            path: target.to_owned(),
+            operation: FileOperation::RenderWallpaper,
+          },
+        )
+      }
+      FileAction::Open
+      | FileAction::Edit
+      | FileAction::SendToDevice
+      | FileAction::OpenWith
+      | FileAction::EditWith
+      | FileAction::Delete
+      | FileAction::Rename => Ok(()),
+    }
+  }
+
+  fn unpack(&self) -> Result<(), Never> {
+    let Ok(()) = self.showing.notify(
+      FILES_APP,
+      &format!("{UNZIPPING} {}…", self.thing.name),
+      None,
+    );
+    let Ok(work) = extraction(self.path);
+
+    match work {
+      Some(job) => schedule(self.showing, FILES_APP, job),
+      None => self
+        .showing
+        .notify(FILES_APP, "No available folder for this archive", None),
+    }
+  }
+
+  fn confirm_trash(&self, target: &str) -> Result<(), Never> {
+    let held = self.held.clone();
+    let tab = self.tab;
+    let from = self.from;
+    let at = target.to_owned();
+    let Ok(says) = self.deed.says();
+    let Ok(then) = on_chosen(move |showing, _| {
+      let Ok(()) = back_to_the_folder(&held, tab, showing, from);
+      let Ok(trashing) = console_operating_system::gio::trash_command(&[at]);
+      let Ok(task) = Task::of(trashing);
+      showing.run(task);
+    });
+
+    self
+      .showing
+      .sure(doing::SURE, Subject(&self.thing.name), &[says], then);
+    Ok(())
+  }
+
+  fn ask_name(&self, target: &str) -> Result<(), Never> {
+    let held = self.held.clone();
+    let tab = self.tab;
+    let from = self.from;
+    let path = self.path.to_path_buf();
+    let was = target.to_owned();
+
+    let Ok(answer) = answer(move |showing, word| {
+      let Ok(destination) = rename_destination(&path, word, showing);
+      let now = match destination {
+        Some(name) => name,
+        None => return,
+      };
+      let Ok(()) = back_to_the_folder(&held, tab, showing, from);
+      let Ok(renaming) = Command::external(Program::Mv, &["--", &was, &now]);
+      let Ok(task) = Task::of(renaming);
+      showing.run(task);
+    });
+
+    self
+      .showing
+      .ask_aloud(&format!("Rename {}", self.thing.name), Initial(""), answer);
+    Ok(())
+  }
+}
+
+fn rename_destination(
+  path: &Path,
+  word: &str,
+  showing: &dyn Showing,
+) -> Result<Option<String>, Never> {
+  let Ok(name) = console_core_file_names::a_name(word);
+  let child = match name.as_deref().map(ChildName::new) {
+    Some(Ok(child)) => child,
+    Some(Err(InvalidName)) | None => return Ok(None),
+  };
+  let beside = path.with_file_name(child.as_ref().as_os_str());
+
+  match paths::text(&beside) {
+    Ok(target) => Ok(Some(target.to_owned())),
+    Err(fault) => {
+      let Ok(()) = showing.notify(
+        FILES_APP,
+        "Could not rename the item",
+        Some(&fault.to_string()),
+      );
+      Ok(None)
+    }
+  }
 }
 
 fn back_to_the_folder(
@@ -1858,7 +1793,11 @@ fn back_to_the_folder(
 }
 
 fn went_up(held: &ActorAddress, tab: u32, showing: &dyn Showing) -> Result<(), Never> {
-  press(held, FilesEvent::Up { tab }, showing)
+  press(
+    held,
+    FilesEvent::Navigation(NavigationEvent::Up { tab }),
+    showing,
+  )
 }
 
 #[cfg_attr(
@@ -1879,18 +1818,22 @@ fn on_chosen(
 }
 
 fn rows(
+  reader: &search::Reader,
   held: &ActorAddress,
   tab: u32,
   jobs: &background_job::Snapshot,
 ) -> Result<Vec<Row>, Never> {
-  let held_now = standing_of(held)?;
-  let here = standing::here(&held_now, tab)?;
-  let onto = standing::onto(&held_now, tab)?;
+  use standing::search::Snapshot;
+  let Ok(snapshot) = reader.rows();
 
-  rows_for(held, tab, &here, onto, jobs)
+  match snapshot {
+    Some(Snapshot::Browse(path, onto)) => browse_rows(held, tab, &path, onto, jobs),
+    Some(Snapshot::Search(path, folder, view)) => found_rows(held, tab, &path, &folder, view),
+    None => Ok(Vec::new()),
+  }
 }
 
-fn rows_for(
+fn browse_rows(
   held: &ActorAddress,
   tab: u32,
   here: &Path,
@@ -1898,7 +1841,7 @@ fn rows_for(
   jobs: &background_job::Snapshot,
 ) -> Result<Vec<Row>, Never> {
   match onto {
-    Destination::Folder => folder_rows(held, tab, here, jobs),
+    Destination::Folder => plain_rows(held, tab, here, jobs),
     Destination::Here { from } => here_rows(held, tab, here, Line(from)),
     Destination::Programs { thing, from, use_ } => program_rows(ProgramRows {
       held,
@@ -1912,32 +1855,21 @@ fn rows_for(
   }
 }
 
-fn pages(held: &ActorAddress, writer: &PositionUpdates) -> Result<Vec<Page>, Never> {
+fn pages(held: &ActorAddress) -> Result<Vec<Page>, Never> {
   let standing = standing_of(held)?;
   let titles = standing::titles(&standing)?;
-  let mut pages = each_page(held, &titles, writer)?;
+  let mut pages = each_page(held, &titles)?;
   let Ok(()) = ensure_page(&mut pages);
 
   Ok(pages)
 }
 
-fn each_page(
-  held: &ActorAddress,
-  titles: &[String],
-  writer: &PositionUpdates,
-) -> Result<Vec<Page>, Never> {
+fn each_page(held: &ActorAddress, titles: &[String]) -> Result<Vec<Page>, Never> {
   let mut pages: Vec<Page> = Vec::new();
 
   for (tab, title) in titles.iter().enumerate() {
     let Ok(tab_2) = console_core_number_conversion::fitted::<_, u32>(tab);
-    #[cfg_attr(
-      dylint_lib = "explicit081_no_shared_ownership",
-      expect(
-        explicit081_no_shared_ownership,
-        reason = "each page copies a weak reference; the card finalizer remains the position writer's owner"
-      )
-    )]
-    let page = page(held, tab_2, title, Weak::clone(writer))?;
+    let page = page(held, tab_2, title)?;
 
     pages.push(page);
   }
@@ -1960,7 +1892,6 @@ fn ensure_page(pages: &mut Vec<Page>) -> Result<(), Never> {
 
 fn update_mount_tabs(
   held: &ActorAddress,
-  writer: &PositionUpdates,
   home: &[Place],
   previous: &mut Vec<Mount>,
   mounted: Vec<Mount>,
@@ -1992,14 +1923,14 @@ fn update_mount_tabs(
   );
   let mut now = home.to_vec();
   now.extend(mounted.iter().map(|mount| mount.place.clone()));
-  let event = FilesEvent::Places {
+  let event = FilesEvent::Listing(ListingEvent::Places {
     now,
     previous: old_tabs.clone(),
-  };
+  });
   let Ok(()) = quietly(held, event);
   *previous = mounted;
 
-  let Ok(next_pages) = pages(held, writer);
+  let Ok(next_pages) = pages(held);
   old_tabs.resize(next_pages.len(), None);
 
   Ok(Some(TabUpdate {
@@ -2023,12 +1954,7 @@ fn carried_many(
   })
 }
 
-fn page(
-  held: &ActorAddress,
-  tab: u32,
-  title: &str,
-  writer: PositionUpdates,
-) -> Result<Page, Never> {
+fn page(held: &ActorAddress, tab: u32, title: &str) -> Result<Page, Never> {
   let reading = held.clone();
   let backing = held.clone();
   let arriving = held.clone();
@@ -2037,29 +1963,36 @@ fn page(
     background_job::LocalJobs,
     background_job::Query::Matching(|work| matches!(work, Work::File { .. })),
   );
+  let Ok(standing) = standing_of(held);
+  let Ok(owner) = standing.searches.page(tab);
+  let Ok(reader) = search::Reader::new(held.actor.clone(), owner, finish_search_timing);
   let Ok(asking) = Rows::computed(move || {
-    let Ok(rows) = rows(&reading, tab, &observe());
+    let Ok(rows) = rows(&reader, &reading, tab, &observe());
 
     rows
   });
 
   let Ok(page) = Page::new(title, asking);
-  let Ok(page_7) =
+  let Ok(watching) =
     console_panel_user_interface::background_job::LocalJobs::run(background_job::watch(page));
-  let Ok(page_2) = page_7.on_arriving(move |showing| {
+  let Ok(on_arrival) = watching.on_arriving(move |showing| {
     let Ok(here) = here_of(&arriving, tab);
 
     let Ok(()) = wanting_pictures(showing, &here);
 
     let Ok(()) = stand_where_asked(&arriving, tab, showing);
   });
-  let Ok(page_3) = carried_many(page_2, held, FileAction::Copy, Carrying::ToCopy);
-  let Ok(page_4) = carried_many(page_3, held, FileAction::Move, Carrying::ToMove);
-  let Ok(page_5) = page_4.trashing_selected();
-  let Ok(page_6) = page_5.on_back(move |showing| {
+  let Ok(with_copy) = carried_many(on_arrival, held, FileAction::Copy, Carrying::ToCopy);
+  let Ok(with_move) = carried_many(with_copy, held, FileAction::Move, Carrying::ToMove);
+  let Ok(with_trash) = with_move.trashing_selected();
+  let Ok(navigable) = with_trash.on_back(move |showing| {
     let Ok(was) = standing_of(&backing);
 
-    let Ok(()) = press(&backing, FilesEvent::Back { tab }, showing);
+    let Ok(()) = press(
+      &backing,
+      FilesEvent::Navigation(NavigationEvent::Back { tab }),
+      showing,
+    );
 
     let Ok(closes) = closes(&was, tab);
 
@@ -2069,62 +2002,47 @@ fn page(
     }
   });
 
-  let Ok(standing) = standing_of(held);
   let Ok(onto) = standing::onto(&standing, tab);
 
   match onto {
     Destination::Folder => {}
     Destination::Here { .. } | Destination::Programs { .. } | Destination::Ways { .. } => {
-      return Ok(page_6);
+      return Ok(navigable);
     }
   }
 
-  let reading_2 = held.clone();
+  let refreshing = held.clone();
+  let Ok(invalidated) = navigable.on_subscription_refresh(move || {
+    let request = standing::search::Request::Invalidate(owner);
+    let Ok(()) = quietly(&refreshing, FilesEvent::Search(request));
+  });
+  folder_page(invalidated, held, tab)
+}
+
+fn folder_page(page: Page, held: &ActorAddress, tab: u32) -> Result<Page, Never> {
+  let reading = held.clone();
   let observed = held.clone();
-  let Ok(page_6_2) = page_6.remembering_position(
+  let Ok(positioned) = page.remembering_position(
     move || {
-      let Ok(state) = standing_of(&reading_2);
+      let Ok(state) = standing_of(&reading);
       let Ok(position) = standing::position(&state, tab);
       position
     },
     move |position| {
-      let Ok(effects) = decided(&observed, FilesEvent::Viewed { tab, position });
-
-      for effect in effects {
-        match effect {
-          Effect::Custom(FilesEffect::Remember(view)) => {
-            let Ok(()) = match writer.upgrade() {
-              Some(active) => active.save(view),
-              None => remember(&view),
-            };
-          }
-          Effect::Custom(
-            FilesEffect::ForgetTyping | FilesEffect::Replace(_) | FilesEffect::WantingPictures(_),
-          )
-          | Effect::Run(_)
-          | Effect::Stream(_)
-          | Effect::Fork(_)
-          | Effect::Interrupt(_)
-          | Effect::Prompt(_)
-          | Effect::Spawn(_)
-          | Effect::Subscribe(_)
-          | Effect::Unsubscribe(_)
-          | Effect::Write(_)
-          | Effect::Notify(_)
-          | Effect::Print(_)
-          | Effect::Stop(_) => {}
-        }
-      }
+      let Ok(()) = quietly(
+        &observed,
+        FilesEvent::Listing(ListingEvent::Viewed { tab, position }),
+      );
     },
   );
 
   let typing = held.clone();
 
-  page_6_2.searching(ABOUT, move |showing, word| {
-    let heard = FilesEvent::Typed {
+  positioned.searching(ABOUT, move |showing, word| {
+    let heard = FilesEvent::Listing(ListingEvent::Typed {
       tab,
       word: word.to_string(),
-    };
+    });
 
     let Ok(()) = press(&typing, heard, showing);
   })
@@ -2141,15 +2059,20 @@ fn went_to(standing: &mut Standing, said: &str) -> Result<Option<String>, Never>
 
   let Ok(leading) = places::leading_to(&standing.places, path, is);
 
-  let leading_3 = match leading {
-    Some(leading_2) => leading_2,
-    None => return Ok(None),
-  };
+  match leading {
+    Some(route) => follow_path(standing, route),
+    None => Ok(None),
+  }
+}
 
-  for step in &leading_3.steps {
-    let Ok(onto) = first_thing(standing, leading_3.place);
+fn follow_path(
+  standing: &mut Standing,
+  leading: places::Leading,
+) -> Result<Option<String>, Never> {
+  let Ok(slot) = console_core_number_conversion::index(leading.place);
 
-    let Ok(slot) = console_core_number_conversion::index(leading_3.place);
+  for step in &leading.steps {
+    let Ok(onto) = first_thing(standing, leading.place);
 
     let walk = match standing.walks.get_mut(slot) {
       Some(walk) => walk,
@@ -2159,9 +2082,7 @@ fn went_to(standing: &mut Standing, said: &str) -> Result<Option<String>, Never>
     let Ok(()) = walk.enter(step, onto);
   }
 
-  standing.stand_on = leading_3.stand_on.map(|name| (leading_3.place, name));
-
-  let Ok(slot) = console_core_number_conversion::index(leading_3.place);
+  standing.stand_on = leading.stand_on.map(|name| (leading.place, name));
 
   Ok(standing.places.get(slot).map(|place| place.title.clone()))
 }
@@ -2175,30 +2096,18 @@ fn restore(
   for (place, walk) in standing.places.iter().zip(&mut standing.walks) {
     let Ok(()) = restore_on_walk(&saved, &mut opened_at, place);
 
-    let tab = {
-      let optional_tab = saved.tabs.get(&place.path);
-
-      match optional_tab {
-        Some(matched_tab) => matched_tab,
-        ::core::option::Option::None => continue,
-      }
-    };
-
-    let steps = {
-      let outcome_steps = tab.folder.strip_prefix(&place.path);
-
-      match outcome_steps {
-        Ok(matched_steps) => matched_steps,
-        Err(_outside_place) => continue,
-      }
+    let Ok(saved_path) = saved_folder(&saved, place);
+    let (folder, steps) = match saved_path {
+      Some(paths) => paths,
+      None => continue,
     };
 
     match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_directory(&tab.folder),
+      console_core_atomic_writes::filesystem::read_directory(folder),
     ) {
       Ok(_contents) => {}
       Err(fault) => {
-        console_core_logging::debug!("files: restoring {}: {fault}", tab.folder.display());
+        console_core_logging::debug!("files: restoring {}: {fault}", folder.display());
         saved.tabs.remove(&place.path);
         continue;
       }
@@ -2210,6 +2119,21 @@ fn restore(
   standing.recalled = saved;
 
   Ok(opened_at)
+}
+
+fn saved_folder<'a>(
+  saved: &'a crate::session::View,
+  place: &Place,
+) -> Result<Option<(&'a Path, &'a Path)>, Never> {
+  let tab = match saved.tabs.get(&place.path) {
+    Some(tab) => tab,
+    None => return Ok(None),
+  };
+
+  Ok(match tab.folder.strip_prefix(&place.path) {
+    Ok(steps) => Some((&tab.folder, steps)),
+    Err(_outside_place) => None,
+  })
 }
 
 fn restore_on_walk(
@@ -2250,15 +2174,86 @@ fn current_mounts() -> Result<Vec<Mount>, Never> {
   })
 }
 
+fn open_at(
+  opening: &mut Standing,
+  asked: Option<&str>,
+  saved: Option<crate::session::View>,
+) -> Result<Option<String>, Never> {
+  match (asked, saved) {
+    (Some(path), _) => went_to(opening, path),
+    (None, Some(view)) => restore(opening, view),
+    (None, None) => Ok(None),
+  }
+}
+
+struct MountTabs {
+  actor: ActorAddress,
+  home: Vec<Place>,
+  notices: mount_watch::Updates,
+  known: Mutex<Option<Vec<Mount>>>,
+}
+
+impl MountTabs {
+  fn take_snapshot(&self) -> Result<Option<Vec<Mount>>, Never> {
+    Ok(try_guard(self.known.try_lock()).and_then(|mut slot| slot.take()))
+  }
+
+  fn restore_snapshot(&self, previous: Vec<Mount>) -> Result<(), Never> {
+    #[cfg_attr(
+      dylint_lib = "explicit057_no_unbounded_wait",
+      expect(
+        explicit057_no_unbounded_wait,
+        reason = "only the snapshot handoff takes this mutex and a concurrent refresh immediately returns while the slot is empty"
+      )
+    )]
+    let mut slot = unpoison(self.known.lock());
+    *slot = Some(previous);
+
+    Ok(())
+  }
+
+  fn refresh(&self) -> Result<Option<TabUpdate>, Never> {
+    let Ok(prior) = self.take_snapshot();
+    let mut previous = match prior {
+      Some(snapshot) => snapshot,
+      None => return Ok(None),
+    };
+    let Ok(pending) = self.notices.take();
+    let update = match pending {
+      Some(next) => update_mount_tabs(&self.actor, &self.home, &mut previous, next),
+      None => Ok(None),
+    };
+    let Ok(()) = self.restore_snapshot(previous);
+
+    update
+  }
+}
+
+fn build_pages(
+  held: &ActorAddress,
+  updates: Option<mount_watch::Updates>,
+  home: Vec<Place>,
+  mounted: Vec<Mount>,
+) -> Result<Vec<Page>, Never> {
+  let Ok(mut initial) = pages(held);
+  let (notices, first) = match (updates, initial.first_mut()) {
+    (Some(receiver), Some(page)) => (receiver, page),
+    _ => return Ok(initial),
+  };
+  let tabs = MountTabs {
+    actor: held.clone(),
+    home,
+    notices,
+    known: Mutex::new(Some(mounted)),
+  };
+  let Ok(watching) = first.clone().updating_tabs(move || tabs.refresh());
+  *first = watching;
+
+  Ok(initial)
+}
+
 pub const WHO: &str = "files";
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the finalizer holds the writer while pages can submit updates and explicitly joins it on close"
-  )
-)]
 pub fn card(arguments: &[String]) -> Result<Card, Never> {
   let line = match console_core_arguments::read(&crate::COMMAND, arguments) {
     Ok(line) => Some(line),
@@ -2283,16 +2278,10 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
     let Ok(view) = value.map(crate::session::View::decode).transpose();
     view.flatten()
   });
-  let opened_at = match asked.as_deref() {
-    Some(path) => went_to(&mut opening, path)?,
-    ::core::option::Option::None => match saved {
-      Some(saved_2) => restore(&mut opening, saved_2)?,
-      ::core::option::Option::None => None,
-    },
-  };
-  let Ok(position_writer) = PositionWriter::start();
-  let writer = Arc::new(position_writer);
-  let saving = Arc::downgrade(&writer);
+  let Ok(opened_at) = open_at(&mut opening, asked.as_deref(), saved);
+  let Ok(writer) = PositionWriter::start();
+  let Ok(saving) = writer.address();
+  let Ok(listener) = writer.listen();
   let (updates, watch) = match console_operating_system::Effect::run(
     mount_watch::start(),
     &mut (
@@ -2308,55 +2297,17 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
     }
   };
   let Ok(mut card) = Card::supervised::<Files, _>(opening, move |held| {
-    let Ok(mut initial) = pages(held, &saving);
-    let (notices, first) = match (updates, initial.first_mut()) {
-      (Some(receiver), Some(page)) => (receiver, page),
-      _ => return Ok(initial),
+    let address = ActorAddress {
+      actor: held.clone(),
+      saving,
     };
-    let actor = held.clone();
-    let known_mounts = Mutex::new(Some(mounted));
-    let Ok(first_2) = first.clone().updating_tabs(move || {
-      let mut previous = {
-        let mut slot = match known_mounts.try_lock() {
-          Ok(current) => current,
-          Err(TryLockError::WouldBlock) => return Ok(None),
-          Err(TryLockError::Poisoned(fault)) => fault.into_inner(),
-        };
-
-        match slot.take() {
-          Some(snapshot) => snapshot,
-          None => return Ok(None),
-        }
-      };
-      let Ok(pending) = notices.take();
-      let update = match pending {
-        Some(next) => update_mount_tabs(&actor, &saving, &home, &mut previous, next),
-        None => Ok(None),
-      };
-
-      #[cfg_attr(
-        dylint_lib = "explicit057_no_unbounded_wait",
-        expect(
-          explicit057_no_unbounded_wait,
-          reason = "only the snapshot handoff takes this mutex and a concurrent refresh immediately returns while the slot is empty"
-        )
-      )]
-      let mut slot = match known_mounts.lock() {
-        Ok(current) => current,
-        Err(poisoned) => poisoned.into_inner(),
-      };
-      *slot = Some(previous);
-
-      update
-    });
-    *first = first_2;
-
-    Ok(initial)
+    build_pages(&address, updates, home, mounted)
   });
   let done = card.done;
   card.done = Box::new(move || {
     drop(watch);
     let Ok(()) = writer.close();
+    drop(listener);
 
     done()
   });
@@ -2468,7 +2419,18 @@ mod tests {
     let Ok(standing) = Standing::of(vec![place]);
     let console_actor::Booted { actor, scope, .. } =
       console_actor::HostWorkers::run(console_actor::boot::<Files, _>(standing))?;
-    let Ok(row) = one_format_row(&actor, 0, folder, Line(LINE));
+    let address = ActorAddress {
+      actor,
+      saving: positions::Address::default(),
+    };
+    let Ok(row) = one_format_row(&address, 0, folder, Line(LINE));
+    let result = exercise_confirmation(row);
+    let Ok(()) = console_actor::HostWorkers::run(scope.close());
+
+    result
+  }
+
+  fn exercise_confirmation(row: Row) -> Result<(), Box<dyn Error>> {
     let activate = match row.does {
       Some(Handler::Call(activate)) => activate,
       Some(Handler::Run(_) | Handler::AfterClose(_)) | None => {
@@ -2478,18 +2440,21 @@ mod tests {
     let jobs = Tasks::default();
 
     assert_eq!(activate(&jobs), ActionOutcome::Stay);
-    let cancelled = confirmation(&jobs)?;
+    cancel_conversion(&jobs)?;
+
+    assert_eq!(activate(&jobs), ActionOutcome::Stay);
+    let accepted = confirmation(&jobs)?;
+    accepted(&jobs, 0);
+    check_conversion(&jobs)
+  }
+
+  fn cancel_conversion(jobs: &Tasks) -> Result<(), Box<dyn Error>> {
+    let cancelled = confirmation(jobs)?;
     drop(cancelled);
     let awaiting = jobs.commands.try_borrow()?;
     assert!(awaiting.is_empty());
     drop(awaiting);
     assert!(jobs.notifications.take().posted.is_empty());
-
-    assert_eq!(activate(&jobs), ActionOutcome::Stay);
-    let accepted = confirmation(&jobs)?;
-    accepted(&jobs, 0);
-    check_conversion(&jobs)?;
-    let Ok(()) = console_actor::HostWorkers::run(scope.close());
 
     Ok(())
   }
@@ -2604,8 +2569,7 @@ mod tests {
   #[test]
   fn transfers_reject_replaced_inputs_and_never_overwrite_a_collision()
   -> Result<(), Box<dyn Error>> {
-    use console_core_atomic_writes::{filesystem, whole};
-    use console_operating_system::program_runtime::background_job::queue::Entry;
+    use console_core_atomic_writes::filesystem;
     let path = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::private("transfer-check"),
     )?;
@@ -2613,10 +2577,20 @@ mod tests {
       console_core_logging::warn!("cleaning up transfer test: {fault}")
     });
     let output = owner.join("output");
-    LocalFiles::run(filesystem::create_directory(&output))?;
     let source = owner.join("source");
     let target = output.join("source");
-    LocalFiles::run(whole(&source, b"first"))?;
+    let work = move_work(&source, &output)?;
+    check_replaced_input(work.clone(), &source)?;
+    check_collision(work, &source, &target)?;
+    owner.remove()?;
+    Ok(())
+  }
+
+  fn move_work(source: &Path, output: &Path) -> Result<Work, Box<dyn Error>> {
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_directory(
+      output,
+    ))?;
+    LocalFiles::run(console_core_atomic_writes::whole(source, b"first"))?;
     let from = source.to_str().ok_or("source")?;
     let into = output.to_str().ok_or("output")?;
     let work = Work::File {
@@ -2625,21 +2599,31 @@ mod tests {
         into: into.to_owned(),
       },
     };
-    let original = Entry::capture(work.clone())?;
-    LocalFiles::run(whole(&source, b"replacement"))?;
+    Ok(work)
+  }
+
+  fn check_replaced_input(work: Work, source: &Path) -> Result<(), Box<dyn Error>> {
+    use console_operating_system::program_runtime::background_job::queue::Entry;
+    let original = Entry::capture(work)?;
+    LocalFiles::run(console_core_atomic_writes::whole(source, b"replacement"))?;
     assert!(
       matches!(crate::transfer::perform(&original),Err(fault) if fault.kind() == std::io::ErrorKind::Other)
     );
+    Ok(())
+  }
+
+  fn check_collision(work: Work, source: &Path, target: &Path) -> Result<(), Box<dyn Error>> {
+    use console_core_atomic_writes::{filesystem, whole};
+    use console_operating_system::program_runtime::background_job::queue::Entry;
     let next = Entry::capture(work)?;
-    LocalFiles::run(whole(&target, b"unrelated"))?;
+    LocalFiles::run(whole(target, b"unrelated"))?;
     assert!(
       matches!(crate::transfer::perform(&next),Err(fault) if fault.kind() == std::io::ErrorKind::AlreadyExists)
     );
-    let unchanged = LocalFiles::run(filesystem::read(&source))?;
-    let preserved = LocalFiles::run(filesystem::read(&target))?;
+    let unchanged = LocalFiles::run(filesystem::read(source))?;
+    let preserved = LocalFiles::run(filesystem::read(target))?;
     assert_eq!(unchanged, b"replacement");
     assert_eq!(preserved, b"unrelated");
-    owner.remove()?;
     Ok(())
   }
 

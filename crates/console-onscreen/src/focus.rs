@@ -14,10 +14,13 @@ use console_core_never::Never;
 
 pub const FLAG: &str = "--focus";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, console_core_words::Words)]
 pub enum Layer {
+  #[words(namespace = "desktop-bar-focus-panel")]
   Bar,
+  #[words(namespace = "popup-focus-panel")]
   Popups,
+  #[words(namespace = "console-screen-selection")]
   ScreenSelection,
 }
 
@@ -82,15 +85,6 @@ impl AsRef<Path> for SocketName {
 }
 
 impl Layer {
-  #[must_use]
-  pub fn namespace(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Bar => "desktop-bar-focus-panel",
-      Self::Popups => "popup-focus-panel",
-      Self::ScreenSelection => "console-screen-selection",
-    })
-  }
-
   fn path(self, places: &mut impl Locations) -> io::Result<PathBuf> {
     let Ok(runtime) = console_core_places::application_runtime().run(places);
     let Ok(instance) = console_compositor::instance().run(places);

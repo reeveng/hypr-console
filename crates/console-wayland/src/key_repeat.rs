@@ -3,9 +3,9 @@
 //! Count the initial deletion once. Only delivered repeats advance the count.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_iteration::reject::*;
 use console_core_time::ElapsedTime;
-use std::time::Instant;
+use console_waiting::clock::Instant;
+use core::cmp::Ordering;
 
 use console_core_never::Never;
 use console_core_state_machine::{
@@ -49,15 +49,6 @@ impl Cadence {
 pub enum Press {
   New,
   AlreadyDown,
-}
-
-impl From<bool> for Press {
-  fn from(already_down: bool) -> Self {
-    match already_down {
-      true => Self::AlreadyDown,
-      false => Self::New,
-    }
-  }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -104,12 +95,16 @@ enum Request<S, T> {
     cadence: Cadence,
     now: Instant,
   },
+  Change(Change<S>),
+  Wait(Instant),
+  Tick(Instant),
+}
+
+enum Change<S> {
   Deleting,
   Interrupt,
   Release(S),
   Stop,
-  Wait(Instant),
-  Tick(Instant),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -130,7 +125,18 @@ impl<T> EffectDependencies for Effect<T> {
 
 type Turn<S, T> = SingleTransition<Option<Pressed<S, T>>, Effect<T>>;
 
-impl<S: Copy + PartialEq, T: Copy + PartialEq> SingleEffectMachine for Pressed<S, T> {
+#[doc = "Authorize Initialize by the input handler -> none"]
+#[doc = "Authorize Press by the input source -> Start"]
+#[doc = "Authorize Change by the input handler -> none"]
+#[doc = "Authorize Wait by the event loop -> Wait"]
+#[doc = "Authorize Tick by the event loop clock -> Repeat"]
+#[doc = "Owner = The input handler stores only the most recent source, key and cadence."]
+#[doc = "Lifetime = 1 held key until matching release, replacement or stop."]
+#[doc = "Cost = 1 repeat at most per tick, skipping missed intervals."]
+#[doc = "Failure = An unrepresentable deadline clears the held key."]
+#[doc = "Recovery = A new press establishes a fresh deadline."]
+#[doc = "Late events = Early ticks and releases from a different source leave the current key alone."]
+impl<S: Copy + Ord, T: Copy + Ord> SingleEffectMachine for Pressed<S, T> {
   type Input = ();
   type State = Option<Self>;
   type Request = Request<S, T>;
@@ -143,70 +149,110 @@ impl<S: Copy + PartialEq, T: Copy + PartialEq> SingleEffectMachine for Pressed<S
     })
   }
 
-  fn handle(mut state: Self::State, request: Self::Request) -> Result<Turn<S, T>, Never> {
-    let effect = match request {
+  fn handle(state: Self::State, request: Self::Request) -> Result<Turn<S, T>, Never> {
+    match request {
       Request::Press {
         source,
         key,
         cadence,
         now,
-      } => {
-        let again = state.is_some_and(|held| (&held.source, &held.key) == (&source, &key));
+      } => Self::press(state, source, key, cadence, now),
+      Request::Change(change) => Self::change(state, change),
+      Request::Wait(now) => Ok(Turn {
+        state,
+        effect: state.map(|held| Effect::Wait(held.due.time_since_or_zero(now))),
+      }),
+      Request::Tick(now) => Self::tick(state, now),
+    }
+  }
+}
 
-        match Press::from(again) {
-          Press::AlreadyDown => None,
-          Press::New => {
-            state = now.checked_add(cadence.delay).map(|due| Self {
-              source,
-              key,
-              cadence,
-              due,
-              pace: Pace::Steady,
-            });
-            Some(Effect::Start)
-          }
-        }
-      }
-      Request::Deleting => {
-        match state.as_mut().map(|held| &mut held.pace) {
-          Some(pace @ Pace::Steady) => *pace = Pace::Deleting { presses: 1 },
-          Some(Pace::Deleting { .. }) | None => {}
-        }
+impl<S: Copy + Ord, T: Copy + Ord> Pressed<S, T> {
+  fn press(
+    state: Option<Self>,
+    source: S,
+    key: T,
+    cadence: Cadence,
+    now: Instant,
+  ) -> Result<Turn<S, T>, Never> {
+    let held = state.map(|current| (current.source, current.key));
 
-        None
-      }
-      Request::Interrupt => {
-        match state.as_mut() {
-          Some(held) => held.pace = Pace::Steady,
-          None => {}
-        }
-
-        None
-      }
-      Request::Release(source) => {
-        state = state.reject(|held| held.source == source);
-        None
-      }
-      Request::Stop => {
-        state = None;
-        None
-      }
-      Request::Wait(now) => state.map(|held| Effect::Wait(held.due.time_since_or_zero(now))),
-      Request::Tick(now) => match state.reject(|held| now < held.due) {
-        Some(mut held) => {
-          let Ok(interval) = held.pace.next_interval(held.cadence.interval);
-          let next = held
-            .due
-            .checked_add(interval)
-            .reject(|due| *due <= now)
-            .or_else(|| now.checked_add(interval));
-          state = next.map(|due| Self { due, ..held });
-          Some(Effect::Repeat(held.key))
-        }
-        None => None,
+    Ok(match held.map(|pair| pair.cmp(&(source, key))) {
+      Some(Ordering::Equal) => Turn {
+        state,
+        effect: None,
       },
+      Some(Ordering::Less | Ordering::Greater) | None => Turn {
+        state: now.checked_add(cadence.delay).map(|due| Self {
+          source,
+          key,
+          cadence,
+          due,
+          pace: Pace::Steady,
+        }),
+        effect: Some(Effect::Start),
+      },
+    })
+  }
+
+  fn change(mut state: Option<Self>, change: Change<S>) -> Result<Turn<S, T>, Never> {
+    match change {
+      Change::Deleting => {
+        let Ok(()) = Self::deleting(&mut state);
+      }
+      Change::Interrupt => {
+        state = state.map(|held| Self {
+          pace: Pace::Steady,
+          ..held
+        })
+      }
+      Change::Release(source) => match state.map(|held| held.source.cmp(&source)) {
+        Some(Ordering::Equal) => state = None,
+        Some(Ordering::Less | Ordering::Greater) | None => {}
+      },
+      Change::Stop => state = None,
+    }
+
+    Ok(Turn {
+      state,
+      effect: None,
+    })
+  }
+
+  fn deleting(state: &mut Option<Self>) -> Result<(), Never> {
+    match state.as_mut().map(|held| &mut held.pace) {
+      Some(pace @ Pace::Steady) => *pace = Pace::Deleting { presses: 1 },
+      Some(Pace::Deleting { .. }) | None => {}
+    }
+
+    Ok(())
+  }
+
+  fn tick(state: Option<Self>, now: Instant) -> Result<Turn<S, T>, Never> {
+    let mut held = match state
+      .and_then(|candidate| now.checked_duration_since(candidate.due).map(|_| candidate))
+    {
+      Some(held) => held,
+      None => {
+        return Ok(Turn {
+          state,
+          effect: None,
+        });
+      }
     };
-    Ok(Turn { state, effect })
+    let Ok(interval) = held.pace.next_interval(held.cadence.interval);
+    let next = held
+      .due
+      .checked_add(interval)
+      .and_then(|due| match due.time_since_or_zero(now) {
+        Duration::ZERO => None,
+        _ => Some(due),
+      })
+      .or_else(|| now.checked_add(interval));
+    Ok(Turn {
+      state: next.map(|due| Self { due, ..held }),
+      effect: Some(Effect::Repeat(held.key)),
+    })
   }
 }
 
@@ -221,7 +267,7 @@ impl<S, T> Default for KeyRepeat<S, T> {
   }
 }
 
-impl<S: Copy + PartialEq, T: Copy + PartialEq> KeyRepeat<S, T> {
+impl<S: Copy + Ord, T: Copy + Ord> KeyRepeat<S, T> {
   fn request(&mut self, request: Request<S, T>) -> Result<Option<Effect<T>>, Never> {
     let Ok(turn) = Pressed::handle(self.pressed, request);
     self.pressed = turn.state;
@@ -248,22 +294,22 @@ impl<S: Copy + PartialEq, T: Copy + PartialEq> KeyRepeat<S, T> {
   }
 
   pub fn deleting(&mut self) -> Result<(), Never> {
-    let Ok(_) = self.request(Request::Deleting);
+    let Ok(_) = self.request(Request::Change(Change::Deleting));
     Ok(())
   }
 
   pub fn steady(&mut self) -> Result<(), Never> {
-    let Ok(_) = self.request(Request::Interrupt);
+    let Ok(_) = self.request(Request::Change(Change::Interrupt));
     Ok(())
   }
 
   pub fn released(&mut self, source: S) -> Result<(), Never> {
-    let Ok(_) = self.request(Request::Release(source));
+    let Ok(_) = self.request(Request::Change(Change::Release(source)));
     Ok(())
   }
 
   pub fn stop(&mut self) -> Result<(), Never> {
-    let Ok(_) = self.request(Request::Stop);
+    let Ok(_) = self.request(Request::Change(Change::Stop));
     Ok(())
   }
 
@@ -305,14 +351,41 @@ mod tests {
       },
     );
     assert_eq!(started.effect, Some(Effect::Start));
-    let Ok(deleting) = Pressed::handle(started.state, Request::Deleting);
+    let Ok(deleting) = Pressed::handle(started.state, Request::Change(Change::Deleting));
     let Ok(waiting) = Pressed::handle(deleting.state, Request::Wait(now));
     assert_eq!(waiting.effect, Some(Effect::Wait(Duration::ZERO)));
-    let Ok(stopped) = Pressed::handle(waiting.state, Request::Stop);
+    let Ok(stopped) = Pressed::handle(waiting.state, Request::Change(Change::Stop));
     let Ok(late) = Pressed::handle(stopped.state, Request::Tick(now));
     assert_eq!(late.effect, None);
     let Ok(idle) = Pressed::handle(late.state, Request::Wait(now));
     assert_eq!(idle.effect, None);
+  }
+
+  #[test]
+  fn a_replacement_keeps_its_own_deadline_and_skips_missed_ticks() -> Result<(), &'static str> {
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    let cadence = Cadence {
+      delay: Duration::from_millis(100),
+      interval: Duration::from_millis(20),
+    };
+    let later = now.checked_add(cadence.interval).ok_or("later")?;
+    let first = now.checked_add(cadence.delay).ok_or("first")?;
+    let next = later.checked_add(cadence.delay).ok_or("next")?;
+    let late = next.checked_add(cadence.delay).ok_or("late")?;
+    let mut keys = KeyRepeat::default();
+    assert_eq!(keys.pressed(1, 'a', cadence, now), Ok(Press::New));
+    assert_eq!(keys.pressed(2, 'a', cadence, later), Ok(Press::New));
+    assert_eq!(keys.released(1), Ok(()));
+    assert_eq!(keys.pressed(2, 'a', cadence, first), Ok(Press::AlreadyDown));
+    assert_eq!(keys.due(first), Ok(None));
+    assert_eq!(keys.due(next), Ok(Some('a')));
+    assert_eq!(keys.due(late), Ok(Some('a')));
+    assert_eq!(keys.due(late), Ok(None));
+    assert_eq!(keys.until(late), Ok(Some(cadence.interval)));
+    assert_eq!(keys.pressed(2, 'b', cadence, late), Ok(Press::New));
+    assert_eq!(keys.until(late), Ok(Some(cadence.delay)));
+    Ok(())
   }
 
   #[test]

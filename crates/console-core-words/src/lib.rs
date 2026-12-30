@@ -52,6 +52,13 @@
 //! variant is an arm someone would have to invent, and the derive will not
 //! invent it.
 //!
+//! For a persisted or command-line spelling, add `#[schema(key)]` after
+//! the derive and depend on `console-core-schema`. The chosen word supplies
+//! `SCHEMA` and the fixed-size `SCHEMA_VARIANTS` table. Duplicate spellings
+//! in that column are compile errors. With `#[schema(key, profile)]` each
+//! column gets its own codec, `KEY_SCHEMA` and `PROFILE_SCHEMA`, over the
+//! same enum. Other columns remain presentation data.
+//!
 //! **What it needs.** The signature it writes names `console_core_never::Never`,
 //! so a crate deriving this depends on `console-core-never` as well. Every
 //! crate that spelled one of these by hand already did.
@@ -71,7 +78,7 @@ use syn::{Data, DeriveInput, Error, Fields, Ident, LitStr, MetaNameValue, Token,
     reason = "a derive answers the compiler in token streams, and a `Result` does not cross that boundary any more than it crosses an `extern` one"
   )
 )]
-#[proc_macro_derive(Words, attributes(words))]
+#[proc_macro_derive(Words, attributes(words, schema))]
 pub fn words(asked: TokenStream) -> TokenStream {
   let read = syn::parse::<DeriveInput>(asked);
   let written = read.and_then(|enumeration| expand_derive(&enumeration));
@@ -92,19 +99,22 @@ struct Word {
   over: Vec<(Ident, LitStr)>,
 }
 
-fn expand_derive(asked: &DeriveInput) -> Result<proc_macro2::TokenStream, Error> {
-  let held = match &asked.data {
+fn enum_variants(asked: &DeriveInput) -> Result<&Punctuated<Variant, syn::token::Comma>, Error> {
+  match &asked.data {
     Data::Enum(held) => Ok(&held.variants),
     Data::Struct(_) | Data::Union(_) => Err(Error::new_spanned(
       &asked.ident,
       "only an enum spells words: a variant is what carries one",
     )),
-  };
+  }
+}
 
-  let variants = held?;
+fn expand_derive(asked: &DeriveInput) -> Result<proc_macro2::TokenStream, Error> {
+  let variants = enum_variants(asked)?;
   let spelled = expand_derive_spelled(variants)?;
 
   let every = gather_words(&asked.ident, &spelled)?;
+  let schema = choice_schema(asked, &every)?;
   let holding = &asked.ident;
   let declared = spelled.iter().map(|said| {
     let variant = &said.variant;
@@ -118,7 +128,13 @@ fn expand_derive(asked: &DeriveInput) -> Result<proc_macro2::TokenStream, Error>
         let name = word.name;
         let reverse = format_ident!("from_{}", name);
         let arms = word.over.iter().map(|(variant, said)| quote! { #holding::#variant => #said, });
-        let pairs = word.over.iter().map(|(variant, said)| quote! { (#said, #holding::#variant) });
+        let mut first = BTreeMap::new();
+        for (variant, spelling) in &word.over {
+            first.entry(spelling.value()).or_insert(variant);
+        }
+        let reverse_arms = first.iter().map(|(said, variant)| {
+            quote! { #said => ::core::option::Option::Some(#holding::#variant), }
+        });
 
         quote! {
             #visibility const fn #name(self) -> ::core::result::Result<&'static str, ::console_core_never::Never> {
@@ -129,9 +145,10 @@ fn expand_derive(asked: &DeriveInput) -> Result<proc_macro2::TokenStream, Error>
 
             #[allow(dead_code, reason = "the way back from a word is written for every word an enum says, and an enum only read aloud never takes it")]
             #visibility fn #reverse(said: &str) -> ::core::result::Result<::core::option::Option<Self>, ::console_core_never::Never> {
-                ::core::result::Result::Ok(
-                    [#(#pairs),*].into_iter().find(|(word, _)| *word == said).map(|(_, variant)| variant),
-                )
+                ::core::result::Result::Ok(match said {
+                    #(#reverse_arms)*
+                    _ => ::core::option::Option::None,
+                })
             }
         }
     });
@@ -141,8 +158,99 @@ fn expand_derive(asked: &DeriveInput) -> Result<proc_macro2::TokenStream, Error>
           #[allow(dead_code, reason = "every variant is listed for every enum that says words, and an enum only ever read one word at a time never walks it")]
           #visibility const VARIANTS: &'static [Self] = &[#(#declared),*];
 
+          #schema
           #(#each)*
       }
+  })
+}
+
+fn choice_schema(asked: &DeriveInput, words: &[Word]) -> Result<proc_macro2::TokenStream, Error> {
+  let mut attributes = asked.attrs.iter().flat_map(|attr| {
+    match attr.path().get_ident().map(Ident::to_string).as_deref() {
+      Some("schema") => Some(attr),
+      Some(_) | None => None,
+    }
+  });
+  let attribute = match attributes.next() {
+    Some(attribute) => attribute,
+    None => return Ok(quote! {}),
+  };
+
+  match attributes.next() {
+    Some(extra) => {
+      return Err(Error::new_spanned(
+        extra,
+        "list schema columns in one attribute",
+      ));
+    }
+    None => {}
+  }
+
+  let fields = attribute.parse_args_with(Punctuated::<Ident, Token![,]>::parse_terminated)?;
+  let columns: BTreeMap<_, _> = words.iter().map(|word| (&word.name, word)).collect();
+  let mut tables = proc_macro2::TokenStream::new();
+  let mut names = BTreeSet::new();
+  for field in &fields {
+    let name = match fields.len() {
+      1 => format_ident!("SCHEMA"),
+      _ => format_ident!("{}_SCHEMA", field.to_string().to_uppercase()),
+    };
+    match names.replace(name.clone()) {
+      Some(previous) => {
+        return Err(Error::new_spanned(
+          field,
+          format!("duplicate schema column {previous}"),
+        ));
+      }
+      None => {}
+    }
+
+    let column = columns.get(field).ok_or_else(|| {
+      Error::new_spanned(field, "the schema needs a word defined on every variant")
+    })?;
+    let table = choice_table(asked, column, &name)?;
+    tables.extend(table);
+  }
+
+  match fields.len() {
+    0 => Err(Error::new_spanned(
+      &asked.ident,
+      "choose at least one schema column",
+    )),
+    1.. => Ok(tables),
+  }
+}
+
+fn choice_table(
+  asked: &DeriveInput,
+  column: &Word,
+  name: &Ident,
+) -> Result<proc_macro2::TokenStream, Error> {
+  let mut unique = BTreeSet::new();
+
+  for (_, spelling) in &column.over {
+    match unique.replace(spelling.value()) {
+      Some(previous) => {
+        return Err(Error::new_spanned(
+          spelling,
+          format!("duplicate schema spelling {previous:?}"),
+        ));
+      }
+      None => {}
+    }
+  }
+
+  let variants = format_ident!("{}_VARIANTS", name);
+  let visibility = &asked.vis;
+  let count = proc_macro2::Literal::usize_unsuffixed(column.over.len());
+  let entries = column.over.iter().map(|(variant, spelling)| {
+    quote! { ::console_core_schema::Variant { encoded: #spelling, value: Self::#variant } }
+  });
+  Ok(quote! {
+    #visibility const #variants: &'static [::console_core_schema::Variant<Self>; #count] =
+      &[#(#entries),*];
+    #visibility const #name: ::console_core_schema::Choices<Self> =
+      ::console_core_schema::Choices(Self::#variants);
   })
 }
 
@@ -241,17 +349,10 @@ fn variant_words_once(words: &[(Ident, LitStr)], name: &Ident) -> Result<(), Err
   Ok(())
 }
 
-fn gather_words(holding: &Ident, spelled: &[Spelled]) -> Result<Vec<Word>, Error> {
-  let found = match spelled.first() {
-    Some(first) => Ok(first),
-    None => Err(Error::new_spanned(
-      holding,
-      "an enum with no variants has nothing to spell",
-    )),
-  };
-
-  let first = found?;
-
+fn first_variant<'a>(holding: &Ident, spelled: &'a [Spelled]) -> Result<&'a Spelled, Error> {
+  let first = spelled.first().ok_or_else(|| {
+    Error::new_spanned(holding, "an enum with no variants has nothing to spell")
+  })?;
   let any = match first.words.as_slice() {
     [] => Err(Error::new_spanned(
       &first.variant,
@@ -261,7 +362,12 @@ fn gather_words(holding: &Ident, spelled: &[Spelled]) -> Result<Vec<Word>, Error
   };
 
   any?;
+  Ok(first)
+}
 
+fn gather_words(holding: &Ident, spelled: &[Spelled]) -> Result<Vec<Word>, Error> {
+  let first = first_variant(holding, spelled)?;
+  check_columns(first, spelled)?;
   let spoken: Vec<BTreeMap<String, &LitStr>> = spelled
     .iter()
     .map(|one| {
@@ -273,6 +379,14 @@ fn gather_words(holding: &Ident, spelled: &[Spelled]) -> Result<Vec<Word>, Error
     })
     .collect();
 
+  first
+    .words
+    .iter()
+    .map(|(name, _)| column(name, spelled, &spoken))
+    .collect()
+}
+
+fn check_columns(first: &Spelled, spelled: &[Spelled]) -> Result<(), Error> {
   let asked: BTreeSet<String> = first
     .words
     .iter()
@@ -293,34 +407,36 @@ fn gather_words(holding: &Ident, spelled: &[Spelled]) -> Result<Vec<Word>, Error
     }
   }
 
-  let mut every = Vec::new();
+  Ok(())
+}
 
-  for (name, _) in &first.words {
-    let mut words = Vec::new();
+fn column(
+  name: &Ident,
+  spelled: &[Spelled],
+  spoken: &[BTreeMap<String, &LitStr>],
+) -> Result<Word, Error> {
+  let mut words = Vec::new();
 
-    for (one, spoken_words) in spelled.iter().zip(&spoken) {
-      let named_word = spoken_words.get(&name.to_string());
+  for (one, spoken_words) in spelled.iter().zip(spoken) {
+    let named_word = spoken_words.get(&name.to_string());
 
-      let word = match named_word {
-        Some(word) => Ok(*word),
-        None => Err(Error::new_spanned(
-          &one.variant,
-          format!("every variant says `{name}` and this one does not"),
-        )),
-      };
+    let word = match named_word {
+      Some(word) => Ok(*word),
+      None => Err(Error::new_spanned(
+        &one.variant,
+        format!("every variant says `{name}` and this one does not"),
+      )),
+    };
 
-      let literal = word?;
+    let literal = word?;
 
-      words.push((one.variant.clone(), literal.clone()));
-    }
-
-    every.push(Word {
-      name: name.clone(),
-      over: words,
-    });
+    words.push((one.variant.clone(), literal.clone()));
   }
 
-  Ok(every)
+  Ok(Word {
+    name: name.clone(),
+    over: words,
+  })
 }
 
 #[cfg(test)]
@@ -332,6 +448,86 @@ mod tests {
     let written = expand_derive(&read)?;
 
     Ok(written.to_string())
+  }
+
+  fn schema_constants(source: &str) -> Result<Vec<String>, Error> {
+    let enumeration = syn::parse_str::<DeriveInput>(source)?;
+    let variants = enum_variants(&enumeration)?;
+    let spelled = expand_derive_spelled(variants)?;
+    let columns = gather_words(&enumeration.ident, &spelled)?;
+    let tables = choice_schema(&enumeration, &columns)?;
+    Ok(
+      tables
+        .to_string()
+        .split("const ")
+        .skip(1)
+        .flat_map(|declaration| declaration.split_whitespace().next())
+        .map(str::to_owned)
+        .collect(),
+    )
+  }
+
+  #[test]
+  fn schema_selects_a_unique_column_and_leaves_existing_derives_independent() -> Result<(), Error>
+  {
+    let ordinary = schema_constants(r#"enum Mode { #[words(key="a")] A }"#)?;
+    assert_eq!(ordinary, Vec::<String>::new());
+    let generated = schema_constants(
+      r#"#[schema(key)] enum Mode {
+      #[words(key="a", label="Same")] A,
+      #[words(key="b", label="Same")] B,
+    }"#,
+    )?;
+    assert_eq!(generated, ["SCHEMA_VARIANTS", "SCHEMA"]);
+    let multiple = schema_constants(
+      r#"#[schema(key, profile)] enum Mode {
+      #[words(key="a", profile="South")] A,
+      #[words(key="b", profile="East")] B,
+    }"#,
+    )?;
+    assert_eq!(
+      multiple,
+      [
+        "KEY_SCHEMA_VARIANTS",
+        "KEY_SCHEMA",
+        "PROFILE_SCHEMA_VARIANTS",
+        "PROFILE_SCHEMA"
+      ]
+    );
+
+    for (source, reason) in [
+      (
+        r#"#[schema(missing)] enum Mode { #[words(key="a")] A }"#,
+        "defined on every variant",
+      ),
+      (
+        r#"#[schema(key)] enum Mode { #[words(key="a")] A, #[words(key="a")] B }"#,
+        "duplicate schema spelling",
+      ),
+      (
+        r#"#[schema(key)] #[schema(key)] enum Mode { #[words(key="a")] A }"#,
+        "list schema columns in one attribute",
+      ),
+      (
+        r#"#[schema(key, key)] enum Mode { #[words(key="a")] A }"#,
+        "duplicate schema column",
+      ),
+      (
+        r#"#[schema(key, label)] enum Mode {
+          #[words(key="a", label="Same")] A, #[words(key="b", label="Same")] B
+        }"#,
+        "duplicate schema spelling",
+      ),
+    ] {
+      let outcome = expand(source);
+
+      match outcome {
+        Err(fault) => assert!(fault.to_string().contains(reason), "{fault}"),
+        Ok(written) => return Err(Error::new(proc_macro2::Span::call_site(), written)),
+      }
+    }
+
+    Ok(())
   }
 
   #[test]

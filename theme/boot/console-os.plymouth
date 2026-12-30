@@ -1,0 +1,29 @@
+[Plymouth Theme]
+Name=Console OS
+Description=Full-screen Console OS artwork with the standard Plymouth unlock prompt
+ModuleName=two-step
+
+[two-step]
+ImageDir=/usr/share/plymouth/themes/console-os
+BackgroundStartColor=0x000000
+BackgroundEndColor=0x000000
+ScaleBackgroundImage=true
+DialogHorizontalAlignment=.5
+DialogVerticalAlignment=.81
+TitleHorizontalAlignment=.5
+TitleVerticalAlignment=.81
+HorizontalAlignment=.5
+VerticalAlignment=.85
+Transition=none
+
+[boot-up]
+UseAnimation=false
+UseEndAnimation=false
+
+[shutdown]
+UseAnimation=false
+UseEndAnimation=false
+
+[reboot]
+UseAnimation=false
+UseEndAnimation=false

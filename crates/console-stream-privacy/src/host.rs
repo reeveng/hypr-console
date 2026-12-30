@@ -2,7 +2,7 @@
 
 use std::io;
 use std::process::Stdio;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_bus::connection::{Connector, LocalBus};
 use console_core_atomic_writes::Writer;

@@ -1,0 +1,26 @@
+[package]
+name = "console-browser-site-isolation"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "console_browser_site_isolation"
+path = "src/lib.rs"
+
+[dependencies]
+console-core-arithmetic.workspace = true
+console-core-computer-concepts.workspace = true
+console-core-failures.workspace = true
+console-core-geometry.workspace = true
+console-core-iteration.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-uniform-resource-locators = { path = "../console-core-uniform-resource-locators", default-features = false, features = ["alloc"] }
+console-core-web-engine.workspace = true
+console-kernel = { path = "../console-kernel" }
+
+[lints]
+workspace = true

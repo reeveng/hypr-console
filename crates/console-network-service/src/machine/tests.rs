@@ -1,6 +1,6 @@
 use super::*;
 
-type Network = NetworkMachine<()>;
+type Network = NetworkMachine<(), ()>;
 
 #[test]
 fn draining_checks_for_shutdown_between_packets() {
@@ -30,7 +30,7 @@ fn draining_checks_for_shutdown_between_packets() {
     next.state,
     Reply::Observed(Observation::Shutdown, Completions::Both),
   );
-  assert_eq!(stopped.state, State::Stopped(Ok(())));
+  assert_eq!(stopped.state, State::Stopped(Ok(ServiceStop::Shutdown)));
   assert_eq!(stopped.effect, None);
 }
 
@@ -80,12 +80,13 @@ fn a_full_transmit_buffer_suppresses_only_due_deadlines() {
     (SocketPollOutcome::SocketStateChanged, now, Some(now)),
     (SocketPollOutcome::None, now, Some(now)),
   ] {
-    let sending = State::Transmitting {
+    let active = State::Processing {
       observed_at: now,
       receive: ReceiveWork::WaitForDevice,
-      application: ApplicationWork::Drained,
     };
-    let Ok(poll) = Network::handle(sending, Reply::Transmitted(outcome));
+    let Ok(sending) = Network::handle(active, Reply::Processed(ApplicationWork::Drained));
+    assert_eq!(sending.effect, Some(Effect::Transmit(now)));
+    let Ok(poll) = Network::handle(sending.state, Reply::Transmitted(outcome));
     assert_eq!(poll.effect, Some(Effect::PollDeadline(now)));
     let Ok(next) = Network::handle(poll.state, Reply::Deadline(Some(deadline)));
     assert_eq!(next.effect, Some(Effect::Wait(Wait::Until(expected))));
@@ -101,10 +102,44 @@ fn a_failure_stops_work_and_late_replies_cannot_restart_it() {
     State::Stopped(Err(ServiceError::UnexpectedCompletion))
   );
   assert_eq!(wrong.effect, None);
-  let Ok(failed) = Network::handle(State::Receiving(Instant::ZERO), Reply::Failed(()));
+  let Ok(failed) = Network::handle(
+    State::Receiving(Instant::ZERO),
+    Reply::Failed(ServiceError::Host(())),
+  );
   assert_eq!(failed.state, State::Stopped(Err(ServiceError::Host(()))));
   assert_eq!(failed.effect, None);
   let Ok(late) = Network::handle(failed.state, Reply::Received(ReceivePollOutcome::None));
   assert_eq!(late.state, State::Stopped(Err(ServiceError::Host(()))));
   assert_eq!(late.effect, None);
+}
+
+#[test]
+fn a_failed_transmission_discards_the_pending_deadline_poll() {
+  let active = State::Processing {
+    observed_at: Instant::ZERO,
+    receive: ReceiveWork::WaitForDevice,
+  };
+  let Ok(sending) = Network::handle(active, Reply::Processed(ApplicationWork::Drained));
+  let Ok(failed) = Network::handle(sending.state, Reply::Failed(ServiceError::Host(())));
+  assert_eq!(failed.effect, None);
+  let Ok(late) = Network::handle(failed.state, Reply::Transmitted(SocketPollOutcome::None));
+  assert_eq!(late.state, State::Stopped(Err(ServiceError::Host(()))));
+  assert_eq!(late.effect, None);
+}
+
+#[test]
+fn a_final_drain_consumes_no_more_application_or_socket_work() {
+  let active = State::Processing {
+    observed_at: Instant::ZERO,
+    receive: ReceiveWork::Drain,
+  };
+  let Ok(last) = Network::handle(active, Reply::Processed(ApplicationWork::Finished));
+  assert_eq!(last.state, State::Draining);
+  assert_eq!(last.effect, Some(Effect::Drain));
+  let Ok(done) = Network::handle(last.state, Reply::Drained);
+  assert_eq!(done.state, State::Stopped(Ok(ServiceStop::Drained)));
+  assert_eq!(done.effect, None);
+  let Ok(stale) = Network::handle(done.state, Reply::Processed(ApplicationWork::MorePending));
+  assert_eq!(stale.state, State::Stopped(Ok(ServiceStop::Drained)));
+  assert_eq!(stale.effect, None);
 }

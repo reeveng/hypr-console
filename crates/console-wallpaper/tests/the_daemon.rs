@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_core_state_machine::Machine;
+use console_core_state_machine::MultiEffectMachine;
 use console_location::{Coordinates, Latitude, Longitude};
 use console_program_contract::{
   Answer, Change, Command, Effect, Event, EventGroup, Exit, ExitStatus, Fork, JobId, JobOwner,
@@ -428,7 +428,7 @@ fn a_pinned_picture_can_be_put_up_once_without_a_forecast() -> Result<(), Failur
 }
 
 #[test]
-fn an_imported_picture_can_be_pinned_without_a_catalog_entry() -> Result<(), Failure> {
+fn an_imported_picture_can_be_pinned_without_a_catalogue_entry() -> Result<(), Failure> {
   let mut expected = vec![custom(
     WallpaperEffect::Observe,
     WallpaperEvent::Observed(Observation {
@@ -656,6 +656,154 @@ fn live_scene_changes_retry_and_follow_the_latest_selection() -> Result<(), Fail
 
   assert_eq!(finished.exit, Exit::Success);
   simulation.finish()?;
+
+  Ok(())
+}
+
+#[test]
+fn shutdown_revokes_both_children_and_unsubscribes_each_timer_once() {
+  let input = Input {
+    going: Going::KeepGoing,
+    pictures: &[],
+    rule_directory: None,
+  };
+  let Ok(initial) = Sun::initial_transition(&input, None);
+  let Ok(opening) = scene_reading(0, Some("/scenes/sea"));
+  let Ok(first) = Sun::transition(initial.state, Event::Custom(opening));
+  let look = Timer {
+    name: "wallpaper look",
+    interval: Duration::from_secs(300),
+  };
+  assert_eq!(
+    first.effects,
+    [
+      Effect::Custom(WallpaperEffect::ChangeScene {
+        id: JobId(1),
+        action: SceneAction::Start
+      }),
+      Effect::Subscribe(Subscription::Timer(look)),
+    ]
+  );
+  let Ok(selection) = scene_reading(1, None);
+  let Ok(queued) = Sun::transition(first.state, Event::Custom(selection));
+  let rain = WallpaperEvent::Weather(Some(Weather::Rain));
+  let Ok(observed) = Sun::transition(queued.state, Event::Custom(rain));
+  let weather = Timer {
+    name: "wallpaper weather",
+    interval: Duration::from_secs(1200),
+  };
+  assert_eq!(
+    observed.effects,
+    [
+      Effect::Custom(WallpaperEffect::PublishWeather(Weather::Rain)),
+      Effect::Subscribe(Subscription::Once(weather)),
+      Effect::Custom(WallpaperEffect::Observe),
+    ]
+  );
+
+  let Ok(stopped) = Sun::transition(observed.state, Event::Stopping);
+  assert_eq!(
+    stopped.effects,
+    [
+      Effect::Unsubscribe(COMPOSITOR),
+      Effect::Unsubscribe(Subscription::Timer(look)),
+      Effect::Unsubscribe(Subscription::Once(weather)),
+    ]
+  );
+  let Ok(late) = late_events(look, weather);
+  let mut state = stopped.state;
+
+  for event in late {
+    let Ok(step) = Sun::transition(state, event);
+    assert!(step.effects.is_empty());
+    assert_eq!(step.state.weather, Some(Weather::Rain));
+    state = step.state;
+  }
+}
+
+fn late_events(look: Timer, weather: Timer) -> Result<[Event<WallpaperEvent>; 7], Never> {
+  let Ok(late) = scene_reading(2, Some("/scenes/forest"));
+
+  Ok([
+    Event::Custom(WallpaperEvent::SceneChanged {
+      id: JobId(1),
+      outcome: SceneOutcome::Applied,
+    }),
+    Event::Custom(WallpaperEvent::Weather(Some(Weather::Snow))),
+    Event::Tick(look, Duration::from_secs(300)),
+    Event::Tick(weather, Duration::from_secs(1200)),
+    Event::Custom(late),
+    Event::Custom(WallpaperEvent::Reconnected),
+    Event::Stopping,
+  ])
+}
+
+#[test]
+fn scene_and_forecast_replies_with_the_same_number_are_independent() -> Result<(), Failure> {
+  let input = Input {
+    going: Going::KeepGoing,
+    pictures: &[],
+    rule_directory: None,
+  };
+  let Ok(start) = Sun::initial_transition(&input, None);
+  let Ok(sea) = scene_reading(0, Some("/scenes/sea"));
+  let Ok(forest) = scene_reading(1, Some("/scenes/forest"));
+  let Ok(first) = Sun::transition(start.state, Event::Custom(sea));
+  let Ok(queued) = Sun::transition(first.state, Event::Custom(forest));
+  let Ok(active) = Sun::transition(
+    queued.state,
+    Event::Custom(WallpaperEvent::WeatherLocation(AT)),
+  );
+  let Ok((fetch, answer)) = attempt(1, Duration::ZERO, ExitStatus::Success);
+  assert_eq!(active.effects, [fetch.effect]);
+
+  let scenes = [
+    (
+      Event::Custom(WallpaperEvent::SceneChanged {
+        id: JobId(1),
+        outcome: SceneOutcome::Applied,
+      }),
+      vec![Effect::Custom(WallpaperEffect::ChangeScene {
+        id: JobId(2),
+        action: SceneAction::Restart,
+      })],
+    ),
+    (
+      Event::Custom(WallpaperEvent::SceneChanged {
+        id: JobId(2),
+        outcome: SceneOutcome::Applied,
+      }),
+      Vec::new(),
+    ),
+  ];
+  let forecast = [
+    (
+      Event::Replied(answer.clone()),
+      vec![Effect::Custom(WallpaperEffect::ReadWeather(answer))],
+    ),
+    (
+      Event::Custom(WallpaperEvent::Weather(None)),
+      vec![
+        Effect::Subscribe(Subscription::Once(Timer {
+          name: "wallpaper weather",
+          interval: Duration::from_secs(60),
+        })),
+        Effect::Custom(WallpaperEffect::Observe),
+      ],
+    ),
+  ];
+  let schedules = console_core_state_machine::interleavings(&[&scenes, &forecast], 6)?;
+  assert_eq!(schedules.len(), 6);
+
+  for schedule in schedules {
+    let mut state = active.state.clone();
+
+    for (event, expected) in schedule {
+      let Ok(step) = Sun::transition(state, event);
+      assert_eq!(step.effects, expected);
+      state = step.state;
+    }
+  }
 
   Ok(())
 }

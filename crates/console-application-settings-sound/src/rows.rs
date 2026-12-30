@@ -530,7 +530,7 @@ pub(crate) fn sound_effects_with<P: Sound>(effects: SoundEffects) -> Result<Row,
     showing.refresh();
   });
 
-  turned("Sound Effects", state, turning)
+  turned(SoundEffects::SWITCH.label, state, turning)
 }
 
 #[cfg(test)]

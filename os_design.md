@@ -1,14 +1,23 @@
 # A machine model for cheap execution objects
 
-A design note, not a proposal to build anything yet. It records what a
-conversation converged on, so the settled parts stop being re-argued and the
-unsettled parts can be measured.
+The [kernel security laws](#kernel-security-laws) and
+[service guarantees](os_contracts.md#guarantees-for-every-transition)
+are requirements for applications, operating system services and the kernel
+itself. The next native milestone is
+[protection-domain separation](#native-protection-domain-separation).
+The mechanisms and experiments below describe how far the implementation
+meets them and which questions remain open.
 
 Start with the [Console service contracts](os_contracts.md) for what a
 program can ask of any backend, including how paired computers share
 [files](os_contracts.md#one-library-across-computers) and
 [work](os_contracts.md#work-that-outlives-the-requesting-computer).
 This note asks what the machine underneath must guarantee.
+
+**Application goal.** Implement a recurring decision once and let every
+interface that needs it use the same rule.
+[Shared application behaviour](#shared-application-behaviour) gives the
+examples and checks.
 
 ## The question
 
@@ -45,9 +54,9 @@ objections to a workload no one chose.
   the model, and it will be slow.
 - **Not "BEAM implemented by the kernel."** The kernel supplies mechanism. The
   runtime supplies actor semantics. Collapsing the two was the original mistake.
-- **Device recovery is out of scope.** The model can restart an execution
-  context. It cannot restore a device that was mid-transaction. That requires a
-  per-device recovery protocol which the machine model neither provides nor can.
+- **Generic device restoration.** Each driver supplies its recovery protocol.
+  The kernel keeps the old owner's resources charged and isolated until
+  the driver establishes that outstanding access has stopped.
 
 ## Invariants
 
@@ -63,9 +72,11 @@ entitles a context to *address* a resource, never to *consume* an unbounded
 quantity of it. Confinement and exhaustion are different threats and are
 answered by different mechanisms; neither substitutes for the other.
 
-**I3 — Isolation is the default; sharing is an explicit operation.** Every
-sharing relationship has a named grantor, a recorded derivation, and an
-attenuation. Two contexts that were never explicitly joined share nothing.
+**I3 — One service owns each mutable object.** Another service cannot retain
+a readable or writable alias while the owner can change those bytes. Grant
+a specific operation, send an independent snapshot or move exclusive
+ownership. Each grant has a named issuer, a recorded derivation and a limit
+on the rights delegated. See [service state and data movement](#service-state-and-data-movement).
 
 **I4 — Every in-flight message has exactly one accountable owner at every
 instant.** Ownership transfers at a defined point, and there is no interval in
@@ -103,7 +114,115 @@ decorative.
 capability churn implies revocation churn. Its cost is budgeted like any other
 frequent operation, not treated as an exceptional path.
 
+## Service state and data movement
+
+Design a service around the state it owns. Give the caller a typed command
+and a typed outcome. The owning service validates input against its schema
+and decides the transition. An editor can request a change to a document.
+It cannot write the filesystem's pending transaction or the driver's queue.
+
+| Need | Contract | What crosses the boundary |
+| --- | --- | --- |
+| The caller needs a result | Ask the owner to perform the operation | Bounded command and reply |
+| Both peers need independent values | Copy a snapshot and validate the private copy | Bounded bytes, charged to the appropriate owner on each side |
+| Only the recipient needs a large mutable object | Transfer exclusive ownership once the backend can prove withdrawal | A fresh grant, with no remaining source access |
+
+Prefer the first row. Keep process memory private. Share schema definitions
+and implementation code. Validate the exact bytes that will be used. A
+read-only mapping on one side leaves a race if another party or a device
+can still write. Existing shared mappings and benchmark queues are
+experiments with separate obligations. They do not qualify as private
+service state.
+
+A protected move needs a defined transfer point. Before acceptance, refusal
+leaves the sender's access and charges intact. During withdrawal the current
+owner pays for inaccessible pages. Block new accesses, retire every old CPU
+and device mapping and wait for authenticated invalidation and drain
+acknowledgements for this generation. Only then may a single transition
+transfer the charge and grant the receiver access to the authorized bytes.
+If evidence is late, return a bounded failure and quarantine the pages under
+the current charge. Reject stale acknowledgements. Erase unrelated data
+before exposure and clear pages before reuse for a different object.
+
+The backend chooses how to enforce these rules. Direct delivery must preserve
+the same authenticated principals, private memory, operation, ordering,
+revocation, credit and terminal outcome as queued delivery. A CPU privilege
+level alone cannot establish those properties. Keep the existing protection
+domains until an alternative passes the same tests and its implementation
+can be related to the verified model.
+
+The [ownership measurements](crates/console-operating-system-consoleos/isolation.md#when-does-a-private-copy-pay-for-itself)
+explain the order of work. For a one-byte change in a 64 KiB object, two
+local copies took 2.54 µs per round trip. A command to the owner took
+0.15 µs. A Rust move within one process also took 0.15 µs. This leaves the
+cost of cross-process page retirement unmeasured.
+
+After binding the endpoints, a pinned `just kernel-ipc-benchmark tcg` run
+measured 27.05 µs for direct delivery between private processes and
+36.47 µs queued. The control handoffs took 17.52 µs with a shared address
+space and 17.54 µs with private address spaces. These medians of seven
+trial means measure emulated packet exchanges. Both routes used the
+supervisor. Document writes were verified separately in `just kernel-session`.
+Remeasure on hardware before attributing any cost to privilege changes.
+
+The first implementation applies this rule to document commands. Keep
+the queued read revocation point, compare the direct and queued write
+transitions, then extend the checks to other service pairs. Defer a general
+page transfer API until withdrawal and failure recovery work on the target
+hardware.
+
 ## Kernel security laws
+
+**Every effect must be authorized. Every resource must have an accountable
+owner. Every operation must have a bounded lifetime and cost. Every state
+transition must preserve these guarantees, including during failure and
+recovery.**
+
+> **Privilege must be justified by necessity.** Every responsibility that
+> can be safely implemented outside the kernel should execute in an
+> independently isolated and accountable protection domain.
+
+> **Dependencies must be minimal and explicit.** Each operation must
+> declare only the capabilities it directly requires. The provider owns
+> its implementation dependencies. Supplying one capability must never
+> implicitly supply unrelated authority.
+
+The kernel is a program subject to the same six guarantees as any
+application. Its special responsibility is to enforce the boundaries that
+other programs rely on. For each operation retained in the kernel, name the
+invariant that a less privileged implementation could violate and explain
+why a narrower capability would be insufficient. Apply that test to existing
+code and dependencies as well as additions.
+
+For example, the kernel must control page table updates to prevent a
+process from mapping another process's private pages. It has no need to
+interpret a filesystem record to enforce that rule. An internal worker
+that retires a mapping after the caller exits can act only on the recorded
+mapping under teardown. Its work needs a budget and a deadline. If the
+deadline expires, report failure and keep the pages isolated and charged
+until they are safe to reuse.
+
+Keep the code trusted by the whole machine small. The kernel checks grants,
+isolates memory, accounts for resources, schedules work and mediates IPC.
+Applications and services interpret JPEG, PDF, filesystem formats and video
+codecs. They negotiate HTTP and decide Bluetooth pairing. A malformed file
+should fail in its reader's budget and protection domain. A device grant
+permits only the specified transfers, regardless of the format of the bytes.
+
+The [architecture checks](crates/console-architecture/tests/dependency_ownership.rs)
+review the kernel's transitive runtime packages and check the firmware's
+separate dependency graph. The [browser walkthrough](crates/console-browser-site-isolation/src/walkthrough.rs)
+runs on the host. The firmware preview presents the frame produced by the
+user task. The kernel transports opaque request and operation identifiers.
+ConsoleOS owns document review, publication, file versions, program admission
+and software generations. The network service owns connection admission and
+the isolated LAN protocols.
+
+The firmware still links the network service and the durable storage
+provider into its privileged image. The storage task runs in ring 3. The
+supervisor still invokes the publication provider and drives the disk.
+These privileged paths remain open work for the
+[next milestone](#native-protection-domain-separation).
 
 For every admitted boot state and every sequence of requests, interrupts,
 and completions allowed by the threat model, the kernel's observable effects
@@ -181,6 +300,11 @@ composition. The native scheduling milestone supplies the evidence below.
   runnable context waits. State the bound in dispatches and specify the
   preemption and interrupt assumptions needed to turn it into elapsed time.
   Charge work such as revocation slices to a declared budget.
+- Bound each turn's work and the whole operation, including retries, waiting
+  and cleanup. State the unit and the enforcing mechanism for each bound.
+  A deadline needs a driver that can wake independently of the provider.
+  A timeout ends permission to deliver a result. Resources still reachable
+  by a device remain charged and quarantined until safe retirement.
 
 ### Confidentiality
 
@@ -422,7 +546,23 @@ The kernel event primitives commit state, effect slots, and effect credits
 together. A full queue returns the incoming event to its producer. Input
 edges stay ordered. Only a newer pointer snapshot for the same device can
 replace the snapshot at the tail. Each completion matches a pending operation
-ID, target, generation, and trusted source before returning its charge.
+ID, target, grant ID, generation and trusted source before returning its charge.
+
+The [event slot](crates/console-kernel/src/events.rs) admits one operation
+against a dedicated byte allowance. The supervisor supplies a fresh grant
+ID, owner, operation, target, responder and maximum lifetime in ticks.
+The driver supplies authenticated identities, computes the reservation and
+arms the deadline against a monotonic clock. Admission rejects an overflowing
+deadline. At the deadline expiry wins even if a reply arrives first.
+The [settlement machine](crates/console-kernel/src/events/settlement.rs)
+checks the sender and correlation before considering a reply or cancellation,
+even after the deadline. It returns the recorded charge once on cancellation,
+expiry, revocation or completion. This charge covers the pending request.
+A driver must account separately
+for any work or memory that can survive it. The
+[event proofs](crates/console-kernel/proofs/events.rs) check the slot under
+these assumptions. The [ConsoleOS tests](crates/console-operating-system-consoleos/tests/event_grants.rs)
+exercise refusal, expiry and replacement through the provider interface.
 
 The filesystem recovery model persists a complete copy-on-write root before
 publishing its durable selector. The file-ID counter is part of the committed
@@ -454,6 +594,53 @@ means. The runtime owns execution, wakeups and delivery.
 | Persistence | Advance the saved position only after the write succeeds. | What to save and which changes justify a write |
 | Recovery | Represent rejection, timeout, cancellation and failure explicitly. | Whether repeating an effect is safe and how much retry budget it gets |
 
+The [program driver](crates/console-program-runtime/src/execution.rs) opens
+a job scope before platform startup. Even partial startup goes through
+cleanup. A cleanup failure retains the original exit or failure. The
+[admission machine](crates/console-program-runtime/src/execution/admission.rs)
+checks each turn, clock reading, effect batch and wake against the caller's
+limits. A rejected batch dispatches no effects. The
+[wait machine](crates/console-program-runtime/src/execution/waits.rs)
+indexes subscriptions by timer and deadline. It chooses the next tick,
+receive deadline or disconnection from the same observations on Linux and
+in simulation. Repeating timers advance from the observed wake time so a
+delayed program skips missed intervals.
+
+Initialization replies precede the opening event. After opening, the
+[rotation machine](crates/console-program-runtime/src/execution/rotation.rs)
+checks the platform inbox and the clock after 32 consecutive turns with
+ordinary replies queued. The probes take separate turns and never wait for
+input or advance simulated time. An empty probe delivers the next queued
+reply on the same turn. Timer callbacks share the queue budget and run in
+order before their tick. Long batches still yield to input. A second timer
+waits until that batch ends. An empty queue restores the usual deadline
+ordering, including when input arrives exactly at the deadline.
+
+On Linux the [pool reader](crates/console-operating-system-linux-events/src/subscription/reader.rs)
+offers each message directly to the program's bounded inbox. The first
+subscription starts the reader. A full inbox leaves one event with the reader
+until delivery succeeds or the owner stops it. A reconnect notification
+uses the same path and precedes replay. The
+[workspace watch](crates/console-events-client/src/ipc/watch.rs) scopes
+its handshake and follow protocol to a single socket and waits for
+publication before reading another update.
+
+The [Linux fork supervisor](crates/console-operating-system-linux-process-supervision/src/forks/lifecycle.rs)
+checks for exit through the process descriptor, stops the group while the
+leader still reserves its ID, then reaps the leader. A failed reap retries
+only that step. Losing ownership ends permission to signal. A busy program
+can accept the reply while its sender exits. The driver holds at most one
+such worker handle until it can join or the program shuts down.
+
+On ConsoleOS the [supervisor](crates/console-operating-system-consoleos-process-supervision/src/lib.rs)
+acquires a context when the invocation runs, checks the executable and
+settles that context on admission failure, dispatch failure or success.
+The [child pipe](crates/console-operating-system-consoleos-process-supervision/src/pipe.rs)
+keeps the parent's channel and process handles through the phases that need
+them. A proposed transition commits after its kernel operation succeeds.
+A failed kill leaves the child running. A completed child can still have
+buffered packets, so the parent drains the channel before joining once.
+
 [Worker lifecycle and ownership](crates/console-concurrency/src/host/lifecycle.rs)
 share a boundary. The owner holds the only sender and the handles for every
 worker it started. Closing admission drops the sender before any join. A
@@ -461,6 +648,14 @@ failed pool start takes the same path and joins every acquired worker, even
 if a join fails. A successful picture pool transfers the sender to the
 decoder and detaches the workers. The bounded work queue can drain or
 explicitly discard queued work.
+
+The [actor mailbox](crates/console-actor/src/mailbox.rs) dispatches one
+request at a time and saves at an idle boundary. Shutdown releases queued
+reply ports before the final save. The [panel service](crates/console-panel-service/src/connection/reservation.rs)
+keeps one Wayland connection attempt running and at most one replacement
+queued. Each attempt sends its connection and prepared frames together.
+Replacement and shutdown revoke the old reply port before accepting any
+further result. Shutdown limits the wait for a blocked display call.
 
 The browser and Files share an
 [observation](crates/console-core-state-machine/src/observation.rs). A
@@ -512,6 +707,156 @@ Write down the state, event, next state and effects for success, failure and
 ignored events. Replay those traces against the shared owner. Test each driver
 at the boundary where work is submitted and replies arrive. A migration is
 complete when the old flags, counters and duplicate transition rules are gone.
+
+### Shared application behaviour
+
+Keep three questions separate when passing data between interfaces.
+
+- **Which item?** Give each independently addressable object a stable typed
+  ID in its owner's namespace. A selection follows that ID through a sort.
+- **Which attempt?** Give each request a fresh ID, even on retry. Carry it
+  through the effect and its reply.
+- **Which version?** A revision identifies the data that the search examined.
+
+Let a panel, a command line and an automated test send the same typed
+requests. Compose the application's top-level effects from the operations
+it uses. The shared machine decides when to ask for work and which replies
+to accept. The application maps those decisions to its
+[program effects](crates/console-program-contract/src/effect.rs), declares
+the services they need and supplies the driver that runs them.
+
+| Behaviour | Share across interfaces | Leave with the application |
+| --- | --- | --- |
+| Search, filter and sort | Text matching, predicates and ordering | Searchable fields, ranking and how to query the source |
+| Selection and actions | Track selected IDs and resolve action targets | Which actions apply and what they do |
+| Editing and saving | Track pending and confirmed revisions | Validation, conflict resolution and storage |
+| Background work | Admit, replace, cancel and complete requests | Which jobs can be replaced and how to stop a worker |
+
+Use a pure function for a filter that can answer immediately. When work spans
+requests, compose the [existing machines](crates/console-core-state-machine/README.md)
+for the decisions that persist. For example, a deadline decides when a search
+can start. A separate decision determines whether its reply still counts.
+
+#### Replacing a search
+
+When a second search replaces the first, only the second can publish new
+rows, even if both searches used the same words. Each attempt can publish
+several updates and settle once.
+
+[Launcher](crates/console-launcher/src/search.rs) tracks each provider and
+[Downloads](crates/console-application-downloads/src/standing.rs) tracks each
+tab. Both keep the pending request in a
+[`LatestOperation`](crates/console-core-operation-slots/src/lib.rs).
+Starting a replacement revokes the old attempt. Only the first matching
+reply can take the pending request. Clearing the search preserves the
+generation counter so retyping the same word cannot revive a late reply.
+Launcher still decides when a provider revision requires a new search.
+Downloads still interrupts and reaps the old worker.
+
+Replay these steps for one provider or tab. A and B have identical query
+text and distinct attempt IDs. Run the trace with both success and failure
+replies.
+
+| Request | Pending afterwards | Observable effect |
+| --- | --- | --- |
+| Start A | A | Request work for A |
+| Replace A with B | B | Request work for B |
+| A replies | B | No change to results, errors or cache |
+| B replies | None | Deliver B's outcome once |
+| B replies again | None | No further delivery |
+| A reports a late failure | None | Keep B's outcome and leave the cache untouched |
+
+In a separate run, cancel B before either reply arrives. Neither may publish.
+Repeat with a second tab or provider active. Its pending request must survive
+every step, even if the two owners issued the same local number.
+
+To verify the shared rule, follow both reply handlers to `LatestOperation::take`.
+The [Launcher tests](crates/console-launcher/src/search.rs) and
+[Downloads tests](crates/console-application-downloads/tests/the_async_searches.rs)
+replay the transitions without workers or sleeps. Run
+`cargo test -p console-core-operation-slots -p console-launcher -p console-application-downloads`.
+
+#### Showing progress during a search
+
+A pull from [a machine stream](crates/console-core-effect-stream/src/machine.rs)
+executes at most one requested effect. While work remains, a projection
+selects what to send to the view. The consumer can stop before another
+effect runs. A settled machine transfers its final state once. Keep the
+stream to resume after a frame budget expires, or drop it to cancel.
+
+[Files](crates/console-application-files/src/looking.rs) reads up to 16
+folders per batch, 600 folders per attempt and 120 matches per tab. The
+worker sends the new suffix in breadth-first order. The tab checks both
+the ticket and the offset. Empty batches check the ticket without asking
+for a redraw. Navigation, editing, mount changes and invalidation revoke
+the search. A worker can finish its current filesystem batch, but a stale
+reply cannot request a refresh. The reader joins the worker at teardown.
+
+[Launcher](crates/console-launcher/src/search/paths.rs) examines up to
+2,048 index entries per turn. Its cursor carries the index revision and
+last path. A better match can displace an earlier one, so each preview
+replaces that provider's ranked sections. The two heaps retain at most
+12 files and 12 folders. A changed revision stops the scan. Reading the
+new revision requests a fresh attempt. A preview never settles the ticket
+or enters the completed cache.
+
+Run `cargo test -p console-core-effect-stream -p console-actor -p console-launcher -p console-application-files`
+to exercise the driver, redraw, replacement and cancellation paths.
+
+#### Waiting for a busy worker
+
+[Software Store search](crates/console-application-software-store/src/search.rs)
+and [inventory reads](crates/console-application-software-store/src/maintenance.rs)
+use a `SerialOperation` when the previous worker must finish before the next
+one can start. It uses the same `OperationSlot::remove` check as
+`LatestOperation`. A superseded worker loses permission to publish immediately.
+Its first matching reply releases the slot. A duplicate cannot release a
+replacement.
+
+To check this, disable a package source during a search and enable it again
+with the same query. The old reply cannot change the rows or show an error.
+The replacement waits for the worker and any remaining debounce time. Other
+sources keep running. For inventory, completing a package change supersedes
+a pending read and its reply starts one fresh read.
+
+The [package size panel](crates/console-application-software-store/src/footprint.rs)
+uses a separate `SerialOperation` for estimates and installed sizes. Closing
+the panel or changing the selection revokes the pending read. Reopening the
+same package waits for that worker to finish and requests a fresh size.
+An installed size can still start while an estimate finishes.
+
+Run `cargo test -p console-core-operation-slots -p console-application-software-store`.
+
+#### Copy and reader mode in the browser
+
+Each [browser tab](crates/console-application-browser/src/native.rs) has a
+slot for the selection and a slot for the article. The renderer returns the
+request kind and generation. `OperationSlot::replace_with` and
+`OperationSlot::remove` give both the same replacement and delivery checks
+as search. Copy can hold accepted text until the end of the renderer batch.
+Changing reader mode while an article is pending updates how to display it.
+
+Start a copy and an article request on the same tab. Both can have number
+one. Deliver them in either order and repeat each reply. Only the copy can
+supply clipboard text, and only the article can open reader mode. Leaving
+the page revokes both requests.
+Run `cargo test -p console-application-browser native::tests`.
+
+#### Filtering packages
+
+The [package catalogue](crates/console-package-manager/src/catalogue.rs)
+owns `PackageFilter`. Each whitespace-separated word must occur somewhere in
+the package identifier, title or description. It uses the same literal,
+case-insensitive [text search](crates/console-core-search/src/lib.rs) for
+precomputed entries and for packages supplied directly by
+[Installed](crates/console-application-software-store/src/main.rs) and
+[Suggestions](crates/console-application-software-store/src/catalogue.rs).
+
+Try `MIX obs-stu` against OBS Studio. The description supplies one word and
+the identifier supplies the other. Adding an absent word excludes the row.
+A blank filter shows all installed packages. A blank catalogue search asks
+for no results. Run
+`cargo test -p console-package-manager --features catalogue -p console-application-software-store`.
 
 ### Storage checks
 
@@ -758,13 +1103,31 @@ keeps its oldest message inside the endpoint and still indexes additional
 messages for revocation in transit. A 24-byte packet without handles needs
 no queue-node or payload allocation when it is the only queued message.
 Packet reads use the same permission and budget checks as ordinary reads.
-For a plain blocking call, a peer already waiting can receive the packet
-directly in its saved registers. The kernel checks the live pair of
-capabilities, the empty queue, and whether the sender could afford the queued
-packet. It applies the same request and receipt transitions without retaining
-a queue charge. Round-robin still selects the next task. Document operations,
-asynchronous submissions, and any request with an older queued packet go
-through the queue.
+For a blocking call, a waiting peer can receive a plain command or an
+approved write directly in its saved registers. A matching waiting client
+can receive the reply directly after the usual publication checks.
+Asynchronous submissions queue. Approved reads always queue so that the
+client can revoke a read before the service claims it. Round-robin still
+selects the next task.
+
+The [document transport](crates/console-operating-system-consoleos-interprocess-communication/src/storage/transport.rs)
+owns one fixed endpoint pair and one request window. It checks both peers,
+rights and capacity before dispatch. Direct delivery retains no queue charge.
+An older packet in this dedicated single-request path causes refusal without
+consuming that packet or committing a new reservation. The receiver must
+match the active endpoint. Claiming an approval rechecks the kernel route.
+A reply must name the received request and operation. Replacement follows
+server exit and requires a fresh client endpoint and a newer server process.
+It keeps retired request numbers and any unclaimed receipt. The supervisor
+owns endpoint teardown and drives cancellation or exit within its dispatch
+budget.
+
+The [channel proofs](crates/console-operating-system-consoleos-interprocess-communication/proofs/publication.rs)
+compare the proposed direct write state to receipt of the identical queued
+command and check that a waiting reader still permits withdrawal. The
+[transport tests](crates/console-operating-system-unified-extensible-firmware-interface/tests/the_storage_channel.rs)
+exercise real handle tables, refusal without new charges, peer replacement
+and closing an endpoint between delivery and use.
 
 The scheduler acquires the processor-control restrictions once, alongside the
 timer effect. Global page translations, user segment-base writes, and extended
@@ -828,7 +1191,12 @@ flushes it, then publishes the installed marker. The loader reads that image
 from disk and compares the executable bytes with the approved firmware copy.
 The [supervisor](crates/console-operating-system-unified-extensible-firmware-interface/src/userspace/scheduled/session.rs)
 admits the service and built-in ring-3 editor as separate programs through
-`console-kernel-programs`. Each has a single executable in its closure.
+`console-operating-system-consoleos-programs`. Each has a single executable in its closure.
+Admission consumes the administrative session when handing off to the
+[desktop role](crates/console-operating-system-consoleos-programs/src/lib.rs).
+This role can supervise admitted programs and mediate their documents.
+It cannot install or activate another generation. A supervisor that needs
+only the execution role also gives up access to settings.
 The supervisor seals the service executable and grants read and execute
 access to a fresh process for every launch. The data endpoint, publication
 grant and authority to replace that process remain separate.
@@ -838,15 +1206,16 @@ Run `just kernel-session interactive` to answer the
 on the trusted serial console over two boots. A valid document request
 requires the editor's live program context and a grant for the requested
 action on `Documents/report.txt`. The supervisor asks before reserving a
-channel credit. The [storage channel](crates/console-kernel/src/interprocess_communication/storage.rs)
-binds approval to the request number, operation and payload. The service
+channel credit. The [storage channel](crates/console-operating-system-consoleos-interprocess-communication/src/storage.rs)
+binds approval to the client process and its current endpoint as well
+as the request number, operation, access and payload. The service
 can claim it once after receipt. Settlement clears any unused approval.
 The editor exits on denial, and its grants end with it.
 
-The [publication effect](crates/console-kernel/src/document_store.rs)
+The [publication effect](crates/console-operating-system-consoleos-interprocess-communication/src/document_store.rs)
 opens one exclusive slot before each attempt. A fresh slot accepts one
 operation. Repeating the operation and bytes recovers the receipt. Another
-operation or body conflicts. [The provider](crates/console-operating-system-unified-extensible-firmware-interface/src/virtio_block/recovery/record.rs)
+operation or body conflicts. [The provider](crates/console-operating-system-consoleos/src/publication.rs)
 writes the body and receipt, flushes them, writes a selector with their
 checksum and flushes again. An unpublished body stays invisible. A lost
 flush reply requires another barrier before acknowledging recovered data.
@@ -896,6 +1265,8 @@ just kernel-session
 just kernel-task-scheduling
 cargo run -p console-kernel --example kernel-entry-audit -- target/kernel/task-scheduling/esp/EFI/BOOT/BOOTX64.EFI --scheduled
 cargo kani -p console-kernel --lib --harness interprocess_communication
+cargo kani -p console-operating-system-consoleos-interprocess-communication --lib
+cargo kani -p console-operating-system-consoleos-file-versions --lib --harness file_recovery
 cargo kani -p console-kernel --lib --harness interrupts
 cargo kani -p console-kernel --lib --harness scheduling
 ```
@@ -928,6 +1299,13 @@ QEMU user network with external forwarding disabled. A UDP socket sends a
 DHCP discovery packet. An offer is evidence of a round trip. The test
 neither requests a lease nor installs a route.
 
+The [frame exchange](crates/console-network-service/src/frames.rs) holds
+one Ethernet frame in each direction. The adapter owns the descriptors,
+DMA buffers and reset sequence. The protocol works on copies and owns
+socket state. Returning the transmit slot requires the current link
+generation and submission number. The final transmission drains within
+the existing poll budget before the service releases the link.
+
 1. Two client processes have independent channels to a service process.
    Both ask for the offered address using request 1. Reject a reply with
    the other client's ticket.
@@ -948,13 +1326,80 @@ The [replacement contract](os_contracts.md#replacing-a-service-with-clients-wait
 uses real kernel process records and capability checks. This boot drives
 those clients and the driver synchronously in kernel code. The processes
 do not execute separate ring-3 programs here. The test clock counts APIC
-ticks as logical milliseconds. The two DMA arenas stay reserved for the
-boot. Physical hardware still needs device-specific isolation, invalidation
+ticks as logical milliseconds. Each exchange gets 1,024 ticks and at most
+2,000,000 device samples across all waits, including immediate wakeups.
+A failed exchange retires the pending calls and checks the original client
+budget before returning. The two DMA arenas stay reserved for the boot. Physical hardware still needs device-specific isolation, invalidation
 and a calibrated clock. The [host tests](crates/console-operating-system-unified-extensible-firmware-interface/tests/the_network_restart.rs)
-also exercise stale offers, malformed completions and index wraparound.
+check the cleanup paths. The [protocol tests](crates/console-network-service/src/local_network/tests.rs)
+exercise stale offers, malformed DNS replies and transfer sizes. The [kernel ring tests](crates/console-kernel-paravirtual-devices/tests/the_network_rings.rs)
+cover malformed completions, index wraparound and transmit deadlines.
 The [supervisor](crates/console-operating-system-unified-extensible-firmware-interface/src/virtio_network/supervision.rs)
 runs with both a hardware adapter and a test transport that can fail reset
 or stall the replacement. Both failures must end the run.
+
+### Native protection-domain separation
+
+The next milestone for the capability-based microkernel is to save and
+reopen a document and complete a local network transfer in one native boot.
+Run the following four programs as independently scheduled ring-3 processes,
+separate from their clients and from one another. Give each a private
+address space, a process-local handle table, a share of its parent's budget
+and a bounded restart policy. Actors within a process can still share its
+protection domain.
+
+| Process | Responsibility | Authority at the boundary |
+| --- | --- | --- |
+| Filesystem service | Interpret the on-disk format, publish versions and recover receipts. | Accept scoped file requests and issue block requests over an endpoint restricted to its volume. |
+| Storage driver | Drive the block queue, flush writes and recover the controller. | Use only the assigned block device, its interrupts and granted DMA buffers. |
+| Network protocol service | Parse packets, maintain protocol state and enforce connection policy. | Accept scoped client requests and exchange frames over a bounded link endpoint. |
+| Network driver | Transmit and receive frames and recover the adapter. | Use only the assigned network device, its interrupts and granted DMA buffers. |
+
+Use the [native session](#a-native-session-with-an-installed-rust-service)
+as the first test. Move publication and recovery into the filesystem process
+and replace the supervisor's synchronous disk calls with IPC to the storage
+driver. Then run the [network replacement test](#replacing-a-network-service)
+across the protocol and driver processes. Neither path may fall back to
+executing provider code in the kernel. A process record or a separate Rust
+crate alone provides no fault containment.
+
+The [scheduled call interface](crates/console-operating-system-consoleos-interprocess-communication/src/system_call/wire.rs)
+currently carries document operations. The two process pairs still need
+bounded block and frame channels. Bind each submission to the issuing
+process, its endpoint, the device generation and a fresh request number.
+Reserve a slot before delivery and return it once on completion or safe
+withdrawal. The [native DMA experiment](crates/console-operating-system-unified-extensible-firmware-interface/src/amd_vi.rs)
+covers a USB controller. It provides no isolation evidence for either
+VirtIO device.
+
+The kernel enforces dispatch, address spaces, capabilities, IPC charges and
+device confinement. Before enabling bus mastering, establish and verify
+[DMA isolation](#memory-and-device-access) for that requester. Refuse the
+device grant if confinement cannot be enforced. On revocation, stop new
+submissions and retain the old owner's charges until device access has
+stopped and translations have been invalidated. A driver reporting that it
+has reset the device cannot by itself establish safe reuse.
+
+**Acceptance in a native guest**
+
+1. Trace each request through the running process identities, user instruction
+   addresses, page roots and IPC endpoints. Independently stall each provider
+   in user code without syscalls. Show timer preemption and check that each
+   continuously runnable peer gets a turn within the dispatch bound for the
+   admitted set. While the provider is stalled, require the unrelated path
+   to make progress within its own deadline.
+2. Try using another process's private memory and device authority. Revoke a
+   queued grant and exhaust a peer's credits. Check for no unauthorized
+   effects and no new charges on refusal.
+3. Cancel a pending call, then fault and replace each provider in turn with
+   work outstanding. Follow the [replacement contract](os_contracts.md#replacing-a-service-with-clients-waiting).
+   Give replacements fresh grants only for surviving routes. Deliver old
+   replies and device completions. Require one settlement per call, one
+   durable revision across retries and a successful fresh network exchange.
+4. Withhold device retirement evidence past the deadline. Require a bounded
+   failure, isolation of the old buffers and a matching outstanding charge.
+   After verified retirement, check that teardown restores the parent budget
+   and object counts.
 
 ### Motor OS experiments
 
@@ -999,9 +1444,12 @@ and connections waiting to be accepted. Its I/O owner halts the VM if it exits.
 - The network admission model reserves a fixed byte charge for each
   half-open handshake or connection awaiting accept. Each phase has a global
   and per-listener cap. A full ready queue preserves the handshake charge
-  until retry or cancellation, and a generation check protects reused slots.
-  Host tests exercise the model ahead of a native socket backend.
-  [Network admission model](crates/console-kernel/src/network_admission.rs)
+  until retry, cancellation or expiry. Both phases share one deadline.
+  A timer can reclaim abandoned permits and return each charge to its listener.
+  A fresh supervisor-assigned epoch separates replacement services, and the
+  slot generation separates successive uses within one service. Host tests
+  exercise the model ahead of a native socket backend.
+  [Network admission model](crates/console-network-service/src/admission.rs)
 - The native networking engine reads and emits Ethernet frames using the
   smoltcp-derived protocol code in `crates/console-core-networking`. A single
   network service owns its interface and socket buffers. Device and application

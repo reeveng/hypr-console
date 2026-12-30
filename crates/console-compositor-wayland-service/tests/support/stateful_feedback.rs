@@ -6,12 +6,11 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimit
 use console_core_color::Oklch;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
-use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_number_conversion::{fitted, fixed_index, index};
+use console_core_number_conversion::{fitted, index};
 use console_core_shapes::{Edge, Font, Panel, Round, Shape, Text, Weight};
 use console_core_time::Duration;
-use console_core_time::DurationArithmetic;
+use console_core_time::{DurationArithmetic, ElapsedTime};
 use console_draw_painting::{Frame, onto, over};
 use console_operating_system::wayland::surface::retained::Area;
 use console_operating_system::wayland::surface::{PointerEvent, Surface, Window};
@@ -75,10 +74,10 @@ impl RowActive {
     })
   }
 
-  fn fill(self) -> std::result::Result<Oklch, Never> {
+  fn indicator(self) -> std::result::Result<(Oklch, &'static str), Never> {
     Ok(match self {
-      Self::On => Oklch::WHITE,
-      Self::Off => Oklch::BLACK,
+      Self::On => (Oklch::WHITE, "Active"),
+      Self::Off => (Oklch::BLACK, "Idle"),
     })
   }
 
@@ -88,28 +87,12 @@ impl RowActive {
       Self::Off => PIXEL_OFF,
     })
   }
-
-  fn label(self) -> std::result::Result<&'static str, Never> {
-    Ok(match self {
-      Self::On => "Active",
-      Self::Off => "Idle",
-    })
-  }
 }
 
 #[derive(Clone, Copy)]
-enum PaintMode {
-  FullRedraw,
-  RetainedDirtyRows,
-}
-
-impl PaintMode {
-  fn name(self) -> std::result::Result<&'static str, Never> {
-    Ok(match self {
-      Self::FullRedraw => "full_redraw",
-      Self::RetainedDirtyRows => "retained_dirty_rows",
-    })
-  }
+struct PaintMode {
+  name: &'static str,
+  paint: fn(&mut Surface, &ListState, [u32; 2]) -> Result<()>,
 }
 
 struct ListState {
@@ -164,8 +147,7 @@ impl ListState {
       ),
       Equality::Unequal => (ROW_FILL, Edge::None, Weight::Plain),
     };
-    let Ok(indicator_fill) = active.fill();
-    let Ok(status) = active.label();
+    let Ok((indicator_fill, status)) = active.indicator();
     let row_number = row.within_limits_add(1);
 
     Ok(vec![
@@ -342,13 +324,11 @@ fn wait_for_surface_click(surface: &mut Surface) -> Result<()> {
 
   for _ in 0..4096 {
     let Ok(events) = surface.pointer_events();
-    let clicked = events
-      .into_iter()
-      .any(|event| matches!(event, PointerEvent::Down { .. }));
-
-    match Equality::from(clicked) {
-      Equality::Equal => return Ok(()),
-      Equality::Unequal => {}
+    for event in events {
+      match event {
+        PointerEvent::Down { .. } => return Ok(()),
+        _ => {}
+      }
     }
 
     let Ok(elapsed) = SystemMonotonicClock::elapsed_since(began);
@@ -385,9 +365,9 @@ fn measure_click(
   let Ok(output_at) = SystemMonotonicClock::observe();
   let Ok(parsed) = EndToEndFeedback::from_timestamps(FeedbackTimestamps {
     input: Duration::ZERO,
-    dispatched: dispatched_at.duration_since(input_at),
-    committed: committed_at.duration_since(input_at),
-    output: output_at.duration_since(input_at),
+    dispatched: dispatched_at.time_since_or_zero(input_at),
+    committed: committed_at.time_since_or_zero(input_at),
+    output: output_at.time_since_or_zero(input_at),
   });
 
   parsed.ok_or_else(|| Failure::from("non-monotonic benchmark timestamps"))
@@ -400,16 +380,13 @@ fn measure_active(
 ) -> Result<(u32, RowActive)> {
   let Ok((previous, next, active)) = state.on_key();
 
-  match mode {
-    PaintMode::FullRedraw => paint_full(surface, state)?,
-    PaintMode::RetainedDirtyRows => paint_dirty_rows(surface, state, [previous, next])?,
-  }
+  (mode.paint)(surface, state, [previous, next])?;
 
   Ok((next, active))
 }
 
 fn run_mode(mode: PaintMode) -> Result<()> {
-  let Ok(mode_name) = mode.name();
+  let mode_name = mode.name;
   let directory = LocalTemporaryDirectories::run(private("stateful-feedback"))?;
   let socket = directory.join("host");
   let host = host::Host::start(&socket)?;
@@ -438,6 +415,7 @@ fn run_mode(mode: PaintMode) -> Result<()> {
   let mut compositings = Vec::new();
   let mut totals = Vec::new();
   let mut over_1ms: u64 = 0;
+  let mut client_over_1ms: u64 = 0;
 
   for _ in 0..SAMPLES {
     let stages = measure_click(mode, &host, &mut surface, &mut state)?;
@@ -449,18 +427,17 @@ fn run_mode(mode: PaintMode) -> Result<()> {
       BudgetOutcome::OverBudget => over_1ms = over_1ms.within_limits_add(1),
     }
 
+    match stages.client.cmp(&INPUT_FEEDBACK_BUDGET) {
+      std::cmp::Ordering::Greater => client_over_1ms = client_over_1ms.within_limits_add(1),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
+    }
+
     deliveries.push(stages.delivery);
     clients.push(stages.client);
     compositings.push(stages.compositing);
     totals.push(total);
   }
 
-  let Ok(client_over_1ms) = fixed_index(
-    clients
-      .iter()
-      .reject(|elapsed| **elapsed <= INPUT_FEEDBACK_BUDGET)
-      .count(),
-  );
   println!(
     "stateful_ui[{mode_name}]: end_to_end_over_1ms={over_1ms}/{SAMPLES} client_over_1ms={client_over_1ms}/{SAMPLES}"
   );
@@ -489,6 +466,12 @@ fn run_mode(mode: PaintMode) -> Result<()> {
 #[test]
 #[ignore = "opt-in end-to-end stateful UI input-to-pixel benchmark"]
 fn benchmark_stateful_ui_feedback() -> Result<()> {
-  run_mode(PaintMode::FullRedraw)?;
-  run_mode(PaintMode::RetainedDirtyRows)
+  run_mode(PaintMode {
+    name: "full_redraw",
+    paint: |surface, state, _| paint_full(surface, state),
+  })?;
+  run_mode(PaintMode {
+    name: "retained_dirty_rows",
+    paint: paint_dirty_rows,
+  })
 }

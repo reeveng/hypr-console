@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use console_core_never::Never;
-use console_panel_user_interface::page::{Aside, Handler, Row, Showing};
+use console_panel_user_interface::page::{Aside, Handler, Picture, Row, Showing};
 
 use console_notifications_client::reading::Notification;
 
@@ -111,20 +111,16 @@ pub fn one_rows(
   let Ok(way_back) = back_row(back);
   let Ok(by) = said_by(notification);
   let Ok(says) = notification.says();
-  let Ok(heading) = Row::text(&by, Aside(&says));
-  let mut rows = vec![way_back, heading];
-
   let body = notification.body.trim();
   let duplicate = console_core_computer_concepts::Equality::from(body == says);
-
-  match (body, duplicate) {
-    ("", _) | (_, console_core_computer_concepts::Equality::Equal) => {}
+  let message = match (body, duplicate) {
+    ("", _) | (_, console_core_computer_concepts::Equality::Equal) => says,
     (detail, console_core_computer_concepts::Equality::Unequal) => {
-      let Ok(row) = Row::text("", Aside(detail));
-
-      rows.push(row);
+      format!("{says}\n{detail}")
     }
-  }
+  };
+  let Ok(heading) = Row::stacked(Picture::None, &by, Aside(&message));
+  let mut rows = vec![way_back, heading];
 
   match open {
     Some(handler) => {
@@ -332,13 +328,18 @@ mod tests {
   }
 
   #[test]
-  fn opening_one_shows_the_body_the_card_could_not_fit() {
+  fn opening_one_shows_the_body_the_card_could_not_fit() -> Result<(), NotFound> {
     let Ok(fault) = fault();
     let Ok(rows) = one(&fault);
-    let said: Vec<&str> = rows.iter().map(|row| row.aside.as_str()).collect();
+    let message = rows.get(1).ok_or("missing notification")?;
 
-    assert!(said.contains(&"console-notify.service stopped"), "{said:?}");
-    assert_eq!(rows.get(1).map(|row| row.says.as_str()), Some("Console"));
+    assert!(message.stacked);
+    assert_eq!(message.says, "Console");
+    assert_eq!(
+      message.aside,
+      "Notifications fell over\nconsole-notify.service stopped"
+    );
+    Ok(())
   }
 
   #[test]

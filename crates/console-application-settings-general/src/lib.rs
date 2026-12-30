@@ -6,10 +6,13 @@ mod linux;
 pub mod machine;
 pub mod named;
 mod page;
-pub mod pointer;
+mod pointer;
+pub mod preferences;
 pub mod quick_workspace;
 pub mod rows;
 pub mod search_sources;
+#[cfg(test)]
+mod viewer;
 pub mod window_placement;
 
 pub use contract::*;

@@ -42,6 +42,7 @@ console-core-picture-sizes = { workspace = true, optional = true }
 console-core-places = { workspace = true, optional = true }
 
 [dev-dependencies]
+console-core-search.workspace = true
 criterion.workspace = true
 
 [[bench]]

@@ -93,17 +93,25 @@ impl fmt::Display for Endless {
 
 impl core::error::Error for Endless {}
 
-#[cfg_attr(
-  dylint_lib = "explicit055_no_unbounded_loop",
-  expect(
-    explicit055_no_unbounded_loop,
-    reason = "iterate owns the source for retry and event loops; Step::Halt breaks try_fold, while the caller carries any deadline or step budget in State and decides when to halt"
-  )
-)]
 pub fn iterate<State, Exit>(
   state: State,
   step: impl Fn(State) -> Result<Step<State, Exit>, Never>,
 ) -> Result<Exit, Endless> {
+  iterate_retaining(state, step).map_err(|_unfinished| Endless)
+}
+
+#[doc = "Return the last state if the step source ends before Halt. Use this when the caller must recover a resource such as a lock guard on every exit."]
+#[cfg_attr(
+  dylint_lib = "explicit055_no_unbounded_loop",
+  expect(
+    explicit055_no_unbounded_loop,
+    reason = "the caller carries any deadline or step budget in State and decides when to halt"
+  )
+)]
+pub fn iterate_retaining<State, Exit>(
+  state: State,
+  step: impl Fn(State) -> Result<Step<State, Exit>, Never>,
+) -> Result<Exit, State> {
   let flow = core::iter::repeat(()).try_fold(state, |current, ()| {
     let Ok(stepped) = step(current);
 
@@ -115,7 +123,7 @@ pub fn iterate<State, Exit>(
 
   match flow {
     ControlFlow::Break(exit) => Ok(exit),
-    ControlFlow::Continue(_never_reached) => Err(Endless),
+    ControlFlow::Continue(unfinished) => Err(unfinished),
   }
 }
 

@@ -21,7 +21,7 @@
 //! says.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
-use console_core_iteration::reject::*;
+use console_core_schema::{Equivalence, Identity, Schema};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -160,28 +160,18 @@ fn write_followed(
   let there = saving.there;
   let layout = saving.layout;
   let mut current = theirs.clone();
-  let Ok(()) =
-    current.update_application_names(|name| layout.where_(name).is_ok_and(|spot| spot.is_some()));
+  let Ok(()) = current.update_application_names(|name| {
+    let Ok(placement) = layout.where_(name);
+    placement
+  });
   let grid = grid(home, other).run(files)?;
   let Ok(followed) = current.followed(layout, grid);
 
-  match LayoutChange::from(followed == theirs) {
-    LayoutChange::Unchanged => Ok(()),
-    LayoutChange::Different => written(there, &followed, files),
-  }
-}
+  let Ok(relation) = Identity::SCHEMA.equivalent(&&followed, &&theirs);
 
-enum LayoutChange {
-  Unchanged,
-  Different,
-}
-
-impl From<bool> for LayoutChange {
-  fn from(unchanged: bool) -> Self {
-    match unchanged {
-      true => Self::Unchanged,
-      false => Self::Different,
-    }
+  match relation {
+    Equivalence::Equal => Ok(()),
+    Equivalence::Different => written(there, &followed, files),
   }
 }
 
@@ -194,10 +184,14 @@ fn written(
   let Ok(before) = console_core_atomic_writes::read(at).run(files);
 
   match before {
-    Stored::Text(text) => match LayoutChange::from(text == said) {
-      LayoutChange::Unchanged => return Ok(()),
-      LayoutChange::Different => {}
-    },
+    Stored::Text(text) => {
+      let Ok(relation) = Identity::SCHEMA.equivalent(&text, &said);
+
+      match relation {
+        Equivalence::Equal => return Ok(()),
+        Equivalence::Different => {}
+      }
+    }
     Stored::Absent | Stored::Failed(_) => {}
   }
 
@@ -293,11 +287,7 @@ impl Spot {
   };
 
   pub fn on_the_grid(self, shape: Shape) -> Result<On, Never> {
-    Ok(On::from(
-      [(self.row, shape.rows), (self.column, shape.columns)]
-        .into_iter()
-        .all(|(lower, upper)| lower < upper),
-    ))
+    On::within((self.row, 0..shape.rows), (self.column, 0..shape.columns))
   }
 
   pub fn serialize(self) -> Result<String, Never> {
@@ -341,12 +331,16 @@ pub enum On {
   OutsideGrid,
 }
 
-impl From<bool> for On {
-  fn from(on_grid: bool) -> Self {
-    match on_grid {
-      true => Self::TheGrid,
-      false => Self::OutsideGrid,
-    }
+impl On {
+  fn within<T: Copy + PartialOrd>(
+    (row, rows): (T, std::ops::Range<T>),
+    (column, columns): (T, std::ops::Range<T>),
+  ) -> Result<Self, Never> {
+    use console_core_arithmetic::{OutsideRange, checked_in};
+    Ok(match (checked_in(row, rows), checked_in(column, columns)) {
+      (Ok(_), Ok(_)) => Self::TheGrid,
+      (Err(OutsideRange(_)), _) | (_, Err(OutsideRange(_))) => Self::OutsideGrid,
+    })
   }
 }
 
@@ -583,14 +577,17 @@ impl HomeScreen {
     Ok(self.placed.get(&spot).map(String::as_str))
   }
 
-  pub fn update_application_names(
+  #[doc = "Rename only when the old application is absent and its replacement is available."]
+  pub fn update_application_names<T>(
     &mut self,
-    installed: impl Fn(&str) -> bool,
+    installed: impl Fn(&str) -> Option<T>,
   ) -> Result<(), Never> {
     let renamed: BTreeMap<&str, &str> = console_applications::counts::RENAMED
       .into_iter()
-      .reject(|(old, _)| installed(old))
-      .reject(|(_, new)| !installed(new))
+      .flat_map(|(old, new)| match installed(old) {
+        Some(_) => None,
+        None => installed(new).map(|_| (old, new)),
+      })
       .collect();
 
     for name in self.placed.values_mut() {
@@ -683,15 +680,21 @@ impl HomeScreen {
 
   pub fn first(order: &[String], shape: Shape) -> Result<HomeScreen, Never> {
     let mut home = HomeScreen::default();
-    let ours = APPLICATION.iter().map(|said| said.to_string());
-    let rest = order
-      .iter()
-      .reject(|name| APPLICATION.contains(&name.as_str()))
-      .cloned();
     let ordered: BTreeSet<&str> = order.iter().map(String::as_str).collect();
-    let names = ours
-      .reject(|name| !ordered.contains(name.as_str()))
-      .chain(rest);
+    let ours = APPLICATION
+      .into_iter()
+      .flat_map(|name| ordered.get(name).copied());
+    let rest = order.iter().flat_map(|name| {
+      let Ok(preferred) = Identity::<&str>::SCHEMA
+        .first_by_key(&APPLICATION, &name.as_str(), |known| *known)
+        .run(&mut ());
+
+      match preferred {
+        Some(_) => None,
+        None => Some(name.as_str()),
+      }
+    });
+    let names = ours.chain(rest);
     let Ok(round) = Ring::round(shape.columns);
 
     let ring = match round {
@@ -713,7 +716,7 @@ impl HomeScreen {
         column,
       };
 
-      home.place(spot, &name)?;
+      home.place(spot, name)?;
     }
 
     Ok(home)
@@ -756,21 +759,31 @@ impl HomeScreen {
     let mut spots = (0..shape.rows)
       .flat_map(|row| (0..shape.columns).map(move |column| Spot { pane, row, column }));
 
-    Ok(spots.find(|spot| !self.placed.contains_key(spot)))
+    Ok(spots.find_map(|spot| match self.placed.get(&spot) {
+      Some(_) => None,
+      None => Some(spot),
+    }))
+  }
+
+  fn matching<'a>(&'a self, name: &'a str) -> Result<impl Iterator<Item = Spot> + 'a, Never> {
+    Ok(self.placed.iter().flat_map(move |(spot, placed)| {
+      let Ok(found) = Identity::<&str>::SCHEMA.when_equivalent(&placed.as_str(), &name, || *spot);
+      found
+    }))
   }
 
   pub fn where_(&self, name: &str) -> Result<Option<Spot>, Never> {
-    Ok(
-      self
-        .placed
-        .iter()
-        .find(|(_, placed)| placed.as_str() == name)
-        .map(|(spot, _)| *spot),
-    )
+    let Ok(mut matches) = self.matching(name);
+    Ok(matches.next())
   }
 
   pub fn forget(&mut self, name: &str) -> Result<(), Never> {
-    self.placed.retain(|_, placed| placed != name);
+    let Ok(matches) = self.matching(name);
+    let removed: Vec<_> = matches.collect();
+
+    for spot in removed {
+      self.placed.remove(&spot);
+    }
 
     Ok(())
   }
@@ -781,17 +794,17 @@ impl HomeScreen {
       placed: self
         .placed
         .iter()
-        .reject(|(_, name)| !wanted.contains(name.as_str()))
-        .map(|(spot, name)| (*spot, name.clone()))
+        .flat_map(|(spot, name)| wanted.get(name.as_str()).map(|_| (*spot, name.clone())))
         .collect(),
     };
     let held: BTreeSet<String> = home.placed.values().cloned().collect();
 
-    for name in leading
-      .placed
-      .values()
-      .reject(|name| held.contains(name.as_str()))
-    {
+    for name in leading.placed.values() {
+      match held.get(name.as_str()) {
+        Some(_) => continue,
+        None => {}
+      }
+
       let spot = home.first_free(shape)?;
 
       home.place(spot, name)?;
@@ -801,7 +814,10 @@ impl HomeScreen {
   }
 
   pub fn occupancy(&self) -> Result<Holding, Never> {
-    Ok(Holding::from(!self.placed.is_empty()))
+    Ok(match self.placed.first_key_value() {
+      Some(_) => Holding::Occupied,
+      None => Holding::Empty,
+    })
   }
 }
 
@@ -809,15 +825,6 @@ impl HomeScreen {
 pub enum Holding {
   Occupied,
   Empty,
-}
-
-impl From<bool> for Holding {
-  fn from(occupied: bool) -> Self {
-    match occupied {
-      true => Self::Occupied,
-      false => Self::Empty,
-    }
-  }
 }
 
 #[cfg(test)]
@@ -881,11 +888,18 @@ mod tests {
   }
 
   fn all_on(home: &HomeScreen, shape: Shape) -> Result<On, Never> {
-    let Ok(mut every) = home.every();
+    let Ok(every) = home.every();
 
-    Ok(On::from(
-      every.all(|(spot, _)| spot.on_the_grid(shape) == Ok(On::TheGrid)),
-    ))
+    for (spot, _) in every {
+      let Ok(position) = spot.on_the_grid(shape);
+
+      match position {
+        On::OutsideGrid => return Ok(On::OutsideGrid),
+        On::TheGrid => {}
+      }
+    }
+
+    Ok(On::TheGrid)
   }
 
   const GRID: Shape = Shape::USUAL;
@@ -1185,12 +1199,8 @@ mod tests {
     let names: Vec<&str> = every.map(|(_, name)| name).collect();
 
     assert_eq!(names.len(), 2, "{names:?}");
-    assert!(
-      [&"Files", &"Steam"]
-        .into_iter()
-        .all(|needle| names.contains(needle)),
-      "{names:?}"
-    );
+    assert!(names.contains(&"Files"), "{names:?}");
+    assert!(names.contains(&"Steam"), "{names:?}");
     assert_eq!(
       all_on(&fitted, GRID),
       Ok(On::TheGrid),
@@ -1368,8 +1378,9 @@ mod tests {
   #[test]
   fn an_application_that_changed_its_name_keeps_its_home_screen_square() {
     let Ok(mut home) = HomeScreen::read("0\t0\t0\tFiles\n0\t0\t1\tNotes\n");
-    let Ok(()) = home.update_application_names(|name| {
-      matches!(name, "Console Files" | "Notes" | "Console Notes")
+    let Ok(()) = home.update_application_names(|name| match name {
+      "Console Files" | "Notes" | "Console Notes" => Some(()),
+      _ => None,
     });
 
     assert_eq!(home.at(Spot::FIRST), Ok(Some("Console Files")));
@@ -1395,7 +1406,7 @@ mod tests {
       u32::try_from(panes.len()),
       Ok(ROWS.within_limits_multiply(COLUMNS))
     );
-    assert!(panes.iter().all(|pane| *pane == 0));
+    assert_eq!(panes.as_slice(), vec![0; panes.len()]);
   }
 
   #[test]
@@ -1459,6 +1470,28 @@ mod tests {
       }),
       "every pane full is answered with a fresh one"
     );
+  }
+
+  #[test]
+  fn forgetting_a_repeated_name_clears_all_its_spots_and_preserves_other_names() {
+    let mut home = HomeScreen::default();
+    let second = Spot {
+      column: 1,
+      ..Spot::FIRST
+    };
+    let next_pane = Spot {
+      pane: 1,
+      ..Spot::FIRST
+    };
+    let Ok(()) = home.place(next_pane, "Files");
+    let Ok(()) = home.place(second, "Notes");
+    let Ok(()) = home.place(Spot::FIRST, "Files");
+
+    assert_eq!(home.where_("Files"), Ok(Some(Spot::FIRST)));
+    let Ok(()) = home.forget("Files");
+    assert_eq!(home.at(Spot::FIRST), Ok(None));
+    assert_eq!(home.at(next_pane), Ok(None));
+    assert_eq!(home.at(second), Ok(Some("Notes")));
   }
 
   #[test]

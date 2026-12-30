@@ -73,7 +73,7 @@ const fn header(order: u16, label: &'static str, detail: &'static str) -> Header
 pub struct FamilyVariantIdentity {
     pub key: DiagramTypeId,
     pub id: &'static str,
-    pub catalog_order: u16,
+    pub catalogue_order: u16,
     pub render_model_kind: Option<&'static str>,
     pub metadata: Option<MetadataDefinition>,
     pub headers: &'static [HeaderDefinition],
@@ -114,7 +114,7 @@ pub fn diagram_family_identities() -> impl Iterator<
         &'static FamilyVariantIdentity,
     ),
 > {
-    FAMILY_CATALOG
+    FAMILY_CATALOGUE
         .iter()
         .flat_map(|family| family.variants.iter().map(move |variant| (family, variant)))
 }
@@ -163,7 +163,7 @@ pub fn render_model_kind_supports_diagram_type(model_kind: &str, diagram_type: &
 pub fn diagram_family_selectors() -> &'static [DiagramFamilySelector] {
     static SELECTORS: OnceLock<Vec<DiagramFamilySelector>> = OnceLock::new();
     SELECTORS.get_or_init(|| {
-        FAMILY_CATALOG
+        FAMILY_CATALOGUE
             .iter()
             .flat_map(|family| {
                 family.selector.map(|feature| DiagramFamilySelector {
@@ -182,7 +182,7 @@ pub fn model_family_capabilities() -> &'static [ModelFamilyCapability] {
         let mut capabilities = diagram_family_identities()
             .map(|(family, variant)| {
                 (
-                    variant.catalog_order,
+                    variant.catalogue_order,
                     ModelFamilyCapability {
                         diagram_type: variant.id,
                         logical_family_kind: family.id.as_str(),
@@ -201,7 +201,7 @@ pub fn model_family_capabilities() -> &'static [ModelFamilyCapability] {
     })
 }
 
-macro_rules! define_family_catalog {
+macro_rules! define_family_catalogue {
     (
         $(
             $constant:ident => $family_id:literal {
@@ -211,7 +211,7 @@ macro_rules! define_family_catalog {
                 variants: [
                     $(
                         $key:ident => $id:literal {
-                            catalog_order: $catalog_order:literal,
+                            catalogue_order: $catalogue_order:literal,
                             render_kind: $render_kind:expr,
                             metadata: $metadata:expr,
                             headers: $headers:expr,
@@ -259,7 +259,7 @@ macro_rules! define_family_catalog {
             }
         }
 
-        pub const FAMILY_CATALOG: &[DiagramFamilyDefinition] = &[
+        pub const FAMILY_CATALOGUE: &[DiagramFamilyDefinition] = &[
             $(
                 DiagramFamilyDefinition {
                     id: DiagramFamilyId::$constant,
@@ -271,7 +271,7 @@ macro_rules! define_family_catalog {
                             FamilyVariantIdentity {
                                 key: DiagramTypeId::$key,
                                 id: $id,
-                                catalog_order: $catalog_order,
+                                catalogue_order: $catalogue_order,
                                 render_model_kind: $render_kind,
                                 metadata: $metadata,
                                 headers: $headers,
@@ -355,14 +355,14 @@ const USECASE_HEADERS: &[HeaderDefinition] =
 const AGENTFLOW_HEADERS: &[HeaderDefinition] =
     &[header(46, "agentflow-beta", "agentflow diagram header")];
 
-define_family_catalog! {
+define_family_catalogue! {
     ERROR => "error" {
         selector: None,
         model_available: true,
         config: None,
         variants: [
             Error => "error" {
-                catalog_order: 0,
+                catalogue_order: 0,
                 render_kind: Some("error"),
                 metadata: None,
                 headers: &[],
@@ -379,21 +379,21 @@ define_family_catalog! {
         }),
         variants: [
             FlowchartElk => "flowchart-elk" {
-                catalog_order: 2,
+                catalogue_order: 2,
                 render_kind: Some("flowchart"),
                 metadata: Some(metadata("flowchart", None)),
                 headers: FLOWCHART_ELK_HEADERS,
                 config_alias_order: Some(3),
             },
             FlowchartV2 => "flowchart-v2" {
-                catalog_order: 17,
+                catalogue_order: 17,
                 render_kind: Some("flowchart"),
                 metadata: Some(metadata("flowchart", Some(7))),
                 headers: FLOWCHART_HEADERS,
                 config_alias_order: Some(2),
             },
             Flowchart => "flowchart" {
-                catalog_order: 18,
+                catalogue_order: 18,
                 render_kind: Some("flowchart"),
                 metadata: Some(metadata("flowchart", None)),
                 headers: &[],
@@ -410,7 +410,7 @@ define_family_catalog! {
         }),
         variants: [
             Swimlane => "swimlane" {
-                catalog_order: 16,
+                catalogue_order: 16,
                 render_kind: Some("flowchart"),
                 metadata: Some(metadata("swimlane", Some(27))),
                 headers: SWIMLANE_HEADERS,
@@ -427,7 +427,7 @@ define_family_catalog! {
         }),
         variants: [
             Mindmap => "mindmap" {
-                catalog_order: 3,
+                catalogue_order: 3,
                 render_kind: Some("mindmap"),
                 metadata: Some(metadata("mindmap", Some(14))),
                 headers: MINDMAP_HEADERS,
@@ -444,7 +444,7 @@ define_family_catalog! {
         }),
         variants: [
             Architecture => "architecture" {
-                catalog_order: 4,
+                catalogue_order: 4,
                 render_kind: Some("architecture"),
                 metadata: Some(metadata("architecture", Some(0))),
                 headers: ARCHITECTURE_HEADERS,
@@ -461,7 +461,7 @@ define_family_catalog! {
         }),
         variants: [
             Zenuml => "zenuml" {
-                catalog_order: 5,
+                catalogue_order: 5,
                 render_kind: Some("zenuml"),
                 metadata: Some(metadata("zenuml", Some(34))),
                 headers: ZENUML_HEADERS,
@@ -478,7 +478,7 @@ define_family_catalog! {
         }),
         variants: [
             Sequence => "sequence" {
-                catalog_order: 15,
+                catalogue_order: 15,
                 render_kind: Some("sequence"),
                 metadata: Some(metadata("sequence", Some(25))),
                 headers: SEQUENCE_HEADERS,
@@ -495,7 +495,7 @@ define_family_catalog! {
         }),
         variants: [
             C4 => "c4" {
-                catalog_order: 6,
+                catalogue_order: 6,
                 render_kind: Some("c4"),
                 metadata: Some(metadata("c4", Some(2))),
                 headers: C4_HEADERS,
@@ -512,7 +512,7 @@ define_family_catalog! {
         }),
         variants: [
             Kanban => "kanban" {
-                catalog_order: 7,
+                catalogue_order: 7,
                 render_kind: Some("kanban"),
                 metadata: Some(metadata("kanban", Some(13))),
                 headers: KANBAN_HEADERS,
@@ -529,14 +529,14 @@ define_family_catalog! {
         }),
         variants: [
             ClassDiagram => "classDiagram" {
-                catalog_order: 8,
+                catalogue_order: 8,
                 render_kind: Some("class"),
                 metadata: Some(metadata("class", Some(3))),
                 headers: CLASS_HEADERS,
                 config_alias_order: Some(0),
             },
             Class => "class" {
-                catalog_order: 9,
+                catalogue_order: 9,
                 render_kind: Some("class"),
                 metadata: Some(metadata("class", None)),
                 headers: &[],
@@ -553,14 +553,14 @@ define_family_catalog! {
         }),
         variants: [
             Er => "er" {
-                catalog_order: 10,
+                catalogue_order: 10,
                 render_kind: Some("er"),
                 metadata: Some(metadata("er", Some(5))),
                 headers: ER_HEADERS,
                 config_alias_order: None,
             },
             ErDiagram => "erDiagram" {
-                catalog_order: 41,
+                catalogue_order: 41,
                 render_kind: Some("er"),
                 metadata: Some(metadata("er", None)),
                 headers: &[],
@@ -577,7 +577,7 @@ define_family_catalog! {
         }),
         variants: [
             Gantt => "gantt" {
-                catalog_order: 11,
+                catalogue_order: 11,
                 render_kind: Some("gantt"),
                 metadata: Some(metadata("gantt", Some(8))),
                 headers: GANTT_HEADERS,
@@ -591,7 +591,7 @@ define_family_catalog! {
         config: None,
         variants: [
             Info => "info" {
-                catalog_order: 12,
+                catalogue_order: 12,
                 render_kind: Some("info"),
                 metadata: Some(metadata("info", Some(10))),
                 headers: INFO_HEADERS,
@@ -608,7 +608,7 @@ define_family_catalog! {
         }),
         variants: [
             Pie => "pie" {
-                catalog_order: 13,
+                catalogue_order: 13,
                 render_kind: Some("pie"),
                 metadata: Some(metadata("pie", Some(16))),
                 headers: PIE_HEADERS,
@@ -625,7 +625,7 @@ define_family_catalog! {
         }),
         variants: [
             Requirement => "requirement" {
-                catalog_order: 14,
+                catalogue_order: 14,
                 render_kind: Some("requirement"),
                 metadata: Some(metadata("requirement", Some(23))),
                 headers: REQUIREMENT_HEADERS,
@@ -642,7 +642,7 @@ define_family_catalog! {
         }),
         variants: [
             Timeline => "timeline" {
-                catalog_order: 19,
+                catalogue_order: 19,
                 render_kind: Some("timeline"),
                 metadata: Some(metadata("timeline", Some(28))),
                 headers: TIMELINE_HEADERS,
@@ -659,7 +659,7 @@ define_family_catalog! {
         }),
         variants: [
             GitGraph => "gitGraph" {
-                catalog_order: 20,
+                catalogue_order: 20,
                 render_kind: Some("gitGraph"),
                 metadata: Some(metadata("gitgraph", Some(9))),
                 headers: GIT_GRAPH_HEADERS,
@@ -676,14 +676,14 @@ define_family_catalog! {
         }),
         variants: [
             StateDiagram => "stateDiagram" {
-                catalog_order: 21,
+                catalogue_order: 21,
                 render_kind: Some("state"),
                 metadata: Some(metadata("state", Some(26))),
                 headers: STATE_HEADERS,
                 config_alias_order: Some(4),
             },
             State => "state" {
-                catalog_order: 22,
+                catalogue_order: 22,
                 render_kind: Some("state"),
                 metadata: Some(metadata("state", None)),
                 headers: &[],
@@ -700,7 +700,7 @@ define_family_catalog! {
         }),
         variants: [
             Journey => "journey" {
-                catalog_order: 23,
+                catalogue_order: 23,
                 render_kind: Some("journey"),
                 metadata: Some(metadata("journey", Some(12))),
                 headers: JOURNEY_HEADERS,
@@ -717,7 +717,7 @@ define_family_catalog! {
         }),
         variants: [
             QuadrantChart => "quadrantChart" {
-                catalog_order: 24,
+                catalogue_order: 24,
                 render_kind: Some("quadrantChart"),
                 metadata: Some(metadata("quadrantchart", Some(17))),
                 headers: QUADRANT_HEADERS,
@@ -734,7 +734,7 @@ define_family_catalog! {
         }),
         variants: [
             Sankey => "sankey" {
-                catalog_order: 25,
+                catalogue_order: 25,
                 render_kind: Some("sankey"),
                 metadata: Some(metadata("sankey", Some(24))),
                 headers: SANKEY_HEADERS,
@@ -751,7 +751,7 @@ define_family_catalog! {
         }),
         variants: [
             Packet => "packet" {
-                catalog_order: 26,
+                catalogue_order: 26,
                 render_kind: Some("packet"),
                 metadata: Some(metadata("packet", Some(15))),
                 headers: PACKET_HEADERS,
@@ -768,7 +768,7 @@ define_family_catalog! {
         }),
         variants: [
             XyChart => "xychart" {
-                catalog_order: 27,
+                catalogue_order: 27,
                 render_kind: Some("xychart"),
                 metadata: Some(metadata("xychart", Some(33))),
                 headers: XYCHART_HEADERS,
@@ -785,7 +785,7 @@ define_family_catalog! {
         }),
         variants: [
             Block => "block" {
-                catalog_order: 28,
+                catalogue_order: 28,
                 render_kind: Some("block"),
                 metadata: Some(metadata("block", Some(1))),
                 headers: BLOCK_HEADERS,
@@ -802,7 +802,7 @@ define_family_catalog! {
         }),
         variants: [
             EventModeling => "eventmodeling" {
-                catalog_order: 29,
+                catalogue_order: 29,
                 render_kind: Some("eventmodeling"),
                 metadata: Some(metadata("eventmodeling", Some(6))),
                 headers: EVENTMODELING_HEADERS,
@@ -819,7 +819,7 @@ define_family_catalog! {
         }),
         variants: [
             TreeView => "treeView" {
-                catalog_order: 30,
+                catalogue_order: 30,
                 render_kind: Some("treeView"),
                 metadata: Some(metadata("treeView", Some(29))),
                 headers: TREE_VIEW_HEADERS,
@@ -836,7 +836,7 @@ define_family_catalog! {
         }),
         variants: [
             Radar => "radar" {
-                catalog_order: 31,
+                catalogue_order: 31,
                 render_kind: Some("radar"),
                 metadata: Some(metadata("radar", Some(18))),
                 headers: RADAR_HEADERS,
@@ -853,7 +853,7 @@ define_family_catalog! {
         }),
         variants: [
             Ishikawa => "ishikawa" {
-                catalog_order: 32,
+                catalogue_order: 32,
                 render_kind: Some("ishikawa"),
                 metadata: Some(metadata("ishikawa", Some(11))),
                 headers: ISHIKAWA_HEADERS,
@@ -870,7 +870,7 @@ define_family_catalog! {
         }),
         variants: [
             Treemap => "treemap" {
-                catalog_order: 33,
+                catalogue_order: 33,
                 render_kind: Some("treemap"),
                 metadata: Some(metadata("treemap", Some(30))),
                 headers: TREEMAP_HEADERS,
@@ -887,28 +887,28 @@ define_family_catalog! {
         }),
         variants: [
             Railroad => "railroad" {
-                catalog_order: 34,
+                catalogue_order: 34,
                 render_kind: Some("railroad"),
                 metadata: Some(metadata("railroad", Some(19))),
                 headers: RAILROAD_HEADERS,
                 config_alias_order: None,
             },
             RailroadEbnf => "railroadEbnf" {
-                catalog_order: 35,
+                catalogue_order: 35,
                 render_kind: Some("railroad"),
                 metadata: Some(metadata("railroadEbnf", Some(21))),
                 headers: RAILROAD_EBNF_HEADERS,
                 config_alias_order: None,
             },
             RailroadAbnf => "railroadAbnf" {
-                catalog_order: 36,
+                catalogue_order: 36,
                 render_kind: Some("railroad"),
                 metadata: Some(metadata("railroadAbnf", Some(20))),
                 headers: RAILROAD_ABNF_HEADERS,
                 config_alias_order: None,
             },
             RailroadPeg => "railroadPeg" {
-                catalog_order: 37,
+                catalogue_order: 37,
                 render_kind: Some("railroad"),
                 metadata: Some(metadata("railroadPeg", Some(22))),
                 headers: RAILROAD_PEG_HEADERS,
@@ -925,7 +925,7 @@ define_family_catalog! {
         }),
         variants: [
             Venn => "venn" {
-                catalog_order: 38,
+                catalogue_order: 38,
                 render_kind: Some("venn"),
                 metadata: Some(metadata("venn", Some(31))),
                 headers: VENN_HEADERS,
@@ -942,7 +942,7 @@ define_family_catalog! {
         }),
         variants: [
             Wardley => "wardley" {
-                catalog_order: 39,
+                catalogue_order: 39,
                 render_kind: Some("wardley"),
                 metadata: Some(metadata("wardley", Some(32))),
                 headers: WARDLEY_HEADERS,
@@ -959,7 +959,7 @@ define_family_catalog! {
         }),
         variants: [
             Cynefin => "cynefin" {
-                catalog_order: 40,
+                catalogue_order: 40,
                 render_kind: Some("cynefin"),
                 metadata: Some(metadata("cynefin", Some(4))),
                 headers: CYNEFIN_HEADERS,
@@ -976,7 +976,7 @@ define_family_catalog! {
         }),
         variants: [
             Usecase => "usecase" {
-                catalog_order: 42,
+                catalogue_order: 42,
                 render_kind: Some("usecase"),
                 metadata: Some(metadata("usecase", Some(36))),
                 headers: USECASE_HEADERS,
@@ -993,7 +993,7 @@ define_family_catalog! {
         }),
         variants: [
             Agentflow => "agentflow" {
-                catalog_order: 43,
+                catalogue_order: 43,
                 render_kind: Some("agentflow"),
                 metadata: Some(metadata("agentflow", Some(35))),
                 headers: AGENTFLOW_HEADERS,
@@ -1013,7 +1013,7 @@ mod tests {
         let mut keys = BTreeSet::new();
         let mut names = BTreeSet::new();
         let mut orders = BTreeSet::new();
-        let families = FAMILY_CATALOG
+        let families = FAMILY_CATALOGUE
             .iter()
             .map(|family| family.id)
             .collect::<Vec<_>>();
@@ -1025,7 +1025,7 @@ mod tests {
         for (family, identity) in diagram_family_identities() {
             assert!(keys.insert(identity.key));
             assert!(names.insert(identity.id));
-            assert!(orders.insert(identity.catalog_order));
+            assert!(orders.insert(identity.catalogue_order));
             assert_eq!(identity.key.as_str(), identity.id);
             assert_eq!(DiagramTypeId::from_id(identity.id), Some(identity.key));
             assert_eq!(serde_json::to_value(identity.key).unwrap(), identity.id);

@@ -19,7 +19,7 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
 
-const SESSION_LIMIT: Duration = Duration::from_secs(30);
+pub(crate) const SESSION_LIMIT: Duration = Duration::from_secs(30);
 
 struct Socket {
   stream: TcpStream,

@@ -9,22 +9,23 @@ mod watch;
 use console_core_time::Duration;
 pub use console_operating_system::Effect;
 use console_operating_system_descriptors::{IoCondition, classify_io};
+use console_waiting::clock::Instant;
 use std::io::{self, BufReader, Write};
 use std::net::Shutdown;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Instant;
 
 use console_compositor::workspace_snapshot::Snapshot;
+mod desktop;
 use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
+use console_core_effect::reconnect::Wait;
 use console_core_effect::{Audience, Classification, Classified, LiveClock, Recovery};
 use console_core_interprocess_communication::{Frame, Protocol};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 use console_core_places::{LocalPlaces, Locations};
-use console_core_reconnect::Wait;
 use console_core_time::monotonic_time;
 use console_core_tracing::{Descriptor, Observation, Span, SpanId, log};
 use console_operating_system::unix_stream::{
@@ -33,8 +34,10 @@ use console_operating_system::unix_stream::{
 };
 use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use console_waiting::clock::SystemMonotonicClock;
+pub use desktop::{DesktopState, DesktopUpdate, Focus, current_desktop, recover_desktop};
 use serde::{Deserialize, Serialize};
 
+pub use console_core_effect::ScopeStatus;
 pub use watch::{SubscriptionService, Watch};
 
 type RequestSpan<'a> = Span<'a, LiveClock, fn(Observation)>;
@@ -115,6 +118,16 @@ console_core_failures::failure! {
 }
 
 impl std::error::Error for Error {}
+
+impl From<ReadError> for Error {
+  fn from(fault: ReadError) -> Self {
+    match fault {
+      ReadError::TooLong { .. } => Self::FrameTooLarge,
+      ReadError::Io(failure) => Self::from(failure),
+      ReadError::NotUtf8(_) => Self::InvalidReply,
+    }
+  }
+}
 
 impl From<io::Error> for Error {
   fn from(fault: io::Error) -> Self {
@@ -233,21 +246,14 @@ impl Reply {
   pub fn read(line: &str) -> Result<(u64, Self), Error> {
     let header = Frame::read(line, PROTOCOL).map_err(|_invalid| Error::InvalidReply)?;
     let reply = match (header.version, header.code, header.payload) {
-      (VERSION, PONG, "-") => Self::Pong,
-      (VERSION, WORKSPACE, json) => {
-        let map_err = serde_json::from_str(json).map_err(|_| Error::InvalidReply)?;
-
-        Self::Workspace(map_err)
-      }
-      (VERSION, FAULT, json) => {
-        let map_err = serde_json::from_str(json).map_err(|_| Error::InvalidReply)?;
-
-        Self::Failure(map_err)
-      }
+      (VERSION, PONG, "-") => Ok(Self::Pong),
+      (VERSION, WORKSPACE, json) => serde_json::from_str(json).map(Self::Workspace),
+      (VERSION, FAULT, json) => serde_json::from_str(json).map(Self::Failure),
       _ => return Err(Error::InvalidReply),
     };
-
-    Ok((header.serial, reply))
+    reply
+      .map(|body| (header.serial, body))
+      .map_err(|_invalid| Error::InvalidReply)
   }
 }
 
@@ -373,7 +379,7 @@ fn wait_for_ready(
         Ok(0) => Step::Halt(Ok(Wait::Elapsed)),
         Ok(_) => Step::Halt(Ok(Wait::Interrupted)),
         Err((IoCondition::Interrupted, _interrupted)) => Step::Again(descriptors),
-        Err((_condition, fault)) => Step::Halt(Err(Error::from(io::Error::from(fault)))),
+        Err((_condition, fault)) => Step::Halt(Err(Error::from(fault))),
       },
     )
   });
@@ -425,7 +431,7 @@ impl Client {
       let deadline = deadline_after(timeout)?;
       let reply = client.call_before(request, deadline, None)?;
 
-      complete(reply)
+      transfer_result(reply)
     }
   }
 
@@ -441,7 +447,7 @@ impl Client {
       let mut client = Self::session(trace).run(service)?;
       let reply = client.call_before(request, deadline, None)?;
 
-      complete(reply)
+      transfer_result(reply)
     }
   }
 
@@ -481,34 +487,40 @@ impl Client {
     deadline: Instant,
     stopped: Option<BorrowedFd<'_>>,
   ) -> Result<Transfer<Reply>, Error> {
+    let written = self.send(line, deadline, stopped)?;
+
+    match written {
+      Transfer::Interrupted => return Ok(Transfer::Interrupted),
+      Transfer::Complete(()) => {}
+    }
+
+    self.receive_reply(serial, deadline, stopped)
+  }
+
+  fn send(
+    &self,
+    line: &str,
+    deadline: Instant,
+    stopped: Option<BorrowedFd<'_>>,
+  ) -> io::Result<Transfer<()>> {
     let mut stream = self.stream.get_ref();
 
     match stopped {
-      Some(stop) => {
-        let written = write_until(line.as_bytes(), deadline, stop).run(&mut stream)?;
-
-        match written {
-          Transfer::Complete(()) => {}
-          Transfer::Interrupted => return Ok(Transfer::Interrupted),
-        }
-      }
+      Some(stop) => write_until(line.as_bytes(), deadline, stop).run(&mut stream),
       None => {
         let Ok(mut writer) = Within::before(stream, deadline);
         writer.write_all(line.as_bytes())?;
+        Ok(Transfer::Complete(()))
       }
     }
-
-    Self::exchange_continued(self, line, serial, deadline, stopped)
   }
 
-  fn exchange_continued(
+  fn receive_reply(
     &mut self,
-    line: &str,
     serial: u64,
     deadline: Instant,
     stopped: Option<BorrowedFd<'_>>,
   ) -> Result<Transfer<Reply>, Error> {
-    let _ = &line;
     self.serial = serial;
     let answer = self.receive(Some(deadline), stopped)?;
     let (answered, reply) = match answer {
@@ -524,7 +536,7 @@ impl Client {
     move |client: &mut Self| {
       let answer = client.workspace_before(deadline, None)?;
 
-      complete(answer)
+      transfer_result(answer)
     }
   }
 
@@ -560,21 +572,20 @@ impl Client {
     deadline: Option<Instant>,
     stopped: Option<BorrowedFd<'_>>,
   ) -> Result<Transfer<(u64, Reply)>, Error> {
-    match receive_line_until(&mut self.frame, deadline, FRAME_TIME, stopped).run(&mut self.stream)
-    {
-      Ok(Transfer::Complete(LinePart::Complete)) => {}
-      Ok(Transfer::Complete(LinePart::End | LinePart::Partial)) => return Err(Error::Closed),
-      Ok(Transfer::Interrupted) => return Ok(Transfer::Interrupted),
-      Err(ReadError::TooLong { .. }) => return Err(Error::FrameTooLarge),
-      Err(ReadError::Io(fault)) => return Err(Error::from(fault)),
-      Err(ReadError::NotUtf8(_)) => return Err(Error::InvalidReply),
-    }
+    let received =
+      receive_line_until(&mut self.frame, deadline, FRAME_TIME, stopped).run(&mut self.stream)?;
 
-    decode_reply(&self.frame, self.trace).map(Transfer::Complete)
+    match received {
+      Transfer::Complete(LinePart::Complete) => {
+        decode_reply(&self.frame, self.trace).map(Transfer::Complete)
+      }
+      Transfer::Complete(LinePart::End | LinePart::Partial) => Err(Error::Closed),
+      Transfer::Interrupted => Ok(Transfer::Interrupted),
+    }
   }
 }
 
-fn complete<Value>(answer: Transfer<Value>) -> Result<Value, Error> {
+fn transfer_result<Value>(answer: Transfer<Value>) -> Result<Value, Error> {
   match answer {
     Transfer::Complete(value) => Ok(value),
     Transfer::Interrupted => Err(Error::from(io::Error::from(io::ErrorKind::Interrupted))),
@@ -660,7 +671,20 @@ mod tests {
   #[test]
   fn cancellation_closes_a_request_before_a_late_reply_can_settle_it()
   -> Result<(), Box<dyn std::error::Error>> {
-    let (connection, mut peer) = UnixStream::pair()?;
+    let (mut peer, scope) = pending_ping()?;
+    send_partial_pong(&mut peer)?;
+
+    assert!(matches!(scope.interrupt(), Exit::Failure(Cause::Interrupt)));
+    let late = peer.write_all(b"\n");
+    assert!(matches!(late, Err(fault) if fault.kind() == io::ErrorKind::BrokenPipe));
+
+    Ok(())
+  }
+
+  type PendingPing = (UnixStream, Fiber<std::fs::File, Reply, Error>);
+
+  fn pending_ping() -> Result<PendingPing, Box<dyn std::error::Error>> {
+    let (connection, peer) = UnixStream::pair()?;
     let stop = latch::LocalWakeups::run(latch::pipe())?;
     let timeout = Duration::from_secs(5);
     let deadline = deadline_after(timeout)?;
@@ -669,14 +693,24 @@ mod tests {
       move || {
         let Ok(mut client) = Client::from_stream(connection, Trace::Disabled);
 
-        match client.call_before(Request::Ping, deadline, Some(stop.waiting.as_fd())) {
-          Ok(Transfer::Interrupted) => Exit::Failure(Cause::Interrupt),
-          Ok(Transfer::Complete(reply)) => Exit::Success(reply),
-          Err(fault) => Exit::Failure(Cause::Fail(fault)),
-        }
+        let result = client.call_before(Request::Ping, deadline, Some(stop.waiting.as_fd()));
+        let Ok(exit) = ping_exit(result);
+        exit
       },
     ))?;
     peer.set_read_timeout(Some(timeout))?;
+    Ok((peer, scope))
+  }
+
+  fn ping_exit(result: Result<Transfer<Reply>, Error>) -> Result<Exit<Reply, Error>, Never> {
+    Ok(match result {
+      Ok(Transfer::Interrupted) => Exit::Failure(Cause::Interrupt),
+      Ok(Transfer::Complete(reply)) => Exit::Success(reply),
+      Err(fault) => Exit::Failure(Cause::Fail(fault)),
+    })
+  }
+
+  fn send_partial_pong(peer: &mut UnixStream) -> io::Result<()> {
     let mut request = *b"ipc 1 1 1 -\n";
     #[cfg_attr(
       dylint_lib = "explicit057_no_unbounded_wait",
@@ -687,13 +721,7 @@ mod tests {
     )]
     peer.read_exact(&mut request)?;
     assert_eq!(&request, b"ipc 1 1 1 -\n");
-    peer.write_all(b"ipc 1 101 1 -")?;
-
-    assert!(matches!(scope.interrupt(), Exit::Failure(Cause::Interrupt)));
-    let late = peer.write_all(b"\n");
-    assert!(matches!(late, Err(fault) if fault.kind() == io::ErrorKind::BrokenPipe));
-
-    Ok(())
+    peer.write_all(b"ipc 1 101 1 -")
   }
 
   #[test]
@@ -709,16 +737,25 @@ mod tests {
     let wake = latch::LocalWakeups::run(latch::pipe())?;
     let Ok(clock) = LiveClock::started();
     let watch = LocalEvents::run(Watch::at(&at, wake.saying, Trace::Disabled, clock))?;
-    let mut incoming = [WatchSource::from((&listener, Conditions::READABLE))];
+    let _stalled = accept_handshake(&listener)?;
+    drop(watch);
+    assert_closed(&wake.waiting)
+  }
+
+  fn accept_handshake(
+    listener: &std::os::unix::net::UnixListener,
+  ) -> Result<UnixStream, Box<dyn std::error::Error>> {
+    let mut incoming = [WatchSource::from((listener, Conditions::READABLE))];
     let deadline = Duration::from_secs(5);
     let ready = wait_for_ready(&mut incoming, &deadline)?;
     assert_eq!(ready, Wait::Interrupted);
-    let (_stalled, _peer) =
-      LocalSocket::run(console_operating_system::unix_stream::accept(&listener))?;
+    let (stalled, _peer) =
+      LocalSocket::run(console_operating_system::unix_stream::accept(listener))?;
+    Ok(stalled)
+  }
 
-    drop(watch);
-
-    let mut watched = [WatchSource::from((&wake.waiting, Conditions::READABLE))];
+  fn assert_closed(waiting: &std::os::fd::OwnedFd) -> Result<(), Box<dyn std::error::Error>> {
+    let mut watched = [WatchSource::from((waiting, Conditions::READABLE))];
     let now = Duration::ZERO;
     let _ready = wait_for_ready(&mut watched, &now)?;
     let [descriptor] = watched;

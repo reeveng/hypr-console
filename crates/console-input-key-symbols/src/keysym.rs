@@ -1,6 +1,5 @@
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
-use console_core_iteration::reject::*;
 use console_core_never::Never;
 #[path = "../../../generated/console-input-key-symbols/tables.rs"]
 #[rustfmt::skip]
@@ -45,15 +44,6 @@ pub enum Lettercase {
 pub enum Region {
   Keypad,
   Main,
-}
-
-impl From<bool> for Region {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::Keypad,
-      false => Self::Main,
-    }
-  }
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -224,10 +214,19 @@ impl Keysym {
     })
   }
 
+  #[doc = "A perfect hash can return a different key for an unknown symbol."]
+  fn verified<T>(
+    self,
+    candidate: Option<&T>,
+    code: impl Fn(&T) -> u32,
+  ) -> Result<Option<&T>, Never> {
+    Ok(candidate.and_then(|found| (code(found) == self.0).then_some(found)))
+  }
+
   fn data(self) -> Result<Option<&'static KeysymData>, Never> {
     let Ok(data) = looked_up(&KEYSYM_TO_IDX, &self.0);
 
-    Ok(data.reject(|found| found.keysym_or_definitive_idx != self.0))
+    self.verified(data, |found| found.keysym_or_definitive_idx)
   }
 
   pub fn name(self) -> Result<Option<&'static str>, Never> {
@@ -327,7 +326,7 @@ impl Keysym {
 
   fn legacy_uppercase(self) -> Result<Self, Never> {
     let Ok(mapping) = KEYSYM_TO_UPPER_KEYSYM.candidate(&self.0);
-    let exact = mapping.reject(|found| u32::from(found.keysym) != self.0);
+    let Ok(exact) = self.verified(mapping, |found| u32::from(found.keysym));
 
     Ok(match exact {
       Some(found) => Self(found.other),
@@ -373,59 +372,64 @@ impl Keysym {
   pub fn lettercase(self) -> Result<Lettercase, Never> {
     let Ok(encoding) = self.encoding();
 
-    let (lower, upper) = match encoding {
+    Ok(match encoding {
       Encoding::Unicode => {
-        let Ok(unicode_char) = self.unicode_char();
-
-        (
-          unicode_char.is_some_and(char::is_lowercase),
-          unicode_char.is_some_and(char::is_uppercase),
-        )
+        let Ok(character) = self.unicode_char();
+        character.map_or(Lettercase::Uncased, Lettercase::from)
       }
       Encoding::Legacy => {
         let Ok(data) = self.data();
 
-        (
-          data.is_some_and(|found| found.flags & IS_LOWER != 0),
-          data.is_some_and(|found| found.flags & IS_UPPER != 0),
-        )
+        match data.map_or(0, |found| found.flags & (IS_LOWER | IS_UPPER)) {
+          IS_LOWER => Lettercase::Lower,
+          IS_UPPER => Lettercase::Upper,
+          _ => Lettercase::Uncased,
+        }
       }
-    };
-
-    Ok(match (lower, upper) {
-      (true, false) => Lettercase::Lower,
-      (false, true) => Lettercase::Upper,
-      (false, false) | (true, true) => Lettercase::Uncased,
     })
   }
 
   pub fn region(self) -> Result<Region, Never> {
-    Ok(Region::from(
-      (syms::KP_Space..=syms::KP_Equal).contains(&self),
-    ))
+    const FIRST: u32 = syms::KP_Space.0;
+    const LAST: u32 = syms::KP_Equal.0;
+
+    Ok(match self.0 {
+      FIRST..=LAST => Region::Keypad,
+      _ => Region::Main,
+    })
+  }
+}
+
+impl From<char> for Lettercase {
+  fn from(character: char) -> Self {
+    match (
+      character.is_lowercase().then_some(Self::Lower),
+      character.is_uppercase().then_some(Self::Upper),
+    ) {
+      (Some(case), None) | (None, Some(case)) => case,
+      (None, None) | (Some(_), Some(_)) => Self::Uncased,
+    }
   }
 }
 
 fn from_str<const CASE_INSENSITIVE: bool>(s: &[u8]) -> Result<Option<Keysym>, Never> {
   let Ok(length) = fitted::<_, u32>(s.len());
 
-  match ::core::cmp::PartialOrd::partial_cmp(&(length), &(LONGEST_SPELLING)) {
-    Some(::core::cmp::Ordering::Greater) => {
-      return Ok(None);
-    }
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+  match length.cmp(&LONGEST_SPELLING) {
+    core::cmp::Ordering::Greater => return Ok(None),
+    core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {}
   }
 
   let Ok(named) = by_name::<CASE_INSENSITIVE>(s);
 
   match named {
-    Some(sym) => {
-      return Ok(Some(sym));
-    }
-    None => {}
+    Some(sym) => Ok(Some(sym)),
+    None => encoded_symbol::<CASE_INSENSITIVE>(s),
   }
+}
 
-  let Ok(unicode) = after::<CASE_INSENSITIVE>(s, "U");
+fn encoded_symbol<const CASE_INSENSITIVE: bool>(spelled: &[u8]) -> Result<Option<Keysym>, Never> {
+  let Ok(unicode) = after::<CASE_INSENSITIVE>(spelled, "U");
 
   match unicode {
     Some(digits) => {
@@ -437,58 +441,56 @@ fn from_str<const CASE_INSENSITIVE: bool>(s: &[u8]) -> Result<Option<Keysym>, Ne
     None => {}
   }
 
-  let Ok(hexadecimal) = after::<CASE_INSENSITIVE>(s, "0x");
+  alternate_spelling::<CASE_INSENSITIVE>(spelled)
+}
 
-  match hexadecimal.and_then(u32::from_bytes_hex) {
-    Some(cp) => {
-      return Ok(Some(Keysym(cp)));
+fn alternate_spelling<const CASE_INSENSITIVE: bool>(
+  spelled: &[u8],
+) -> Result<Option<Keysym>, Never> {
+  let Ok(hexadecimal) = after::<CASE_INSENSITIVE>(spelled, "0x");
+
+  match hexadecimal {
+    Some(digits) => Ok(u32::from_bytes_hex(digits).map(Keysym)),
+    None => {
+      let Ok(xf86) = after::<CASE_INSENSITIVE>(spelled, "XF86_");
+
+      match xf86 {
+        Some(rest @ [_, ..]) => respelled::<CASE_INSENSITIVE>(rest),
+        Some([]) | None => Ok(None),
+      }
     }
-    None => {}
-  }
-
-  let Ok(xf86) = after::<CASE_INSENSITIVE>(s, "XF86_");
-
-  match xf86 {
-    Some(rest @ [_, ..]) => respelled::<CASE_INSENSITIVE>(rest),
-    Some([]) | None => Ok(None),
   }
 }
 
 fn by_name<const CASE_INSENSITIVE: bool>(spelled: &[u8]) -> Result<Option<Keysym>, Never> {
-  let lowered;
-  let (asked, map) = match CaseSensitivity::from(CASE_INSENSITIVE) {
+  let Ok(sensitivity) = CaseSensitivity::lookup::<CASE_INSENSITIVE>();
+  let Ok(candidate) = match sensitivity {
     CaseSensitivity::Insensitive => {
-      lowered = spelled.to_ascii_lowercase();
-      (lowered.as_slice(), &LOWER_NAME_TO_IDX)
+      looked_up(&LOWER_NAME_TO_IDX, spelled.to_ascii_lowercase().as_slice())
     }
-    CaseSensitivity::Sensitive => (spelled, &NAME_TO_IDX),
-  };
-  let Ok(data) = looked_up(map, asked);
-
-  let named = match data {
-    None => None,
-    Some(found) => {
-      let Ok(name) = found.name();
-
-      match name.map(str::as_bytes) {
-        None => None,
-        Some(written) => {
-          let good = match CaseSensitivity::from(CASE_INSENSITIVE) {
-            CaseSensitivity::Insensitive => written.eq_ignore_ascii_case(spelled),
-            CaseSensitivity::Sensitive => written == spelled,
-          };
-
-          good.then_some(found)
-        }
-      }
-    }
+    CaseSensitivity::Sensitive => looked_up(&NAME_TO_IDX, spelled),
   };
 
-  Ok(named.and_then(|found| {
-    let Ok(definitive) = found.definitive();
-
-    definitive.map(|held| Keysym(held.keysym_or_definitive_idx))
+  Ok(candidate.and_then(|found| {
+    let Ok(symbol) = found.named(spelled, sensitivity);
+    symbol
   }))
+}
+
+impl KeysymData {
+  fn named(
+    &'static self,
+    spelled: &[u8],
+    sensitivity: CaseSensitivity,
+  ) -> Result<Option<Keysym>, Never> {
+    let Ok(name) = self.name();
+    Ok(name.and_then(|candidate| {
+      let Ok(matched) = sensitivity.matching(candidate.as_bytes(), spelled, self);
+      let verified = matched?;
+      let Ok(definitive) = verified.definitive();
+      definitive.map(|held| Keysym(held.keysym_or_definitive_idx))
+    }))
+  }
 }
 
 fn after<'a, const CASE_INSENSITIVE: bool>(
@@ -500,32 +502,32 @@ fn after<'a, const CASE_INSENSITIVE: bool>(
   Ok(match spelled.split_at_checked(written.len()) {
     None => None,
     Some((head, rest)) => {
-      let starts = match CaseSensitivity::from(CASE_INSENSITIVE) {
-        CaseSensitivity::Insensitive => head.eq_ignore_ascii_case(written),
-        CaseSensitivity::Sensitive => head == written,
-      };
-
-      starts.then_some(rest)
+      let Ok(sensitivity) = CaseSensitivity::lookup::<CASE_INSENSITIVE>();
+      let Ok(suffix) = sensitivity.matching(head, written, rest);
+      suffix
     }
   })
 }
 
 fn respelled<const CASE_INSENSITIVE: bool>(rest: &[u8]) -> Result<Option<Keysym>, Never> {
-  let Ok(underscores) = fitted::<_, u32>(rest.iter().take_while(|&&c| c == b'_').count());
+  let mut tail = rest;
 
-  Ok((0..=underscores).find_map(|skipped| {
-    let Ok(at) = index(skipped);
+  for _ in rest {
+    let candidate = [b"XF86".as_slice(), tail].concat();
+    let Ok(named) = by_name::<CASE_INSENSITIVE>(&candidate);
 
-    match rest.get(at..) {
-      Some(tail @ [_, ..]) => {
-        let candidate = [b"XF86".as_slice(), tail].concat();
-        let Ok(named) = by_name::<CASE_INSENSITIVE>(&candidate);
-
-        named
-      }
-      Some([]) | None => None,
+    match named {
+      Some(symbol) => return Ok(Some(symbol)),
+      None => {}
     }
-  }))
+
+    match tail.strip_prefix(b"_") {
+      Some(next) => tail = next,
+      None => break,
+    }
+  }
+
+  Ok(None)
 }
 
 fn keysym_from_cp(cp: u32) -> Result<Option<Keysym>, Never> {
@@ -605,11 +607,18 @@ enum CaseSensitivity {
   Sensitive,
 }
 
-impl ::core::convert::From<bool> for CaseSensitivity {
-  fn from(insensitive: bool) -> Self {
-    match insensitive {
+impl CaseSensitivity {
+  fn lookup<const INSENSITIVE: bool>() -> Result<Self, Never> {
+    Ok(match INSENSITIVE {
       true => Self::Insensitive,
       false => Self::Sensitive,
-    }
+    })
+  }
+
+  fn matching<T>(self, name: &[u8], spelled: &[u8], value: T) -> Result<Option<T>, Never> {
+    Ok(match self {
+      Self::Insensitive => name.eq_ignore_ascii_case(spelled).then_some(value),
+      Self::Sensitive => (name == spelled).then_some(value),
+    })
   }
 }

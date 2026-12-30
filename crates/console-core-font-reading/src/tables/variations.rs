@@ -1,7 +1,7 @@
 //! OpenType font variations common tables.
 
-use console_core_arithmetic::WithinLimitsSubtract;
-use console_core_iteration::reject::*;
+use console_core_arithmetic::{OutsideRange, WithinLimitsSubtract, checked_in};
+use console_core_schema::{Effect, Identity, Schema};
 include!("../../../../generated/console-core-font-reading/generated_variations.rs");
 
 use super::{
@@ -12,73 +12,19 @@ use console_core_computer_concepts::Equality;
 
 pub const NO_VARIATION_INDEX: u32 = 0xFFFFFFFF;
 
-enum AxisEffect {
-  Neutral,
-  Scale,
-}
-
-impl From<bool> for AxisEffect {
-  fn from(unchanged: bool) -> Self {
-    match unchanged {
-      true => Self::Neutral,
-      false => Self::Scale,
-    }
-  }
-}
-
-enum AxisBounds {
-  Invalid,
-  Usable,
-}
-
-impl From<bool> for AxisBounds {
-  fn from(invalid: bool) -> Self {
-    match invalid {
-      true => Self::Invalid,
-      false => Self::Usable,
-    }
-  }
-}
-
-enum RegionPosition {
-  Outside,
-  Within,
-}
-
-impl From<bool> for RegionPosition {
-  fn from(outside: bool) -> Self {
-    match outside {
-      true => Self::Outside,
-      false => Self::Within,
-    }
-  }
-}
-
-enum DeltaKind {
-  Point,
-  Scalar,
-}
-
-impl From<bool> for DeltaKind {
-  fn from(point_delta: bool) -> Self {
-    match point_delta {
-      true => Self::Point,
-      false => Self::Scalar,
-    }
-  }
-}
-
+#[derive(Clone, Copy)]
 enum DeltaWordWidth {
   Long,
   Short,
 }
 
-impl From<bool> for DeltaWordWidth {
-  fn from(long_words: bool) -> Self {
-    match long_words {
-      true => Self::Long,
-      false => Self::Short,
-    }
+impl DeltaWordWidth {
+  fn decode(count: u16) -> Result<(Self, u16), console_core_never::Never> {
+    let width = match count & 0x8000 {
+      0 => Self::Short,
+      _high_bit => Self::Long,
+    };
+    Ok((width, count & 0x7FFF))
   }
 }
 
@@ -927,14 +873,11 @@ impl DeltaRunType {
     )
   )]
   pub fn new(control: u8) -> Self {
-    let are_zero = (control & DELTAS_ARE_ZERO) != 0;
-    let are_words = (control & DELTAS_ARE_WORDS) != 0;
-
-    match (are_zero, are_words) {
-      (false, false) => Self::I8,
-      (false, true) => Self::I16,
-      (true, false) => Self::Zero,
-      (true, true) => Self::I32,
+    match control & (DELTAS_ARE_ZERO | DELTAS_ARE_WORDS) {
+      0 => Self::I8,
+      DELTAS_ARE_WORDS => Self::I16,
+      DELTAS_ARE_ZERO => Self::Zero,
+      _both_flags => Self::I32,
     }
   }
 }
@@ -2063,11 +2006,13 @@ where
         migrated_value
       };
 
-      match AxisEffect::from([&0, &coord].contains(&&peak_2)) {
-        AxisEffect::Neutral => {
-          continue;
-        }
-        AxisEffect::Scale => {}
+      let Ok(neutral) = Identity::<i32>::SCHEMA
+        .position_by_key(&[0, coord], &peak_2, |value| value)
+        .run(&mut ());
+
+      match neutral {
+        Some(_) => continue,
+        None => {}
       }
 
       match coord {
@@ -2088,23 +2033,14 @@ where
             migrated_value
           };
 
-          let axis_bounds = match (start, end, peak_2 != 0) {
-            (..0, 1.., true) => AxisBounds::Invalid,
-            _ => AxisBounds::from(!(start..=end).contains(&peak_2)),
-          };
-
-          match axis_bounds {
-            AxisBounds::Invalid => {
-              continue;
-            }
-            AxisBounds::Usable => {}
+          match (start, end, checked_in(peak_2, start..=end)) {
+            (..0, 1.., _) | (_, _, Err(OutsideRange(_))) => continue,
+            (_, _, Ok(_)) => {}
           }
 
-          match RegionPosition::from(!(start..=end).contains(&coord)) {
-            RegionPosition::Outside => {
-              return None;
-            }
-            RegionPosition::Within => {}
+          match checked_in(coord, start..=end) {
+            Err(OutsideRange(_)) => return None,
+            Ok(_) => {}
           }
 
           let (numerator, denominator) = match coord.cmp(&peak_2) {
@@ -2126,11 +2062,11 @@ where
           scalar *= distance / extent;
         }
         (::core::option::Option::None, _) | (_, ::core::option::Option::None) => {
-          match RegionPosition::from(!(peak_2.min(0)..=peak_2.max(0)).contains(&coord)) {
-            RegionPosition::Outside => {
+          match checked_in(coord, peak_2.min(0)..=peak_2.max(0)) {
+            Err(OutsideRange(_)) => {
               return None;
             }
-            RegionPosition::Within => {}
+            Ok(_) => {}
           }
 
           scalar *= ({
@@ -2219,9 +2155,9 @@ where
       _ => {
         let Ok(explicit_value) = PackedDeltas::new(
           packed_deltas,
-          match DeltaKind::from(T::is_point()) {
-            DeltaKind::Point => ::core::primitive::u64::wrapping_mul(count, 2),
-            DeltaKind::Scalar => count,
+          match Presence::from(T::is_point()) {
+            Presence::Present => ::core::primitive::u64::wrapping_mul(count, 2),
+            Presence::Absent => count,
           },
         );
         explicit_value
@@ -2579,11 +2515,14 @@ fn compute_scalar<'a>(
 
   let intermediate = header.intermediate_tuples();
 
-  for (i, peak_3) in peak.values.iter().enumerate().reject(|(_, peak_2)| {
-    let Ok(value_43) = peak_2.get();
+  for (i, peak_3) in peak.values.iter().enumerate() {
+    let Ok(peak_4) = peak_3.get();
 
-    value_43 == F2Dot14::ZERO
-  }) {
+    match peak_4 {
+      F2Dot14::ZERO => continue,
+      _nonzero => {}
+    }
+
     let coord = match coords.get(i).copied() {
       Some(coordinate) => coordinate,
       None => F2Dot14::ZERO,
@@ -2598,8 +2537,6 @@ fn compute_scalar<'a>(
       }
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
-
-    let Ok(peak_4) = peak_3.get();
 
     match ::core::cmp::Ord::cmp(
       &::core::convert::identity(peak_4),
@@ -2620,14 +2557,17 @@ fn compute_scalar<'a>(
 
         let Ok(end) = compute_scalar_for_inter_end(inter_end, value_76);
 
-        match RegionPosition::from(!matches!(
-          (start.cmp(&coord), coord.cmp(&end)),
-          (core::cmp::Ordering::Less, core::cmp::Ordering::Less)
-        )) {
-          RegionPosition::Outside => {
+        match checked_in(
+          coord,
+          (
+            core::ops::Bound::Excluded(start),
+            core::ops::Bound::Excluded(end),
+          ),
+        ) {
+          Err(OutsideRange(_)) => {
             return Ok(None);
           }
-          RegionPosition::Within => {}
+          Ok(_) => {}
         }
 
         let Ok(coord_2) = coord.to_fixed();
@@ -2654,13 +2594,11 @@ fn compute_scalar<'a>(
         }
       }
       ::core::option::Option::None => {
-        match RegionPosition::from(
-          !(peak_4.min(F2Dot14::ZERO)..=peak_4.max(F2Dot14::ZERO)).contains(&coord),
-        ) {
-          RegionPosition::Outside => {
+        match checked_in(coord, peak_4.min(F2Dot14::ZERO)..=peak_4.max(F2Dot14::ZERO)) {
+          Err(OutsideRange(_)) => {
             return Ok(None);
           }
-          RegionPosition::Within => {}
+          Ok(_) => {}
         }
 
         let coord_3 = coord.to_fixed();
@@ -2726,14 +2664,14 @@ where
   ) -> core::result::Result<TupleDeltaIter<'a, T>, console_core_never::Never> {
     let mut points_2 = points.iter();
     let next_point = points_2.next();
-    let values = match DeltaKind::from(T::is_point()) {
-      DeltaKind::Point => {
+    let values = match Presence::from(T::is_point()) {
+      Presence::Present => {
         let Ok(x_deltas) = deltas.x_deltas();
         let Ok(y_deltas) = deltas.y_deltas();
 
         TupleDeltaValues::Points(x_deltas, y_deltas)
       }
-      DeltaKind::Scalar => TupleDeltaValues::Scalars(deltas.iter()),
+      Presence::Absent => TupleDeltaValues::Scalars(deltas.iter()),
     };
 
     Ok(TupleDeltaIter {
@@ -3267,9 +3205,9 @@ impl<'a> VariationRegion<'a> {
         ::core::option::Option::None => ZERO,
       };
 
-      match RegionPosition::from(!(start..=end).contains(&coord)) {
-        RegionPosition::Outside => return ZERO,
-        RegionPosition::Within => {}
+      match checked_in(coord, start..=end) {
+        Err(OutsideRange(_)) => return ZERO,
+        Ok(_) => {}
       }
 
       let (distance, width) = match coord.cmp(&peak_2) {
@@ -3329,9 +3267,9 @@ impl<'a> VariationRegion<'a> {
         ::core::option::Option::None => 0.0,
       };
 
-      match RegionPosition::from(!(start..=end).contains(&coord)) {
-        RegionPosition::Outside => return 0.0,
-        RegionPosition::Within => {}
+      match checked_in(coord, start..=end) {
+        Err(OutsideRange(_)) => return 0.0,
+        Ok(_) => {}
       }
 
       match coord.partial_cmp(&peak_2) {
@@ -3385,8 +3323,7 @@ impl<'a> ItemVariationData<'a> {
     let Ok(word_delta_count) = self.word_delta_count();
     let Ok(region_count) = self.region_index_count();
     let bytes_per_row = Self::delta_row_len(word_delta_count, region_count);
-    let long_words = word_delta_count & 0x8000 != 0;
-    let word_delta_count_2 = word_delta_count & 0x7FFF;
+    let Ok((width, words)) = DeltaWordWidth::decode(word_delta_count);
 
     let offset = ::core::primitive::u64::wrapping_mul(bytes_per_row, {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(inner_index);
@@ -3405,8 +3342,8 @@ impl<'a> ItemVariationData<'a> {
 
     ItemDeltas {
       cursor,
-      word_delta_count: word_delta_count_2,
-      long_words,
+      word_delta_count: words,
+      width,
       len: region_count,
       pos: 0,
     }
@@ -3448,16 +3385,12 @@ impl<'a> ItemVariationData<'a> {
         console_core_number_conversion::wrapped::<_, u64>(region_index_count);
       migrated_value
     };
-    let long_words = word_delta_count & 0x8000 != 0;
-    let (word_size, small_size) = match DeltaWordWidth::from(long_words) {
+    let Ok((width, words)) = DeltaWordWidth::decode(word_delta_count);
+    let (word_size, small_size) = match width {
       DeltaWordWidth::Long => (4, 2),
       DeltaWordWidth::Short => (2, 1),
     };
-    let long_delta_count = {
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, u64>(word_delta_count & 0x7FFF);
-      migrated_value
-    };
+    let long_delta_count = u64::from(words);
     let short_delta_count = region_count.within_limits_subtract(long_delta_count);
     ::core::primitive::u64::wrapping_add(
       ::core::primitive::u64::wrapping_mul(long_delta_count, word_size),
@@ -3493,7 +3426,7 @@ impl<'a> ItemVariationData<'a> {
 struct ItemDeltas<'a> {
   cursor: Cursor<'a>,
   word_delta_count: u16,
-  long_words: bool,
+  width: DeltaWordWidth,
   len: u16,
   pos: u16,
 }
@@ -3519,8 +3452,8 @@ impl Iterator for ItemDeltas<'_> {
       )
     };
 
-    let value = match (pos >= self.word_delta_count, self.long_words) {
-      (true, true) | (false, false) => {
+    let value = match (checked_in(pos, ..self.word_delta_count), self.width) {
+      (Err(OutsideRange(_)), DeltaWordWidth::Long) | (Ok(_), DeltaWordWidth::Short) => {
         let read = self
           .cursor
           .read::<i16>()
@@ -3528,7 +3461,7 @@ impl Iterator for ItemDeltas<'_> {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(read);
         migrated_value
       }
-      (true, false) => {
+      (Err(OutsideRange(_)), DeltaWordWidth::Short) => {
         let read = self
           .cursor
           .read::<i8>()
@@ -3536,7 +3469,7 @@ impl Iterator for ItemDeltas<'_> {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(read);
         migrated_value
       }
-      (false, true) => self
+      (Ok(_), DeltaWordWidth::Long) => self
         .cursor
         .read::<i32>()
         .map_or_else(|_unreadable_font_data| None, Some)?,
@@ -4392,10 +4325,12 @@ mod tests {
   ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let mut count = 0u64;
 
-    for tuple in gvar_data
-      .tuples()
-      .reject(|tuple| !tuple.has_deltas_for_all_points())
-    {
+    for tuple in gvar_data.tuples() {
+      match Presence::from(tuple.has_deltas_for_all_points()) {
+        Presence::Absent => continue,
+        Presence::Present => {}
+      }
+
       let iter_deltas = tuple
         .deltas()
         .map(|delta| (delta.x_delta, delta.y_delta))
@@ -4457,10 +4392,12 @@ mod tests {
     )?;
     let mut count = 0u64;
 
-    for tuple in gvar_data
-      .tuples()
-      .reject(|tuple| tuple.has_deltas_for_all_points())
-    {
+    for tuple in gvar_data.tuples() {
+      match Presence::from(tuple.has_deltas_for_all_points()) {
+        Presence::Present => continue,
+        Presence::Absent => {}
+      }
+
       let iter_deltas = tuple.deltas().collect::<Vec<_>>();
       let max_modified_point = {
         let fixture_value = crate::test_support::fixture_value(

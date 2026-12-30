@@ -118,9 +118,7 @@ impl<'a> Fvar<'a> {
 
     pub fn _reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.axis_instance_arrays_offset_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u16>(previous.end)
     }
 
     pub fn axis_count_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -152,7 +150,7 @@ impl<'a> Fvar<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Fvar::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Fvar::MIN_SIZE;
 
 impl Default for Fvar<'_> {
     fn default() -> Self {
@@ -307,9 +305,7 @@ impl<'a> AxisInstanceArrays<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    AxisInstanceArrays::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - AxisInstanceArrays::MIN_SIZE;
 
 impl Default for AxisInstanceArrays<'_> {
     fn default() -> Self {
@@ -376,14 +372,14 @@ pub struct VariationAxisRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<VariationAxisRecord>() == 20);
-  assert!(core::mem::align_of::<VariationAxisRecord>() == 1);
-  assert!(core::mem::offset_of!(VariationAxisRecord, axis_tag) == 0);
-  assert!(core::mem::offset_of!(VariationAxisRecord, min_value) == 4);
-  assert!(core::mem::offset_of!(VariationAxisRecord, default_value) == 8);
-  assert!(core::mem::offset_of!(VariationAxisRecord, max_value) == 12);
-  assert!(core::mem::offset_of!(VariationAxisRecord, flags) == 16);
-  assert!(core::mem::offset_of!(VariationAxisRecord, axis_name_id) == 18);
+  let _: [(); 20] = [(); core::mem::size_of::<VariationAxisRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<VariationAxisRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(VariationAxisRecord, axis_tag)];
+  let _: [(); 4] = [(); core::mem::offset_of!(VariationAxisRecord, min_value)];
+  let _: [(); 8] = [(); core::mem::offset_of!(VariationAxisRecord, default_value)];
+  let _: [(); 12] = [(); core::mem::offset_of!(VariationAxisRecord, max_value)];
+  let _: [(); 16] = [(); core::mem::offset_of!(VariationAxisRecord, flags)];
+  let _: [(); 18] = [(); core::mem::offset_of!(VariationAxisRecord, axis_name_id)];
 };
 
 impl VariationAxisRecord {

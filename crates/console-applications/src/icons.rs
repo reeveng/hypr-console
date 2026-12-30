@@ -108,7 +108,10 @@ pub fn said_size(parts: &[String]) -> Result<String, Never> {
     .iter()
     .take(3)
     .skip(1)
-    .find(|part| part == &"scalable" || part.starts_with(|first: char| first.is_ascii_digit()));
+    .find(|part| match part.as_str() {
+      "scalable" => true,
+      _ => part.starts_with(|first: char| first.is_ascii_digit()),
+    });
 
   Ok(match found {
     Some(said) => said.clone(),
@@ -135,50 +138,45 @@ pub fn read(said: &str) -> Result<BTreeMap<String, String>, Never> {
   )
 }
 
+fn icon_directory(root: &Path, path: &Path) -> Result<Option<Vec<String>>, Never> {
+  let holding = path.parent().map_or(root, |parent| parent);
+  let inside = match holding.strip_prefix(root) {
+    Ok(relative) => relative,
+    Err(_outside_the_folder) => return Ok(None),
+  };
+  Ok(Some(
+    inside
+      .components()
+      .flat_map(|part| part.as_os_str().to_str().map(str::to_owned))
+      .collect(),
+  ))
+}
+
 fn index_entry(root: &Path, path: &Path) -> Result<Option<(String, Best)>, Never> {
-  let written = match path.to_str() {
-    Some(written) => written,
+  let (written, suffix, stem) = match (
+    path.to_str(),
+    path.extension().and_then(OsStr::to_str),
+    path.file_stem().and_then(OsStr::to_str),
+  ) {
+    (Some(text), Some(kind @ ("png" | "svg" | "xpm")), Some(name)) => (text, kind, name),
+    _ => return Ok(None),
+  };
+  let Ok(directory) = icon_directory(root, path);
+  let parts = match directory {
+    Some(components) => components,
     None => return Ok(None),
   };
 
-  let holding = match path.parent() {
-    Some(holding) => holding,
-    None => root,
-  };
-
-  let inside = match holding.strip_prefix(root) {
-    Ok(inside) => inside,
-    Err(_outside_the_folder) => return Ok(None),
-  };
-
-  let parts: Vec<String> = inside
-    .components()
-    .flat_map(|part| part.as_os_str().to_str().map(str::to_owned))
-    .collect();
-
-  let theme = match parts.first() {
-    Some(theme) => theme.clone(),
-    None => String::new(),
-  };
-
-  let suffix = match path.extension().and_then(OsStr::to_str) {
-    Some(suffix @ ("png" | "svg" | "xpm")) => suffix,
-    Some(_) | None => return Ok(None),
-  };
-
+  let theme = parts.first().map_or("", String::as_str);
   let Ok(size) = said_size(&parts);
 
   let Ok(score) = rank(Icon {
-    theme: &theme,
+    theme,
     size: &size,
     suffix,
   });
 
-  Ok(score.and_then(|score_3| {
-    let stem = path.file_stem().and_then(OsStr::to_str)?;
-
-    Some((stem.to_owned(), (score_3, written.to_owned())))
-  }))
+  Ok(score.map(|value| (stem.to_owned(), (value, written.to_owned()))))
 }
 
 #[must_use = "this effect does nothing until it is run"]

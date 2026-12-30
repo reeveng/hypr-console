@@ -74,6 +74,15 @@ pub(super) enum AttemptResult {
 
 type Turn = SingleTransition<Profile, Effect>;
 
+#[doc = "Owner = The compute profile owns the active attempt and backend measurements."]
+#[doc = "Lifetime = 1 active request through publication, failure or abort"]
+#[doc = "Cost = 3 backends at most in a verification pass and one effect per turn"]
+#[doc = "Failure = Disagreement invalidates measurements and failed attempts publish no result."]
+#[doc = "Recovery = Automatic Vulkan failure permits a CPU fallback for the same request."]
+#[doc = "Late events = Only the active request identifier and backend can consume a reply."]
+#[doc = "Authorize Initialize by profile owner -> none"]
+#[doc = "Authorize Start by compute caller -> Attempt"]
+#[doc = "Authorize Replied by active backend -> Attempt, Publish"]
 impl SingleEffectMachine for Route {
   type Input = ();
   type State = Profile;

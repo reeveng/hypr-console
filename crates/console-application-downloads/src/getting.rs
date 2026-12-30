@@ -67,17 +67,18 @@ pub fn into<Places: Locations, Files: FileSystem>(
         }
       })
     }
-    Kind::Book => {
-      let Ok(location) = console_core_places::home().run(&mut services.0);
+    Kind::Book => book_folder(&mut services.0),
+  }
+}
 
-      match location {
-        Some(home) => console_core_places::books_under(&home),
-        None => {
-          console_core_logging::warn!("console-downloads: no HOME; a book is fetched into here");
+fn book_folder(places: &mut impl Locations) -> Result<PathBuf, Never> {
+  let Ok(location) = console_core_places::home().run(places);
 
-          Ok(PathBuf::new())
-        }
-      }
+  match location {
+    Some(home) => console_core_places::books_under(&home),
+    None => {
+      console_core_logging::warn!("console-downloads: no HOME; a book is fetched into here");
+      Ok(PathBuf::new())
     }
   }
 }

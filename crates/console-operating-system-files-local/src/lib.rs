@@ -13,21 +13,21 @@ pub use standard::{
 use std::fs::{DirBuilder, File, Metadata};
 use std::io;
 
-#[cfg(unix)]
-use console_operating_system_unix_files::{Positioned, UnixFiles};
-#[cfg(windows)]
-use console_operating_system_windows_files::{Positioned, WindowsFiles};
-#[cfg(not(any(unix, windows)))]
-mod fallback;
-#[cfg(not(any(unix, windows)))]
-use fallback::{Positioned, Provider};
-
-#[cfg(unix)]
-const PROVIDER: UnixFiles = UnixFiles;
-#[cfg(windows)]
-const PROVIDER: WindowsFiles = WindowsFiles;
-#[cfg(not(any(unix, windows)))]
-const PROVIDER: Provider = Provider;
+cfg_select! {
+  unix => {
+    use console_operating_system_unix_files::{Positioned, UnixFiles};
+    const PROVIDER: UnixFiles = UnixFiles;
+  }
+  windows => {
+    use console_operating_system_windows_files::{Positioned, WindowsFiles};
+    const PROVIDER: WindowsFiles = WindowsFiles;
+  }
+  _ => {
+    mod fallback;
+    use fallback::{Positioned, Provider};
+    const PROVIDER: Provider = Provider;
+  }
+}
 
 pub fn metadata_stamp(metadata: &Metadata) -> Result<Option<MetadataStamp>, Never> {
   let mut provider = PROVIDER;
@@ -46,6 +46,10 @@ pub fn read_exact_at(file: &File, offset: u64, into: &mut [u8]) -> io::Result<()
     })
 }
 
+pub fn write_all_at(file: &File, offset: u64, bytes: &[u8]) -> io::Result<()> {
+  console_operating_system_files::write_all_at(offset, bytes).run(&mut Positioned(file))
+}
+
 pub fn private_directory_builder() -> Result<DirBuilder, Never> {
   let mut provider = PROVIDER;
   console_operating_system_files::private_directory_builder().run(&mut provider)
@@ -58,22 +62,23 @@ pub use console_operating_system_unix_files::listing;
 pub mod transactions {
   pub use console_operating_system_unix_files::transactions::{
     EntryKind, Ownership, PathAccess, PathFailure, descriptor_metadata, metadata_at, open_append,
-    open_directory_at_no_follow, open_directory_no_follow, open_nonblocking_read_at,
-    open_nonblocking_read_write, open_pipe_writer, open_read_write, open_read_write_at_no_follow,
-    open_readable_directory, open_user_lock_file, read_directory_descriptor, real_user_id,
-    set_owner, symbolic_link,
+    open_directory_at_no_follow, open_directory_no_follow, open_nonblocking_read,
+    open_nonblocking_read_at, open_nonblocking_read_write, open_pipe_writer, open_read_write,
+    open_read_write_at_no_follow, open_readable_directory, open_user_lock_file,
+    read_directory_descriptor, real_user_id, symbolic_link,
   };
 
   #[cfg(target_os = "linux")]
   pub use console_operating_system_linux_files::transactions::{
-    ReadMode, clone_extents, copy_range, descriptor_path, open_beneath_without_links,
-    open_directory, open_path_child, open_path_descriptor, open_path_directory,
-    open_read_only_beneath, path_access, path_descriptor_flags, remove_if_same_entry,
-    stage_thread,
+    ReadMode, clone_extents, copy_range, copy_range_at, descriptor_path,
+    open_beneath_without_links, open_directory, open_path_child, open_path_descriptor,
+    open_path_directory, open_read_only_beneath, path_access, path_descriptor_flags,
+    remove_if_same_entry, stage_thread,
   };
   #[cfg(not(target_os = "linux"))]
   pub use console_operating_system_unix_files::transactions::portable::{
-    copy_range, descriptor_path, open_directory, path_access, path_descriptor_flags, stage_thread,
+    copy_range, copy_range_at, descriptor_path, open_directory, path_access,
+    path_descriptor_flags, stage_thread,
   };
 
   #[cfg(target_vendor = "apple")]

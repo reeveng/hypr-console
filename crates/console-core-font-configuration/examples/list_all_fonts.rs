@@ -28,10 +28,10 @@ fn fonts_under(dirs: Vec<PathBuf>) -> Result<Vec<PathBuf>, Never> {
         Err(_unreadable) => continue 'over_entries,
       };
 
-      let found = kind
-        .is_dir()
-        .then_some(Found::Directory)
-        .or_else(|| (kind.is_file() || kind.is_symlink()).then_some(Found::Font));
+      let found = kind.is_dir().then_some(Found::Directory).or_else(|| {
+        (matches!((kind.is_file(), kind.is_symlink()), (true, _) | (_, true)))
+          .then_some(Found::Font)
+      });
 
       match found {
         Some(Found::Directory) => unread.push(entry.path()),

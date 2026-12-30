@@ -12,6 +12,7 @@ host-services = ["Console"]
 console-core-arithmetic.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 
 [lints]
 workspace = true

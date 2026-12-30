@@ -31,7 +31,12 @@ use crate::page::{ActionOutcome, Aside, Handler, Page, Row, Rows};
 use crate::picker::{self, Alone};
 use crate::ui::{field, theme};
 
-mod session;
+mod panel;
+mod recovery;
+pub mod session;
+pub use console_operating_system::recovery::{Recovery, Review};
+pub use console_program_contract::recovery::Policy;
+pub use panel::{PanelCheckpoint, PanelLifetime};
 pub use session::Session;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +52,81 @@ pub enum Edits {
   Unsaved,
 }
 
+#[doc = "Closing the prompt or declining confirmation preserves the recovery copy."]
+pub fn review(modified: std::time::SystemTime) -> Result<Review, Never> {
+  let Ok(age) = draft_age(modified);
+  let (send, receive) = std::sync::mpsc::sync_channel(1);
+  let Ok(()) = crate::surface::show_modal(move || {
+    let mut rows = Vec::new();
+
+    for (name, value) in [
+      ("Review recovered draft", Review::Open),
+      ("Later", Review::Later),
+      ("Discard…", Review::Discard),
+    ] {
+      let choice = send.clone();
+      let Ok(action) = Handler::call(move |_| {
+        let _once = choice.try_send(value);
+        ActionOutcome::Close
+      });
+      let Ok(row) = Row::new(name, Aside(""), action);
+      rows.push(row);
+    }
+
+    let Ok(page) = Page::new(&format!("Recover unsaved work  {age}"), Rows::Fixed(rows));
+    vec![page]
+  });
+
+  review_choice(receive.try_iter().next())
+}
+
+fn draft_age(modified: std::time::SystemTime) -> Result<String, Never> {
+  use console_operating_system::wall_clock::{SystemWallClock, from_system_time, wall_time};
+
+  let Ok(saved) = from_system_time(modified);
+  let Ok(current) = console_operating_system::run_shared(wall_time(), &SystemWallClock);
+  let Ok(age) = current.elapsed_since(saved);
+  let minutes = age.and_then(|span| span.as_secs().checked_div(60));
+
+  Ok(match minutes {
+    Some(0) => "Just now".to_owned(),
+    Some(count) => format!("{count} min ago"),
+    None => String::new(),
+  })
+}
+
+fn review_choice(choice: Option<Review>) -> Result<Review, Never> {
+  Ok(match choice {
+    Some(Review::Discard) => {
+      let Ok(answer) = Edits::Unsaved.confirm_close();
+
+      match answer {
+        ActionOutcome::Close => Review::Discard,
+        ActionOutcome::Stay => Review::Later,
+      }
+    }
+    Some(Review::Open) => Review::Open,
+    Some(Review::Later) | None => Review::Later,
+  })
+}
+
 impl Edits {
+  fn exit(self, document: &mut impl Document) -> Result<Update, Never> {
+    let Ok(outcome) = self.confirm_close();
+
+    Ok(match (outcome, self) {
+      (ActionOutcome::Stay, _) => Update::Redraw,
+      (ActionOutcome::Close, Edits::Saved) => Update::Exit,
+      (ActionOutcome::Close, Edits::Unsaved) => match document.recovery().discard() {
+        Ok(()) => Update::Exit,
+        Err(fault) => {
+          let Ok(()) = recovery::failed(document, "Could not discard recovery copy", fault);
+          Update::Redraw
+        }
+      },
+    })
+  }
+
   #[doc = "Only an explicit choice to discard may abandon an edit that failed to save."]
   pub fn confirm_close(self) -> Result<ActionOutcome, Never> {
     match self {
@@ -108,6 +187,14 @@ pub struct Launch {
 
 pub trait Document: Responder + Sized {
   const TITLE: &'static str;
+  type Snapshot: console_core_state_machine::RecoveryRecord + Clone;
+
+  fn recovery(&mut self) -> &mut Recovery<Self::Snapshot>;
+
+  #[doc = "Select the data for recovery. None means no outstanding draft."]
+  fn snapshot(&self) -> Result<Option<Self::Snapshot>, Never>;
+
+  fn position(&self) -> Result<Vec<String>, Never>;
 
   fn start(launch: Launch) -> Result<Self, Never>;
 
@@ -211,49 +298,67 @@ fn run<App: Document>(
   ended.map_err(WindowError::Surface)
 }
 
+impl Update {
+  fn confirm_exit(self, document: &mut impl Document) -> Result<Self, Never> {
+    match self {
+      Self::None | Self::Redraw => Ok(self),
+      Self::Exit => {
+        let Ok(edits) = document.edits();
+        edits.exit(document)
+      }
+    }
+  }
+
+  fn scene(self) -> Result<Option<Scene>, Never> {
+    Ok(match self {
+      Self::Exit => None,
+      Self::Redraw => Some(Scene::Different),
+      Self::None => Some(Scene::Same),
+    })
+  }
+}
+
 #[doc = "Drive a window until its event handler or the application closes it."]
 #[doc = "The presentation callback receives the resolved action on every turn, including exit."]
 #[doc = "The event callback receives physical input after each wakeup while the window is open."]
+#[must_use = "the document runs when supplied a surface"]
 pub fn drive<App: Document>(
   app: &mut App,
-  surface: &mut Surface,
+  session: &mut Session,
   timeout: Option<Duration>,
   present: impl FnMut(&mut App, &mut Surface, Update) -> Result<(), SurfaceError>,
   events: impl FnMut(&mut App, &mut Surface, Size<u32>, Update) -> Result<Update, Never>,
-) -> Result<(), SurfaceError> {
-  let mut context = (app, present, events);
-  drive_with(
-    &mut context,
-    |(state, show, _), drawing, update| show(state, drawing, update),
-    |(owner, _, receive), drawing| {
-      let state = &mut **owner;
-      let Ok(clipboard) = state.clipboard();
-      let Ok(descriptor) = clipboard.descriptor();
-      let wake = wait_for_input(drawing, descriptor.as_slice(), timeout)?;
-      let update = match wake {
-        Wake::Input(size) => {
-          let Ok(input) = handle_input(state, drawing, size);
-          let Ok(next) = receive(state, drawing, size, input);
-          next
-        }
-        Wake::Close => Update::Exit,
-        Wake::Ended => return Ok(None),
-      };
+) -> impl Effect<(), SurfaceError, Surface> {
+  move |surface: &mut Surface| {
+    let Ok(recovery) = recovery::Driver::open();
+    let mut context = (&mut *app, session, present, events);
+    let result = drive_with(
+      &mut context,
+      |(state, _, show, _), drawing, update| show(state, drawing, update),
+      |(owner, save, _, receive), drawing| {
+        let state = &mut **owner;
+        let Ok(delay) = recovery.turn(state, save);
+        let Ok(clipboard) = state.clipboard();
+        let Ok(descriptor) = clipboard.descriptor();
+        let wake = recovery.wait(drawing, descriptor, timeout.into_iter().chain(delay).min())?;
+        let update = match wake {
+          Wake::Input(size) => {
+            let Ok(input) = handle_input(state, drawing, size);
+            let Ok(next) = receive(state, drawing, size, input);
+            next
+          }
+          Wake::Close => Update::Exit,
+          Wake::Ended => return Ok(None),
+        };
 
-      match update {
-        Update::Exit => {
-          let Ok(edits) = state.edits();
-          let Ok(outcome) = edits.confirm_close();
-          Ok(Some(match outcome {
-            ActionOutcome::Close => Update::Exit,
-            ActionOutcome::Stay => Update::Redraw,
-          }))
-        }
-        Update::None | Update::Redraw => Ok(Some(update)),
-      }
-    },
-  )
-  .run(surface)
+        let Ok(confirmed) = update.confirm_exit(state);
+        Ok(Some(confirmed))
+      },
+    )
+    .run(surface);
+    let Ok(()) = recovery.finish(app);
+    result
+  }
 }
 
 #[doc = "Drive a window whose owner waits on additional sources and handles close requests."]
@@ -269,10 +374,10 @@ pub fn drive_with<App>(
     let ended = iterate(
       (app, surface, present, events, Update::Redraw, initial.state),
       |(state, drawing, mut show, mut receive, update, frame)| {
-        let scene = match update {
-          Update::Exit => return Ok(Step::Halt(show(state, drawing, Update::Exit))),
-          Update::Redraw => Scene::Different,
-          Update::None => Scene::Same,
+        let Ok(scene) = update.scene();
+        let scene_to_draw = match scene {
+          None => return Ok(Step::Halt(show(state, drawing, Update::Exit))),
+          Some(change) => change,
         };
         let Ok(room) = logical_size(drawing);
         let Ok(target) = Target::at(drawing, room);
@@ -280,7 +385,7 @@ pub fn drive_with<App>(
         let Ok(drawn) = present_frame(
           frame,
           target,
-          scene,
+          scene_to_draw,
           context,
           |(content, canvas, paint), action| paint(content, canvas, action),
         );
@@ -293,10 +398,14 @@ pub fn drive_with<App>(
       },
     );
 
-    match ended {
-      Ok(result) => result,
-      Err(Endless) => Ok(()),
-    }
+    finish_driving(ended)
+  }
+}
+
+fn finish_driving(ended: Result<Result<(), SurfaceError>, Endless>) -> Result<(), SurfaceError> {
+  match ended {
+    Ok(result) => result,
+    Err(Endless) => Ok(()),
   }
 }
 

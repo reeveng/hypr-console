@@ -269,7 +269,7 @@ fn describe(path: &Path) -> Result<Vec<String>, BarFault> {
     lines.push(format!("resource\t{name}\t{label}"));
   }
 
-  let Ok(applets) = Linux::catalog();
+  let Ok(applets) = Linux::catalogue();
 
   for applet in applets {
     let Ok(shown) = preferences.applet_visibility(&applet.id);

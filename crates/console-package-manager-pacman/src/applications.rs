@@ -146,10 +146,15 @@ pub fn desktop_entries<Packages: PacmanService>()
           Some((package, Path::new(filename)))
         })
         .reject(|(_, path)| {
-          !path.starts_with("/usr/share/applications")
-            || !path
-              .extension()
-              .is_some_and(|extension| extension == "desktop")
+          !matches!(
+            (
+              path.starts_with("/usr/share/applications"),
+              path
+                .extension()
+                .is_some_and(|extension| extension == "desktop")
+            ),
+            (true, true)
+          )
         })
         .map(|(package, path)| (package.to_owned(), path.to_owned()))
         .collect(),

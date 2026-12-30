@@ -216,13 +216,7 @@ fn bytes_in(target: &Location, limit: u64) -> io::Result<Vec<u8>> {
   bytes_from_descriptor(descriptor, limit)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the descriptor is opened nonblocking, must name a regular file, and the reader bounds the byte count"
-  )
-)]
+#[doc = "Copy a bounded prefix. Whole-file readers request one extra byte to detect overflow."]
 fn bytes_from_descriptor(descriptor: rustix::fd::OwnedFd, limit: u64) -> io::Result<Vec<u8>> {
   let metadata = rustix::fs::fstat(&descriptor)?;
 
@@ -237,10 +231,10 @@ fn bytes_from_descriptor(descriptor: rustix::fd::OwnedFd, limit: u64) -> io::Res
     | FileType::Unknown => return Err(io::Error::from(Errno::INVAL)),
   }
 
-  let mut reader = File::from(descriptor).take(limit.min(MAX_FILE_READ_BYTES));
+  let mut prefix = File::from(descriptor).take(limit.min(MAX_FILE_READ_BYTES));
   let mut bytes = Vec::new();
 
-  reader.read_to_end(&mut bytes)?;
+  let _copied = io::copy(&mut prefix, &mut bytes)?;
 
   Ok(bytes)
 }
@@ -567,16 +561,19 @@ fn preserve_mode(staged: &File, was: &rustix::fs::Stat) -> io::Result<()> {
     | FileType::Unknown => {}
   }
 
-  let made = rustix::fs::fstat(staged)?;
-  preserve_owner(staged, &made, was)?;
+  preserve_owner(PreserveOwnerPermit { staged, was })?;
   rustix::fs::fchmod(staged, Mode::from_raw_mode(was.st_mode)).map_err(io::Error::from)
 }
 
-fn preserve_owner(
-  staged: &File,
-  made: &rustix::fs::Stat,
-  was: &rustix::fs::Stat,
-) -> io::Result<()> {
+struct PreserveOwnerPermit<'a> {
+  staged: &'a File,
+  was: &'a rustix::fs::Stat,
+}
+
+fn preserve_owner(permit: PreserveOwnerPermit<'_>) -> io::Result<()> {
+  let PreserveOwnerPermit { staged, was } = permit;
+  let made = rustix::fs::fstat(staged)?;
+
   match (made.st_uid == was.st_uid, made.st_gid == was.st_gid) {
     (true, true) => Ok(()),
     (false, _) | (true, false) => rustix::fs::fchown(
@@ -828,6 +825,15 @@ mod tests {
     assert!(matches!(
       LocalFiles::run(whole_with_folders(&link.join("new/thing"), b"changed")),
       Err(Unwritten::Making(..))
+    ));
+    let current = metadata(&outside.join("live"))?;
+    let owner = filesystem::Ownership {
+      user: current.st_uid,
+      group: current.st_gid,
+    };
+    assert!(matches!(
+      LocalFiles::run(filesystem::set_owner(&through, owner)),
+      Err(fault) if matches!(Errno::from_io_error(&fault), Some(Errno::LOOP | Errno::NOTDIR))
     ));
     assert!(matches!(LocalFiles::run(gone(&through)), Err(Ungone(..))));
     assert!(matches!(
@@ -1404,20 +1410,15 @@ mod tests {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "both writers finish fifty local fixture writes before releasing their borrowed buffers"
-    )
-  )]
   fn finish_writers(
     writers: [std::thread::ScopedJoinHandle<'_, Result<(), Unwritten>>; 2],
   ) -> Result<(), Box<dyn Error>> {
     for writer in writers {
-      let written = writer
-        .join()
-        .map_err(|_panicked| io::Error::from(Errno::IO))?;
+      let written = console_program_lifetime::threads::join_scoped_within(
+        writer,
+        console_core_time::Duration::from_secs(30),
+      )
+      .map_err(|_panicked| io::Error::from(Errno::IO))?;
       written?;
     }
 

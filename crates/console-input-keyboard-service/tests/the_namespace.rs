@@ -35,7 +35,6 @@
 //! device went on running the release before it -- a machine that matches the
 //! manifest and behaves like the version before it.
 
-use console_core_iteration::reject::*;
 use std::path::Path;
 
 use console_core_never::Never;
@@ -118,7 +117,7 @@ fn the_program_the_manifest_builds_is_the_one_the_desktop_looks_for() -> Result<
          the pad."
   );
   assert!(
-    building.iter().any(|name| name == looked_for),
+    building.contains(&built),
     "{looked_for} is not in the manifest's [build], so the device never compiles it"
   );
 
@@ -186,7 +185,7 @@ fn the_unit_names_the_keyboard_and_not_something_that_starts_it() -> Result<(), 
     .lines()
     .flat_map(|line| line.strip_prefix("ExecStart="))
     .flat_map(str::split_whitespace)
-    .reject(|word| !word.starts_with('/'))
+    .flat_map(|word| Path::new(word).is_absolute().then_some(word))
     .collect();
   assert_eq!(
     started,

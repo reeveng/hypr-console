@@ -13,25 +13,22 @@
 //! waybar's own mpris module is the other way to do this, and it is the reason
 //! this exists: it draws nothing at all while no player is running.
 //!
-//! It asked the player twice every two seconds for as long as the desktop was
-//! up, which is what a bar module does when nothing tells it.
-//! `EventGroup::Player` tells it: the player says `PropertiesChanged` for the
-//! pair this draws from, the pool holds one monitor over the MPRIS path, and
-//! `player` says which of those lines is a change rather than this program's
-//! own asking coming back. What is left is a net under it rather than a
-//! cadence, so a machine where the player is not running or the pool is down
-//! redraws now and then instead of never.
+//! The player subscription publishes a complete observation before waking
+//! the bar. A single queued wake can cover several newer tracks. A watchdog
+//! keeps the display recoverable when the event provider is unavailable.
 
 use console_core_time::{Duration, Effect};
 use std::cmp::Ordering;
 use std::io::Write;
 use std::process::ExitCode;
-use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+use std::sync::mpsc::{RecvTimeoutError, TrySendError, sync_channel};
 
 use console_compositor::LocalCompositor;
 use console_core_arguments::{Command, Operands, ValidationError};
 use console_core_iteration::Step;
 use console_core_never::Never;
+use console_events_client::again::Worth;
+use console_events_client::subscription::{self, Delivery, Endpoint, Received};
 use console_music_client::player;
 use console_panel_user_interface::door::{Up, is_open};
 use console_program_contract::EventGroup;
@@ -70,68 +67,82 @@ fn main() -> ExitCode {
     }
   };
 
+  let Ok(code) = watch(&icon);
+  code
+}
+
+fn watch(icon: &str) -> Result<ExitCode, Never> {
+  let playback = player::Subscription::default();
   let Ok((_subscriptions, opening)) =
-    console_events_client::subscription::LocalSubscriptions::run(subscribe());
+    subscription::LocalSubscriptions::run(subscribe(playback.clone()));
 
   let ended =
     console_core_iteration::iterate(String::new(), |last| -> Result<Step<_, _>, Never> {
-      let Ok(said) = line(&icon);
+      let Ok(said) = line(icon, &playback);
 
       let written = match said.cmp(&last) {
         Ordering::Equal => last,
-        Ordering::Less | Ordering::Greater => {
-          let mut out = std::io::stdout().lock();
-          let printed = writeln!(out, "{said}");
-          let flushed = match printed {
-            Ok(()) => out.flush(),
-            Err(fault) => Err(fault),
-          };
-
-          match flushed {
-            Ok(()) => {}
-            Err(fault) => {
-              let code = match fault.kind().cmp(&std::io::ErrorKind::BrokenPipe) {
-                ::core::cmp::Ordering::Equal => ExitCode::SUCCESS,
-                ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-                  eprintln!("music-bar: could not write the playing track: {fault}");
-
-                  ExitCode::FAILURE
-                }
-              };
-
-              return Ok(Step::Halt(code));
-            }
+        Ordering::Less | Ordering::Greater => match write_line(&said) {
+          Ok(()) => said,
+          Err(fault) => {
+            let Ok(code) = write_failure(fault);
+            return Ok(Step::Halt(code));
           }
-
-          said
-        }
+        },
       };
 
-      let next = Step::Again(written);
-
-      match opening.recv_timeout(EVERY) {
-        Ok(()) | Err(RecvTimeoutError::Timeout) => Ok(next),
-        Err(RecvTimeoutError::Disconnected) => {
-          let Ok(()) = LiveClock::run(|clock: &mut LiveClock| clock.pause(EVERY));
-
-          Ok(next)
-        }
-      }
+      let Ok(()) = wait_for_change(&opening, &playback);
+      Ok(Step::Again(written))
     });
 
-  match ended {
+  finished(ended)
+}
+
+fn finished(ended: Result<ExitCode, console_core_iteration::Endless>) -> Result<ExitCode, Never> {
+  Ok(match ended {
     Ok(code) => code,
     Err(endless) => {
       eprintln!("music-bar: {endless}");
 
       ExitCode::FAILURE
     }
+  })
+}
+
+fn write_line(said: &str) -> std::io::Result<()> {
+  let mut out = std::io::stdout().lock();
+  writeln!(out, "{said}")?;
+  out.flush()
+}
+
+fn write_failure(fault: std::io::Error) -> Result<ExitCode, Never> {
+  Ok(match fault.kind().cmp(&std::io::ErrorKind::BrokenPipe) {
+    Ordering::Equal => ExitCode::SUCCESS,
+    Ordering::Less | Ordering::Greater => {
+      eprintln!("music-bar: could not write the playing track: {fault}");
+      ExitCode::FAILURE
+    }
+  })
+}
+
+fn wait_for_change(
+  opening: &std::sync::mpsc::Receiver<()>,
+  playback: &player::Subscription,
+) -> Result<(), Never> {
+  match opening.recv_timeout(EVERY) {
+    Ok(()) => Ok(()),
+    Err(RecvTimeoutError::Timeout) => playback.gap(),
+    Err(RecvTimeoutError::Disconnected) => {
+      LiveClock::run(|clock: &mut LiveClock| clock.pause(EVERY))?;
+      playback.gap()
+    }
   }
 }
 
 #[must_use = "this effect does nothing until it is run"]
-fn subscribe<Provider: console_events_client::subscription::CallbackService>()
--> impl console_core_state_machine::portable::Effect<
+fn subscribe<Provider: subscription::CallbackService>(
+  playback: player::Subscription,
+) -> impl console_core_state_machine::portable::Effect<
   (
     [console_events_client::subscription::Subscriptions; 2],
     std::sync::mpsc::Receiver<()>,
@@ -143,16 +154,28 @@ fn subscribe<Provider: console_events_client::subscription::CallbackService>()
     let (say, heard) = sync_channel(1);
 
     let Ok(layers) = console_events_client::again::layers(say.clone()).run(service);
+    let receive = move |event| {
+      let Ok(worth) = match event {
+        Received::Connected => playback.gap().map(|()| Worth::Querying),
+        Received::Event(change) => playback.receive(&change.text, Worth::Ignoring),
+      };
+      match worth {
+        Worth::Ignoring => Delivery::Sent,
+        Worth::Querying => match say.try_send(()) {
+          Ok(()) | Err(TrySendError::Full(())) => Delivery::Sent,
+          Err(TrySendError::Disconnected(())) => Delivery::Closed,
+        },
+      }
+    };
     let Ok(player) =
-      console_events_client::again::about(&EventGroup::Player, player::worth_asking_after, say)
-        .run(service);
+      subscription::connect_with(Endpoint::Default, &[EventGroup::Player], receive).run(service);
 
     Ok(([layers, player], heard))
   }
 }
 
-fn line(icon: &str) -> Result<String, Never> {
-  let asked = player::LocalPlayer::run(player::playing())?;
+fn line(icon: &str, playback: &player::Subscription) -> Result<String, Never> {
+  let asked = player::LocalPlayer::run(playback.sound())?;
 
   let Ok((mark, class)) = line_mark(icon, asked);
   let lit = match LocalCompositor::run(is_open(PANEL)) {
@@ -173,18 +196,11 @@ fn line(icon: &str) -> Result<String, Never> {
   ))
 }
 
-fn line_mark(
-  icon: &str,
-  asked: Option<console_music_client::player::Playing>,
-) -> Result<(String, &str), Never> {
-  let playing = match asked {
-    Some(playing) => playing,
-    None => player::Playing::default(),
-  };
-  Ok(match playing.sound {
-    player::Sound::Stopped => (icon.to_string(), "stopped"),
-    player::Sound::Paused => (PAUSE.to_string(), "paused"),
-    player::Sound::Playing => (icon.to_string(), "playing"),
+fn line_mark(icon: &str, asked: Option<player::Sound>) -> Result<(String, &str), Never> {
+  Ok(match asked {
+    Some(player::Sound::Stopped) | None => (icon.to_string(), "stopped"),
+    Some(player::Sound::Paused) => (PAUSE.to_string(), "paused"),
+    Some(player::Sound::Playing) => (icon.to_string(), "playing"),
   })
 }
 

@@ -200,7 +200,7 @@ compute_map! {
     for row in 0u32..rows {
       let mut y: i32 = i32::wrapping_add(base_y, u32::cast_signed(row));
 
-      let row_outside: u32 = u32::from(y < 0 || y >= height);
+      let row_outside: u32 = u32::from(i32::cast_unsigned(y) >= tall);
 
       match row_outside {
         1u32 => {
@@ -219,8 +219,8 @@ compute_map! {
         let Ok(coefficient_word): Result<u32, Never> = item.word(u32::wrapping_sub(u32::wrapping_sub(pixels, 1), weight));
         let coefficient: f32 = f32::from_bits(coefficient_word);
 
-        let column_outside: u32 = u32::from(x < 0 || x >= width);
-        let sample_available: u32 = u32::from(column_outside == 0 || edge != 0);
+        let column_outside: u32 = u32::from(i32::cast_unsigned(x) >= wide);
+        let sample_available: u32 = u32::from(column_outside == 0) | u32::from(edge != 0);
 
         match sample_available {
           1u32 => {

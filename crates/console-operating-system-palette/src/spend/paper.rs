@@ -64,7 +64,10 @@ mod tests {
 
     for line in spent.lines() {
       assert!(
-        line.starts_with('#') || line.contains('='),
+        match line.as_bytes() {
+          [b'#', ..] => true,
+          _ => line.contains('='),
+        },
         "{line:?} is neither a comment nor a setting"
       );
     }

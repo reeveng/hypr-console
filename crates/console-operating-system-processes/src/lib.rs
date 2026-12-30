@@ -8,31 +8,55 @@ use std::process::{Child, Command, ExitStatus, Output};
 
 pub use console_core_state_machine::portable::Effect;
 
-#[cfg(unix)]
-pub mod commands;
-#[cfg(unix)]
-pub mod pipe;
+use console_core_never::Never;
+use std::path::PathBuf;
+
+cfg_select! {
+  unix => {
+    pub mod commands;
+    pub mod pipe;
+    #[path = "unix.rs"]
+    mod host;
+  }
+  _ => {
+    #[path = "standard.rs"]
+    mod host;
+  }
+}
 
 mod private_line;
 pub use private_line::PrivateLine;
 
+trait Processes {
+  const RESOLUTION: LaunchResolution;
+
+  fn wait(command: &mut Command) -> io::Result<ExitStatus>;
+
+  fn capture(command: &mut Command) -> io::Result<Output>;
+
+  fn wait_child(child: &mut Child) -> io::Result<ExitStatus>;
+
+  fn collect_child(child: Child) -> io::Result<Output>;
+
+  fn search_path() -> Result<Vec<PathBuf>, Never>;
+
+  fn executable(metadata: &std::fs::Metadata) -> io::Result<()>;
+
+  fn replace(command: &mut Command) -> io::Result<Never>;
+
+  fn private_line(input: io::StdinLock<'_>) -> io::Result<PrivateLine>;
+}
+
+use host::Local;
+
 #[must_use = "this effect does nothing until it is run"]
 pub fn wait_for_exit() -> impl Effect<ExitStatus, io::Error, Command> {
-  cfg_select! {
-    unix => commands::command_status(commands::COMMAND_TIMEOUT),
-    _ => Command::status,
-  }
+  Local::wait
 }
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn capture_output() -> impl Effect<Output, io::Error, Command> {
-  cfg_select! {
-    unix => |command: &mut Command| {
-      command.stdin(std::process::Stdio::null());
-      commands::capture_command(commands::COMMAND_BUDGET).run(command)
-    },
-    _ => Command::output,
-  }
+  Local::capture
 }
 
 pub fn exit_observation(
@@ -50,20 +74,11 @@ pub fn exit_observation(
 }
 
 pub fn wait_child(child: &mut Child) -> io::Result<ExitStatus> {
-  cfg_select! {
-    unix => {
-      drop(child.stdin.take());
-      commands::wait_child(child, commands::COMMAND_TIMEOUT)
-    }
-    _ => child.wait(),
-  }
+  Local::wait_child(child)
 }
 
 pub fn collect_child(child: Child) -> io::Result<Output> {
-  cfg_select! {
-    unix => commands::collect_child(child, commands::COMMAND_BUDGET, &mut commands::IgnoreOutput),
-    _ => child.wait_with_output(),
-  }
+  Local::collect_child(child)
 }
 
 pub enum LaunchResolution {
@@ -71,18 +86,12 @@ pub enum LaunchResolution {
   System,
 }
 
-pub fn launch_resolution() -> Result<LaunchResolution, console_core_never::Never> {
-  cfg_select! {
-    unix => Ok(LaunchResolution::Search),
-    _ => Ok(LaunchResolution::System),
-  }
+pub fn launch_resolution() -> Result<LaunchResolution, Never> {
+  Ok(Local::RESOLUTION)
 }
 
-pub fn default_search_path() -> Result<Vec<std::path::PathBuf>, console_core_never::Never> {
-  cfg_select! {
-    unix => Ok(vec![std::path::PathBuf::from("/bin"), std::path::PathBuf::from("/usr/bin")]),
-    _ => Ok(Vec::new()),
-  }
+pub fn default_search_path() -> Result<Vec<PathBuf>, Never> {
+  Local::search_path()
 }
 
 pub fn require_executable(metadata: &std::fs::Metadata) -> io::Result<()> {
@@ -91,32 +100,10 @@ pub fn require_executable(metadata: &std::fs::Metadata) -> io::Result<()> {
     .then_some(())
     .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "expected a regular file"))?;
 
-  cfg_select! {
-    unix => {
-      use std::os::unix::fs::PermissionsExt;
-
-      match metadata.permissions().mode() & 0o111 {
-        0 => Err(io::Error::new(io::ErrorKind::PermissionDenied, "file is not executable")),
-        _ => Ok(()),
-      }
-    }
-    _ => Ok(()),
-  }
+  Local::executable(metadata)
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn replace_process() -> impl Effect<console_core_never::Never, io::Error, Command> {
-  |command: &mut Command| {
-    cfg_select! {
-      unix => {
-        use std::os::unix::process::CommandExt;
-
-        Err(command.exec())
-      }
-      _ => {
-        let _ = command;
-        Err(io::ErrorKind::Unsupported.into())
-      }
-    }
-  }
+pub fn replace_process() -> impl Effect<Never, io::Error, Command> {
+  Local::replace
 }

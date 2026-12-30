@@ -944,7 +944,7 @@ fn class_cardinality_metrics_are_independent_of_class_member_font_size() {
 #[test]
 fn class_elk_cardinalities_clear_namespace_frames_and_endpoint_boxes() {
     for nested in [false, true] {
-        let groups = "namespace Shop {\nclass Order\n}\nnamespace Catalog {\nclass Product\n}\n";
+        let groups = "namespace Shop {\nclass Order\n}\nnamespace Catalogue {\nclass Product\n}\n";
         let body = if nested {
             format!("namespace Root {{\n{groups}}}\n")
         } else {

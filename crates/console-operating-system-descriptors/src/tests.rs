@@ -70,105 +70,105 @@ fn pipe_ends_close_on_exec() -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn closing_the_writer_preserves_the_final_message() -> io::Result<()> {
-  let (reader, writer) = notification_pipe()?;
-  write_byte(&writer)?;
-  drop(writer);
-  let mut sources = [WatchSource::from((&reader, Conditions::READABLE))];
-  let count = wait_sources(&mut sources, Some(&Duration::ZERO))?;
-  assert_eq!(count, 1);
-  let [source] = sources;
-  let expected = Conditions::READABLE | Conditions::CLOSED;
-  assert_eq!(source.observed & expected, expected);
-  read_byte(&reader)
-}
+mod linux {
+  use super::*;
 
-#[cfg(target_os = "linux")]
-fn verify_one_shot(events: &registrations::Registrations, ticket: u64) -> io::Result<()> {
-  let first = events.pending().map(|mut tickets| tickets.next())?;
-  let next = events.pending().map(|mut tickets| tickets.next())?;
-  assert_eq!(first, Some(ticket));
-  assert_eq!(next, None);
-  Ok(())
-}
+  #[test]
+  fn closing_the_writer_preserves_the_final_message() -> io::Result<()> {
+    let (reader, writer) = notification_pipe()?;
+    write_byte(&writer)?;
+    drop(writer);
+    let mut sources = [WatchSource::from((&reader, Conditions::READABLE))];
+    let count = wait_sources(&mut sources, Some(&Duration::ZERO))?;
+    assert_eq!(count, 1);
+    let [source] = sources;
+    let expected = Conditions::READABLE | Conditions::CLOSED;
+    assert_eq!(source.observed & expected, expected);
+    read_byte(&reader)
+  }
 
-#[cfg(target_os = "linux")]
-fn replace_subscription(
-  events: &registrations::Registrations,
-  reader: &OwnedFd,
-) -> io::Result<()> {
-  events.remove(reader)?;
-  events.subscribe(reader, 43, registrations::Direction::Read)?;
-  verify_one_shot(events, 43)
-}
+  fn verify_one_shot(events: &registrations::Registrations, ticket: u64) -> io::Result<()> {
+    let first = events.pending().map(|mut tickets| tickets.next())?;
+    let next = events.pending().map(|mut tickets| tickets.next())?;
+    assert_eq!(first, Some(ticket));
+    assert_eq!(next, None);
+    Ok(())
+  }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn a_registration_fires_only_once_until_replaced() -> io::Result<()> {
-  use registrations::{Direction, Registrations};
-  let (reader, writer) = notification_pipe()?;
-  let events = Registrations::new()?;
-  events.subscribe(&reader, 42, Direction::Read)?;
-  write_byte(&writer)?;
-  verify_one_shot(&events, 42)?;
-  replace_subscription(&events, &reader)
-}
+  fn replace_subscription(
+    events: &registrations::Registrations,
+    reader: &OwnedFd,
+  ) -> io::Result<()> {
+    events.remove(reader)?;
+    events.subscribe(reader, 43, registrations::Direction::Read)?;
+    verify_one_shot(events, 43)
+  }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn fixing_the_extent_and_freezing_the_content_are_distinct() -> io::Result<()> {
-  let file = memory::fixed_size("test", 4)?;
-  let before = memory::protection(&file)?;
-  assert_eq!(before, memory::Protection::WritableFixedSize);
-  write_byte(&file)?;
-  memory::freeze(&file)?;
-  let after = memory::protection(&file)?;
-  assert_eq!(after, memory::Protection::Immutable);
-  assert!(matches!(write_available(&file, b"b"), Err(_denied)));
-  Ok(())
-}
+  #[test]
+  fn a_registration_fires_only_once_until_replaced() -> io::Result<()> {
+    use registrations::{Direction, Registrations};
+    let (reader, writer) = notification_pipe()?;
+    let events = Registrations::new()?;
+    events.subscribe(&reader, 42, Direction::Read)?;
+    write_byte(&writer)?;
+    verify_one_shot(&events, 42)?;
+    replace_subscription(&events, &reader)
+  }
 
-#[cfg(all(target_os = "linux", feature = "packets"))]
-fn verify_copy(receiver: BorrowedFd<'_>, reader: &OwnedFd) -> io::Result<()> {
-  let mut byte = [0];
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "The received length is the native index into this one-byte buffer."
-    )
-  )]
-  let (length, received) = packets::receive(receiver, &mut byte)?;
-  assert_eq!(length, 1);
-  assert_eq!(byte, *b"a");
-  let copy = received.ok_or(io::ErrorKind::InvalidData)?;
-  let mode = inheritance(&copy)?;
-  assert_eq!(mode, Inheritance::CloseOnExec);
-  write_byte(&copy)?;
-  read_byte(reader)
-}
+  #[test]
+  fn fixing_the_extent_and_freezing_the_content_are_distinct() -> io::Result<()> {
+    let file = memory::fixed_size("test", 4)?;
+    let before = memory::protection(&file)?;
+    assert_eq!(before, memory::Protection::WritableFixedSize);
+    write_byte(&file)?;
+    memory::freeze(&file)?;
+    let after = memory::protection(&file)?;
+    assert_eq!(after, memory::Protection::Immutable);
+    assert!(matches!(write_available(&file, b"b"), Err(_denied)));
+    Ok(())
+  }
 
-#[cfg(all(target_os = "linux", feature = "packets"))]
-#[test]
-fn packets_preserve_descriptor_ownership_and_reject_truncation() -> io::Result<()> {
-  use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
-  let (sender, receiver) = socketpair(
-    AddressFamily::UNIX,
-    SocketType::DGRAM,
-    SocketFlags::CLOEXEC,
-    None,
-  )?;
-  let (reader, writer) = notification_pipe()?;
-  packets::send(sender.as_fd(), b"a", Some(&writer))?;
-  drop(writer);
-  verify_copy(receiver.as_fd(), &reader)?;
-  packets::send(sender.as_fd(), b"too long", None)?;
-  let rejected = packets::receive(receiver.as_fd(), &mut [0])
-    .map(|_| ())
-    .map_err(|error| error.kind());
-  assert!(matches!(rejected, Err(io::ErrorKind::InvalidData)));
-  Ok(())
+  #[cfg(feature = "packets")]
+  fn verify_copy(receiver: BorrowedFd<'_>, reader: &OwnedFd) -> io::Result<()> {
+    let mut byte = [0];
+    #[cfg_attr(
+      dylint_lib = "explicit051_no_machine_width",
+      expect(
+        explicit051_no_machine_width,
+        reason = "The received length is the native index into this one-byte buffer."
+      )
+    )]
+    let (length, received) = packets::receive(receiver, &mut byte)?;
+    assert_eq!(length, 1);
+    assert_eq!(byte, *b"a");
+    let copy = received.ok_or(io::ErrorKind::InvalidData)?;
+    let mode = inheritance(&copy)?;
+    assert_eq!(mode, Inheritance::CloseOnExec);
+    write_byte(&copy)?;
+    read_byte(reader)
+  }
+
+  #[cfg(feature = "packets")]
+  #[test]
+  fn packets_preserve_descriptor_ownership_and_reject_truncation() -> io::Result<()> {
+    use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
+    let (sender, receiver) = socketpair(
+      AddressFamily::UNIX,
+      SocketType::DGRAM,
+      SocketFlags::CLOEXEC,
+      None,
+    )?;
+    let (reader, writer) = notification_pipe()?;
+    packets::send(sender.as_fd(), b"a", Some(&writer))?;
+    drop(writer);
+    verify_copy(receiver.as_fd(), &reader)?;
+    packets::send(sender.as_fd(), b"too long", None)?;
+    let rejected = packets::receive(receiver.as_fd(), &mut [0])
+      .map(|_| ())
+      .map_err(|error| error.kind());
+    assert!(matches!(rejected, Err(io::ErrorKind::InvalidData)));
+    Ok(())
+  }
 }
 
 #[test]

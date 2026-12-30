@@ -1,46 +1,9 @@
-//! What the desktop has said and no one has cleared.
-//!
-//! `console-notify` holds a notification until it times out or someone takes
-//! it down, and `console_notifications_client::reading` is what it is holding. That is
-//! the whole of the reading: how many there are, and whether one of them is a
-//! fault.
-//!
-//! Which is nearly always a count of faults. Everything else here raises a
-//! notification that takes itself down after five seconds -- the dictation
-//! saying it is listening, a wallpaper saying it has been set going -- and
-//! `console-say` raises the one kind that does not. So a bell with a number on
-//! it means something went wrong and is still wrong, and a bell with nothing
-//! on it means the last few seconds were quiet.
-//!
-//! Nothing is counted here that was not read there. The panel and the bar are
-//! two ways of looking at one file, and two programs reading it two ways is two
-//! programs that agree until the day one of them is wrong.
-
-use console_core_never::Never;
-use console_notifications_client::reading::{DoNotDisturb, Error, Notification};
+//! A bell reading comes from the same summary on startup and on service updates.
 
 use crate::reading::{Reading, Tone};
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Waiting {
-  pub many: u32,
-  pub wrong: Error,
-  pub do_not_disturb: DoNotDisturb,
-}
-
-impl Waiting {
-  pub fn of(held: &[Notification], do_not_disturb: DoNotDisturb) -> Result<Self, Never> {
-    let wrong = Error::from(held.iter().any(|one| one.wrong() == Ok(Error::Yes)));
-
-    let Ok(many) = console_core_number_conversion::fitted::<_, u32>(held.len());
-
-    Ok(Waiting {
-      many,
-      wrong,
-      do_not_disturb,
-    })
-  }
-}
+use console_core_never::Never;
+pub use console_notifications_client::reading::Waiting;
+use console_notifications_client::reading::{DoNotDisturb, Error};
 
 pub fn notifications(waiting: Waiting) -> Result<Reading, Never> {
   let bell = match (waiting.do_not_disturb, waiting.many) {

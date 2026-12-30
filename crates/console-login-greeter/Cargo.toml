@@ -38,6 +38,7 @@ console-core-screen-orientation.workspace = true
 console-core-shapes.workspace = true
 console-draw-painting.workspace = true
 console-draw-surface.workspace = true
+console-input-configuration = { workspace = true, features = ["panel"] }
 console-input-event-devices.workspace = true
 console-login-pattern.workspace = true
 console-login-window.workspace = true

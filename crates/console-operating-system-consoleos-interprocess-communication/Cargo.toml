@@ -6,7 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-computer-concepts.workspace = true
+console-core-never.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-kernel = { path = "../console-kernel" }
+
+[dev-dependencies]
+console-core-arithmetic.workspace = true
 
 [lints]
 workspace = true

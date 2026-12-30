@@ -144,37 +144,69 @@ fn draw_hairline(
     (Some(start), Some(end)) => (start, end),
     _ => return Ok(()),
   };
-  let dx = end.x.wrapping_sub(start.x);
-  let dy = end.y.wrapping_sub(start.y);
-  let (mut leading, mut trailing, ratio, axis) =
-    match ::core::cmp::PartialOrd::partial_cmp(&(dx.abs()), &(dy.abs())) {
-      Some(::core::cmp::Ordering::Greater) => (
-        [start.x, start.y],
-        [end.x, end.y],
-        DeltaRatio {
-          numerator: dy,
-          denominator: dx,
-        },
-        DrawAxis::Across,
-      ),
-      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => (
-        [start.y, start.x],
-        [end.y, end.x],
-        DeltaRatio {
-          numerator: dx,
-          denominator: dy,
-        },
-        DrawAxis::Down,
-      ),
-    };
-  let [begin, _] = leading;
-  let [finish, _] = trailing;
+  let Ok(span) = HairSpan::new(start, end);
+  draw_span(span, max_y, blitter)
+}
 
-  match ::core::cmp::PartialOrd::partial_cmp(&(begin), &(finish)) {
-    Some(::core::cmp::Ordering::Greater) => core::mem::swap(&mut leading, &mut trailing),
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+struct HairSpan {
+  leading: [i32; 2],
+  trailing: [i32; 2],
+  ratio: DeltaRatio,
+  axis: DrawAxis,
+}
+
+impl HairSpan {
+  fn new(start: HairPoint, end: HairPoint) -> Result<Self, Never> {
+    let dx = end.x.wrapping_sub(start.x);
+    let dy = end.y.wrapping_sub(start.y);
+    let (mut leading, mut trailing, ratio, axis) =
+      match ::core::cmp::PartialOrd::partial_cmp(&(dx.abs()), &(dy.abs())) {
+        Some(::core::cmp::Ordering::Greater) => (
+          [start.x, start.y],
+          [end.x, end.y],
+          DeltaRatio {
+            numerator: dy,
+            denominator: dx,
+          },
+          DrawAxis::Across,
+        ),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => (
+          [start.y, start.x],
+          [end.y, end.x],
+          DeltaRatio {
+            numerator: dx,
+            denominator: dy,
+          },
+          DrawAxis::Down,
+        ),
+      };
+    let [begin, _] = leading;
+    let [finish, _] = trailing;
+
+    match ::core::cmp::PartialOrd::partial_cmp(&(begin), &(finish)) {
+      Some(::core::cmp::Ordering::Greater) => core::mem::swap(&mut leading, &mut trailing),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+    }
+
+    Ok(Self {
+      leading,
+      trailing,
+      ratio,
+      axis,
+    })
   }
+}
 
+fn draw_span(
+  HairSpan {
+    leading,
+    trailing,
+    ratio,
+    axis,
+  }: HairSpan,
+  max_y: i32,
+  blitter: &mut dyn Blitter,
+) -> Result<(), Never> {
   let [primary, minor] = leading;
   let [limit, _] = trailing;
   let Ok(from) = fdot6::round(primary);
@@ -236,19 +268,36 @@ fn draw_samples(
       _ => continue,
     }
 
-    let Ok(major) = wrapped::<_, u32>(pixel);
-    let Ok(cross) = wrapped::<_, u32>(minor.wrapping_shr(16));
-    let position = match axis {
-      DrawAxis::Across => match ::core::cmp::PartialOrd::partial_cmp(&(minor), &(max_y)) {
-        Some(::core::cmp::Ordering::Less) => PixelPosition { x: major, y: cross },
-        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => continue,
-      },
-      DrawAxis::Down => PixelPosition { x: cross, y: major },
-    };
-    let Ok(()) = blitter.blit_h(position, LENGTH_U32_ONE);
+    let Ok(position) = sample_position(&axis, [pixel, minor, max_y]);
+
+    match position {
+      Some(at) => {
+        let Ok(()) = blitter.blit_h(at, LENGTH_U32_ONE);
+      }
+      None => {}
+    }
   }
 
   Ok(())
+}
+
+fn sample_position(
+  axis: &DrawAxis,
+  [pixel, minor, max_y]: [i32; 3],
+) -> Result<Option<PixelPosition>, Never> {
+  let Ok(major) = wrapped::<_, u32>(pixel);
+  let Ok(cross) = wrapped::<_, u32>(minor.wrapping_shr(16));
+  let position = match axis {
+    DrawAxis::Across => match ::core::cmp::PartialOrd::partial_cmp(&(minor), &(max_y)) {
+      Some(::core::cmp::Ordering::Less) => PixelPosition { x: major, y: cross },
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        return Ok(None);
+      }
+    },
+    DrawAxis::Down => PixelPosition { x: cross, y: major },
+  };
+
+  Ok(Some(position))
 }
 
 #[derive(Clone, Copy)]
@@ -309,6 +358,14 @@ fn path_clip(path: &Path, cap: LineCap, clip: &ScreenIntRect) -> Result<PathVisi
     None => return Ok(PathVisibility::Outside),
   };
 
+  visible_region(region, intersection, bounds_rounded)
+}
+
+fn visible_region(
+  region: console_core_paths::IntRect,
+  intersection: console_core_paths::IntRect,
+  bounds_rounded: console_core_paths::IntRect,
+) -> Result<PathVisibility, Never> {
   match Equality::from(intersection == bounds_rounded) {
     Equality::Equal => return Ok(PathVisibility::Inside),
     Equality::Unequal => {}
@@ -737,8 +794,12 @@ fn hair_quad(
 fn compute_int_quad_dist(
   points: &[Point; 3],
 ) -> core::result::Result<u32, console_core_never::Never> {
-  let dx = kurbo::bezier::quadratic_control_offset(points.map(|point| point.x)).abs();
-  let dy = kurbo::bezier::quadratic_control_offset(points.map(|point| point.y)).abs();
+  let Ok(signed_dx) =
+    console_core_curve_geometry::bezier::quadratic_control_offset(points.map(|point| point.x));
+  let dx = signed_dx.abs();
+  let Ok(signed_dy) =
+    console_core_curve_geometry::bezier::quadratic_control_offset(points.map(|point| point.y));
+  let dy = signed_dy.abs();
 
   let idx = {
     let Ok(numeric_value) =
@@ -832,14 +893,38 @@ fn hair_cubic2(
     _ => {}
   }
 
+  draw_cubic_samples(points, lines, clip, line_proc, blitter)
+}
+
+fn draw_cubic_samples(
+  points: &[Point; 4],
+  lines: u16,
+  clip: Option<&ScreenIntRect>,
+  line_proc: LineProc,
+  blitter: &mut dyn Blitter,
+) -> Result<(), Never> {
   let Ok(length) = index(lines.within_limits_add(1));
-  let Ok(coeff) = path_geometry::CubicCoeff::from_points(points);
   let Ok(zero) = Point::zero();
   let mut samples = [zero; (1 << MAX_CUBIC_SUBDIVIDE_LEVEL) + 1];
   let visited = match samples.get_mut(..length) {
     Some(range) => range,
     None => return Ok(()),
   };
+  let Ok(ready) = sample_cubic(points, lines, visited);
+
+  match ready {
+    IsFiniteAnswer::Yes => line_proc(visited, clip, blitter),
+    IsFiniteAnswer::No => Ok(()),
+  }
+}
+
+fn sample_cubic(
+  points: &[Point; 4],
+  lines: u16,
+  visited: &mut [Point],
+) -> Result<IsFiniteAnswer, Never> {
+  let [start, _, _, end] = *points;
+  let Ok(coeff) = path_geometry::CubicCoeff::from_points(points);
   let Ok(step) = f32x2::splat(1.0 / f32::from(lines));
   let mut t = f32x2::default();
 
@@ -854,6 +939,7 @@ fn hair_cubic2(
         *target = point;
       }
 
+      *last = end;
       let finite = core::iter::once(&*first)
         .chain(interior.iter())
         .all(|point| {
@@ -862,15 +948,10 @@ fn hair_cubic2(
             .is_ok_and(|answer| answer == IsFiniteAnswer::Yes)
         });
 
-      match IsFiniteAnswer::from(finite) {
-        IsFiniteAnswer::Yes => *last = end,
-        IsFiniteAnswer::No => return Ok(()),
-      }
+      Ok(IsFiniteAnswer::from(finite))
     }
-    _ => return Ok(()),
+    _ => Ok(IsFiniteAnswer::No),
   }
-
-  line_proc(visited, clip, blitter)
 }
 
 fn compute_cubic_segments(points: &[Point; 4]) -> Result<u16, Never> {
@@ -881,8 +962,12 @@ fn compute_cubic_segments(points: &[Point; 4]) -> Result<u16, Never> {
   let Ok(p3) = end.to_f32x2();
   let Ok(one_third) = f32x2::splat(1.0 / 3.0);
   let Ok(two_thirds) = f32x2::splat(2.0 / 3.0);
-  let [first_offset, second_offset] =
-    kurbo::bezier::cubic_control_offsets([p0, p1, p2, p3], one_third, two_thirds);
+  let Ok([first_offset, second_offset]) =
+    console_core_curve_geometry::bezier::cubic_control_offsets(
+      [p0, p1, p2, p3],
+      one_third,
+      two_thirds,
+    );
   let Ok(first_delta) = first_offset.abs();
   let Ok(second_delta) = second_offset.abs();
   let Ok(deltas) = first_delta.max(second_delta);

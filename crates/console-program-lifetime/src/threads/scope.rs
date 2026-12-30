@@ -23,8 +23,13 @@ pub type WorkerExits<Name, Value, Failure> = Vec<(Name, Exit<Value, Failure>)>;
 #[doc = "Value worker with a cooperative stop signal and an owned join handle."]
 pub struct Fiber<Stop, Value, Failure: fmt::Display> {
   id: FiberId,
-  stop: Option<Stop>,
-  worker: Option<JoinHandle<Exit<Value, Failure>>>,
+  phase: Phase<Stop, Value, Failure>,
+}
+
+enum Phase<Stop, Value, Failure> {
+  Running(Stop, JoinHandle<Exit<Value, Failure>>),
+  Stopping(JoinHandle<Exit<Value, Failure>>),
+  Joined,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -59,8 +64,7 @@ impl<Stop, Value: Send + 'static, Failure: fmt::Display + Send + 'static>
 
       Ok(Self {
         id,
-        stop: Some(stop),
-        worker: Some(worker),
+        phase: Phase::Running(stop, worker),
       })
     }
   }
@@ -72,14 +76,23 @@ impl<Stop, Value, Failure: fmt::Display> Fiber<Stop, Value, Failure> {
   }
 
   pub fn status(&self) -> Result<ScopeStatus, Never> {
-    let finished = self.worker.as_ref().is_none_or(JoinHandle::is_finished);
+    let finished = match &self.phase {
+      Phase::Running(_, worker) | Phase::Stopping(worker) => worker.is_finished(),
+      Phase::Joined => true,
+    };
 
     Ok(ScopeStatus::from(finished))
   }
 
   #[doc = "Deliver the stop signal, leaving the worker's exit available to join."]
   pub fn request_interrupt(&mut self) -> Result<(), Never> {
-    drop(self.stop.take());
+    match std::mem::replace(&mut self.phase, Phase::Joined) {
+      Phase::Running(stop, worker) => {
+        self.phase = Phase::Stopping(worker);
+        drop(stop);
+      }
+      phase @ (Phase::Stopping(_) | Phase::Joined) => self.phase = phase,
+    }
 
     Ok(())
   }
@@ -111,9 +124,10 @@ impl<Stop, Value, Failure: fmt::Display> Fiber<Stop, Value, Failure> {
   }
 
   fn join_worker(&mut self) -> Result<Option<Exit<Value, Failure>>, Never> {
-    let worker = match self.worker.take() {
-      Some(worker) => worker,
-      None => return Ok(None),
+    let (signal, worker) = match std::mem::replace(&mut self.phase, Phase::Joined) {
+      Phase::Running(stop, worker) => (Some(stop), worker),
+      Phase::Stopping(worker) => (None, worker),
+      Phase::Joined => return Ok(None),
     };
     #[cfg_attr(
       dylint_lib = "explicit057_no_unbounded_wait",
@@ -123,6 +137,7 @@ impl<Stop, Value, Failure: fmt::Display> Fiber<Stop, Value, Failure> {
       )
     )]
     let ended = worker.join();
+    drop(signal);
 
     Ok(Some(match ended {
       Ok(exit) => exit,
@@ -133,11 +148,12 @@ impl<Stop, Value, Failure: fmt::Display> Fiber<Stop, Value, Failure> {
 
 impl<Stop, Value, Failure: fmt::Display> Drop for Fiber<Stop, Value, Failure> {
   fn drop(&mut self) {
-    let shutdown = self.worker.as_ref().map(|_| {
-      let Ok(watchdog) = Shutdown::start(DEFAULT_SHUTDOWN);
+    match &self.phase {
+      Phase::Joined => return,
+      Phase::Running(..) | Phase::Stopping(_) => {}
+    }
 
-      watchdog
-    });
+    let Ok(shutdown) = Shutdown::start(DEFAULT_SHUTDOWN);
     let Ok(()) = self.request_interrupt();
     let Ok(ended) = console_core_state_machine::portable::run_on_drop(
       Self::join_worker,
@@ -153,7 +169,16 @@ const DEFAULT_SHUTDOWN: Duration = Duration::from_secs(3);
 
 #[doc = "Join a scoped worker after its owner has signaled it to stop."]
 pub fn join_scoped<Value>(worker: thread::ScopedJoinHandle<'_, Value>) -> Result<Value, Defect> {
-  let Ok(_shutdown) = Shutdown::start(DEFAULT_SHUTDOWN);
+  join_scoped_within(worker, Duration::ZERO).map_err(Defect::Panic)
+}
+
+#[doc = "Join a worker with a finite work budget, preserving its original panic payload."]
+#[doc = "The watchdog aborts the process if work and thread teardown exceed the remaining budget plus the standard shutdown allowance."]
+pub fn join_scoped_within<Value>(
+  worker: thread::ScopedJoinHandle<'_, Value>,
+  remaining: Duration,
+) -> thread::Result<Value> {
+  let Ok(_shutdown) = Shutdown::start(remaining.within_limits_add(DEFAULT_SHUTDOWN));
 
   #[cfg_attr(
     dylint_lib = "explicit057_no_unbounded_wait",
@@ -162,8 +187,9 @@ pub fn join_scoped<Value>(worker: thread::ScopedJoinHandle<'_, Value>) -> Result
       reason = "the shutdown watchdog bounds the join and thread-local teardown"
     )
   )]
-  let joined = worker.join();
-  joined.map_err(Defect::Panic)
+  {
+    worker.join()
+  }
 }
 
 #[doc = "Leave the join in the owning thread so the watchdog can also bound native"]
@@ -327,6 +353,23 @@ mod tests {
 
     assert!(matches!(scope.interrupt(), Exit::Success(9)));
 
+    Ok(())
+  }
+
+  #[test]
+  fn a_second_interrupt_preserves_the_worker_exit() -> io::Result<()> {
+    use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+
+    let (stop, receiver) = sync_channel::<()>(1);
+    let mut fiber = LocalThreads::run(Fiber::start(stop, move || {
+      let stopped = receiver.recv_timeout(Duration::from_secs(2));
+
+      Exit::<_, Never>::Success(stopped)
+    }))?;
+    let Ok(()) = fiber.request_interrupt();
+    let Ok(()) = fiber.request_interrupt();
+
+    assert!(matches!(fiber.join(), Exit::Success(Err(RecvTimeoutError::Disconnected))));
     Ok(())
   }
 

@@ -97,7 +97,6 @@
 //! hundred copies rather than merely stopping the next one arriving.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_iteration::reject::*;
 use std::collections::HashSet;
 
 use console_compositor::{BindingFlag, Script, TileChange, TileEdge};
@@ -105,8 +104,8 @@ use console_compositor::{events::CompositorEvent, socket::Connection};
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::shell;
 use console_core_never::Never;
-use console_input_bindings::bound::{Binding, Input, Played};
 use console_input_bindings::keys;
+use console_input_bindings::{Binding, Shortcut};
 use console_operating_system::Effect;
 
 use crate::actions::{ButtonPress, LockBehavior, MappedTask, RepeatMode, Table};
@@ -193,7 +192,7 @@ pub fn desired_binds(table: &Table) -> Result<Vec<KeyBinding>, Never> {
   let mut wanted: Vec<KeyBinding> = Vec::new();
 
   for (job, bound) in every {
-    for one in bound.iter().reject(|one| one.on != Input::Keyboard) {
+    for one in bound {
       let Ok(step) = one_bind(job, one);
 
       match step {
@@ -212,44 +211,20 @@ enum BindStep {
 }
 
 fn one_bind(job: &MappedTask, one: &Binding) -> Result<BindStep, Never> {
-  let Ok(played) = one.played();
-
-  match played {
-    Played::ByNothing => Ok(BindStep::Skip),
-    Played::ByAPress => keyed_bind(job, one),
-  }
-}
-
-fn keyed_bind(job: &MappedTask, one: &Binding) -> Result<BindStep, Never> {
-  let Ok(keys) = key_combo(one);
-
-  match keys {
-    Some(keys_2) => held_bind(job, one, keys_2),
-    None => Ok(BindStep::Skip),
-  }
-}
-
-fn held_bind(job: &MappedTask, one: &Binding, keys: String) -> Result<BindStep, Never> {
-  let Ok(held) = keys::mask(&one.held);
-
-  match held {
-    Some(held_2) => action_bind(job, one, keys, held_2),
-    None => Ok(BindStep::Skip),
-  }
-}
-
-fn action_bind(
-  job: &MappedTask,
-  one: &Binding,
-  keys: String,
-  held: u64,
-) -> Result<BindStep, Never> {
+  let chord = match Shortcut.keyboard(one) {
+    Ok(Some(chord)) => chord,
+    Ok(None) => return Ok(BindStep::Skip),
+    Err(_invalid_chord) => return Ok(BindStep::Skip),
+  };
+  let keys = match chord.compositor() {
+    Ok(keys) => keys,
+    Err(_unrecognized_modifier) => return Ok(BindStep::Skip),
+  };
   let Ok(does) = job.action.does(ButtonPress::Down);
-  let Ok(key) = keys::code(&one.pressed);
 
-  match (key, does) {
-    (Some(key_code), Some(action)) => pressed_action(job, keys, held, key_code.0, action),
-    _ => Ok(BindStep::Skip),
+  match does {
+    Some(action) => pressed_action(job, keys, chord.held, chord.code.0, action),
+    None => Ok(BindStep::Skip),
   }
 }
 
@@ -295,10 +270,6 @@ fn pressed_action(
 
 fn bind_name(job: &MappedTask, keys: &str) -> Result<String, Never> {
   Ok(format!("{} {ON} {keys}", job.slug))
-}
-
-fn key_combo(binding: &Binding) -> Result<Option<String>, Never> {
-  keys::bind(&binding.held, &binding.pressed)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -365,106 +336,88 @@ pub enum Holds {
 }
 
 pub fn holds(one: &KeyBinding, held: &[console_compositor::BoundKey]) -> Result<Holds, Never> {
-  let Ok(description) = one.description();
-  let Ok(former) = former_description(&description);
-  let Ok(replaced) = replaced_shortcut(&one.about);
-  let mut tally = HoldTally {
-    current: 0,
-    outdated: Stale::No,
-  };
+  let Ok(history) = BindingHistory::of(one);
+  let mut state = Holds::NotAtAll;
 
-  for there in held.iter().reject(|there| there.held != one.held) {
-    let Ok(()) = note_hold(
-      there,
-      one,
-      &description,
-      &Former {
-        former: &former,
-        replaced: &replaced,
-      },
-      &mut tally,
-    );
+  for binding in held {
+    let Ok(observation) = history.identify(binding);
+    let Ok(next) = state.observe(observation);
+    state = next;
   }
 
-  Ok(match (tally.current, tally.outdated) {
-    (0, Stale::No) => Holds::NotAtAll,
-    (1, Stale::No) => Holds::Once,
-    (0, Stale::Yes) => Holds::Outdated,
-    _ => Holds::Over,
-  })
+  Ok(state)
 }
 
-#[derive(Clone, Copy)]
-enum Stale {
-  Yes,
-  No,
+enum Observation {
+  Unrelated,
+  Current,
+  Previous,
 }
 
-struct HoldTally {
-  current: u32,
-  outdated: Stale,
-}
-
-struct Former<'a> {
-  former: &'a Option<String>,
-  replaced: &'a Option<String>,
-}
-
-fn note_hold(
-  there: &console_compositor::BoundKey,
-  one: &KeyBinding,
-  description: &str,
-  former: &Former<'_>,
-  tally: &mut HoldTally,
-) -> Result<(), Never> {
-  match Equality::from(there.about == description) {
-    Equality::Equal => {
-      tally.current = tally.current.within_limits_add(1);
-
-      Ok(())
-    }
-    Equality::Unequal => {
-      let Ok(stale) = stale_about(there, one, former);
-
-      match stale {
-        Stale::Yes => tally.outdated = Stale::Yes,
-        Stale::No => {}
-      }
-
-      Ok(())
-    }
+impl Holds {
+  fn observe(self, binding: Observation) -> Result<Self, Never> {
+    Ok(match (self, binding) {
+      (_, Observation::Unrelated) => self,
+      (Self::NotAtAll, Observation::Current) => Self::Once,
+      (Self::NotAtAll | Self::Outdated, Observation::Previous) => Self::Outdated,
+      (Self::Once | Self::Over, Observation::Current | Observation::Previous)
+      | (Self::Outdated, Observation::Current) => Self::Over,
+    })
   }
 }
 
-impl From<bool> for Stale {
-  fn from(stale: bool) -> Self {
-    match stale {
-      true => Self::Yes,
-      false => Self::No,
-    }
-  }
+struct BindingHistory<'a> {
+  wanted: &'a KeyBinding,
+  current: String,
+  former: Option<String>,
+  replaced: Option<String>,
 }
 
-fn stale_about(
-  there: &console_compositor::BoundKey,
-  one: &KeyBinding,
-  former: &Former<'_>,
-) -> Result<Stale, Never> {
-  let same_about = there.about == one.about;
-  let former_about = former.former.as_deref() == Some(there.about.as_str());
-  let replaced_about = former.replaced.as_ref().is_some_and(|previous| {
-    there.about.as_str() == previous
-      || there.about.strip_suffix(NATIVE) == Some(previous.as_str())
-      || there.about.strip_suffix(WORKSPACE_POSITION) == Some(previous.as_str())
-  });
+impl<'a> BindingHistory<'a> {
+  fn of(wanted: &'a KeyBinding) -> Result<Self, Never> {
+    let Ok(current) = wanted.description();
+    let Ok(former) = former_description(&current);
+    let Ok(replaced) = replaced_shortcut(&wanted.about);
+    Ok(Self {
+      wanted,
+      current,
+      former,
+      replaced,
+    })
+  }
 
-  Ok(match Stale::from(same_about) {
-    Stale::Yes => Stale::Yes,
-    Stale::No => match Stale::from(former_about) {
-      Stale::Yes => Stale::Yes,
-      Stale::No => Stale::from(replaced_about),
-    },
-  })
+  fn identify(&self, binding: &console_compositor::BoundKey) -> Result<Observation, Never> {
+    match Equality::from(binding.held == self.wanted.held) {
+      Equality::Unequal => return Ok(Observation::Unrelated),
+      Equality::Equal => {}
+    }
+
+    let about = binding.about.as_str();
+
+    match Equality::from(about == self.current) {
+      Equality::Equal => return Ok(Observation::Current),
+      Equality::Unequal => {}
+    }
+
+    let previous = [Some(self.wanted.about.as_str()), self.former.as_deref()];
+
+    match Equality::from(previous.contains(&Some(about))) {
+      Equality::Equal => Ok(Observation::Previous),
+      Equality::Unequal => self.replaced_description(about),
+    }
+  }
+
+  fn replaced_description(&self, about: &str) -> Result<Observation, Never> {
+    let suffix = self
+      .replaced
+      .as_deref()
+      .and_then(|name| about.strip_prefix(name));
+
+    Ok(match suffix {
+      Some("" | NATIVE | WORKSPACE_POSITION) => Observation::Previous,
+      Some(_) | None => Observation::Unrelated,
+    })
+  }
 }
 
 fn replaced_shortcut(about: &str) -> Result<Option<String>, Never> {
@@ -632,24 +585,28 @@ fn send_hold(
 
 fn unasked(wanted: &[KeyBinding], handed: &[KeyBinding]) -> Result<Vec<BindCommand>, Never> {
   let Ok(mut sent) = dropped(wanted, handed);
-  let held: HashSet<&KeyBinding> = handed.iter().collect();
-
-  for one in wanted.iter().reject(|one| held.contains(one)) {
-    sent.push(BindCommand::Bound(one.clone()));
-  }
-
+  let Ok(new) = absent_from(handed, wanted);
+  sent.extend(new.cloned().map(BindCommand::Bound));
   Ok(sent)
 }
 
 fn dropped(wanted: &[KeyBinding], handed: &[KeyBinding]) -> Result<Vec<BindCommand>, Never> {
-  let asked: HashSet<&KeyBinding> = wanted.iter().collect();
+  let Ok(removed) = absent_from(wanted, handed);
+  Ok(removed.cloned().map(BindCommand::Unbind).collect())
+}
 
+fn absent_from<'a>(
+  known: &'a [KeyBinding],
+  candidates: &'a [KeyBinding],
+) -> Result<impl Iterator<Item = &'a KeyBinding>, Never> {
+  let present: HashSet<&KeyBinding> = known.iter().collect();
   Ok(
-    handed
+    candidates
       .iter()
-      .reject(|one| asked.contains(one))
-      .map(|one| BindCommand::Unbind(one.clone()))
-      .collect(),
+      .flat_map(move |binding| match present.get(binding) {
+        Some(_) => None,
+        None => Some(binding),
+      }),
   )
 }
 
@@ -717,7 +674,10 @@ mod tests {
   fn one<'a>(every: &'a [KeyBinding], keys: &str) -> Result<&'a KeyBinding, Failure> {
     let found = every
       .iter()
-      .find(|bind| bind.keys == keys)
+      .find_map(|bind| match Equality::from(bind.keys == keys) {
+        Equality::Equal => Some(bind),
+        Equality::Unequal => None,
+      })
       .ok_or_else(|| format!("a bind on {keys}"))?;
 
     Ok(found)
@@ -822,12 +782,14 @@ mod tests {
   fn a_job_on_no_key_is_no_bind() {
     let Ok(every) = defaults();
 
-    assert!(
-      !every.iter().any(
-        |bind| matches!(&bind.action, BindingAction::Run(runs) if runs == "console-put-away")
-      ),
-      "console-put-away is on the pad alone and has nothing to bind"
-    );
+    let put_away = BindingAction::Run("console-put-away".to_owned());
+
+    for binding in every {
+      assert_ne!(
+        binding.action, put_away,
+        "console-put-away is on the pad alone"
+      );
+    }
   }
 
   #[test]
@@ -883,6 +845,25 @@ mod tests {
     assert_eq!(commands_to_send(wanted, &[], &holding), Ok(Vec::new()));
 
     Ok(())
+  }
+
+  #[test]
+  fn previous_and_current_bindings_always_require_a_single_replacement() {
+    for pair in [
+      [Observation::Previous, Observation::Current],
+      [Observation::Current, Observation::Previous],
+      [Observation::Current, Observation::Current],
+    ] {
+      let [first, second] = pair;
+      let Ok(one) = Holds::NotAtAll.observe(first);
+      assert_eq!(one.observe(second), Ok(Holds::Over));
+    }
+
+    assert_eq!(
+      Holds::Outdated.observe(Observation::Previous),
+      Ok(Holds::Outdated)
+    );
+    assert_eq!(Holds::Once.observe(Observation::Unrelated), Ok(Holds::Once));
   }
 
   #[test]
@@ -948,21 +929,17 @@ mod tests {
     let locked = "locked = true";
     let repeating = "repeating = true";
 
+    for flag in [locked, repeating] {
+      assert!(volume_lua.contains(flag), "{volume_lua}");
+      assert!(!browser_lua.contains(flag), "{browser_lua}");
+    }
+
     assert!(
-      [locked, repeating]
-        .into_iter()
-        .all(|needle| volume_lua.contains(needle)),
-      "{volume_lua}"
-    );
-    assert!(
-      mute_lua.contains(locked) && !mute_lua.contains(repeating),
+      matches!(
+        (mute_lua.contains(locked), mute_lua.contains(repeating)),
+        (true, false)
+      ),
       "{mute_lua}"
-    );
-    assert!(
-      [locked, repeating]
-        .into_iter()
-        .all(|needle| !browser_lua.contains(needle)),
-      "{browser_lua}"
     );
     Ok(())
   }
@@ -1067,12 +1044,14 @@ mod tests {
   fn nothing_that_only_sends_a_key_is_handed_over() {
     let Ok(every) = defaults();
 
-    assert!(
-      !every
-        .iter()
-        .any(|bind| matches!(&bind.action, BindingAction::Run(runs) if runs.is_empty())),
-      "a bind that runs nothing is a key that does nothing"
-    );
+    for binding in every {
+      assert_ne!(
+        binding.action,
+        BindingAction::Run(String::new()),
+        "{}",
+        binding.about
+      );
+    }
   }
 
   #[test]
@@ -1095,13 +1074,12 @@ mod tests {
       );
     }
 
-    let keyboard: Vec<&KeyBinding> = every
+    let keyboard = every
       .iter()
-      .reject(|bind| !bind.about.starts_with("keyboard "))
-      .collect();
+      .flat_map(|bind| bind.about.strip_prefix("keyboard "));
 
     assert_eq!(
-      keyboard.len(),
+      keyboard.count(),
       2,
       "the keyboard is the job that is on two keys at once"
     );
@@ -1147,14 +1125,13 @@ mod tests {
     assert_eq!(unbound, std::slice::from_ref(&twice.about));
     assert_eq!(bound, std::slice::from_ref(&twice.about));
 
-    let before_given: Vec<&BindCommand> = sent
-      .iter()
-      .take_while(|says| **says != BindCommand::Bound(twice.clone()))
-      .collect();
-
-    assert!(
-      before_given.contains(&&BindCommand::Unbind(twice.clone())),
-      "it goes back on after it comes off, not before"
+    assert_eq!(
+      sent,
+      [
+        BindCommand::Unbind(twice.clone()),
+        BindCommand::Bound(twice.clone())
+      ],
+      "it goes back on after it comes off"
     );
 
     Ok(())
@@ -1165,14 +1142,8 @@ mod tests {
     let Ok(every) = defaults();
     let louder = tail("volume-up")?;
     let twice = one(&every, &louder)?;
-    let others: Vec<KeyBinding> = every
-      .iter()
-      .reject(|bind| bind.about == twice.about)
-      .cloned()
-      .collect();
-    let Ok(mut held) = holding(&others);
-    let Ok(again) = holding(&[twice.clone(), twice.clone()]);
-
+    let Ok(mut held) = holding(&every);
+    let Ok(again) = holding(std::slice::from_ref(twice));
     held.extend(again);
 
     let Ok(doubled) = compare(&every, &Holding::These(held));

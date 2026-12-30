@@ -18,7 +18,7 @@ use console_core_bytes::Bytes;
 use console_core_checksums::crc32;
 use console_core_never::Never;
 
-use crate::Machine;
+use crate::MultiEffectMachine;
 use crate::schema::{Decoder, Encoder, ParseError, Serializable};
 
 const MARK: [u8; 4] = *b"CSM2";
@@ -26,7 +26,7 @@ const MARK: [u8; 4] = *b"CSM2";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Version(pub u8);
 
-pub trait SerializableMachine: Machine<State: Serializable> {
+pub trait SerializableMachine: MultiEffectMachine<State: Serializable> {
   const VERSION: Version;
 
   fn migrate(from: Version, decoder: &mut Decoder<'_>) -> Result<Self::State, ParseError> {

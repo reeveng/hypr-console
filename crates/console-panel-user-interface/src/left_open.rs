@@ -274,14 +274,20 @@ pub fn load<Dependency: PanelStorage>() -> impl Effect<Option<LeftOpen>, Never, 
 fn load_with(storage: &mut impl PanelStorage) -> Result<Option<LeftOpen>, Never> {
   let Ok(found) = LiveNote::find(storage.places());
 
-  match found {
-    Some(live) => match live.read(storage.files()) {
-      Ok(Some(record)) => return read(&record),
-      Ok(None) => {}
-    },
+  let Ok(record) = match found {
+    Some(live) => live.read(storage.files()),
+    None => Ok(None),
+  };
+
+  match record {
+    Some(value) => return read(&value),
     None => {}
   }
 
+  load_saved(storage)
+}
+
+fn load_saved(storage: &mut impl PanelStorage) -> Result<Option<LeftOpen>, Never> {
   let Ok(said) = notes::read(NOTE).run(storage);
 
   match said {
@@ -344,6 +350,37 @@ mod tests {
     let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::private("left-open"),
     )?;
+
+    exercise_dismissal(&here)
+  }
+
+  fn pause_first_save(
+    record: &str,
+    started: &std::sync::mpsc::SyncSender<()>,
+    allowed: &std::sync::mpsc::Receiver<()>,
+    deadline: Duration,
+  ) -> Result<(), Never> {
+    match record {
+      "first" => {
+        assert_eq!(started.try_send(()), Ok(()));
+        assert_eq!(allowed.recv_timeout(deadline), Ok(()));
+      }
+      _ => {}
+    }
+
+    Ok(())
+  }
+
+  fn saved_revisions(
+    observed: std::sync::mpsc::Receiver<String>,
+    deadline: Duration,
+  ) -> Result<(String, String), std::sync::mpsc::RecvTimeoutError> {
+    let first = observed.recv_timeout(deadline)?;
+    let last = observed.recv_timeout(deadline)?;
+    Ok((first, last))
+  }
+
+  fn exercise_dismissal(here: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     let live = LiveNote {
       file: here.join(LIVE_NOTE),
       lock: here.join(SAVE_LOCK),
@@ -353,16 +390,7 @@ mod tests {
     let (saved, observed) = sync_channel(2);
     let deadline = Duration::from_secs(2);
     let journal = Journal::with_note(live, move |record, _storage| {
-      match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(record),
-        &::core::convert::identity("first"),
-      ) {
-        ::core::cmp::Ordering::Equal => {
-          assert_eq!(started.try_send(()), Ok(()));
-          assert_eq!(allowed.recv_timeout(deadline), Ok(()));
-        }
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
-      }
+      let Ok(()) = pause_first_save(record, &started, &allowed, deadline);
 
       assert_eq!(saved.try_send(record.to_owned()), Ok(()));
       Ok(())
@@ -387,8 +415,7 @@ mod tests {
     );
 
     release.try_send(())?;
-    let saved_first = observed.recv_timeout(deadline)?;
-    let saved_last = observed.recv_timeout(deadline)?;
+    let (saved_first, saved_last) = saved_revisions(observed, deadline)?;
     assert_eq!(saved_first, "first");
     assert_eq!(saved_last, "");
     let Ok(()) = journal.close();

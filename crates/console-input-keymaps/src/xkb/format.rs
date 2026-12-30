@@ -32,7 +32,6 @@ use crate::xkb::mod_component::ModComponentMask;
 use crate::xkb::resolved::GroupsRedirect;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
-use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use std::fmt;
@@ -222,16 +221,16 @@ impl Format for Compat<'_> {
     f.write("xkb_compat {")?;
     f.write_nested(|f_2| {
       let mut blank_line = BlankLine::Omit;
-      let indicators = m.indicators.iter().reject(|i| {
-        matches!(
-          (
-            i.modifier_mask.0,
-            i.group_mask.0,
-            i.group_component,
-            i.controls
-          ),
-          (0, 0, GroupComponent::Effective, ControlMask::NONE)
-        )
+      let indicators = m.indicators.iter().flat_map(|i| {
+        match (
+          i.modifier_mask.0,
+          i.group_mask.0,
+          i.group_component,
+          i.controls,
+        ) {
+          (0, 0, GroupComponent::Effective, ControlMask::NONE) => None,
+          _ => Some(i),
+        }
       });
 
       for indicator in indicators {
@@ -1038,31 +1037,15 @@ impl Column for Action {
   }
 }
 
-enum ColumnContents {
-  Empty,
-  Entries,
-}
-
-impl From<bool> for ColumnContents {
-  fn from(has_entries: bool) -> Self {
-    match has_entries {
-      true => Self::Entries,
-      false => Self::Empty,
-    }
-  }
-}
-
 fn write_levels<T: Column>(
   fields: &mut KeyFields,
   idx: u32,
   group: &KeyGroup,
   f: &mut Writer<'_, '_>,
 ) -> fmt::Result {
-  let has_entries = group.levels.iter().any(|level| !T::of(level).is_empty());
-
-  match ColumnContents::from(has_entries) {
-    ColumnContents::Empty => return Ok(()),
-    ColumnContents::Entries => {}
+  match group.levels.iter().find_map(|level| T::of(level).first()) {
+    None => return Ok(()),
+    Some(_) => {}
   }
 
   separate_fields(fields, f)?;

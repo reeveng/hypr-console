@@ -66,7 +66,7 @@ pub(super) enum Error {
 
 #[derive(Debug)]
 pub(crate) enum MediaError {
-  #[cfg(any(feature = "native-session", feature = "consoleos"))]
+  #[cfg(any(feature = "native-session", feature = "installed-generation"))]
   UnapprovedImage,
   #[cfg(feature = "virtio-block-recovery")]
   Flush,
@@ -178,7 +178,7 @@ impl Error {
 impl fmt::Display for MediaError {
   fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
-      #[cfg(any(feature = "native-session", feature = "consoleos"))]
+      #[cfg(any(feature = "native-session", feature = "installed-generation"))]
       Self::UnapprovedImage => out.write_str("unapproved service image"),
       #[cfg(feature = "virtio-block-recovery")]
       Self::Flush => out.write_str("VirtIO block lacks durable flush support"),
@@ -458,7 +458,7 @@ impl Pending {
       let Ok(resumed) = timestamp();
       during_wait = during_wait.within_limits_add(resumed.wrapping_sub(parked));
 
-      let progress = self.complete_parked_read(wake, context, &mut after_park)?;
+      let progress = self.poll_parked_read(wake, context, &mut after_park)?;
 
       match progress {
         Progress::Complete => return Ok((during_wait, halts)),
@@ -471,7 +471,7 @@ impl Pending {
     Err(Error::Read(BlockError::Timeout))
   }
 
-  fn complete_parked_read<Context>(
+  fn poll_parked_read<Context>(
     &mut self,
     wake: &mut Wake,
     context: &mut Context,

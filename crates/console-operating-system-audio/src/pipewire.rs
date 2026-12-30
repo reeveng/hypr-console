@@ -14,11 +14,7 @@ use console_program_lifetime::{Detached, let_go};
 use crate::{AudioRecorder, Effect, Pcm, Sample};
 
 #[cfg(target_os = "linux")]
-mod streams;
-#[cfg(target_os = "linux")]
-pub use streams::{
-  AttachedAudio, Media, PlaybackApp, PlaybackStream, Recording, finish_recording, play_stream,
-};
+pub mod streams;
 
 struct Output<'a> {
   target: Option<&'a str>,
@@ -160,21 +156,6 @@ fn pcm(command: &mut Command, format: Pcm) -> Result<(), Never> {
   ]);
 
   Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn media_properties(app: crate::PlaybackApp, indexed_gain: Option<f64>) -> Result<String, Never> {
-  let identity = match app {
-    crate::PlaybackApp::Music => "application.id = org.console.Music application.name = Music",
-    crate::PlaybackApp::Viewer => {
-      "application.id = org.console.Viewer application.name = \"Media Viewer\""
-    }
-  };
-
-  Ok(match indexed_gain {
-    Some(gain) => format!("{{ {identity} console.balance.indexed-gain = {gain} }}"),
-    None => format!("{{ {identity} }}"),
-  })
 }
 
 #[cfg(all(test, unix))]

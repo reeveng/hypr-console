@@ -15,7 +15,7 @@
 //! them showed a notification in neither list or in both. What each tab holds
 //! once it has been read is `crate::notification_rows`; where a press
 //! leaves you is `console_notifications_client::notifications`, which is a
-//! `console_core_state_machine::Machine` and holds the whole of what this panel
+//! `console_core_state_machine::MultiEffectMachine` and holds the whole of what this panel
 //! decides. The actor is what makes that state reachable from a closure on
 //! the drawing thread; a press is handed to it with `send`, and the effects it answers
 //! with are carried out in the callback that has the surface in its hand.
@@ -34,7 +34,7 @@ use console_notifications_client::requests;
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{ActionOutcome, Handler, Page, Row, Rows, Showing};
 use console_panel_user_interface::running::run_output;
-use console_program_contract::{Effect, Event, EventGroup, Executable};
+use console_program_contract::{EventGroup, Executable};
 
 fn waiting() -> Result<Vec<Notification>, Never> {
   let Ok(held) = console_notifications_client::LocalNotifications::run(requests::load_inbox());
@@ -62,7 +62,7 @@ fn press(
   heard: NotificationsEvent,
   showing: &dyn Showing,
 ) -> Result<(), Never> {
-  let effects = match held.send(Event::Custom(heard)) {
+  let effects = match held.send(heard) {
     Ok(effects) => effects,
     Err(_the_actor_has_gone) => {
       console_core_logging::warn!(
@@ -80,9 +80,9 @@ fn press(
   Ok(())
 }
 
-fn carry(effect: &Effect<NotificationsEffect>, showing: &dyn Showing) -> Result<(), Never> {
+fn carry(effect: &NotificationsEffect, showing: &dyn Showing) -> Result<(), Never> {
   match effect {
-    Effect::Run(runs) => {
+    NotificationsEffect::Run(runs) => {
       let arguments: Vec<&str> = runs.arguments.iter().map(String::as_str).collect();
 
       match runs.program {
@@ -97,19 +97,8 @@ fn carry(effect: &Effect<NotificationsEffect>, showing: &dyn Showing) -> Result<
         }
       }
     }
-    Effect::Custom(NotificationsEffect::Replace(row)) => showing.replace(*row),
-    Effect::Custom(NotificationsEffect::Refresh) => showing.refresh(),
-    Effect::Stream(_)
-    | Effect::Fork(_)
-    | Effect::Interrupt(_)
-    | Effect::Prompt(_)
-    | Effect::Spawn(_)
-    | Effect::Subscribe(_)
-    | Effect::Unsubscribe(_)
-    | Effect::Write(_)
-    | Effect::Notify(_)
-    | Effect::Print(_)
-    | Effect::Stop(_) => {}
+    NotificationsEffect::Replace(row) => showing.replace(*row),
+    NotificationsEffect::Refresh => showing.refresh(),
   }
 
   Ok(())

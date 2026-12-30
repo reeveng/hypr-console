@@ -71,6 +71,16 @@ impl Constraint {
 }
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = pointer constraint owner"]
+#[doc = "Lifetime = 1 constraint lifetime"]
+#[doc = "Cost = 1 activation change per event"]
+#[doc = "Failure = Deactivate on exit or release"]
+#[doc = "Recovery = Only reusable constraints can reactivate"]
+#[doc = "Late events = Retired constraints stay inactive"]
+#[doc = "Authorize Initialize by seat owner -> none"]
+#[doc = "Authorize Inside by region test -> Activate"]
+#[doc = "Authorize Outside by region test -> Deactivate"]
+#[doc = "Authorize Release by seat owner -> Deactivate"]
 impl SingleEffectMachine for Constraint {
   type Input = Lifetime;
   type State = Self;

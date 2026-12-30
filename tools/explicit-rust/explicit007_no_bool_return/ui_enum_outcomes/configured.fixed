@@ -2,38 +2,27 @@
 // edition:2024
 
 mod bytes {
-    use super::reject::Reject;
     enum ByteClass {
         Control,
         Data,
     }
 
-    impl From<bool> for ByteClass {
-        fn from(control: bool) -> Self {
-            match control {
-                true => Self::Control,
-                false => Self::Data,
-            }
+    fn classify(byte: u8) -> self::ByteClass {
+        match byte {
+            0 | 27 => self::ByteClass::Control,
+            _ => self::ByteClass::Data,
         }
     }
 
-    fn classify(byte: u8) -> self::ByteClass {
-        // Both values have the same classification.
-        <self::ByteClass as ::core::convert::From<::core::primitive::bool>>::from(::core::matches!(byte, 0 | 27))
-    }
-
-    pub fn count(bytes: &[u8]) -> usize {
-        bytes.iter().reject(|&&byte| !::core::matches!(classify(byte), self::ByteClass::Control)).count()
-    }
-
     pub fn answer(byte: u8) -> usize {
-        usize::from(!::core::matches!(classify(byte), self::ByteClass::Control))
+        match classify(byte) {
+            self::ByteClass::Data => 1,
+            self::ByteClass::Control => 0,
+        }
     }
 }
 
 fn main() {
-    let _ = (bytes::count(&[0, 1, 27]), bytes::answer(1));
+    assert_eq!(bytes::answer(0), 0);
+    assert_eq!(bytes::answer(1), 1);
 }
-
-#[path = "../../../../crates/console-core-iteration/src/reject.rs"]
-pub mod reject;

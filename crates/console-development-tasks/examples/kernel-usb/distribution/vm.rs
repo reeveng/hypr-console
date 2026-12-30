@@ -3,11 +3,13 @@
 //! use a stable CPU model and each launch gets its own firmware variable store.
 //! The checkpoint key includes the guest acknowledgements expected by this runner.
 use super::*;
+use console_core_arguments::Presence;
 use console_core_bounded_reads::{Line, LineEnding, ReadError};
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::{LocalPrograms, Program};
 use console_core_iteration::{Step, iterate};
 use console_core_places::{LocalPlaces, Locations};
+use console_core_time::{DurationArithmetic, ElapsedTime};
 use console_operating_system::descriptor_wait::{self, LocalPolling, Wake};
 use console_operating_system::program_lifetime::LocalSignals;
 use console_operating_system_descriptors::{Conditions, WatchSource};
@@ -20,13 +22,14 @@ use console_waiting::{
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 use std::io::BufRead;
+use std::ops::ControlFlow;
 
 mod elf;
 pub(super) mod firmware;
 
 const CACHE: &str = "target/consoleos/vm";
 const PANEL: &str = "VGA,id=internal,vgamem_mb=16,xres=1280,yres=800,xmax=1280,ymax=800";
-const SERIAL: &str = "serial.log";
+pub(super) const SERIAL: &str = "serial.log";
 const DISK: &str = "test.img";
 type Build = (Vec<u8>, Option<u8>);
 type Steps = Vec<(String, String)>;
@@ -61,7 +64,7 @@ pub(super) fn installed(disk: &Path, serial: Serial, accel: &str) -> Result<Comm
 fn machine(mode: Machine, disk: &Path, serial: Serial, accel: &str) -> Result<Command> {
   const DRIVE: &str = concat!(
     "virtio-blk-pci,drive=os,disable-modern=on,disable-legacy=off,",
-    "queue-size=8,num-queues=1,request-merging=off,bootindex=1"
+    "iothread=storage,queue-size=8,num-queues=1,request-merging=off,bootindex=1"
   );
   let disk_name = disk.to_str().ok_or("invalid disk path")?;
   let path = disk_name.replace(',', ",,");
@@ -70,7 +73,16 @@ fn machine(mode: Machine, disk: &Path, serial: Serial, accel: &str) -> Result<Co
     (Machine::Installed, "kvm") => "host",
     _ => "qemu64",
   };
-  qemu.args(["-machine", "q35", "-cpu", cpu, "-m", "256M"]);
+  qemu.args([
+    "-machine",
+    "q35",
+    "-cpu",
+    cpu,
+    "-m",
+    "256M",
+    "-smp",
+    "2,sockets=1,cores=2,threads=1",
+  ]);
   let code = ovmf(FirmwareImage::Code)?;
   let variables = ovmf(FirmwareImage::Variables)?;
   qemu.args([
@@ -83,6 +95,8 @@ fn machine(mode: Machine, disk: &Path, serial: Serial, accel: &str) -> Result<Co
     ),
   ]);
   qemu.args([
+    "-object",
+    "iothread,id=storage",
     "-drive",
     &format!("if=none,id=os,format=raw,file={path}"),
     "-device",
@@ -116,7 +130,7 @@ fn machine(mode: Machine, disk: &Path, serial: Serial, accel: &str) -> Result<Co
   Ok(qemu)
 }
 
-fn headless(command: &mut Command) -> std::result::Result<(), Never> {
+pub(super) fn headless(command: &mut Command) -> std::result::Result<(), Never> {
   command
     .args(["-display", "none", "-qmp", "stdio"])
     .stdin(Stdio::piped())
@@ -192,13 +206,26 @@ fn probe_modes(binary: PathBuf, path: &Path, stamp: Value) -> Result<String> {
   Ok(modes)
 }
 
-fn configured_accelerator() -> Result<&'static str> {
+pub(super) fn configured_accelerator() -> Result<&'static str> {
   let Ok(setting) = LocalPlaces.variable_text("CONSOLEOS_ACCEL");
 
   match setting.as_deref() {
     Some(requested) => accelerator(requested),
     None => accelerator("auto"),
   }
+}
+
+fn test_surface(command: &mut Command) -> Result<()> {
+  let display = native_display()?;
+
+  match display {
+    Some(_backend) => {}
+    None => {
+      let _surface = window::surface(command)?;
+    }
+  }
+
+  Ok(())
 }
 
 fn native_display() -> Result<Option<&'static str>> {
@@ -258,6 +285,10 @@ fn native_session(guest: &mut BoundToParent) -> Result<()> {
     })
   })?;
   ready?;
+  guest_status(guest)
+}
+
+pub(super) fn guest_status(guest: &mut BoundToParent) -> Result<()> {
   let observed = LocalChildren::run(guest.try_wait())?;
   let exit = observed.ok_or("QEMU exit descriptor signalled before exit")?;
 
@@ -275,6 +306,7 @@ fn window(
 ) -> Result<()> {
   match display {
     Backend::Native(name) => {
+      let Ok(()) = scheduling::interactive();
       command.args(["-display", name]);
       resolver::with_guest(command, native_session)
     }
@@ -396,11 +428,32 @@ fn provision(work: &Path, cache: &Path, config: Option<&str>) -> Result<Build> {
   Ok((data, version))
 }
 
+fn surface_argument(text: &str) -> std::result::Result<&str, Never> {
+  const PREFIX: &str = "memory-backend-file,id=surface,size=4M,mem-path=/proc/self/fd/";
+  let descriptor = text
+    .strip_prefix(PREFIX)
+    .and_then(|rest| rest.strip_suffix(",share=on"));
+  let number = match descriptor {
+    Some(value) => value,
+    None => return Ok(text),
+  };
+
+  Ok(match number.parse::<u32>() {
+    Ok(_) => "memory-backend-file,id=surface,size=4M,mem-path=/proc/self/fd/FD,share=on",
+    Err(_invalid_descriptor) => text,
+  })
+}
+
+#[doc = "Equivalent launches may inherit different descriptor numbers for the same surface."]
 fn identity(cmd: &Command) -> Result<Value> {
   let binary = emulator()?;
   let args = std::iter::once(cmd.get_program())
     .chain(cmd.get_args())
-    .map(|word| word.to_str().ok_or("invalid QEMU argument"))
+    .map(|word| {
+      let text = word.to_str().ok_or("invalid QEMU argument")?;
+      let Ok(argument) = surface_argument(text);
+      Ok::<_, &'static str>(argument)
+    })
     .collect::<std::result::Result<Vec<_>, _>>()?;
   let firmware_code = ovmf(FirmwareImage::Code)?;
   let variables = ovmf(FirmwareImage::Variables)?;
@@ -409,7 +462,7 @@ fn identity(cmd: &Command) -> Result<Value> {
   let emulator_id = checksum(&binary)?;
   let Ok(protocol) = smoke(Some(1));
   Ok(
-    json!({"command":args,"emulator":emulator_id,"protocol":protocol, "testSlot":1,
+    json!({"command":args,"emulator":emulator_id,"protocol":protocol, "testSlot":1, "layout":disk::LAYOUT,
       "firmware":[code,storage]}),
   )
 }
@@ -523,17 +576,15 @@ fn waiting_for(child: &mut BoundToParent, message: &str) -> Result<Option<()>> {
   }
 }
 
-fn expect(
+pub(super) fn expect(
   log: &mut io::BufReader<File>,
   guest: &mut BoundToParent,
   message: &str,
   deadline: Instant,
 ) -> Result<()> {
   let Ok(now) = SystemMonotonicClock::observe();
-  let Ok(schedule) = Schedule::asking_every(
-    deadline.saturating_duration_since(now),
-    Duration::from_millis(5),
-  );
+  let Ok(schedule) =
+    Schedule::asking_every(deadline.time_since_or_zero(now), Duration::from_millis(5));
   let Ok(mut clock) = LiveClock::started();
   let mut sources = (log, guest);
   let found = console_waiting::Effect::run(
@@ -572,7 +623,7 @@ pub(super) fn reset(work: &Path, data: &[u8]) -> Result<()> {
   Ok(())
 }
 
-fn capture(work: &Path, cmd: Command, data: &[u8], target: &Path) -> Result<()> {
+fn capture(work: &Path, cmd: Command, data: &mut [u8], target: &Path) -> Result<()> {
   save_machine(work, cmd, data, target, ready)
 }
 
@@ -580,20 +631,47 @@ fn capture(work: &Path, cmd: Command, data: &[u8], target: &Path) -> Result<()> 
 mod monitor_tests {
   use super::{
     Progress::{Migrating, Restoring},
+    Response::{Complete, Pending, Resume},
     Result,
   };
 
   #[test]
   fn migration_and_restore_wait_for_their_own_completion_signals() -> Result<()> {
-    assert_eq!(Migrating.received(r#"{"status":"active"}"#)?, None);
-    assert_eq!(Migrating.received(r#"{"status":"completed"}"#)?, Some(()));
+    assert_eq!(Migrating.received(r#"{"status":"active"}"#)?, Pending);
+    assert_eq!(Migrating.received(r#"{"status":"completed"}"#)?, Complete);
     assert!(Migrating.received(r#"{"status":"cancelled"}"#).is_err());
     assert!(Migrating.received(r#"{"status":"failed"}"#).is_err());
     assert!(Migrating.received("{}").is_err());
-    assert_eq!(Restoring.received(r#"{"running":false}"#)?, None);
-    assert_eq!(Restoring.received(r#"{"running":true}"#)?, Some(()));
+    assert_eq!(Restoring.received(r#"{"running":false}"#)?, Pending);
+    assert_eq!(Restoring.received(r#"{"running":true}"#)?, Complete);
     assert!(Restoring.received(r#"{"running":"yes"}"#).is_err());
+    let paused = Restoring.received(r#"{"status":"paused","running":false}"#)?;
+    assert_eq!(paused, Resume);
     Ok(())
+  }
+}
+
+pub(super) fn restore_window(monitor: &mut Monitor) -> Result<()> {
+  let Ok(start) = SystemMonotonicClock::observe();
+  let deadline = start
+    .checked_add(Duration::from_secs(90))
+    .ok_or("restore deadline overflow")?;
+  Progress::Restoring.wait(monitor, deadline)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Response {
+  Pending,
+  Resume,
+  Complete,
+}
+
+impl From<bool> for Response {
+  fn from(running: bool) -> Self {
+    match running {
+      true => Self::Complete,
+      false => Self::Pending,
+    }
   }
 }
 
@@ -609,18 +687,38 @@ impl Progress {
       Self::Restoring => "query-status",
     };
     let reply = monitor.query(query, json!({}))?;
-    self.received(reply.get())
+
+    let response = self.received(reply.get())?;
+
+    match response {
+      Response::Complete => Ok(Some(())),
+      Response::Pending => Ok(None),
+      Response::Resume => {
+        monitor.execute("cont", json!({}))?;
+        Ok(None)
+      }
+    }
   }
 
-  fn received(&self, reply: &str) -> Result<Option<()>> {
+  fn received(&self, reply: &str) -> Result<Response> {
     let fields: BTreeMap<String, Box<RawValue>> = serde_json::from_str(reply)?;
 
     match self {
       Self::Migrating => migration_progress(&fields, reply),
       Self::Restoring => {
+        let status = fields
+          .get("status")
+          .map(|field| serde_json::from_str::<String>(field.get()))
+          .transpose()?;
+
+        match status.as_deref() {
+          Some("paused") => return Ok(Response::Resume),
+          Some(_) | None => {}
+        }
+
         let running = fields.get("running").ok_or("missing running status")?;
         let active: bool = serde_json::from_str(running.get())?;
-        Ok(active.then_some(()))
+        Ok(Response::from(active))
       }
     }
   }
@@ -642,17 +740,14 @@ impl Progress {
   }
 }
 
-fn migration_progress(
-  fields: &BTreeMap<String, Box<RawValue>>,
-  reply: &str,
-) -> Result<Option<()>> {
+fn migration_progress(fields: &BTreeMap<String, Box<RawValue>>, reply: &str) -> Result<Response> {
   let field = fields.get("status").ok_or("missing migration status")?;
   let status: String = serde_json::from_str(field.get())?;
 
   match status.as_str() {
-    "completed" => Ok(Some(())),
+    "completed" => Ok(Response::Complete),
     "failed" | "cancelled" => Err(Failure::from(format!("migration failed {reply}"))),
-    _ => Ok(None),
+    _ => Ok(Response::Pending),
   }
 }
 
@@ -682,7 +777,7 @@ impl<'a> Session<'a> {
 
   fn shutdown(&mut self, maximum: Duration) -> Result<std::process::ExitStatus> {
     let Ok(now) = SystemMonotonicClock::observe();
-    let remaining = self.deadline.saturating_duration_since(now);
+    let remaining = self.deadline.time_since_or_zero(now);
     super::super::wait_for_shutdown(self.guest, remaining.min(maximum))
   }
 
@@ -700,14 +795,15 @@ impl<'a> Session<'a> {
   }
 }
 
-fn verify_checkpoint(work: &Path, data: &[u8], start: Instant) -> Result<()> {
+fn verify_checkpoint(work: &Path, data: &mut [u8], start: Instant) -> Result<()> {
   let observed = LocalFiles::run(filesystem::read(work.join(DISK)))?;
+  let matches = disk::matches_transition(data, &observed, disk::Transition::FirstBoot)?;
 
-  match Equality::from(observed == data) {
+  match matches {
     Equality::Unequal => {
       let offset = observed
         .iter()
-        .zip(data)
+        .zip(data.iter())
         .position(|(a, b)| a != b)
         .map(|position| {
           let Ok(bytes) = console_core_number_conversion::fixed_index(position);
@@ -717,7 +813,7 @@ fn verify_checkpoint(work: &Path, data: &[u8], start: Instant) -> Result<()> {
         "guest wrote to disk before checkpoint at {offset:?}"
       )));
     }
-    Equality::Equal => {}
+    Equality::Equal => data.copy_from_slice(&observed),
   }
 
   let Ok(elapsed) = SystemMonotonicClock::elapsed_since(start);
@@ -725,19 +821,47 @@ fn verify_checkpoint(work: &Path, data: &[u8], start: Instant) -> Result<()> {
   Ok(())
 }
 
+enum Migration {
+  Live,
+  Paused,
+}
+
+impl Migration {
+  fn for_guest(command: &Command) -> std::result::Result<Self, Never> {
+    let tcg = command.get_args().any(|arg| arg == "tcg");
+    let shared = command
+      .get_args()
+      .flat_map(|arg| arg.to_str())
+      .any(|arg| arg.starts_with("ivshmem-plain,"));
+
+    Ok(match (tcg, shared) {
+      (true, true) => Self::Paused,
+      (false, _) | (true, false) => Self::Live,
+    })
+  }
+}
+
+#[doc = "Pause TCG at the clean boot boundary because live migration with ivshmem can abort during dirty-range tracking."]
 fn save_machine(
   work: &Path,
   mut cmd: Command,
-  data: &[u8],
+  data: &mut [u8],
   target: &Path,
   wait: fn(&mut io::BufReader<File>, &mut BoundToParent, Instant) -> Result<()>,
 ) -> Result<()> {
   reset(work, data)?;
+  let Ok(migration) = Migration::for_guest(&cmd);
   let Ok(()) = headless(&mut cmd);
   let Ok(start) = SystemMonotonicClock::observe();
   resolver::with_guest(cmd, |guest| {
     let mut session = Session::connect(guest, work, start)?;
     wait(&mut session.log, session.guest, session.deadline)?;
+
+    match migration {
+      Migration::Paused => session.monitor.execute("stop", json!({}))?,
+      Migration::Live => {}
+    }
+
     session.save(target)
   })?;
   verify_checkpoint(work, data, start)
@@ -797,7 +921,9 @@ fn image_key(mut key: Value, id: &str) -> Result<Value> {
 }
 
 fn restore(cache: &Path, key: Value, saved: SavedMachine) -> Result<Build> {
-  let data = LocalFiles::run(filesystem::read(cache.join("ready.img")))?;
+  let file = LocalFiles::run(filesystem::open_read_only(cache.join("ready.img")))?;
+  let limit = console_core_bounded_reads::bytes(disk::LENGTH);
+  let data = console_core_bounded_reads::run(file, limit)?;
   let Ok(id) = digest(&data);
   let expected = image_key(key, &id)?;
   let valid = saved.matches(&expected, &cache.join("ready.vm"))?;
@@ -810,22 +936,31 @@ fn restore(cache: &Path, key: Value, saved: SavedMachine) -> Result<Build> {
   }
 }
 
-fn reusable(cache: &Path, key: &Value, version: Option<u8>, id: &str) -> Result<Equality> {
+fn reusable(
+  cache: &Path,
+  key: &Value,
+  version: Option<u8>,
+  input: &[u8],
+) -> Result<Option<Vec<u8>>> {
   let saved = match SavedMachine::read(&cache.join("ready.json"), Machine::Disposable) {
     Ok(machine) => machine,
-    Err(_missing_or_stale) => return Ok(Equality::Unequal),
+    Err(_missing_or_stale) => return Ok(None),
   };
 
   match Equality::from(saved.probe == version) {
-    Equality::Unequal => return Ok(Equality::Unequal),
+    Equality::Unequal => return Ok(None),
     Equality::Equal => {}
   }
 
-  let valid = saved.matches(key, &cache.join("ready.vm"))?;
+  let (captured, _) = match restore(cache, key.clone(), saved) {
+    Ok(pair) => pair,
+    Err(_missing_or_stale) => return Ok(None),
+  };
+  let same = disk::matches_transition(input, &captured, disk::Transition::DisposableRebuild)?;
 
-  match valid {
-    Equality::Unequal => Ok(Equality::Unequal),
-    Equality::Equal => verify_file(&cache.join("ready.img"), id),
+  match same {
+    Equality::Unequal => Ok(None),
+    Equality::Equal => Ok(Some(captured)),
   }
 }
 
@@ -834,7 +969,7 @@ pub(super) fn checkpoint(
   work: &Path,
   key: Value,
   build: Option<Build>,
-  save: impl FnOnce(&[u8], &Path) -> Result<()>,
+  save: impl FnOnce(&mut [u8], &Path) -> Result<()>,
 ) -> Result<Build> {
   let _lock = lock(&cache.join("cache.lock"))?;
   let manifest = cache.join("ready.json");
@@ -845,16 +980,16 @@ pub(super) fn checkpoint(
         .map_err(|_missing| "no prepared VM. Run without --reuse")?;
       restore(cache, key, saved)?
     }
-    Some((data, version)) => {
-      let Ok(id) = digest(&data);
-      let expected = image_key(key, &id)?;
-      let valid = reusable(cache, &expected, version, &id)?;
+    Some((mut data, version)) => {
+      let valid = reusable(cache, &key, version, &data)?;
 
       match valid {
-        Equality::Equal => {}
-        Equality::Unequal => temporary(cache, |stage| {
+        Some(captured) => data = captured,
+        None => temporary(cache, |stage| {
           let target = stage.join("ready.vm");
-          save(&data, &target)?;
+          save(&mut data, &target)?;
+          let Ok(id) = digest(&data);
+          let expected = image_key(key, &id)?;
           let hash = checksum(&target)?;
           let info = json!({"key":expected,"probe":version,"sha256":hash});
           let staged = stage.join("ready.img");
@@ -889,20 +1024,22 @@ impl Session<'_> {
     let prepared = match boot {
       Boot::Launcher => return Progress::Restoring.wait(&mut self.monitor, self.deadline),
       Boot::Cold => self.cold_boot(),
-      Boot::Firmware {
-        access: disk::Access::Accounts,
-        ..
-      } => self.sign_in(),
-      Boot::Firmware {
-        access: disk::Access::Anonymous,
-        ..
-      } => ready(&mut self.log, self.guest, self.deadline),
+      Boot::Firmware { access, .. } => self.restore_firmware(access),
     };
     prepared?;
 
     let Ok(elapsed) = SystemMonotonicClock::elapsed_since(self.start);
     println!("Keyboard ready in {:.3}s", elapsed.as_secs_f64());
     Ok(())
+  }
+
+  fn restore_firmware(&mut self, access: &disk::Access) -> Result<()> {
+    Progress::Restoring.wait(&mut self.monitor, self.deadline)?;
+
+    match access {
+      disk::Access::Accounts => self.sign_in(),
+      disk::Access::Anonymous => ready(&mut self.log, self.guest, self.deadline),
+    }
   }
 
   fn cold_boot(&mut self) -> Result<()> {
@@ -958,7 +1095,7 @@ impl Session<'_> {
       }
 
       let Ok(elapsed) = clock.elapsed();
-      let Ok(()) = clock.pause(Duration::from_millis(50).saturating_sub(elapsed));
+      let Ok(()) = clock.pause(Duration::from_millis(50).within_limits_subtract(elapsed));
     }
 
     self.finish(steps)
@@ -1071,6 +1208,12 @@ enum Startup {
   Prepare,
 }
 
+struct Guest<'a> {
+  cache: &'a Path,
+  work: &'a Path,
+  accel: &'a str,
+}
+
 struct Launch<'a> {
   output: Output,
   startup: Startup,
@@ -1081,13 +1224,69 @@ struct Launch<'a> {
   repeat: u32,
 }
 
+#[derive(Clone, Copy)]
 enum Argument {
-  Flag,
   Accelerator,
   Repeat,
   Module,
   Program,
   Script,
+}
+
+struct Options {
+  cold: Presence,
+  reuse: Presence,
+  pending: Option<(Argument, &'static str)>,
+}
+
+impl Options {
+  fn read<'a>(&mut self, launch: &mut Launch<'a>, text: &'a str) -> Result<ControlFlow<()>> {
+    match self.pending.take() {
+      Some((field, _)) => launch.assign(field, text)?,
+      None => return self.flag(launch, text),
+    }
+
+    Ok(ControlFlow::Continue(()))
+  }
+
+  fn flag(&mut self, launch: &mut Launch<'_>, text: &str) -> Result<ControlFlow<()>> {
+    match text {
+      "--window" => launch.output = Output::Window,
+      "--reuse" => self.reuse = Presence::Present,
+      "--cold" => self.cold = Presence::Present,
+      "-h" | "--help" => return Ok(ControlFlow::Break(())),
+      _ => return self.parameter(text),
+    }
+
+    Ok(ControlFlow::Continue(()))
+  }
+
+  fn parameter(&mut self, text: &str) -> Result<ControlFlow<()>> {
+    let parameters = [
+      ("--accel", Argument::Accelerator, "missing accelerator"),
+      ("--repeat", Argument::Repeat, "missing repeat count"),
+      ("--config", Argument::Module, "missing module"),
+      ("--elf", Argument::Program, "missing native test ELF"),
+      ("--script", Argument::Script, "missing script"),
+    ];
+    let (_, field, missing) = parameters
+      .into_iter()
+      .find(|(name, _, _)| *name == text)
+      .ok_or_else(|| Failure::from(format!("unknown option {text}")))?;
+    self.pending = Some((field, missing));
+    Ok(ControlFlow::Continue(()))
+  }
+
+  fn startup(self, config: Option<&str>) -> Result<Startup> {
+    use Presence::{Absent, Present};
+
+    match (self.cold, self.reuse, config) {
+      (Absent, Absent, _) => Ok(Startup::Prepare),
+      (Present, Absent, _) => Ok(Startup::Cold),
+      (Absent, Present, None) => Ok(Startup::Reuse),
+      (_, Present, _) => Err(Failure::from("incompatible test options")),
+    }
+  }
 }
 
 impl<'a> Launch<'a> {
@@ -1101,87 +1300,66 @@ impl<'a> Launch<'a> {
       mode: "auto",
       repeat: 1,
     };
-    let mut pending = Argument::Flag;
-    let (mut cold, mut reuse) = (false, false);
-
-    for word in flags {
-      let text = word.as_str();
-      pending = match pending {
-        Argument::Flag => match text {
-          "--window" => {
-            launch.output = Output::Window;
-            Argument::Flag
-          }
-          "--reuse" => {
-            reuse = true;
-            Argument::Flag
-          }
-          "--cold" => {
-            cold = true;
-            Argument::Flag
-          }
-          "--accel" => Argument::Accelerator,
-          "--repeat" => Argument::Repeat,
-          "--config" => Argument::Module,
-          "--elf" => Argument::Program,
-          "--script" => Argument::Script,
-          "-h" | "--help" => return Ok(None),
-          _ => return Err(Failure::from(format!("unknown option {text}"))),
-        },
-        field @ (Argument::Accelerator
-        | Argument::Repeat
-        | Argument::Module
-        | Argument::Program
-        | Argument::Script) => {
-          launch.assign(field, text)?;
-          Argument::Flag
-        }
-      };
-    }
-
-    match pending {
-      Argument::Flag => {}
-      Argument::Accelerator => return Err(Failure::from("missing accelerator")),
-      Argument::Repeat => return Err(Failure::from("missing repeat count")),
-      Argument::Module => return Err(Failure::from("missing module")),
-      Argument::Program => return Err(Failure::from("missing native test ELF")),
-      Argument::Script => return Err(Failure::from("missing script")),
-    }
-
-    launch.startup = match (cold, reuse, launch.config) {
-      (false, false, _) => Startup::Prepare,
-      (true, false, _) => Startup::Cold,
-      (false, true, None) => Startup::Reuse,
-      (_, true, _) => return Err(Failure::from("incompatible test options")),
+    let mut options = Options {
+      cold: Presence::Absent,
+      reuse: Presence::Absent,
+      pending: None,
     };
 
-    match (launch.output, launch.repeat, &launch.steps) {
-      (Output::Window, 1, None) | (Output::Test, 1.., _) => Ok(Some(launch)),
+    for word in flags {
+      let action = options.read(&mut launch, word)?;
+
+      match action {
+        ControlFlow::Break(()) => return Ok(None),
+        ControlFlow::Continue(()) => {}
+      }
+    }
+
+    launch.validate(options).map(Some)
+  }
+
+  fn validate(mut self, options: Options) -> Result<Self> {
+    match options.pending {
+      Some((_, missing)) => return Err(Failure::from(missing)),
+      None => {}
+    }
+
+    let startup = options.startup(self.config)?;
+    self.startup = startup;
+
+    match (self.output, self.repeat, &self.steps) {
+      (Output::Window, 1, None) | (Output::Test, 1.., _) => Ok(self),
       _ => Err(Failure::from("incompatible test options")),
     }
   }
 
   fn assign(&mut self, field: Argument, text: &'a str) -> Result<()> {
     match field {
-      Argument::Flag => return Err(Failure::from("unexpected flag value")),
       Argument::Accelerator => self.mode = text,
-      Argument::Repeat => {
-        let count = text.parse()?;
-        self.repeat = count;
-      }
+      Argument::Repeat => return self.set_repeat(text),
       Argument::Module => self.config = Some(text),
       Argument::Program => self.program = Some(text),
-      Argument::Script => {
-        let bytes = LocalFiles::run(filesystem::read(text))?;
-        let instructions = script(&bytes)?;
-        self.steps = Some(instructions);
-      }
+      Argument::Script => return self.load_script(text),
     }
 
     Ok(())
   }
 
-  fn build(&self, cache: &Path, work: &Path, accel: &str) -> Result<Build> {
+  fn set_repeat(&mut self, text: &str) -> Result<()> {
+    let count = text.parse()?;
+    self.repeat = count;
+    Ok(())
+  }
+
+  fn load_script(&mut self, text: &str) -> Result<()> {
+    let bytes = LocalFiles::run(filesystem::read(text))?;
+    let instructions = script(&bytes)?;
+    self.steps = Some(instructions);
+    Ok(())
+  }
+
+  fn build(&self, machine: &Guest<'_>) -> Result<Build> {
+    let Guest { work, cache, .. } = *machine;
     let build = match self.startup {
       Startup::Cold => return provision(work, cache, self.config),
       Startup::Reuse => None,
@@ -1190,29 +1368,59 @@ impl<'a> Launch<'a> {
         Some(built)
       }
     };
-    let command = guest(accel, work)?;
+    Self::checkpoint_build(machine, build)
+  }
+
+  fn checkpoint_build(machine: &Guest<'_>, build: Option<Build>) -> Result<Build> {
+    let Guest { work, cache, accel } = *machine;
+    let mut command = guest(accel, work)?;
+    test_surface(&mut command)?;
     let key = identity(&command)?;
     checkpoint(cache, work, key, build, |data, target| {
       capture(work, command, data, target)
     })
   }
 
-  fn run(self, cache: &Path, work: &Path, accel: &str) -> Result<()> {
-    let (mut data, version) = self.build(cache, work, accel)?;
+  fn test_image(&self, machine: &Guest<'_>) -> Result<Build> {
+    let (mut data, version) = self.build(machine)?;
 
     match self.program {
       Some(path) => elf::install(&mut data, Path::new(path))?,
       None => {}
     }
 
-    let mut instructions = match self.steps {
-      Some(steps) => steps,
+    Ok((data, version))
+  }
+
+  fn run(self, machine: Guest<'_>) -> Result<()> {
+    let (data, version) = self.test_image(&machine)?;
+    let Guest { work, accel, .. } = machine;
+    let Ok(instructions) = Self::instructions(self.steps, version, &data);
+
+    for _ in 0..self.repeat {
+      reset(work, &data)?;
+      let command = guest(accel, work)?;
+      self
+        .startup
+        .execute(self.output, command, work, &instructions)?;
+    }
+
+    Ok(())
+  }
+
+  fn instructions(
+    steps: Option<Steps>,
+    version: Option<u8>,
+    data: &[u8],
+  ) -> std::result::Result<Steps, Never> {
+    let mut instructions = match steps {
+      Some(scripted) => scripted,
       None => {
         let Ok(defaults) = smoke(version);
         defaults
       }
     };
-    let Ok(signature) = elf::signature(&data);
+    let Ok(signature) = elf::signature(data);
 
     match signature {
       Equality::Equal => {
@@ -1221,31 +1429,42 @@ impl<'a> Launch<'a> {
       Equality::Unequal => {}
     }
 
-    for _ in 0..self.repeat {
-      reset(work, &data)?;
-      let mut command = guest(accel, work)?;
-      let boot = match self.startup {
-        Startup::Cold => Boot::Cold,
-        Startup::Prepare | Startup::Reuse => {
-          command.args(["-incoming", "file:ready.vm"]);
-          Boot::Launcher
-        }
-      };
+    Ok(instructions)
+  }
+}
 
-      match self.output {
-        Output::Window => {
-          let display = backend()?;
-          let viewer = match self.startup {
-            Startup::Reuse => window::Viewer::Reuse,
-            Startup::Cold | Startup::Prepare => window::Viewer::Build,
-          };
-          window(command, work, display, viewer)?;
-        }
-        Output::Test => exercise(work, command, boot, &instructions)?,
+impl Startup {
+  fn execute(
+    self,
+    output: Output,
+    mut command: Command,
+    work: &Path,
+    instructions: &Steps,
+  ) -> Result<()> {
+    let boot = match self {
+      Self::Cold => Boot::Cold,
+      Self::Prepare | Self::Reuse => {
+        command.args(["-incoming", "file:ready.vm"]);
+        Boot::Launcher
+      }
+    };
+
+    match output {
+      Output::Window => self.display(command, work),
+      Output::Test => {
+        test_surface(&mut command)?;
+        exercise(work, command, boot, instructions)
       }
     }
+  }
 
-    Ok(())
+  fn display(self, command: Command, work: &Path) -> Result<()> {
+    let display = backend()?;
+    let viewer = match self {
+      Self::Reuse => window::Viewer::Reuse,
+      Self::Cold | Self::Prepare => window::Viewer::Build,
+    };
+    window(command, work, display, viewer)
   }
 }
 
@@ -1265,25 +1484,24 @@ pub(super) fn disposable(output: Output, flags: &[String]) -> Result<()> {
   let cache = Path::new(CACHE);
   LocalFiles::run(filesystem::create_private_folders(cache))?;
   scratch(|work| {
-    let result = launch.run(cache, work, accel);
-
-    match result {
-      Ok(()) => Ok(()),
-      Err(failure) => {
-        let serial = work.join(SERIAL);
-
-        match entry(&serial) {
-          Ok(Entry::Present(_)) => {
-            let Ok(()) = super::super::report(&serial);
-          }
-          Ok(Entry::Missing) => {}
-          Err(fault) => eprintln!("could not inspect QEMU serial log: {fault}"),
-        }
-
-        Err(failure)
-      }
-    }
+    launch.run(Guest { cache, work, accel }).inspect_err(|_| {
+      let Ok(()) = report_serial(work);
+    })
   })
+}
+
+fn report_serial(work: &Path) -> std::result::Result<(), Never> {
+  let serial = work.join(SERIAL);
+
+  match entry(&serial) {
+    Ok(Entry::Present(_)) => {
+      let Ok(()) = super::super::report(&serial);
+    }
+    Ok(Entry::Missing) => {}
+    Err(fault) => eprintln!("could not inspect QEMU serial log: {fault}"),
+  }
+
+  Ok(())
 }
 
 #[cfg(test)]
@@ -1294,6 +1512,20 @@ mod launch_tests {
   fn an_interactive_session_finishes_when_the_guest_exits() -> Result<()> {
     let Ok(command) = Program::True.command();
     resolver::with_guest(command, native_session)
+  }
+
+  #[test]
+  fn pending_values_take_precedence_over_help_and_startup_flags() -> Result<()> {
+    let flags = ["--config", "--cold", "--elf", "--help"].map(String::from);
+    let parsed = Launch::parse(Output::Test, &flags)?;
+    let launch = parsed.ok_or("expected launch")?;
+    assert_eq!(launch.startup, Startup::Prepare);
+    assert_eq!(launch.config, Some("--cold"));
+    assert_eq!(launch.program, Some("--help"));
+    let help = ["--reuse", "--cold", "--help"].map(String::from);
+    let request = Launch::parse(Output::Test, &help)?;
+    assert!(request.is_none());
+    Ok(())
   }
 
   #[test]
@@ -1310,7 +1542,10 @@ mod launch_tests {
       "--repeat",
     ] {
       let words: Vec<_> = flags.split_whitespace().map(String::from).collect();
-      assert!(Launch::parse(Output::Test, &words).is_err(), "{flags}");
+      assert!(
+        matches!(Launch::parse(Output::Test, &words), Err(_)),
+        "{flags}"
+      );
     }
 
     let flags = ["--reuse", "--repeat", "2"].map(String::from);
@@ -1318,7 +1553,7 @@ mod launch_tests {
     let launch = parsed.ok_or("expected launch")?;
     assert_eq!(launch.startup, Startup::Reuse);
     assert_eq!(launch.repeat, 2);
-    assert!(Launch::parse(Output::Window, &flags).is_err());
+    assert!(matches!(Launch::parse(Output::Window, &flags), Err(_)));
     Ok(())
   }
 }
@@ -1348,7 +1583,9 @@ pub(super) fn startup(path: &Path) -> Result<()> {
     let Ok(restart_start) = SystemMonotonicClock::observe();
 
     let verified = disk::read(&session)?;
-    (verified == blank)
+    let installation =
+      disk::matches_transition(&blank, &verified, disk::Transition::Installation)?;
+    (installation == Equality::Equal)
       .then_some(())
       .ok_or("installed bytes changed")?;
 
@@ -1371,7 +1608,8 @@ pub(super) fn startup(path: &Path) -> Result<()> {
     )?;
 
     let after = LocalFiles::run(filesystem::read(&session))?;
-    (after == blank)
+    let boot = disk::matches_transition(&verified, &after, disk::Transition::FirstBoot)?;
+    (boot == Equality::Equal)
       .then_some(())
       .ok_or("cold boot modified the session disk")?;
 

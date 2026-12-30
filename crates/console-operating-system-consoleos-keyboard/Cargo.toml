@@ -1,0 +1,14 @@
+[package]
+name = "console-operating-system-consoleos-keyboard"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-never.workspace = true
+console-kernel = { path = "../console-kernel" }
+console-operating-system-keyboard.workspace = true
+
+[lints]
+workspace = true

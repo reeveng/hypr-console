@@ -5,6 +5,7 @@ use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::{ByteOrder, Equality};
 use console_core_external_programs::{LocalPrograms, Program, command_for, provide};
+use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
@@ -3091,7 +3092,7 @@ fn foot_maps_and_unmaps() -> Result<()> {
   let Ok(name) = Program::Foot.name();
   let foot = LocalPrograms::run(provide(name))?;
   let Ok(mut command) = command_for(foot);
-  let executable = std::env::current_exe()?;
+  let executable = LocalInternalPrograms.current_executable()?;
   command
     .args(["--config=/dev/null", "--"])
     .arg(executable)

@@ -85,9 +85,7 @@ impl<'a> MetadataTable<'a> {
 
     pub fn reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.flags_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u32::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u32>(previous.end)
     }
 
     pub fn data_maps_count_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -108,7 +106,7 @@ impl<'a> MetadataTable<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(MetadataTable::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MetadataTable::MIN_SIZE;
 
 impl Default for MetadataTable<'_> {
     fn default() -> Self {
@@ -161,11 +159,11 @@ pub struct DataMapRecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<DataMapRecord>() == 12);
-  assert!(core::mem::align_of::<DataMapRecord>() == 1);
-  assert!(core::mem::offset_of!(DataMapRecord, tag) == 0);
-  assert!(core::mem::offset_of!(DataMapRecord, data_offset) == 4);
-  assert!(core::mem::offset_of!(DataMapRecord, data_length) == 8);
+  let _: [(); 12] = [(); core::mem::size_of::<DataMapRecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<DataMapRecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(DataMapRecord, tag)];
+  let _: [(); 4] = [(); core::mem::offset_of!(DataMapRecord, data_offset)];
+  let _: [(); 8] = [(); core::mem::offset_of!(DataMapRecord, data_length)];
 };
 
 impl DataMapRecord {

@@ -27,5 +27,8 @@ console-screen.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 
+[dev-dependencies]
+console-core-atomic-writes.workspace = true
+
 [lints]
 workspace = true

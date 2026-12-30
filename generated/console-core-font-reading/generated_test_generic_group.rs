@@ -114,7 +114,7 @@ impl<'a, T> MyLookup<'a, T> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(MyLookup::<()>::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MyLookup::<()>::MIN_SIZE;
 
 impl<T> Default for MyLookup<'_, T> {
     fn default() -> Self {
@@ -317,9 +317,7 @@ impl<'a> MySubtableFormat1<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    MySubtableFormat1::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MySubtableFormat1::MIN_SIZE;
 
 impl Default for MySubtableFormat1<'_> {
     fn default() -> Self {
@@ -611,9 +609,7 @@ impl<'a> ContainsLookupGroup<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    ContainsLookupGroup::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ContainsLookupGroup::MIN_SIZE;
 
 impl Default for ContainsLookupGroup<'_> {
     fn default() -> Self {

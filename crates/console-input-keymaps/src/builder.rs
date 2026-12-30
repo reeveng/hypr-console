@@ -104,15 +104,6 @@ enum KeyContents {
   Mapped,
 }
 
-impl From<bool> for KeyContents {
-  fn from(has_symbols: bool) -> Self {
-    match has_symbols {
-      true => Self::Mapped,
-      false => Self::Empty,
-    }
-  }
-}
-
 impl Builder {
   pub(crate) fn set_ctrl(&mut self, ctrl: Option<ModifierIndex>) -> Result<(), Never> {
     self.ctrl = ctrl.map(|c| {
@@ -170,21 +161,26 @@ impl Builder {
 
 impl BuilderKey {
   fn lookup_groups(&self) -> Result<Option<lookup::KeyGroups>, Never> {
-    let mut any_groups = false;
+    let mut contents = KeyContents::Empty;
     let mut groups = Vec::with_capacity(self.groups.len());
 
     for group in &self.groups {
       match group {
         None => groups.push(None),
         Some(g) => {
-          let Ok((made, any_levels)) = g.lookup_group();
-          any_groups |= any_levels;
+          let Ok((made, group_contents)) = g.lookup_group();
+
+          match group_contents {
+            KeyContents::Mapped => contents = KeyContents::Mapped,
+            KeyContents::Empty => {}
+          }
+
           groups.push(Some(made));
         }
       }
     }
 
-    Ok(match KeyContents::from(any_groups) {
+    Ok(match contents {
       KeyContents::Mapped => {
         let Ok(count) = fitted::<_, u32>(groups.len());
         let Ok(redirect) = self.redirect.constrain(count);
@@ -201,15 +197,19 @@ impl BuilderKey {
 }
 
 impl BuilderGroup {
-  fn lookup_group(&self) -> Result<(lookup::KeyGroup, bool), Never> {
-    let mut any_levels = false;
+  fn lookup_group(&self) -> Result<(lookup::KeyGroup, KeyContents), Never> {
+    let mut contents = KeyContents::Empty;
     let mut levels = Vec::with_capacity(self.levels.len());
 
     for level in &self.levels {
       match level {
         None => levels.push(lookup::KeyLevel::default()),
         Some(l) => {
-          any_levels |= !l.keysyms.is_empty();
+          match l.keysyms.as_slice() {
+            [] => {}
+            [_, ..] => contents = KeyContents::Mapped,
+          }
+
           levels.push(lookup::KeyLevel {
             symbols: l.keysyms.clone(),
           });
@@ -222,6 +222,6 @@ impl BuilderGroup {
       levels: levels.into_boxed_slice(),
     };
 
-    Ok((made, any_levels))
+    Ok((made, contents))
   }
 }

@@ -256,10 +256,22 @@ impl VolumeTiles {
     let Ok(baseline) = scene.render();
     let Ok(owning_slot) = sound_bounds(&baseline, device);
     let variants = variants(scene, &baseline, device, owning_slot)?;
-    let Variants { painted, damage } = match variants {
-      Some(ready) => ready,
-      None => return Ok(None),
+    let geometry = Geometry {
+      logical: baseline.room,
+      device,
     };
+
+    match variants {
+      Some(ready) => Self::from_variants(ready, owning_slot, geometry),
+      None => Ok(None),
+    }
+  }
+
+  fn from_variants(
+    Variants { painted, damage }: Variants,
+    owning_slot: Option<Area>,
+    geometry: Geometry,
+  ) -> io::Result<Option<Self>> {
     let area = match damage {
       Some(area) => area,
       None => {
@@ -269,26 +281,34 @@ impl VolumeTiles {
         }));
       }
     };
-    let bounds = match owning_slot {
-      Some(bounds) => bounds,
-      None => return Ok(None),
-    };
 
+    match owning_slot {
+      Some(bounds) => Self::fit(painted, geometry, area, bounds),
+      None => Ok(None),
+    }
+  }
+
+  fn fit(
+    painted: Vec<(Volume, Patch)>,
+    geometry: Geometry,
+    area: Area,
+    bounds: Area,
+  ) -> io::Result<Option<Self>> {
     let Ok(combined) = bounds.union(area);
 
     match Retention::from(combined == bounds) {
-      Retention::Available => {}
-      Retention::Fallback => return Ok(None),
+      Retention::Available => Self::aligned_patches(painted, geometry, area, bounds),
+      Retention::Fallback => Ok(None),
     }
+  }
 
-    let Ok(aligned) = Tile::aligned(
-      Geometry {
-        logical: baseline.room,
-        device,
-      },
-      area,
-      bounds,
-    );
+  fn aligned_patches(
+    painted: Vec<(Volume, Patch)>,
+    geometry: Geometry,
+    area: Area,
+    bounds: Area,
+  ) -> io::Result<Option<Self>> {
+    let Ok(aligned) = Tile::aligned(geometry, area, bounds);
     let mut patches = Vec::with_capacity(painted.len());
 
     for (volume, image) in painted {
@@ -360,53 +380,97 @@ fn variants(
   bounds: Option<Area>,
 ) -> io::Result<Option<Variants>> {
   let baseline_pixels = pixels(baseline, device)?;
-  let mut scratch = frame_storage(device)?;
-  let mut damage: Option<Area> = None;
-  let mut painted = Vec::with_capacity(ALL.len());
-  let mut held = scene.held.clone();
-  let located = held
+  let scratch = frame_storage(device)?;
+  let offset = scene
+    .held
     .readings
     .iter()
-    .position(|(item, _)| *item == StatusItem::Sound)
-    .map(|position| {
-      let Ok(offset) = fixed_index(position);
-      offset
-    });
-  let position = located.ok_or(io::ErrorKind::InvalidData)?;
-  let Ok(offset) = index(position);
-
-  for volume in ALL {
-    let Ok(reading) = volume.reading();
-    let (_, current_reading) = held
-      .readings
-      .get_mut(offset)
-      .ok_or(io::ErrorKind::InvalidData)?;
-    *current_reading = reading;
-    let Ok(drawn) = (Scene {
-      held: &held,
-      ..scene
+    .enumerate()
+    .find_map(|(position, (item, _))| match item {
+      StatusItem::Sound => {
+        let Ok(index) = fixed_index(position);
+        Some(index)
+      }
+      StatusItem::Battery | StatusItem::Bluetooth | StatusItem::Network => None,
     })
-    .render();
+    .ok_or(io::ErrorKind::InvalidData)?;
+  let mut painter = VolumePainter {
+    device,
+    baseline_pixels,
+    scratch,
+    bounds,
+    offset,
+  };
+  painter.paint(scene, baseline)
+}
 
-    match Equality::from(baseline.touching == drawn.touching) {
-      Equality::Equal => {}
-      Equality::Unequal => return Ok(None),
+struct VolumePainter {
+  device: Size<u32>,
+  baseline_pixels: Vec<u8>,
+  scratch: Vec<u8>,
+  bounds: Option<Area>,
+  offset: u64,
+}
+
+impl VolumePainter {
+  fn paint(&mut self, scene: Scene<'_>, baseline: &Rendered) -> io::Result<Option<Variants>> {
+    let mut variants = Variants {
+      damage: None,
+      painted: Vec::with_capacity(ALL.len()),
+    };
+    let mut held = scene.held.clone();
+
+    for volume in ALL {
+      let drawn = draw_volume(scene, &mut held, self.offset, volume)?;
+
+      match Equality::from(baseline.touching == drawn.touching) {
+        Equality::Equal => {}
+        Equality::Unequal => return Ok(None),
+      }
+
+      self.record(&drawn, volume, &mut variants)?;
     }
 
-    paint_pixels(&drawn, device, &mut scratch)?;
-    let Ok(changed) = Area::between(device, &baseline_pixels, &scratch);
-    let Ok(()) = variants_for_volume(&mut damage, changed);
+    Ok(Some(variants))
+  }
 
-    match bounds {
+  fn record(
+    &mut self,
+    drawn: &Rendered,
+    volume: Volume,
+    variants: &mut Variants,
+  ) -> io::Result<()> {
+    paint_pixels(drawn, self.device, &mut self.scratch)?;
+    let Ok(changed) = Area::between(self.device, &self.baseline_pixels, &self.scratch);
+    let Ok(()) = variants_for_volume(&mut variants.damage, changed);
+
+    match self.bounds {
       Some(area) => {
-        let piece = Patch::extract(device, &scratch, area)?;
-        painted.push((volume, piece));
+        let piece = Patch::extract(self.device, &self.scratch, area)?;
+        variants.painted.push((volume, piece));
       }
       None => {}
     }
-  }
 
-  Ok(Some(Variants { painted, damage }))
+    Ok(())
+  }
+}
+
+fn draw_volume(
+  scene: Scene<'_>,
+  held: &mut BarState,
+  position: u64,
+  volume: Volume,
+) -> io::Result<Rendered> {
+  let Ok(offset) = index(position);
+  let Ok(reading) = volume.reading();
+  let (_, current_reading) = held
+    .readings
+    .get_mut(offset)
+    .ok_or(io::ErrorKind::InvalidData)?;
+  *current_reading = reading;
+  let Ok(drawn) = (Scene { held, ..scene }).render();
+  Ok(drawn)
 }
 
 fn variants_for_volume(damage: &mut Option<Area>, changed: Option<Area>) -> Result<(), Never> {

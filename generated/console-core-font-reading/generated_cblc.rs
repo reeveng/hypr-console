@@ -101,7 +101,7 @@ impl<'a> Cblc<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Cblc::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Cblc::MIN_SIZE;
 
 impl Default for Cblc<'_> {
     fn default() -> Self {

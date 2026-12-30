@@ -1,5 +1,5 @@
 error: boolean parameter is forbidden
-  --> $DIR/forwarded_decision.rs:21:20
+  --> $DIR/forwarded_decision.rs:11:20
    |
 LL | fn direction(flip: bool) -> i32 {
    |                    ^^^^
@@ -13,10 +13,6 @@ LL ~         crate::Order::Reversed => -1,
 LL ~         crate::Order::Normal => 1,
 LL |     }
 ...
-LL | fn with_specialized_order<const FLIPPED: bool>() -> i32 {
-LL ~     direction(<crate::Order as ::core::convert::From<::core::primitive::bool>>::from(FLIPPED))
-LL | }
-LL |
 LL | fn main() {
 LL ~     let _ = by_literal!(crate::Order::Reversed);
 LL ~     let _ = by_literal!(crate::Order::Normal);

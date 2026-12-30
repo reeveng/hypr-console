@@ -212,8 +212,10 @@ mod tests {
     let spent = spend(&palette)?;
 
     for line in spent.lines().reject(|line| line.is_empty()) {
-      let shaped =
-        line.strip_prefix('[').is_some_and(|_| line.ends_with(']')) || line.contains('=');
+      let shaped = match line.as_bytes() {
+        [b'[', .., b']'] => true,
+        _ => line.contains('='),
+      };
       assert!(shaped, "{line:?} is neither a section nor a setting");
     }
 

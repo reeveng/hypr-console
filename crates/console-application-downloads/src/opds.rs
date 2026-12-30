@@ -79,65 +79,84 @@ pub fn found_in(
   let Ok(tokens) = console_core_markup_tokens::tokenize(text);
   let Ok(many) = console_core_number_conversion::index(MANY);
   let mut found: Vec<Found> = Vec::new();
-  let mut entry: Option<Entry> = None;
-  let mut field = Field::Elsewhere;
+  let mut reader = Reader {
+    byline,
+    entry: None,
+    field: Field::Elsewhere,
+  };
 
   for token in tokens {
-    match token {
-      Token::StartTag { name, attributes } => {
-        let Ok(()) = found_in_for_start_tag(byline, &mut entry, &mut field, &name, &attributes);
-      }
-      Token::EndTag { name } => {
-        field = Field::Elsewhere;
+    let Ok(completed) = reader.consume(token);
 
-        match (name.as_str(), entry.take()) {
-          ("entry", Some(ended)) => {
-            let Ok(one) = book(ended);
-
-            found.extend(one);
-          }
-          (_, still) => entry = still,
-        }
+    match completed {
+      Some(entry) => {
+        let Ok(one) = book(entry);
+        found.extend(one);
       }
-      Token::Text(words) => match (&mut entry, field) {
-        (Some(open), Field::Identifier) => open.identifier.push_str(words.trim()),
-        (Some(open), Field::Title) => open.title.push_str(words.trim()),
-        (Some(open), Field::Author) => open.by.push_str(words.trim()),
-        (Some(_), Field::Elsewhere) | (None, _) => {}
-      },
+      None => {}
     }
   }
 
   found.truncate(many);
-
   Ok(found)
 }
 
-fn found_in_for_start_tag(
+struct Reader {
   byline: Byline,
-  entry: &mut Option<Entry>,
-  field: &mut Field,
-  name: &String,
-  attributes: &[(String, String)],
-) -> Result<(), Never> {
-  *field = match name.as_str() {
-    "entry" => {
-      *entry = Some(Entry::default());
+  entry: Option<Entry>,
+  field: Field,
+}
 
-      Field::Elsewhere
-    }
-    "link" => {
-      let Ok(()) = picture_link(entry.as_mut(), attributes);
+impl Reader {
+  fn consume(&mut self, token: Token) -> Result<Option<Entry>, Never> {
+    match token {
+      Token::StartTag { name, attributes } => {
+        let Ok(()) = self.start(&name, &attributes);
+      }
+      Token::EndTag { name } => {
+        self.field = Field::Elsewhere;
 
-      Field::Elsewhere
+        match name.as_str() {
+          "entry" => return Ok(self.entry.take()),
+          _ => {}
+        }
+      }
+      Token::Text(words) => {
+        let Ok(()) = self.append(words.trim());
+      }
     }
-    other => {
-      let Ok(field_2) = tag(other, byline);
 
-      field_2
+    Ok(None)
+  }
+
+  fn append(&mut self, text: &str) -> Result<(), Never> {
+    match (&mut self.entry, self.field) {
+      (Some(open), Field::Identifier) => open.identifier.push_str(text),
+      (Some(open), Field::Title) => open.title.push_str(text),
+      (Some(open), Field::Author) => open.by.push_str(text),
+      (Some(_), Field::Elsewhere) | (None, _) => {}
     }
-  };
-  Ok(())
+
+    Ok(())
+  }
+
+  fn start(&mut self, name: &str, attributes: &[(String, String)]) -> Result<(), Never> {
+    self.field = match name {
+      "entry" => {
+        self.entry = Some(Entry::default());
+        Field::Elsewhere
+      }
+      "link" => {
+        let Ok(()) = picture_link(self.entry.as_mut(), attributes);
+        Field::Elsewhere
+      }
+      other => {
+        let Ok(field) = tag(other, self.byline);
+        field
+      }
+    };
+    Ok(())
+  }
 }
 
 fn picture_link(entry: Option<&mut Entry>, attributes: &[(String, String)]) -> Result<(), Never> {

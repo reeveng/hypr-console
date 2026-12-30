@@ -72,21 +72,14 @@ pub const WHO: &str = "forecast-panel";
 
 const DOOR: &str = "forecast";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, console_core_words::Words)]
 enum Tab {
+  #[words(title = "Now")]
   Now,
+  #[words(title = "Hourly")]
   Hourly,
+  #[words(title = "Daily")]
   Daily,
-}
-
-impl Tab {
-  fn title(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Tab::Now => "Now",
-      Tab::Hourly => "Hourly",
-      Tab::Daily => "Daily",
-    })
-  }
 }
 
 const HERE: &str = "My Location";
@@ -403,11 +396,17 @@ fn icon(code: u32, light: Light) -> Result<Icon, Never> {
     (0, Light::Night) => Icon::Moon,
     (1 | 2, Light::Day) => Icon::CloudSun,
     (1 | 2, Light::Night) => Icon::CloudMoon,
-    (45 | 48, _) => Icon::Fog,
-    (51..=67 | 80..=82, _) => Icon::Rain,
-    (71..=77 | 85 | 86, _) => Icon::Snow,
-    (95..=99, _) => Icon::Thunderstorm,
-    (_, _) => Icon::Cloud,
+    _ => return weather_icon(code),
+  })
+}
+
+fn weather_icon(code: u32) -> Result<Icon, Never> {
+  Ok(match code {
+    45 | 48 => Icon::Fog,
+    51..=67 | 80..=82 => Icon::Rain,
+    71..=77 | 85 | 86 => Icon::Snow,
+    95..=99 => Icon::Thunderstorm,
+    _ => Icon::Cloud,
   })
 }
 

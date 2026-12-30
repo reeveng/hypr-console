@@ -1,7 +1,9 @@
 //! Directional bindings for controllers that emit USB keyboard reports.
 //! A modal surface owns the complete press until it returns to the desktop.
 use crate::tablet::{Edge, Touch};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
+use console_program_contract::services::desktop::controls::{DocumentAction, TextAction};
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -34,8 +36,8 @@ pub enum Action {
   Consume,
   Paint,
   Restore,
-  Select(u16),
-  Type(u16),
+  Select(DocumentAction),
+  Type(TextAction),
   Move,
 }
 
@@ -44,13 +46,6 @@ pub const LABELS: [[&str; 8]; 4] = [
   ["i", "j", "k", "l", "m", "n", "o", "p"],
   ["q", "r", "s", "t", "u", "v", "w", "x"],
   ["y", "z", "-", "Space", "Erase", "Enter", "0", "Done"],
-];
-
-const KEYS: [[u16; 8]; 4] = [
-  [4, 5, 6, 7, 8, 9, 10, 11],
-  [12, 13, 14, 15, 16, 17, 18, 19],
-  [20, 21, 22, 23, 24, 25, 26, 27],
-  [28, 29, 45, 44, 42, 40, 39, 41],
 ];
 
 impl Item {
@@ -83,8 +78,8 @@ impl Item {
     use Mode::*;
 
     Ok(match self {
-      Item::Editor => (Desktop, Select(0x3a)),
-      Item::Reader => (Desktop, Select(0x3b)),
+      Item::Editor => (Desktop, Select(DocumentAction::Editor)),
+      Item::Reader => (Desktop, Select(DocumentAction::Reader)),
       Item::Keyboard => (Keyboard, Paint),
       Item::Move => (Drag, Paint),
       Item::Game => (Game(0), Paint),
@@ -139,7 +134,9 @@ impl Mode {
         }),
       ) => return type_key(position),
       (Drag | Holding, Input::Touch(tap)) => return self.drag(tap),
-      (Game(points), Input::Key(0x28 | 0x4f..=0x52)) => (Game(points.saturating_add(1)), Paint),
+      (Game(points), Input::Key(0x28 | 0x4f..=0x52)) => {
+        (Game(points.within_limits_add(1)), Paint)
+      }
       _ => (self, Consume),
     })
   }
@@ -162,11 +159,18 @@ fn type_key(point: console_core_geometry::Point<u32>) -> Result<Step, Never> {
   let Ok(row) = index(point.y.div_euclid(8192));
   let Ok(column) = index(point.x.div_euclid(4096));
 
-  Ok(match KEYS.get(row).and_then(|keys| keys.get(column)) {
-    Some(41) => (Mode::Desktop, Action::Restore),
-    Some(code) => (Mode::Keyboard, Action::Type(*code)),
-    None => (Mode::Keyboard, Action::Consume),
-  })
+  let action = match LABELS.get(row).and_then(|keys| keys.get(column)).copied() {
+    Some("Done") => return Ok((Mode::Desktop, Action::Restore)),
+    Some("Space") => TextAction::Insert(' '),
+    Some("Enter") => TextAction::Insert('\n'),
+    Some("Erase") => TextAction::Delete,
+    Some(label) => match label.chars().next() {
+      Some(letter) => TextAction::Insert(letter),
+      None => return Ok((Mode::Keyboard, Action::Consume)),
+    },
+    None => return Ok((Mode::Keyboard, Action::Consume)),
+  };
+  Ok((Mode::Keyboard, Action::Type(action)))
 }
 
 #[cfg(test)]
@@ -203,7 +207,9 @@ mod tests {
         let Ok(result) = mode.handle(tap(Edge::Press));
         assert!(matches!(
           result,
-          Action::Type(4..=29 | 39 | 40 | 42 | 44 | 45) | Action::Restore
+          Action::Type(
+            TextAction::Insert('a'..='z' | '0' | '-' | ' ' | '\n') | TextAction::Delete
+          ) | Action::Restore
         ));
       }
     }

@@ -142,7 +142,7 @@ impl<'a> Hvar<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Hvar::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Hvar::MIN_SIZE;
 
 impl Default for Hvar<'_> {
     fn default() -> Self {

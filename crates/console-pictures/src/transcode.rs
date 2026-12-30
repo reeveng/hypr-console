@@ -168,6 +168,16 @@ impl<Source> EffectDependencies for Work<Source> {
   }
 }
 
+#[doc = "Owner = one transcoding job owns the source and decoded pixels"]
+#[doc = "Lifetime = 1 turn per codec result"]
+#[doc = "Cost = 1 codec operation per turn"]
+#[doc = "Failure = return the decode or encode fault"]
+#[doc = "Recovery = start a fresh job for another source"]
+#[doc = "Late events = ignore results outside their codec phase"]
+#[doc = "Authorize Initialize by picture encoder -> Decode"]
+#[doc = "Authorize Decoded by decoder -> Grayscale, Encode"]
+#[doc = "Authorize Encoded by encoder -> none"]
+#[doc = "Authorize Transformed by pixel transform -> Encode"]
 impl<Source: Clone> SingleEffectMachine for Transcode<Source> {
   type Input = Self;
   type State = State;

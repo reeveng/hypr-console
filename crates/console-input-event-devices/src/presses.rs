@@ -19,14 +19,12 @@ use crate::keys::KeyCode;
 const PRESSED: i32 = 1;
 const REPEATED: i32 = 2;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ButtonPress {
-  Up,
-  Down,
-  Left,
-  Right,
-  Choose,
-  Back,
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum ButtonPress => pub enum ButtonAction {
+    Movement { Up, Down, Left, Right },
+    Selection { Choose, Back },
+  }
 }
 
 pub fn decode_presses(read: &[u8]) -> Result<Vec<ButtonPress>, Never> {
@@ -45,40 +43,29 @@ pub fn decode_presses(read: &[u8]) -> Result<Vec<ButtonPress>, Never> {
 }
 
 fn to_button_press(event: &InputEvent) -> Result<Option<ButtonPress>, Never> {
-  Ok(match (event.kind, event.code, event.value) {
-    (EventType::KEY, code, PRESSED | REPEATED) => match KeyCode(code) {
-      KeyCode::KEY_UP | KeyCode::BTN_DPAD_UP => Some(ButtonPress::Up),
-      KeyCode::KEY_DOWN | KeyCode::BTN_DPAD_DOWN => Some(ButtonPress::Down),
-      KeyCode::KEY_LEFT | KeyCode::BTN_DPAD_LEFT => Some(ButtonPress::Left),
-      KeyCode::KEY_RIGHT | KeyCode::BTN_DPAD_RIGHT => Some(ButtonPress::Right),
-      KeyCode::KEY_ENTER | KeyCode::BTN_SOUTH => {
-        let Ok(selected) = to_button_press_choose(event);
-        selected
-      }
-      KeyCode::KEY_BACKSPACE | KeyCode::KEY_ESC | KeyCode::BTN_EAST => {
-        let Ok(selected) = to_button_press_on_code(event);
-        selected
-      }
-      _ => None,
-    },
-    (EventType::ABSOLUTE, code, value) => {
-      let Ok(selected) = to_button_press_for_code(code, value);
-      selected
+  match (event.kind, event.code, event.value) {
+    (EventType::KEY, code, PRESSED | REPEATED) => key_press(KeyCode(code), event.value),
+    (EventType::ABSOLUTE, code, value) => to_button_press_for_code(code, value),
+    _ => Ok(None),
+  }
+}
+
+fn key_press(code: KeyCode, value: i32) -> Result<Option<ButtonPress>, Never> {
+  Ok(match (code, value) {
+    (KeyCode::KEY_ENTER | KeyCode::BTN_SOUTH, PRESSED) => Some(ButtonPress::Choose),
+    (KeyCode::KEY_BACKSPACE | KeyCode::KEY_ESC | KeyCode::BTN_EAST, PRESSED) => {
+      Some(ButtonPress::Back)
     }
-    _ => None,
+    _ => return directional_key(code),
   })
 }
 
-fn to_button_press_choose(event: &InputEvent) -> Result<Option<ButtonPress>, Never> {
-  Ok(match event.value {
-    PRESSED => Some(ButtonPress::Choose),
-    _ => None,
-  })
-}
-
-fn to_button_press_on_code(event: &InputEvent) -> Result<Option<ButtonPress>, Never> {
-  Ok(match event.value {
-    PRESSED => Some(ButtonPress::Back),
+fn directional_key(code: KeyCode) -> Result<Option<ButtonPress>, Never> {
+  Ok(match code {
+    KeyCode::KEY_UP | KeyCode::BTN_DPAD_UP => Some(ButtonPress::Up),
+    KeyCode::KEY_DOWN | KeyCode::BTN_DPAD_DOWN => Some(ButtonPress::Down),
+    KeyCode::KEY_LEFT | KeyCode::BTN_DPAD_LEFT => Some(ButtonPress::Left),
+    KeyCode::KEY_RIGHT | KeyCode::BTN_DPAD_RIGHT => Some(ButtonPress::Right),
     _ => None,
   })
 }

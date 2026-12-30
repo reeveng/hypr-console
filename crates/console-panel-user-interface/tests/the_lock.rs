@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use console_core_external_programs::command_for;
-use console_core_never::Never;
 use console_core_processes::pipe::TimedReader;
+use console_core_words::Words;
 use console_operating_system::Effect;
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_program_lifetime::LocalChildren;
@@ -34,27 +34,20 @@ const OTHER: &str = env!("CARGO_BIN_EXE_second-picker");
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
 enum How {
+  #[words(word = "hold")]
   Hold,
+  #[words(word = "coming")]
   Coming,
+  #[words(word = "stuck")]
   Stuck,
+  #[words(word = "going")]
   Going,
+  #[words(word = "ask")]
   Ask,
+  #[words(word = "twice")]
   Twice,
-}
-
-impl How {
-  fn word(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      How::Hold => "hold",
-      How::Coming => "coming",
-      How::Stuck => "stuck",
-      How::Going => "going",
-      How::Ask => "ask",
-      How::Twice => "twice",
-    })
-  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

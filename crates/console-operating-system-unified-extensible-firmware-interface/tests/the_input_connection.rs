@@ -1,7 +1,5 @@
 #[path = "../src/input/connection.rs"]
 mod connection;
-#[path = "../src/xhci/owner.rs"]
-mod owner;
 
 use connection::{
   Connection::{Reading, Waiting},
@@ -9,7 +7,10 @@ use connection::{
 };
 use console_core_state_machine::portable::Effect;
 use console_operating_system_consoleos::input::BootReport;
-use owner::Owner::{self, Keyboard, Tablet, Volume};
+use console_operating_system_consoleos::input::controllers::{
+  Controllers,
+  Owner::{Keyboard, Tablet, Volume},
+};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Call {
@@ -93,7 +94,8 @@ fn only_two_virtual_functions_belong_to_non_keyboard_services() {
   let mut reserved = Vec::new();
 
   for id in 0..=u16::MAX {
-    let Ok(owner) = Owner::emulated(id);
+    assert_eq!(Controllers::Keyboard.owner(id), Ok(Keyboard));
+    let Ok(owner) = Controllers::Dedicated.owner(id);
 
     match owner {
       Keyboard => {}

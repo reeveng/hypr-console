@@ -36,13 +36,13 @@
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_interprocess_communication::shared_memory::SealedMemoryProvider;
-use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_schema::first_by_key;
 use console_core_time::ElapsedTime;
 use console_core_time::{Effect, MonotonicClock};
+use console_waiting::clock::Instant;
 use std::os::fd::AsFd;
-use std::time::Instant;
 
 use client::QueueHandle;
 use client::protocol::wl_seat;
@@ -73,10 +73,9 @@ pub fn after(walk: &[LayoutKind], alphabet: LayoutKind) -> Result<Option<LayoutK
   let languages: Vec<LayoutKind> = walk
     .iter()
     .copied()
-    .reject(|which| {
-      let Ok(of) = of(*which);
-
-      !of.primary
+    .flat_map(|which| {
+      let Ok(language) = which.with_role(LayoutRole::Alphabet);
+      language
     })
     .collect();
 
@@ -143,11 +142,27 @@ pub fn repeat_mode(
 }
 
 pub fn symbols(walk: &[LayoutKind]) -> Result<Option<LayoutKind>, Never> {
-  Ok(walk.iter().copied().find(|which| {
-    let Ok(of) = of(*which);
-
-    !of.primary
+  Ok(walk.iter().find_map(|which| {
+    let Ok(overlay) = which.with_role(LayoutRole::Overlay);
+    overlay
   }))
+}
+
+fn select_layout(
+  walk: &[LayoutKind],
+  preferred: Option<LayoutKind>,
+  previous: Option<LayoutKind>,
+) -> Result<Option<LayoutKind>, Never> {
+  for candidate in [preferred, previous].into_iter().flatten() {
+    let Ok(found) = first_by_key(walk, &candidate, |layout| layout).run(&mut ());
+
+    match found {
+      Some(layout) => return Ok(Some(*layout)),
+      None => {}
+    }
+  }
+
+  Ok(walk.first().copied())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -207,11 +222,9 @@ impl<Clock: MonotonicClock<Instant = Instant>, Memory: SealedMemoryProvider>
     let (clock, memory) = services;
     let Ok(since) = clock.now();
     let Ok(keys) = VirtualKeyboard::new(typing.manager, typing.seat, typing.hand);
-    let showing = match opening
-      .reject(|which| !walk.contains(which))
-      .or_else(|| walk.first().copied())
-    {
-      Some(showing) => showing,
+    let Ok(choice) = select_layout(&walk, opening, None);
+    let showing = match choice {
+      Some(layout) => layout,
       None => LayoutKind::Full,
     };
 
@@ -255,11 +268,8 @@ impl<Clock: MonotonicClock<Instant = Instant>, Memory: SealedMemoryProvider>
   }
 
   fn wear_found(&mut self, alphabet: Layer) -> Result<(), Never> {
-    let bytes = match self
-      .alphabets
-      .iter()
-      .find(|keymap| keymap.layer == alphabet)
-    {
+    let Ok(found) = Keymap::for_layer(&self.alphabets, alphabet);
+    let bytes = match found {
       Some(keymap) => keymap.bytes.clone(),
       None => return Ok(()),
     };
@@ -343,9 +353,8 @@ impl<Clock: MonotonicClock<Instant = Instant>, Memory: SealedMemoryProvider>
     self.showing = which;
 
     let Ok(of) = of(which);
-    let Ok(role) = of.role();
 
-    match role {
+    match of.role {
       LayoutRole::Alphabet => {
         self.last_alphabet = which;
 
@@ -369,15 +378,7 @@ impl<Clock: MonotonicClock<Instant = Instant>, Memory: SealedMemoryProvider>
     walk: Vec<LayoutKind>,
     preferred: Option<LayoutKind>,
   ) -> Result<(), Never> {
-    let wanted = preferred
-      .reject(|layout| !walk.contains(layout))
-      .or_else(|| {
-        walk
-          .iter()
-          .copied()
-          .find(|layout| *layout == self.last_alphabet)
-      })
-      .or_else(|| walk.first().copied());
+    let Ok(wanted) = select_layout(&walk, preferred, Some(self.last_alphabet));
     let wanted_3 = match wanted {
       Some(wanted_2) => wanted_2,
       None => return Ok(()),
@@ -620,10 +621,31 @@ impl<Clock: MonotonicClock<Instant = Instant>, Memory: SealedMemoryProvider>
 
 #[cfg(test)]
 mod tests {
+  use console_core_schema::{Effect, first_by_key};
   use console_input_keyboard_service::key_repeat::RepeatMode;
-  use console_input_keyboard_service::layout::{Kind, Layout, LayoutKind, modifiers};
+  use console_input_keyboard_service::layout::{Kind, Layout, LayoutKind, LayoutRole, modifiers};
 
   type Failure = Box<dyn std::error::Error>;
+
+  #[test]
+  fn a_reload_prefers_an_available_request_then_the_previous_layout_then_the_first() {
+    use LayoutKind::{Full, Special, Thai};
+    let walk = [Full, Thai];
+
+    assert_eq!(
+      super::select_layout(&walk, Some(Full), Some(Thai)),
+      Ok(Some(Full))
+    );
+    assert_eq!(
+      super::select_layout(&walk, Some(Special), Some(Thai)),
+      Ok(Some(Thai))
+    );
+    assert_eq!(
+      super::select_layout(&walk, None, Some(Special)),
+      Ok(Some(Full))
+    );
+    assert_eq!(super::select_layout(&[], Some(Full), Some(Thai)), Ok(None));
+  }
 
   fn named(name: &str) -> Result<LayoutKind, Failure> {
     let Ok(found) = console_input_keyboard_service::layout::find_layout(name);
@@ -645,8 +667,12 @@ mod tests {
     let full = named("full")?;
     let alphabet = laid_out(full)?;
 
-    assert!(!shelf.primary, "an accent shelf is not somewhere you type");
-    assert!(alphabet.primary, "the letters are");
+    assert_eq!(
+      shelf.role,
+      LayoutRole::Overlay,
+      "an accent shelf is not somewhere you type"
+    );
+    assert_eq!(alphabet.role, LayoutRole::Alphabet, "the letters are");
 
     Ok(())
   }
@@ -669,7 +695,11 @@ mod tests {
       Ok(Some(landscape)),
       "and Thai comes back round"
     );
-    assert!(!shelf_laid_out.primary, "the ?123 shelf is not a language");
+    assert_eq!(
+      shelf_laid_out.role,
+      LayoutRole::Overlay,
+      "the ?123 shelf is not a language"
+    );
 
     Ok(())
   }
@@ -734,7 +764,11 @@ mod tests {
       let which = named(name)?;
       let layout = laid_out(which)?;
 
-      assert!(layout.primary, "{name} is not an alphabet");
+      assert_eq!(
+        layout.role,
+        LayoutRole::Alphabet,
+        "{name} is not an alphabet"
+      );
     }
 
     Ok(())
@@ -744,11 +778,8 @@ mod tests {
   fn the_letters_that_have_accents_carry_them_and_the_rest_do_not() -> Result<(), Failure> {
     let full = named("full")?;
     let full_2 = laid_out(full)?;
-    let key = full_2
-      .keys
-      .iter()
-      .find(|key| key.label == "a")
-      .ok_or("the a key")?;
+    let Ok(letter) = first_by_key(full_2.keys, "a", |key| key.label).run(&mut ());
+    let key = letter.ok_or("the a key")?;
 
     assert!(
       matches!(
@@ -764,7 +795,16 @@ mod tests {
     let space = full_2
       .keys
       .iter()
-      .find(|key_2| key_2.label == "space" || key_2.width > 3.0)
+      .find_map(|candidate| {
+        matches!(
+          candidate.kind,
+          Kind::Code {
+            code: console_input_keyboard_service::layout::key::SPACE,
+            ..
+          }
+        )
+        .then_some(candidate)
+      })
       .ok_or("the space bar")?;
 
     assert!(

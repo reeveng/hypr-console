@@ -49,6 +49,9 @@ pub enum LayoutError {
 }
 
 impl Split {
+  const MIN_RATIO: f32 = 0.1;
+  const MAX_RATIO: f32 = 1.9;
+
   pub const fn equal(axis: SplitAxis) -> Result<Self, Never> {
     let Ok(first_share) = NormalizedF32::nearest(0.5);
 
@@ -70,7 +73,8 @@ impl Split {
       RatioChange::By(delta) => f32::from(self.first_share) * 2.0 + f32::from(delta),
       RatioChange::To(exact) => f32::from(exact),
     };
-    let Ok(first_share) = NormalizedF32::nearest(ratio.clamp(0.1, 1.9) * 0.5);
+    let Ok(first_share) =
+      NormalizedF32::nearest(ratio.clamp(Self::MIN_RATIO, Self::MAX_RATIO) * 0.5);
 
     Ok(Self {
       first_share,

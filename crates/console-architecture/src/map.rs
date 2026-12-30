@@ -6,11 +6,9 @@ use console_manifest_engine::manifest::{Manifest, Section};
 use console_manifest_engine::unapplied::Unapplied;
 use console_repository::MARK;
 
-use crate::drawing;
 use crate::facts::{self, Fact};
 use crate::units::Unit;
-
-pub const FACTS: &str = "docs/architecture/facts.jsonl";
+use crate::{FACTS, drawing};
 
 pub const MAP: &str = "docs/architecture/map.dot";
 

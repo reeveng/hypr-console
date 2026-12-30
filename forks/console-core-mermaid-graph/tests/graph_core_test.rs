@@ -433,6 +433,27 @@ fn set_node_with_optional_label_can_clear_label_without_removing_node() {
 }
 
 #[test]
+fn removing_isolated_parents_promotes_children_and_preserves_unrelated_edges() {
+    for directed in [true, false] {
+        let mut graph: Graph<(), (), ()> = Graph::new(GraphOptions {
+            directed,
+            compound: true,
+            ..Default::default()
+        });
+
+        graph.set_edge("a", "b");
+        graph.set_parent("a", "inner");
+        graph.set_parent("inner", "outer");
+        assert!(graph.remove_node("inner"));
+        assert_eq!(graph.parent("a"), None);
+        assert!(graph.remove_node("outer"));
+        assert!(graph.has_edge("a", "b", None));
+        assert!(graph.remove_node("b"));
+        assert_eq!(graph.edge_count(), 0);
+    }
+}
+
+#[test]
 fn remove_node_is_idempotent_and_removes_incident_edges() {
     let mut g: Graph<(), (), ()> = Graph::new(GraphOptions::default());
     g.set_edge("a", "b");

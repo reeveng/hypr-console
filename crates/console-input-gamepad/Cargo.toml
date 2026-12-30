@@ -33,12 +33,16 @@ console-core-atomic-writes.workspace = true
 console-bus.workspace = true
 console-core-bounded-reads = { workspace = true, optional = true }
 console-core-external-programs.workspace = true
+console-core-failures.workspace = true
 console-core-geometry.workspace = true
 console-core-initialization-files.workspace = true
+console-core-internal-programs.workspace = true
 console-core-logging.workspace = true
 console-core-arguments.workspace = true
 console-core-never.workspace = true
+console-core-schema.workspace = true
 console-core-places.workspace = true
+console-core-search.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-words.workspace = true
 console-program-contract.workspace = true

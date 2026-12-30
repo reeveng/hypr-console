@@ -27,38 +27,45 @@ thread_local! {
 
 fn dispatch(session: &mut Option<Editor>, input: &[u8]) -> Result<Vec<u8>, Error> {
   let command: Command = serde_json::from_slice(input)?;
-  let effect = match command {
+  dispatch_command(session, command)
+}
+
+fn dispatch_command(session: &mut Option<Editor>, command: Command) -> Result<Vec<u8>, Error> {
+  match command {
     Command::New => {
       *session = Some(Editor::default());
-      Some(Effect::Repaint)
+      dispatch_effect(session, Some(Effect::Repaint))
     }
-    Command::Open(scene) => {
-      let editor = Editor::open(&scene)?;
-      *session = Some(editor);
-      Some(Effect::Repaint)
-    }
-    Command::Diagram(source) => {
-      #[cfg(feature = "mermaid")]
-      return dispatch_diagram(&source);
-
-      #[cfg(not(feature = "mermaid"))]
-      {
-        let _ = source;
-        return serde_json::to_vec(&json!({"unavailable":"mermaid"}));
-      }
-    }
+    Command::Open(scene) => open_scene(session, &scene),
+    Command::Diagram(source) => dispatch_diagram(&source),
     Command::Close => {
       *session = None;
-      return serde_json::to_vec(&json!({"closed":true}));
+      serde_json::to_vec(&json!({"closed":true}))
     }
-    Command::Edit(request) => match session {
-      Some(editor) => editor.send(request)?,
-      None => return serde_json::to_vec(&json!({"error":"no open scene"})),
-    },
+    Command::Edit(request) => edit_scene(session, request),
+  }
+}
+
+fn open_scene(session: &mut Option<Editor>, scene: &str) -> Result<Vec<u8>, Error> {
+  let editor = Editor::open(scene)?;
+  *session = Some(editor);
+  dispatch_effect(session, Some(Effect::Repaint))
+}
+
+fn edit_scene(session: &mut Option<Editor>, request: Request) -> Result<Vec<u8>, Error> {
+  let effect = match session {
+    Some(editor) => editor.send(request)?,
+    None => return serde_json::to_vec(&json!({"error":"no open scene"})),
   };
   dispatch_effect(session, effect)
 }
 
+#[cfg(not(feature = "mermaid"))]
+fn dispatch_diagram(_source: &str) -> Result<Vec<u8>, Error> {
+  serde_json::to_vec(&json!({"unavailable":"mermaid"}))
+}
+
+#[cfg(feature = "mermaid")]
 fn dispatch_diagram(source: &str) -> Result<Vec<u8>, Error> {
   match crate::mermaid::convert(source) {
     Ok(scene) => serde_json::to_vec(&scene),

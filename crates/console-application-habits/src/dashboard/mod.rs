@@ -7,23 +7,23 @@ mod model;
 
 use console_core_computer_concepts::Equality;
 use console_core_time::Duration;
+use console_waiting::clock::Instant;
 use std::cmp::Ordering;
-use std::time::Instant;
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_geometry::{Point, Size};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_core_number_conversion::{fitted, index, toward_zero_i32};
+use console_core_number_conversion::{fitted, index};
 use console_core_state_machine::distinct::Distinct;
 use console_operating_system::wall_clock::SystemWallClock;
 use console_operating_system::{Effect, run_shared};
 use console_panel_user_interface::activity::{
-  self, Action, BrowserHistory, Frame, KeyAction, Kind, Lane, LaneView, Page, Period, Press,
-  Refresh, Scope, Source, Theme, View, duration,
+  self, Action, BrowserHistory, Command, Frame, KeyAction, Kind, Lane, LaneView, Navigation,
+  Page, Period, Press, Refresh, Scope, Source, Theme, Timeline, View, WindowCommand, duration,
 };
 use console_panel_user_interface::canvas::Area;
-use console_panel_user_interface::ui::list::scrollbar::Grab;
+use console_panel_user_interface::ui::list::scrollbar::{Drag, Interaction};
 use console_panel_user_interface::ui::surface::{
   Closed, Hover, PhysicalKeyPress, PointerEvent, RepaintHover, Scale, Surface, Window,
 };
@@ -59,6 +59,7 @@ enum WindowChange {
 }
 
 struct Dashboard {
+  shortcuts: activity::Keyboard,
   history: Vec<Span>,
   calendar: Vec<Day>,
   recorder: Option<Recorder>,
@@ -137,7 +138,9 @@ impl Dashboard {
     let today = calendar.last().ok_or("calendar has no current day")?;
     let (today_ticks, ticks) = Self::prepare_today_ticks(today)?;
     let recorder = LocalFiles::run(Recorder::read(paths))?;
+    let Ok(shortcuts) = activity::Keyboard::for_application(APP_ID);
     Ok(Self {
+      shortcuts,
       history: { LocalFiles::run(read_history(paths, at))? },
       calendar,
       recorder_state: {
@@ -285,34 +288,49 @@ impl Dashboard {
   }
 
   fn activate(&mut self, action: Action) -> Result<WindowChange> {
-    match action {
-      Action::Page(page) | Action::PageArrow(page) => {
-        let Ok(()) = self.activate_page(page);
+    match Command::from(action) {
+      Command::Navigation(navigation) => {
+        let Ok(()) = self.navigate(navigation);
       }
-      Action::Scope(scope) => {
-        self.scope = scope;
-        self.scroll = 0;
-      }
-      Action::Kind(kind) => {
-        self.kind = kind;
-        self.details = None;
-        self.scroll = 0;
-      }
-      Action::Chart { day, .. } => self.select_day(day)?,
-      Action::Step(by) => {
-        self.activate_day(by)?;
-      }
-      Action::Segment { period, .. } => {
-        let range = time_range(period)?;
-        let Ok(seconds) = period.seconds();
-        let Ok(time_spent) = duration(seconds);
-        self.details = Some((period, format!("{range}, {time_spent}")));
-      }
-      Action::Close => return Ok(WindowChange::Close),
+      Command::Timeline(selection) => self.timeline(selection)?,
+      Command::WindowCommand(WindowCommand::Close) => return Ok(WindowChange::Close),
     }
 
     let Ok(_redrawn_for_action) = self.hover.observe(None);
     Ok(WindowChange::StayOpen)
+  }
+
+  fn navigate(&mut self, navigation: Navigation) -> core::result::Result<(), Never> {
+    match navigation {
+      Navigation::Page(page) | Navigation::PageArrow(page) => {
+        let Ok(()) = self.activate_page(page);
+      }
+      Navigation::Scope(scope) => {
+        self.scope = scope;
+        self.scroll = 0;
+      }
+      Navigation::Kind(kind) => {
+        self.kind = kind;
+        self.details = None;
+        self.scroll = 0;
+      }
+    }
+
+    Ok(())
+  }
+
+  fn timeline(&mut self, selection: Timeline) -> Result<()> {
+    match selection {
+      Timeline::Chart { day, .. } => self.select_day(day),
+      Timeline::Step(by) => self.activate_day(by),
+      Timeline::Segment { period, .. } => {
+        let range = time_range(period)?;
+        let Ok(seconds) = period.seconds();
+        let Ok(time_spent) = duration(seconds);
+        self.details = Some((period, format!("{range}, {time_spent}")));
+        Ok(())
+      }
+    }
   }
 
   fn activate_page(&mut self, page: Page) -> core::result::Result<(), Never> {
@@ -340,7 +358,7 @@ impl Dashboard {
   }
 
   fn keyboard(&mut self, press: PhysicalKeyPress, frame: &Frame) -> Result<Option<WindowChange>> {
-    let Ok(command) = activity::keyboard(press, self.page, self.focus);
+    let Ok(command) = self.shortcuts.press(press, self.page, self.focus);
 
     match command {
       KeyAction::Activate(action) => self.activate(action).map(Some),
@@ -435,30 +453,7 @@ pub fn open<Dependency: DashboardServices>(
 }
 
 fn show(paths: &Paths, services: &mut impl DashboardServices) -> Result<()> {
-  let mut surface = services.connect()?;
-  surface.perform(Surface::request_window_sized(
-    &Window {
-      app_id: String::from(APP_ID),
-      title: String::from(WINDOW_TITLE),
-    },
-    activity::WINDOW_SIZE,
-  ))?;
-  let app = Dashboard::new(paths)?;
-  let theme = services.theme()?;
-  let Ok(history) = RefreshHistory::new();
-  surface.perform(Surface::configured())?;
-  let Ok(at) = services.monotonic();
-  let starting = WindowSession {
-    app,
-    theme,
-    history,
-    surface,
-    frame: Frame::default(),
-    scrollbar_grab: None,
-    drawing: Drawing::Needed,
-    last_refresh: at,
-    last_problem: Distinct::Unknown,
-  };
+  let starting = WindowSession::open(paths, services)?;
 
   iterate((starting, services), |(mut window, desktop)| {
     Ok(match window.turn(paths, desktop) {
@@ -484,13 +479,40 @@ struct WindowSession {
   surface: Surface,
   history: RefreshHistory,
   frame: Frame,
-  scrollbar_grab: Option<Grab>,
+  scrollbar: Drag,
   drawing: Drawing,
   last_refresh: Instant,
   last_problem: Distinct<String>,
 }
 
 impl WindowSession {
+  fn open(paths: &Paths, services: &mut impl DashboardServices) -> Result<Self> {
+    let mut surface = services.connect()?;
+    surface.perform(Surface::request_window_sized(
+      &Window {
+        app_id: String::from(APP_ID),
+        title: String::from(WINDOW_TITLE),
+      },
+      activity::WINDOW_SIZE,
+    ))?;
+    let app = Dashboard::new(paths)?;
+    let theme = services.theme()?;
+    let Ok(history) = RefreshHistory::new();
+    surface.perform(Surface::configured())?;
+    let Ok(at) = services.monotonic();
+    Ok(Self {
+      app,
+      theme,
+      history,
+      surface,
+      frame: Frame::default(),
+      scrollbar: Drag::Idle,
+      drawing: Drawing::Needed,
+      last_refresh: at,
+      last_problem: Distinct::Unknown,
+    })
+  }
+
   fn turn(
     &mut self,
     paths: &Paths,
@@ -499,10 +521,25 @@ impl WindowSession {
     let closed = self.turn_closed()?;
 
     match closed {
-      Closed::Yes => return Ok(WindowChange::Close),
-      Closed::No => {}
+      Closed::Yes => Ok(WindowChange::Close),
+      Closed::No => self.input(paths, services),
     }
+  }
 
+  fn input(
+    &mut self,
+    paths: &Paths,
+    services: &mut impl DashboardServices,
+  ) -> Result<WindowChange> {
+    let keys = self.keys()?;
+
+    match keys {
+      WindowChange::Close => Ok(WindowChange::Close),
+      WindowChange::StayOpen => self.pointers(paths, services),
+    }
+  }
+
+  fn keys(&mut self) -> Result<WindowChange> {
     let Ok(presses) = self.surface.physical_key_presses();
 
     for press in presses {
@@ -515,6 +552,14 @@ impl WindowSession {
       }
     }
 
+    Ok(WindowChange::StayOpen)
+  }
+
+  fn pointers(
+    &mut self,
+    paths: &Paths,
+    services: &mut impl DashboardServices,
+  ) -> Result<WindowChange> {
     let Ok(pointers) = self.surface.pointer_events();
 
     for pointer in pointers {
@@ -526,6 +571,14 @@ impl WindowSession {
       }
     }
 
+    self.update(paths, services)
+  }
+
+  fn update(
+    &mut self,
+    paths: &Paths,
+    services: &mut impl DashboardServices,
+  ) -> Result<WindowChange> {
     let Ok(refreshed_at) = services.monotonic();
     let Ok(()) = self.refresh(paths, refreshed_at);
     let Ok(history_at) = services.monotonic();
@@ -647,70 +700,20 @@ impl WindowSession {
   }
 
   fn pointer(&mut self, event: PointerEvent) -> Result<WindowChange> {
-    match event {
-      PointerEvent::Down { at: (x, y) } => return self.press(Point { x, y }),
-      PointerEvent::Scrolled { by } => {
-        let position =
-          (f64::from(self.app.scroll) + by).clamp(0.0, f64::from(self.frame.max_scroll));
-        let Ok(scroll) = toward_zero_i32(position);
+    let Ok(interaction) = self.scrollbar.pointer(&self.frame, self.app.scroll, event);
 
-        let Ok(()) = self.pointer_for_scrolled(scroll);
-
+    match interaction {
+      Interaction::Content(at) => self.press(at),
+      Interaction::ScrollTo(scroll) => {
         self.app.scroll = scroll;
+        self.drawing = Drawing::Needed;
+        Ok(WindowChange::StayOpen)
       }
-      PointerEvent::Moved { at: (x, y) } => match (self.frame.scrollbar, self.scrollbar_grab) {
-        (Some(bar), Some(grab)) => {
-          let Ok(scroll) = bar.position(Point { x, y }, grab);
-          self.app.scroll = scroll;
-          self.drawing = Drawing::Needed;
-        }
-        (_, None) => {}
-        (None, Some(_)) => self.scrollbar_grab = None,
-      },
-      PointerEvent::Up
-      | PointerEvent::Cancelled
-      | PointerEvent::Left
-      | PointerEvent::Pinched { .. } => {
-        self.scrollbar_grab = None;
-      }
+      Interaction::Ignore => Ok(WindowChange::StayOpen),
     }
-
-    Ok(WindowChange::StayOpen)
-  }
-
-  fn pointer_for_scrolled(&mut self, scroll: i32) -> core::result::Result<(), Never> {
-    match Equality::from(scroll == self.app.scroll) {
-      Equality::Unequal => self.drawing = Drawing::Needed,
-      Equality::Equal => {}
-    }
-
-    Ok(())
   }
 
   fn press(&mut self, at: Point<f64>) -> Result<WindowChange> {
-    self.scrollbar_grab = None;
-    let scrollbar = self.frame.scrollbar.and_then(|bar| {
-      let Ok(press) = bar.press(at);
-      press
-    });
-
-    match scrollbar {
-      Some(press) => {
-        self.scrollbar_grab = Some(press.grab);
-
-        match press.scroll {
-          Some(scroll) => {
-            self.app.scroll = scroll;
-            self.drawing = Drawing::Needed;
-          }
-          None => {}
-        }
-
-        return Ok(WindowChange::StayOpen);
-      }
-      None => {}
-    }
-
     self.app.focus = None;
     let change = self.press_change(at)?;
 
@@ -755,6 +758,10 @@ impl WindowSession {
       }
     }
 
+    self.refresh_theme()
+  }
+
+  fn refresh_theme(&mut self) -> core::result::Result<(), Never> {
     match self.theme.refresh() {
       Ok(Refresh::Modified) => self.drawing = Drawing::Needed,
       Ok(Refresh::Unchanged) => {}

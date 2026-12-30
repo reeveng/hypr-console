@@ -2,7 +2,6 @@
 //! attaching a buffer, and capture clients read pixels after capture completes.
 //! A Wayland shared-memory pool length must fit in a signed 32-bit value.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -118,6 +117,7 @@ impl Shared {
     }
 
     let Ok(bytes) = index(self.length);
+    pixels.truncate(bytes);
     #[cfg_attr(
       dylint_lib = "explicit088_no_arriving_length",
       expect(
@@ -126,7 +126,7 @@ impl Shared {
       )
     )]
     let reservation = pixels
-      .try_reserve_exact(bytes.within_limits_subtract(pixels.len()))
+      .try_reserve_exact(bytes.abs_diff(pixels.len()))
       .map_err(io::Error::other);
     reservation?;
     pixels.resize(pixels.capacity().min(bytes), 0);
@@ -191,6 +191,18 @@ mod tests {
 
     assert_eq!(pixels, [0xcd; 64]);
 
+    Ok(())
+  }
+
+  #[test]
+  fn resizing_keeps_the_prefix_and_zeroes_regrown_pixels() -> io::Result<()> {
+    let small = LocalSharedMemory::run(Shared::of(2))?;
+    let large = LocalSharedMemory::run(Shared::of(6))?;
+    let mut pixels = vec![1, 2, 3, 4];
+    small.resize_pixels(&mut pixels)?;
+    assert_eq!(pixels, [1, 2]);
+    large.resize_pixels(&mut pixels)?;
+    assert_eq!(pixels, [1, 2, 0, 0, 0, 0]);
     Ok(())
   }
 

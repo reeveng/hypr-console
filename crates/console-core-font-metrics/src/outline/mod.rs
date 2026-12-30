@@ -2535,7 +2535,7 @@ mod tests {
   fn cff2_advance_widths() -> Result<(), crate::outline::error::DrawError> {
     check_cff_hinted_and_unhinted_advance_widths(
       console_core_font_fixtures::CANTARELL_VF_TRIMMED,
-      crate::explicit_answers::CompactFontVersion::Second,
+      crate::explicit_answers::Cff2Class::Cff2,
     )?;
     Ok(())
   }
@@ -2544,7 +2544,7 @@ mod tests {
   fn cff_advance_widths() -> Result<(), crate::outline::error::DrawError> {
     check_cff_hinted_and_unhinted_advance_widths(
       console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED,
-      crate::explicit_answers::CompactFontVersion::First,
+      crate::explicit_answers::Cff2Class::Other,
     )?;
     Ok(())
   }
@@ -2552,13 +2552,8 @@ mod tests {
   #[track_caller]
   fn check_cff_hinted_and_unhinted_advance_widths(
     font_data: &[u8],
-    compact_font_version: crate::explicit_answers::CompactFontVersion,
+    expected: crate::explicit_answers::Cff2Class,
   ) -> core::result::Result<(), crate::outline::error::DrawError> {
-    let is_cff2 = matches!(
-      compact_font_version,
-      crate::explicit_answers::CompactFontVersion::Second
-    );
-
     let font = FontRef::new(font_data)?;
     let outlines = font.outline_glyphs();
 
@@ -2578,13 +2573,7 @@ mod tests {
     };
 
     let Ok(cff_outlines_is_cff2) = cff_outlines.is_cff2();
-    assert_eq!(
-      matches!(
-        cff_outlines_is_cff2,
-        crate::explicit_answers::Cff2Class::Cff2
-      ),
-      is_cff2
-    );
+    assert_eq!(cff_outlines_is_cff2, expected);
     let Ok(size) = Size::new(16.0);
     let hinter = HintingInstance::new(
       &outlines,

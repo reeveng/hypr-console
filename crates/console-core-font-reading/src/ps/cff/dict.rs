@@ -4,6 +4,7 @@ use super::{
   blend::BlendState,
   stack::{Number, Stack},
 };
+pub use crate::ps::num::BcdValueScale;
 use crate::{
   Cursor, ReadError,
   ps::{
@@ -15,7 +16,6 @@ use crate::{
   },
   types::Fixed,
 };
-use console_core_computer_concepts::Equality;
 use core::ops::Range;
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
@@ -202,52 +202,40 @@ pub fn tokens(dict_data: &[u8]) -> impl Iterator<Item = Result<Token, Error>> + 
 
 fn parse_token(cursor: &mut Cursor) -> Result<Token, Error> {
   const ESCAPE: u8 = 12;
-  let b0 = cursor.read::<u8>()?;
-  Ok(
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(b0),
-      &::core::convert::identity(ESCAPE),
-    ) {
-      ::core::cmp::Ordering::Equal => {
-        let b1 = cursor.read::<u8>()?;
-        let operator = ({
-          let Ok(explicit_value) = Operator::from_extended_opcode(b1);
-          explicit_value
-        })
-        .ok_or(Error::InvalidDictOperator(b1))?;
+  let byte = cursor.read::<u8>()?;
 
-        Token::Operator(operator)
-      }
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => match b0 {
-        28 | 29 | 32..=254 => {
-          let int = num::parse_int(cursor, b0)?;
+  Ok(match byte {
+    ESCAPE => {
+      let opcode = cursor.read::<u8>()?;
+      let Ok(operator) = Operator::from_extended_opcode(opcode);
+      let extended = operator.ok_or(Error::InvalidDictOperator(opcode))?;
 
-          Token::Operand(<crate::ps::cff::stack::Number as ::core::convert::From<::core::primitive::i32>>::from(int), None)
-        }
-        30 => {
-          let components = BcdComponents::parse(cursor)?;
-          Token::Operand(
-            <crate::ps::cff::stack::Number as ::core::convert::From<
-              ::console_core_font_types::Fixed,
-            >>::from({
-              let Ok(explicit_value) = components.value(false);
-              explicit_value
-            }),
-            Some(components),
-          )
-        }
-        _ => {
-          let operator = ({
-            let Ok(explicit_value) = Operator::from_opcode(b0);
-            explicit_value
-          })
-          .ok_or(Error::InvalidDictOperator(b0))?;
+      Token::Operator(extended)
+    }
+    28 | 29 | 32..=254 => {
+      let integer = num::parse_int(cursor, byte)?;
 
-          Token::Operator(operator)
-        }
-      },
-    },
-  )
+      Token::Operand(Number::from(integer), None)
+    }
+    30 => {
+      let components = BcdComponents::parse(cursor)?;
+      let Ok(value) = components.value(BcdValueScale::Plain);
+
+      Token::Operand(Number::from(value), Some(components))
+    }
+    opcode => {
+      let Ok(operator) = Operator::from_opcode(opcode);
+      let standard = operator.ok_or(Error::InvalidDictOperator(opcode))?;
+
+      Token::Operator(standard)
+    }
+  })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Boldness {
+  Normal,
+  Forced,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -308,7 +296,7 @@ pub enum Entry {
   NominalWidthX(Fixed),
   StemSnapH(StemSnaps),
   StemSnapV(StemSnaps),
-  ForceBold(bool),
+  ForceBold(Boldness),
   InitialRandomSeed(i32),
 }
 
@@ -360,83 +348,71 @@ pub fn entries<'a>(
           }
         }
         Token::Operator(op) => {
-          let variation_index = Equality::from(op == Operator::VariationStoreIndex);
-          let blend = Equality::from(op == Operator::Blend);
+          use Operator::*;
 
-          match (variation_index, blend) {
-            (Equality::Equal, _) | (Equality::Unequal, Equality::Equal) => {
-              let state_3 = match blend_state_2.as_mut() {
-                Some(state_2) => state_2,
+          match op {
+            VariationStoreIndex => {
+              let store = match blend_state_2.as_mut() {
+                Some(active) => active,
+                None => return Some(Err(Error::MissingBlendState)),
+              };
+              let operand = match stack.get_i32(0) {
+                Ok(value) => value,
+                Err(error) => return Some(Err(error)),
+              };
+              let Ok(index) = console_core_number_conversion::wrapped::<_, u16>(operand);
+
+              match store.set_store_index(index) {
+                Ok(()) => {}
+                Err(error) => return Some(Err(error)),
+              }
+            }
+            Blend => {
+              let active = match blend_state_2.as_ref() {
+                Some(active) => active,
                 None => return Some(Err(Error::MissingBlendState)),
               };
 
-              match variation_index {
-                Equality::Equal => {
-                  let operand = match stack.get_i32(0) {
-                    Ok(index) => index,
-                    Err(error) => return Some(Err(error)),
-                  };
-                  let Ok(index) = console_core_number_conversion::wrapped::<_, u16>(operand);
-
-                  match state_3.set_store_index(index) {
-                    Ok(()) => {}
-                    Err(error) => return Some(Err(error)),
-                  }
-                }
-                Equality::Unequal => {}
-              }
-
-              match blend {
-                Equality::Equal => match stack.apply_blend(state_3) {
-                  Ok(_) => continue,
-                  Err(e) => return Some(Err(e)),
-                },
-                Equality::Unequal => {}
+              match stack.apply_blend(active) {
+                Ok(()) => continue,
+                Err(error) => return Some(Err(error)),
               }
             }
-            (Equality::Unequal, Equality::Unequal) => {}
-          }
-
-          match Equality::from(op == Operator::BlueScale) {
-            Equality::Equal => match last_bcd_components.take() {
-              Some(bcd_components) => {
-                (stack
+            BlueScale => match last_bcd_components.take() {
+              Some(components) => {
+                stack
                   .pop_fixed()
-                  .map_or_else(|_invalid_bcd_operand| None, Some))?;
-                (stack
-                  .push({
-                    let Ok(explicit_value) = bcd_components.value(true);
-                    explicit_value
-                  })
-                  .map_or_else(|_operand_stack_full| None, Some))?;
+                  .map_or_else(|_invalid_bcd_operand| None, Some)?;
+                let Ok(scaled) = components.value(BcdValueScale::BlueScale);
+                stack
+                  .push(scaled)
+                  .map_or_else(|_operand_stack_full| None, Some)?;
               }
               None => {}
             },
-            Equality::Unequal => {}
-          }
-
-          match Equality::from(op == Operator::FontMatrix) {
-            Equality::Equal => {
+            FontMatrix => {
               stack.clear();
               *last_bcd_components = None;
-
-              let Ok(value_3) = crate::FontData::new(dict_data);
-
-              let Ok(mut cursor_2) = value_3.cursor();
-              let ::core::result::Result::Ok(()) = cursor_2.advance_by(*cursor_pos);
-
-              let Ok(parse) = ScaledFontMatrix::parse(&mut cursor_2);
+              let Ok(source) = crate::FontData::new(dict_data);
+              let Ok(mut matrix_cursor) = source.cursor();
+              let Ok(()) = matrix_cursor.advance_by(*cursor_pos);
+              let Ok(parse) = ScaledFontMatrix::parse(&mut matrix_cursor);
 
               match parse {
-                Some(matrix) => {
-                  return Some(Ok(Entry::FontMatrix(matrix)));
-                }
-                None => {}
+                Some(matrix) => return Some(Ok(Entry::FontMatrix(matrix))),
+                None => continue,
               }
-
-              continue;
             }
-            Equality::Unequal => {}
+            Version | Notice | FullName | FamilyName | Weight | FontBbox | CharstringsOffset
+            | PrivateDictRange | VariationStoreOffset | Copyright | IsFixedPitch
+            | ItalicAngle | UnderlinePosition | UnderlineThickness | PaintType
+            | CharstringType | StrokeWidth | FdArrayOffset | FdSelectOffset | BlueValues
+            | OtherBlues | FamilyBlues | FamilyOtherBlues | SubrsOffset | BlueShift
+            | BlueFuzz | LanguageGroup | ExpansionFactor | Encoding | Charset | UniqueId
+            | Xuid | SyntheticBase | PostScript | BaseFontName | BaseFontBlend | Ros
+            | CidFontVersion | CidFontRevision | CidFontType | CidCount | UidBase | FontName
+            | StdHw | StdVw | DefaultWidthX | NominalWidthX | StemSnapH | StemSnapV
+            | ForceBold | InitialRandomSeed => {}
           }
 
           *last_bcd_components = None;
@@ -736,7 +712,10 @@ fn parse_entry(op: Operator, stack: &mut Stack) -> Result<Entry, Error> {
     ForceBold => {
       let pop_i32 = stack.pop_i32()?;
 
-      Entry::ForceBold(pop_i32 != 0)
+      Entry::ForceBold(match pop_i32 {
+        0 => Boldness::Normal,
+        _nonzero => Boldness::Forced,
+      })
     }
     InitialRandomSeed => {
       let pop_i32 = stack.pop_i32()?;
@@ -783,12 +762,24 @@ mod tests {
       .ok_or(crate::ReadError::OutOfBounds)?;
     let tokens: Vec<_> = tokens(top_dict_data).collect::<Result<_, _>>()?;
     let expected: &[Token] = &[
-            <crate::ps::cff::dict::Token as ::core::convert::From<::core::primitive::i32>>::from(68),
-            <crate::ps::cff::dict::Token as ::core::convert::From<crate::ps::cff::dict::Operator>>::from(FdArrayOffset),
-            <crate::ps::cff::dict::Token as ::core::convert::From<::core::primitive::i32>>::from(56),
-            <crate::ps::cff::dict::Token as ::core::convert::From<crate::ps::cff::dict::Operator>>::from(CharstringsOffset),
-            <crate::ps::cff::dict::Token as ::core::convert::From<::core::primitive::i32>>::from(16),
-            <crate::ps::cff::dict::Token as ::core::convert::From<crate::ps::cff::dict::Operator>>::from(VariationStoreOffset),
+            <crate::ps::cff::dict::Token as ::core::convert::From<::core::primitive::i32>>::from(
+                68,
+            ),
+            <crate::ps::cff::dict::Token as ::core::convert::From<
+                crate::ps::cff::dict::Operator,
+            >>::from(FdArrayOffset),
+            <crate::ps::cff::dict::Token as ::core::convert::From<::core::primitive::i32>>::from(
+                56,
+            ),
+            <crate::ps::cff::dict::Token as ::core::convert::From<
+                crate::ps::cff::dict::Operator,
+            >>::from(CharstringsOffset),
+            <crate::ps::cff::dict::Token as ::core::convert::From<::core::primitive::i32>>::from(
+                16,
+            ),
+            <crate::ps::cff::dict::Token as ::core::convert::From<
+                crate::ps::cff::dict::Operator,
+            >>::from(VariationStoreOffset),
         ];
     assert_eq!(&tokens, expected);
     Ok(())

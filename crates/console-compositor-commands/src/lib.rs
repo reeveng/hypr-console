@@ -101,6 +101,9 @@ pub enum Command {
     x: i32,
     y: i32,
   },
+  ResizeAligned {
+    direction: RequestedDirection,
+  },
   SwapSplit,
   SetColorGains {
     gains: [u16; 3],
@@ -230,12 +233,18 @@ impl From<RequestedVisit> for Visit {
   }
 }
 
-#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy, Deserialize, Serialize)]
+#[derive(
+  Debug, PartialEq, Eq, Hash, Clone, Copy, Deserialize, Serialize, console_core_words::Words,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestedDirection {
+  #[words(name = "left")]
   Left,
+  #[words(name = "right")]
   Right,
+  #[words(name = "up")]
   Up,
+  #[words(name = "down")]
   Down,
 }
 
@@ -299,12 +308,12 @@ impl From<RequestedDirection> for Direction {
 }
 
 impl RequestedDirection {
-  pub fn name(self) -> Result<&'static str, Never> {
+  pub const fn resize_delta(self) -> Result<(i32, i32), Never> {
     Ok(match self {
-      Self::Left => "left",
-      Self::Right => "right",
-      Self::Up => "up",
-      Self::Down => "down",
+      Self::Left => (-32, 0),
+      Self::Right => (32, 0),
+      Self::Up => (0, -32),
+      Self::Down => (0, 32),
     })
   }
 }

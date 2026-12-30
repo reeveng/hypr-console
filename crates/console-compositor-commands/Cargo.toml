@@ -13,6 +13,7 @@ console-compositor-core.workspace = true
 console-compositor-layout.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-never.workspace = true
+console-core-words.workspace = true
 console-core-number-conversion.workspace = true
 console-monitor = { workspace = true, features = ["serde"] }
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }

@@ -1,0 +1,103 @@
+warning: this match decodes a fixed vocabulary from text
+  --> $DIR/representations.rs:12:5
+   |
+LL | /     match text {
+LL | |         "r" => Some(Mode::Read),
+LL | |         "w" => Some(Mode::Write),
+LL | |         _ => None,
+LL | |     }
+   | |_____^
+   |
+   = help: derive `console_core_words::Words` with `#[schema(key)]` on a fieldless enum or use `console_core_schema::Choices` and handle unknown spellings at the boundary
+   = note: `#[warn(explicit142_text_representation)]` on by default
+
+warning: this match decodes a fixed vocabulary from text
+  --> $DIR/representations.rs:20:5
+   |
+LL | /     match text {
+LL | |         "read" => Ok(Mode::Read),
+LL | |         "write" => Ok(Mode::Write),
+LL | |         _ => Err(()),
+LL | |     }
+   | |_____^
+   |
+   = help: derive `console_core_words::Words` with `#[schema(key)]` on a fieldless enum or use `console_core_schema::Choices` and handle unknown spellings at the boundary
+
+warning: this match decodes a fixed vocabulary from text
+  --> $DIR/representations.rs:28:5
+   |
+LL | /     match text {
+LL | |         "r" => Mode::Read,
+LL | |         "w" => Mode::Write,
+LL | |         _ => Mode::Unknown,
+LL | |     }
+   | |_____^
+   |
+   = help: derive `console_core_words::Words` with `#[schema(key)]` on a fieldless enum or use `console_core_schema::Choices` and handle unknown spellings at the boundary
+
+warning: this split interprets text as a list of fields
+  --> $DIR/representations.rs:46:9
+   |
+LL |         input.split(',').map(str::to_string).collect()
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: pass a typed collection or decode the format once in a `console_core_schema::Schema` implementation that handles delimiters and validates the fields
+
+warning: copying a path as optional text makes a non-UTF-8 name indistinguishable from absence
+  --> $DIR/representations.rs:57:13
+   |
+LL |     let _ = path.to_str().map(str::to_owned);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: keep the PathBuf or OsString. For a text boundary use a reversible schema or report invalid UTF-8 explicitly
+
+warning: copying a path as optional text makes a non-UTF-8 name indistinguishable from absence
+  --> $DIR/representations.rs:58:13
+   |
+LL |     let _ = Option::map(Path::to_str(&path), str::to_string);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: keep the PathBuf or OsString. For a text boundary use a reversible schema or report invalid UTF-8 explicitly
+
+warning: copying a path as optional text makes a non-UTF-8 name indistinguishable from absence
+  --> $DIR/representations.rs:59:13
+   |
+LL |     let _ = path.as_os_str().to_str().map(String::from);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: keep the PathBuf or OsString. For a text boundary use a reversible schema or report invalid UTF-8 explicitly
+
+warning: copying a path as optional text makes a non-UTF-8 name indistinguishable from absence
+  --> $DIR/representations.rs:60:29
+   |
+LL |     let _: Option<String> = path.to_str().map(Into::into);
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: keep the PathBuf or OsString. For a text boundary use a reversible schema or report invalid UTF-8 explicitly
+
+warning: this split interprets text as a list of fields
+  --> $DIR/representations.rs:69:21
+   |
+LL |     let _: Vec<_> = text.split('|').collect();
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: pass a typed collection or decode the format once in a `console_core_schema::Schema` implementation that handles delimiters and validates the fields
+
+warning: this split interprets text as a list of fields
+  --> $DIR/representations.rs:70:21
+   |
+LL |     let _: Vec<_> = str::split(text, FIELD).map(str::trim).collect();
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: pass a typed collection or decode the format once in a `console_core_schema::Schema` implementation that handles delimiters and validates the fields
+
+warning: this split interprets text as a list of fields
+  --> $DIR/representations.rs:71:13
+   |
+LL |     let _ = Iterator::collect::<Vec<_>>(text.split(';'));
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: pass a typed collection or decode the format once in a `console_core_schema::Schema` implementation that handles delimiters and validates the fields
+
+warning: 11 warnings emitted
+

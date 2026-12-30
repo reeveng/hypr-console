@@ -1,0 +1,27 @@
+warning: this conversion from `u64` clamps at `u16::MAX`
+  --> $DIR/fitting.rs:7:13
+   |
+LL |       let _ = match Width::try_from(n) {
+   |  _____________^
+LL | |         Ok(width) => width,
+LL | |         Err(_too_large) => Width::MAX,
+LL | |     };
+   | |_____^
+   |
+   = help: use `console_core_number_conversion::fitted::<_, u16>` and bind the infallible result with `let Ok(value) = ...;`
+   = note: `#[warn(explicit140_fitted_conversion)]` on by default
+
+warning: this conversion from `u64` clamps at `i8::MAX`
+  --> $DIR/fitting.rs:11:17
+   |
+LL |       let _: i8 = match n.try_into() {
+   |  _________________^
+LL | |         Err(_) => i8::MAX,
+LL | |         Ok(v) => v,
+LL | |     };
+   | |_____^
+   |
+   = help: use `console_core_number_conversion::fitted::<_, i8>` and bind the infallible result with `let Ok(value) = ...;`
+
+warning: 2 warnings emitted
+

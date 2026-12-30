@@ -1,4 +1,4 @@
-use crate::xkb::code::Code;
+use crate::xkb::code::{Code, Run, byte_offset};
 use crate::xkb::code_slice::CodeSlice;
 use crate::xkb::diagnostic::DiagnosticKind;
 use crate::xkb::interner::Interned;
@@ -172,12 +172,7 @@ impl LineLexer<'_> {
     let Ok(rest) = self.rest(from);
 
     let found = Self::lex_name_lo(lo, rest)?;
-    let Ok(run) = fitted::<_, u32>(
-      rest
-        .iter()
-        .take_while(|b| matches!(**b, b'!'..=b'[' | b']'..=b'~'))
-        .count(),
-    );
+    let Ok(run) = Run::RuleName.length(rest);
 
     match run {
       0 => {
@@ -238,9 +233,13 @@ impl LineLexer<'_> {
     let comment = self.pos.within_limits_add(2);
     let Ok(rest) = self.rest(comment);
 
-    let Ok(skipped) = match rest.iter().position(|b| *b == b'\n') {
-      Some(newline) => fitted::<_, u32>(newline.within_limits_add(1)),
-      None => fitted::<_, u32>(rest.len()),
+    let Ok(line_end) = byte_offset(rest, b'\n');
+    let skipped = match line_end {
+      Some(newline) => newline.within_limits_add(1),
+      None => {
+        let Ok(length) = fitted::<_, u32>(rest.len());
+        length
+      }
     };
     self.pos = comment.within_limits_add(skipped);
     Ok(Ahead::Comment)

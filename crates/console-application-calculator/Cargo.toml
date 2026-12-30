@@ -22,6 +22,8 @@ default = ["desktop"]
 desktop = [
     "dep:console-core-arguments",
     "dep:console-core-logging",
+    "dep:console-core-schema",
+    "dep:console-core-synchronization",
     "dep:console-operating-system-calculator",
     "dep:console-panel-user-interface",
 ]
@@ -32,9 +34,11 @@ console-application-calculator-configuration.workspace = true
 console-core-arguments = { workspace = true, optional = true }
 console-core-finite-numbers.workspace = true
 console-core-logging = { workspace = true, features = ["std"], optional = true }
+console-core-schema = { workspace = true, optional = true }
+console-core-synchronization = { workspace = true, optional = true }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-state-machine = { path = "../console-core-state-machine", default-features = false, features = ["alloc"] }
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-words.workspace = true
 console-panel-user-interface = { workspace = true, optional = true }
 

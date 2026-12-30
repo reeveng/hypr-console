@@ -38,10 +38,16 @@ use console_core_arithmetic::{
   SignedChange, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use console_core_iteration::reject::*;
+#[path = "notes/navigation.rs"]
+mod navigation;
+use console_core_state_machine::SingleEffectMachine;
+use navigation::{ListAction, ListInput, Mode, Navigation, Rows};
+#[path = "notes/recovery.rs"]
+mod recovery;
 #[path = "notes/sketch.rs"]
 mod sketch;
 
-use console_core_excalidraw::{Request, Tool};
+use console_core_excalidraw::Request;
 use std::cmp::Ordering;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -64,10 +70,13 @@ use console_core_geometry::{Containment, Point, Size};
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_i32, whole_u32};
+
 use console_core_time::monotonic_time;
 use console_input_keyboard_client::remote::{self, AutomaticAction};
 use console_input_text::area::row_at;
-use console_panel_user_interface::keys::{Driving, Meaning, meaning};
+use console_panel_user_interface::keys::{
+  Driving, Meaning, NavigationEffect, NavigationInput, NavigationKeys,
+};
 use console_panel_user_interface::notes::{self, LocalNotes};
 use console_panel_user_interface::page::ActionOutcome;
 use console_panel_user_interface::reading::Style;
@@ -75,6 +84,7 @@ use console_panel_user_interface::reading::appearance::{self, Appearance, READIN
 use console_panel_user_interface::ui::canvas::{
   self, Area, AreaLayout, Canvas, Interaction, ROW_RADIUS, RowTone,
 };
+use console_panel_user_interface::ui::drawing::{self, DocumentKey, NoteKey};
 use console_panel_user_interface::ui::field::{
   Editor, Row, TextArea, Typed, Way, area, clipboard, gesture, menu,
 };
@@ -84,7 +94,7 @@ use console_panel_user_interface::ui::shapes::{
 };
 use console_panel_user_interface::ui::surface::standing::{PointerEvent, SurfaceError};
 use console_panel_user_interface::ui::surface::{
-  Activation, KeyPress, KeyPressKind, Keysym, Surface,
+  Activation, KeyPress, PhysicalKeyPress, Surface,
 };
 use console_panel_user_interface::ui::{list, marks, strip, theme};
 use console_panel_user_interface::window::{
@@ -174,21 +184,6 @@ const COMMAND: Command = Command {
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Prompt {
-  None,
-  Delete,
-}
-
-impl From<bool> for Prompt {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::Delete,
-      false => Self::None,
-    }
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Screen {
   List,
   Page,
@@ -222,10 +217,7 @@ enum Control {
 struct List {
   folder: PathBuf,
   notes: Vec<Note>,
-  selected: u32,
-  first: u32,
-  prompt: Prompt,
-  pressed: Option<u32>,
+  navigation: Navigation,
 }
 
 #[derive(Clone, Copy)]
@@ -317,6 +309,8 @@ enum View {
 }
 
 struct App {
+  drafts: window::Recovery<recovery::Draft>,
+  controls: drawing::Controls,
   folder: PathBuf,
   wearing: Wearing,
   appearance: Appearance,
@@ -333,82 +327,19 @@ fn main() -> ExitCode {
   code
 }
 
-enum SketchChoice {
-  Continue,
-  Toggle,
-  Label(Keysym),
-  Request(Request),
-  Tools(Keysym),
-}
-
-enum Left {
-  Yes,
-  No,
-}
-
 enum Departure {
   Read,
   Back,
   Diagrams,
 }
 
-enum NoteKey {
-  None,
-  Step(i32),
-  Diagrams,
-  Edit,
-  Read,
-  Type,
-}
-
-fn label_request(key: Keysym) -> Result<Option<Request>, Never> {
-  match key {
-    Keysym::Escape => Ok(Some(Request::Cancel)),
-    Keysym::Return | Keysym::KP_Enter => Ok(Some(Request::Finish)),
-    Keysym::BackSpace => Ok(Some(Request::Backspace)),
-    letter => typed_letter(letter),
+fn document(mode: &PageMode) -> Result<drawing::Document, Never> {
+  match mode {
+    PageMode::Drawing(sketch) => sketch.canvas().map(drawing::Document::Canvas),
+    PageMode::Diagrams(_) => Ok(drawing::Document::Preview),
+    PageMode::Writing(area::Focus::Reading) => Ok(drawing::Document::Reading),
+    PageMode::Writing(area::Focus::Editing) => Ok(drawing::Document::Editing),
   }
-}
-
-fn typed_letter(letter: Keysym) -> Result<Option<Request>, Never> {
-  let Ok(text) = letter.char();
-
-  Ok(match text.reject(|symbol| symbol.is_control()) {
-    Some(symbol) => Some(Request::Type(symbol)),
-    None => None,
-  })
-}
-
-fn page_sketch_choice(page: &OpenNote, press: KeyPress) -> Result<SketchChoice, Never> {
-  match &page.mode {
-    PageMode::Drawing(sketch) => drawing_choice(sketch, press),
-    PageMode::Writing(_) | PageMode::Diagrams(_) => Ok(SketchChoice::Continue),
-  }
-}
-
-fn drawing_choice(sketch: &sketch::Sketch, press: KeyPress) -> Result<SketchChoice, Never> {
-  let Ok(typing) = sketch.typing();
-
-  match (typing, press.key) {
-    (Some(_), key) => Ok(SketchChoice::Label(key)),
-    (None, _) => shortcut_choice(sketch, press),
-  }
-}
-
-fn shortcut_choice(sketch: &sketch::Sketch, press: KeyPress) -> Result<SketchChoice, Never> {
-  let Ok(shortcut) = sketch.shortcut(press);
-
-  Ok(match shortcut {
-    Some(request) => SketchChoice::Request(request),
-    None => SketchChoice::Tools(press.key),
-  })
-}
-
-fn escape_step(view: &View, key: Keysym, kind: KeyPressKind) -> Result<Left, Never> {
-  Ok(match (view, key, kind) {
-    (View::Page(_), Keysym::Escape, KeyPressKind::Initial) => Left::Yes,
-    _ => Left::No,
-  })
 }
 
 fn page_departure(mode: &PageMode) -> Result<Departure, Never> {
@@ -419,54 +350,22 @@ fn page_departure(mode: &PageMode) -> Result<Departure, Never> {
   })
 }
 
-fn note_step(view: &View, key: Keysym) -> Result<NoteKey, Never> {
-  match view {
-    View::List(_) => Ok(NoteKey::None),
-    View::Page(writing) => page_note_step(&writing.mode, key),
-  }
-}
-
-fn page_note_step(mode: &PageMode, key: Keysym) -> Result<NoteKey, Never> {
-  match mode {
-    PageMode::Drawing(_) | PageMode::Diagrams(_) => diagram_key(key),
-    PageMode::Writing(area::Focus::Editing) => Ok(NoteKey::Type),
-    PageMode::Writing(area::Focus::Reading) => reading_key(key),
-  }
-}
-
-fn diagram_key(key: Keysym) -> Result<NoteKey, Never> {
-  Ok(match key {
-    Keysym::Left | Keysym::Up | Keysym::Page_Up => NoteKey::Step(-1),
-    Keysym::Right | Keysym::Down | Keysym::Page_Down => NoteKey::Step(1),
-    Keysym::Return | Keysym::KP_Enter => NoteKey::Diagrams,
-    _ => NoteKey::None,
-  })
-}
-
-fn reading_key(key: Keysym) -> Result<NoteKey, Never> {
-  Ok(match key {
-    Keysym::Return | Keysym::KP_Enter | Keysym::Tab => NoteKey::Edit,
-    _ => NoteKey::Read,
-  })
-}
-
 struct PagePress<'a> {
   press: KeyPress,
-  key: Keysym,
+  way: Option<Way>,
   rows: &'a [Row],
   appearance: Appearance,
   room: Size<u32>,
 }
 
 fn typed_rows(writing: &mut OpenNote, page: PagePress<'_>) -> Result<Typed, Never> {
-  match page.key {
-    Keysym::Page_Up | Keysym::Page_Down => {
+  match page.way {
+    Some(way) => {
       let Ok(by) = a_page(&writing.area, page.rows, page.appearance, page.room);
-      let Ok(way) = page_way(page.key);
 
       writing.area.stepped(page.rows, way, by)
     }
-    _ => writing.area.typed_press(page.press, page.rows),
+    None => writing.area.typed_press(page.press, page.rows),
   }
 }
 
@@ -507,80 +406,34 @@ fn gesture_control(event: &PointerEvent) -> Result<Option<Control>, Never> {
   }
 }
 
-fn page_way(key: Keysym) -> Result<Way, Never> {
-  Ok(match key {
-    Keysym::Page_Up => Way::Up,
-    _ => Way::Down,
-  })
-}
-
-fn drawing_control(key: Keysym) -> Result<Option<Control>, Never> {
-  match key {
-    Keysym::Return => Ok(Some(Control::Sketch(Request::Finish))),
-    Keysym::plus | Keysym::equal => Ok(Some(Control::Zoom(20))),
-    Keysym::minus => Ok(Some(Control::Zoom(-20))),
-    Keysym::Left => Ok(Some(Control::Pan(Point { x: 60, y: 0 }))),
-    _ => drawing_pan(key),
-  }
-}
-
-fn drawing_pan(key: Keysym) -> Result<Option<Control>, Never> {
-  match key {
-    Keysym::Right => Ok(Some(Control::Pan(Point { x: -60, y: 0 }))),
-    Keysym::Up => Ok(Some(Control::Pan(Point { x: 0, y: 60 }))),
-    Keysym::Down => Ok(Some(Control::Pan(Point { x: 0, y: -60 }))),
-    Keysym::d => Ok(Some(Control::Sketch(Request::Choose(Tool::Diamond)))),
-    _ => drawing_shape(key),
-  }
-}
-
-fn drawing_shape(key: Keysym) -> Result<Option<Control>, Never> {
-  match key {
-    Keysym::f => Ok(Some(Control::Sketch(Request::Choose(Tool::Frame)))),
-    Keysym::t => Ok(Some(Control::Sketch(Request::Choose(Tool::Text)))),
-    Keysym::Escape | Keysym::F5 | Keysym::F18 | Keysym::XF86Launch9 => {
-      Ok(Some(Control::ToggleDrawing))
-    }
-    Keysym::z => Ok(Some(Control::Sketch(Request::Undo))),
-    _ => drawing_history(key),
-  }
-}
-
-fn drawing_history(key: Keysym) -> Result<Option<Control>, Never> {
-  match key {
-    Keysym::y => Ok(Some(Control::Sketch(Request::Redo))),
-    Keysym::p => Ok(Some(Control::Sketch(Request::Choose(Tool::Pen)))),
-    Keysym::r => Ok(Some(Control::Sketch(Request::Choose(Tool::Rectangle)))),
-    Keysym::o => Ok(Some(Control::Sketch(Request::Choose(Tool::Ellipse)))),
-    _ => drawing_line(key),
-  }
-}
-
-fn drawing_line(key: Keysym) -> Result<Option<Control>, Never> {
-  match key {
-    Keysym::l => Ok(Some(Control::Sketch(Request::Choose(Tool::Line)))),
-    Keysym::a => Ok(Some(Control::Sketch(Request::Choose(Tool::Arrow)))),
-    Keysym::m | Keysym::v => Ok(Some(Control::Sketch(Request::Choose(Tool::Move)))),
-    Keysym::s => Ok(Some(Control::Sketch(Request::Choose(Tool::Resize)))),
-    _ => drawing_erase(key),
-  }
-}
-
-fn drawing_erase(key: Keysym) -> Result<Option<Control>, Never> {
-  match key {
-    Keysym::Delete | Keysym::e => Ok(Some(Control::Sketch(Request::Choose(Tool::Erase)))),
-    _ => Ok(None),
-  }
-}
-
 impl Document for App {
   const TITLE: &'static str = "Notes";
+  type Snapshot = recovery::Draft;
+
+  fn recovery(&mut self) -> &mut window::Recovery<Self::Snapshot> {
+    &mut self.drafts
+  }
+
+  fn snapshot(&self) -> Result<Option<Self::Snapshot>, Never> {
+    match &self.view {
+      View::Page(note) => match note.edits {
+        Edits::Unsaved => note.draft(&self.folder).map(Some),
+        Edits::Saved => Ok(None),
+      },
+      View::List(_) => Ok(None),
+    }
+  }
 
   fn start(launch: Launch) -> Result<Self, Never> {
     let Ok(appearance) = Appearance::current();
     let folder = launch.home.join(folder::FOLDER);
     let Ok(list) = List::of(&folder, None);
+    let Ok(name) = InternalProgram::Notes.name();
+    let Ok(controls) = drawing::Controls::for_application(name);
+    let Ok(drafts) = window::Recovery::open();
     let mut app = App {
+      drafts,
+      controls,
       folder,
       wearing: launch.wearing,
       appearance,
@@ -591,7 +444,7 @@ impl Document for App {
       keyboard: |action| remote::LocalKeyboard::run(remote::apply_automatic(action)),
     };
 
-    let Ok(()) = app.restore(&launch.line);
+    let Ok(()) = app.cold_start(&launch.line);
 
     Ok(app)
   }
@@ -600,24 +453,22 @@ impl Document for App {
     Ok(&self.clipboard)
   }
 
+  fn position(&self) -> Result<Vec<String>, Never> {
+    let Ok(location) = self.location();
+    Ok(match location {
+      Some(arguments) => arguments,
+      None => Vec::new(),
+    })
+  }
+
   fn drive(&mut self, surface: &mut Surface, session: &mut Session) -> Result<(), SurfaceError> {
-    window::drive(
+    let drive = window::drive(
       self,
-      surface,
+      session,
       None,
-      move |editor, drawing, update| {
-        let Ok(location) = editor.location();
-        let arguments = match location {
-          Some(present) => present,
-          None => Vec::new(),
-        };
-
-        let Ok(()) = session.report(arguments);
-
-        match update {
-          Update::Redraw => draw(editor, drawing),
-          Update::None | Update::Exit => Ok(()),
-        }
+      |editor, drawing, update| match update {
+        Update::Redraw => draw(editor, drawing),
+        Update::None | Update::Exit => Ok(()),
       },
       |editor, drawing, room, input| {
         let Ok(context) = editor.context_presses(drawing, room);
@@ -627,7 +478,8 @@ impl Document for App {
 
         merge(with_context, pasted)
       },
-    )
+    );
+    console_operating_system::Effect::run(drive, surface)
   }
 
   fn edits(&self) -> Result<Edits, Never> {
@@ -754,10 +606,18 @@ impl App {
     })
   }
 
-  fn list_key(&mut self, key: Keysym, room: Size<u32>) -> Result<Update, Never> {
-    let Ok(meant) = meaning(key, Driving::Panel);
+  fn list_key(&mut self, press: PhysicalKeyPress, room: Size<u32>) -> Result<Update, Never> {
+    let Ok(input) = NavigationInput::configured(&self.controls.navigation, press, Driving::Panel);
+    let Ok(turn) =
+      NavigationKeys::handle(console_panel_user_interface::keys::Navigation::Ready, input);
+    let meant = match turn.effect {
+      Some(NavigationEffect::Apply(meaning)) => meaning,
+      Some(NavigationEffect::Tab(_)) | None => return Ok(Update::None),
+    };
 
-    self.on_list(room, |list, shown| list.meant(meant, shown))
+    self.on_list(room, |list, shown| {
+      list.advance(ListInput::Key(meant), shown)
+    })
   }
 
   fn list_pointer(&mut self, event: PointerEvent, room: Size<u32>) -> Result<Update, Never> {
@@ -1015,15 +875,11 @@ impl App {
   fn location(&self) -> Result<Option<Vec<String>>, Never> {
     match &self.view {
       View::List(list) => list_location(list),
-      View::Page(_) => self.page_location(),
+      View::Page(page) => self.page_location(page),
     }
   }
 
-  fn page_location(&self) -> Result<Option<Vec<String>>, Never> {
-    let page = match &self.view {
-      View::Page(page) => page,
-      View::List(_) => return Ok(None),
-    };
+  fn page_location(&self, page: &OpenNote) -> Result<Option<Vec<String>>, Never> {
     let Ok(caret) = page.area.caret();
     let mut arguments = vec![CARET_AT.spelling.to_owned(), caret.to_string()];
     let Ok(kept) = note_path(page);
@@ -1035,6 +891,10 @@ impl App {
         diagram_argument(page, arguments)
       }
       NotePath::Missing => Ok(None),
+      NotePath::Original(at) => {
+        arguments.insert(0, at);
+        diagram_argument(page, arguments)
+      }
       NotePath::At { at, title } => {
         let Ok(rename) = self.rename_for_session(&title, Path::new(&at));
         let Ok(()) = remember_rename(&mut arguments, at, rename);
@@ -1085,10 +945,7 @@ impl App {
     };
     let Ok(area) = TextArea::holding(&text);
     let list_position = match &self.view {
-      View::List(list) => ListPosition {
-        selected: list.selected,
-        first: list.first,
-      },
+      View::List(list) => list.navigation.position,
       View::Page(note) => note.list_position,
     };
     self.view = View::Page(Box::new(OpenNote {
@@ -1120,71 +977,46 @@ impl App {
     }
   }
 
-  fn label_key(&mut self, key: Keysym) -> Result<Update, Never> {
-    let Ok(request) = label_request(key);
-
-    match request {
-      Some(request_2) => self.control(Control::Sketch(request_2)),
-      None => Ok(Update::None),
-    }
-  }
-
-  fn drawing_tools(&mut self, key: Keysym) -> Result<Update, Never> {
-    let Ok(control) = drawing_control(key);
-
-    match control {
-      Some(control_2) => self.control(control_2),
-      None => Ok(Update::None),
-    }
-  }
-
-  fn page_key(&mut self, press: KeyPress, room: Size<u32>) -> Result<Update, Never> {
+  fn page_key(&mut self, physical: PhysicalKeyPress, room: Size<u32>) -> Result<Update, Never> {
     let Ok(()) = self.selection.cancel();
-    let Ok(drawn) = self.sketch_key(press);
+    let Ok(place) = match &self.view {
+      View::Page(page) => document(&page.mode),
+      View::List(_) => return Ok(Update::None),
+    };
+    let Ok(key) = self.controls.document(physical, place);
+    self.apply_document(key, physical.translated, room)
+  }
 
-    match drawn {
-      Some(update) => Ok(update),
-      None => self.note_key(press, room),
+  fn apply_document(
+    &mut self,
+    key: DocumentKey,
+    press: KeyPress,
+    room: Size<u32>,
+  ) -> Result<Update, Never> {
+    match key {
+      DocumentKey::ToggleDrawing => self.control(Control::ToggleDrawing),
+      DocumentKey::Draw(action) => self.drawing_key(action),
+      DocumentKey::Ignore => Ok(Update::None),
+      DocumentKey::Note(note) => self.note_key(press, note, room),
     }
   }
 
-  fn sketch_key(&mut self, press: KeyPress) -> Result<Option<Update>, Never> {
-    let Ok(choice) = self.sketch_choice(press);
-
-    match choice {
-      SketchChoice::Continue => Ok(None),
-      SketchChoice::Toggle => {
-        let Ok(update) = self.control(Control::ToggleDrawing);
-
-        Ok(Some(update))
-      }
-      SketchChoice::Label(key) => {
-        let Ok(update) = self.label_key(key);
-
-        Ok(Some(update))
-      }
-      SketchChoice::Request(request) => {
-        let Ok(update) = self.control(Control::Sketch(request));
-
-        Ok(Some(update))
-      }
-      SketchChoice::Tools(key) => {
-        let Ok(update) = self.drawing_tools(key);
-
-        Ok(Some(update))
-      }
-    }
+  fn drawing_key(&mut self, action: drawing::Action) -> Result<Update, Never> {
+    let control = match action {
+      drawing::Action::Edit(request) => Control::Sketch(request),
+      drawing::Action::Zoom(step) => Control::Zoom(step),
+      drawing::Action::Pan(point) => Control::Pan(point),
+      drawing::Action::Leave => Control::ToggleDrawing,
+    };
+    self.control(control)
   }
 
-  fn sketch_choice(&self, press: KeyPress) -> Result<SketchChoice, Never> {
-    match (&self.view, press.key) {
-      (_, Keysym::F6) => Ok(SketchChoice::Toggle),
-      (View::Page(page), _) => page_sketch_choice(page, press),
-      (View::List(_), _) => Ok(SketchChoice::Continue),
-    }
-  }
-
-  fn note_key(&mut self, press: KeyPress, room: Size<u32>) -> Result<Update, Never> {
+  fn note_key(
+    &mut self,
+    press: KeyPress,
+    key: NoteKey,
+    room: Size<u32>,
+  ) -> Result<Update, Never> {
     let Ok(place) = self.editor_menu_place(room);
     let Ok(command) = self.edit_menu.focused_key(press, place);
 
@@ -1192,27 +1024,23 @@ impl App {
       Some(effect) => self.edit(effect),
       None => {
         let Ok(()) = self.clipboard.cancel();
-
-        self.after_menu(press, room)
+        self.after_menu(press, key, room)
       }
     }
   }
 
-  fn after_menu(&mut self, press: KeyPress, room: Size<u32>) -> Result<Update, Never> {
-    match press.key {
-      Keysym::F5 | Keysym::F18 | Keysym::XF86Launch9 => {
-        self.control(Control::Note(NoteCommand::ToggleDiagrams))
-      }
-      _ => self.escape_or_type(press, room),
-    }
-  }
-
-  fn escape_or_type(&mut self, press: KeyPress, room: Size<u32>) -> Result<Update, Never> {
-    let Ok(step) = escape_step(&self.view, press.key, press.kind);
-
-    match step {
-      Left::Yes => self.leave_editor(),
-      Left::No => self.type_note(press, room),
+  fn after_menu(
+    &mut self,
+    press: KeyPress,
+    key: NoteKey,
+    room: Size<u32>,
+  ) -> Result<Update, Never> {
+    match key {
+      NoteKey::Diagrams => self.control(Control::Note(NoteCommand::ToggleDiagrams)),
+      NoteKey::Cancel => self.leave_editor(),
+      NoteKey::Step(by) => self.control(Control::Step(by)),
+      NoteKey::Edit => self.begin_editing(),
+      NoteKey::Type(way) => self.type_press(press, way, room),
     }
   }
 
@@ -1247,18 +1075,6 @@ impl App {
     }
   }
 
-  fn type_note(&mut self, press: KeyPress, room: Size<u32>) -> Result<Update, Never> {
-    let Ok(step) = note_step(&self.view, press.key);
-
-    match step {
-      NoteKey::None | NoteKey::Read => Ok(Update::None),
-      NoteKey::Step(by) => self.control(Control::Step(by)),
-      NoteKey::Diagrams => self.control(Control::Note(NoteCommand::ToggleDiagrams)),
-      NoteKey::Edit => self.begin_editing(),
-      NoteKey::Type => self.type_press(press, room),
-    }
-  }
-
   fn begin_editing(&mut self) -> Result<Update, Never> {
     match &mut self.view {
       View::Page(writing) => {
@@ -1271,9 +1087,13 @@ impl App {
     }
   }
 
-  fn type_press(&mut self, press: KeyPress, room: Size<u32>) -> Result<Update, Never> {
+  fn type_press(
+    &mut self,
+    press: KeyPress,
+    way: Option<Way>,
+    room: Size<u32>,
+  ) -> Result<Update, Never> {
     let appearance = self.appearance;
-    let key = press.key;
     let writing = match &mut self.view {
       View::Page(writing) => writing,
       View::List(_) => return Ok(Update::None),
@@ -1283,7 +1103,7 @@ impl App {
       writing,
       PagePress {
         press,
-        key,
+        way,
         rows: &rows,
         appearance,
         room,
@@ -1615,12 +1435,23 @@ impl App {
       View::Page(writing) => writing.list_position,
       View::List(_) => return Ok(Update::None),
     };
+
+    self.return_to_list(position)
+  }
+
+  fn return_to_list(&mut self, position: ListPosition) -> Result<Update, Never> {
     let Ok(edits) = self.edits();
     let Ok(answer) = edits.confirm_close();
 
     match answer {
       ActionOutcome::Stay => Ok(Update::Redraw),
-      ActionOutcome::Close => self.show_list(position),
+      ActionOutcome::Close => match self.drafts.discard() {
+        Ok(()) => self.show_list(position),
+        Err(fault) => {
+          let Ok(()) = recovery::report("Could not discard recovery copy", &fault);
+          Ok(Update::Redraw)
+        }
+      },
     }
   }
 
@@ -1629,12 +1460,7 @@ impl App {
     let Ok(mut list) = List::of(&self.folder, left.as_deref());
     let Ok(last) = list.last();
 
-    match list.selected {
-      0 => list.selected = position.selected.min(last),
-      1.. => {}
-    }
-
-    list.first = position.first.min(list.selected).max(1);
+    let Ok(()) = list.navigation.restore(position, last);
     self.view = View::List(list);
 
     Ok(Update::Redraw)
@@ -1750,7 +1576,7 @@ fn parse_caret<'a>((at, name): (&str, &'a str)) -> Result<Option<(u32, &'a str)>
 }
 
 fn list_location(list: &List) -> Result<Option<Vec<String>>, Never> {
-  let Ok(note) = list.note(list.selected);
+  let Ok(note) = list.note(list.navigation.position.selected);
 
   match note {
     Some(selected) => {
@@ -1763,6 +1589,7 @@ fn list_location(list: &List) -> Result<Option<Vec<String>>, Never> {
 }
 
 enum NotePath {
+  Original(String),
   Draft,
   Missing,
   At { at: String, title: String },
@@ -1781,8 +1608,14 @@ fn path_note(page: &OpenNote, path: &Path) -> Result<NotePath, Never> {
     Some(at) => at,
     None => return Ok(NotePath::Missing),
   };
-  let Ok(text) = page.area.text();
-  let Ok(title) = folder::title(text);
+  let title = match page.edits {
+    Edits::Saved => {
+      let Ok(text) = page.area.text();
+      let Ok(title) = folder::title(text);
+      title
+    }
+    Edits::Unsaved => return Ok(NotePath::Original(at)),
+  };
 
   Ok(NotePath::At { at, title })
 }
@@ -1981,15 +1814,25 @@ impl Responder for App {
     press: KeyPress,
     room: Size<u32>,
   ) -> Result<Update, Never> {
-    match (press.key, press.kind) {
-      (Keysym::Escape, KeyPressKind::Repeated) => return Ok(Update::None),
-      _ => {}
-    }
+    self.physical_key_pressed(
+      PhysicalKeyPress {
+        code: 0,
+        depressed_modifiers: press.modifiers,
+        translated: press,
+      },
+      room,
+    )
+  }
 
+  fn physical_key_pressed(
+    &mut self,
+    press: PhysicalKeyPress,
+    room: Size<u32>,
+  ) -> Result<Update, Never> {
     let Ok(screen) = self.screen();
 
     match screen {
-      Screen::List => self.list_key(press.key, room),
+      Screen::List => self.list_key(press, room),
       Screen::Page => self.page_key(press, room),
     }
   }
@@ -2064,7 +1907,6 @@ impl OpenNote {
     match (self.at.as_ref(), text.trim().is_empty()) {
       (None, true) => {
         self.edits = Edits::Saved;
-
         return Ok(());
       }
       (None, false) | (Some(_), _) => {}
@@ -2106,7 +1948,6 @@ impl OpenNote {
     self.at = Some(at);
     self.known = known;
     self.edits = Edits::Saved;
-
     Ok(())
   }
 
@@ -2157,13 +1998,12 @@ impl List {
       None => 0,
     };
 
+    let Ok(position) = ListPosition::initialize(&selected, None);
+    let Ok(navigation) = Navigation::at(position.state);
     Ok(List {
       folder: folder.to_path_buf(),
       notes,
-      selected,
-      first: 1,
-      prompt: Prompt::None,
-      pressed: None,
+      navigation,
     })
   }
 
@@ -2180,58 +2020,22 @@ impl List {
     })
   }
 
-  fn meant(&mut self, meant: Meaning, shown: Visible) -> Result<Choice, Never> {
-    match self.prompt {
-      Prompt::Delete => self.delete_key(meant),
-      Prompt::None => self.list_command(meant, shown),
-    }
-  }
+  fn advance(&mut self, input: ListInput, shown: Visible) -> Result<Choice, Never> {
+    let Ok(last) = self.last();
+    let Ok(action) = self.navigation.observe((input, Rows { last, shown }));
 
-  fn list_command(&mut self, meant: Meaning, shown: Visible) -> Result<Choice, Never> {
-    match meant {
-      Meaning::Step(by) => {
-        let Ok(last) = self.last();
-        let Ok(()) = self.stand_on(self.selected.within_limits_add_signed(by).min(last), shown);
-
+    match action {
+      Some(ListAction::Open(row)) => {
+        let Ok(note) = self.note(row);
+        Ok(Choice::Open(note.map(|item| item.path.clone())))
+      }
+      Some(ListAction::Trash(row)) => {
+        let Ok(()) = self.trash(row);
         Ok(Choice::Stay(Update::Redraw))
       }
-      Meaning::Choose => self.choice(Activation::Focused),
-      Meaning::More => self.more_prompt(),
-      Meaning::Close => Ok(Choice::Exit),
-      Meaning::Abandon | Meaning::None | Meaning::Nudge(_) | Meaning::Tab(_) => {
-        Ok(Choice::Stay(Update::None))
-      }
-    }
-  }
-
-  fn more_prompt(&mut self) -> Result<Choice, Never> {
-    let Ok(note) = self.note(self.selected);
-
-    match Prompt::from(note.is_some()) {
-      Prompt::Delete => {
-        self.prompt = Prompt::Delete;
-
-        Ok(Choice::Stay(Update::Redraw))
-      }
-      Prompt::None => Ok(Choice::Stay(Update::None)),
-    }
-  }
-
-  fn delete_key(&mut self, meant: Meaning) -> Result<Choice, Never> {
-    match meant {
-      Meaning::Choose => {
-        let Ok(()) = self.trash();
-
-        Ok(Choice::Stay(Update::Redraw))
-      }
-      Meaning::Close | Meaning::Abandon => {
-        self.prompt = Prompt::None;
-
-        Ok(Choice::Stay(Update::Redraw))
-      }
-      Meaning::Step(_) | Meaning::More | Meaning::None | Meaning::Nudge(_) | Meaning::Tab(_) => {
-        Ok(Choice::Stay(Update::None))
-      }
+      Some(ListAction::Exit) => Ok(Choice::Exit),
+      Some(ListAction::Redraw) => Ok(Choice::Stay(Update::Redraw)),
+      None => Ok(Choice::Stay(Update::None)),
     }
   }
 
@@ -2241,62 +2045,23 @@ impl List {
     shown: Visible,
     room: Size<u32>,
   ) -> Result<Choice, Never> {
-    match event {
-      PointerEvent::Down { at } => self.press_row(at, shown, room),
-      PointerEvent::Up => self.release_row(),
+    let input = match event {
+      PointerEvent::Down { at } => {
+        let Ok(row) = self.row_under(at, shown, room);
+        ListInput::Press(row)
+      }
+      PointerEvent::Up => ListInput::Release,
       PointerEvent::Scrolled { by } => {
         let Ok(step) = toward_zero_i32(by.signum());
-
-        self.scroll_rows(step, shown)
+        ListInput::Scroll(step)
       }
-      PointerEvent::Cancelled | PointerEvent::Left => {
-        self.pressed = None;
-
-        Ok(Choice::Stay(Update::None))
+      PointerEvent::Cancelled | PointerEvent::Left => ListInput::Interrupted,
+      PointerEvent::Moved { .. } | PointerEvent::Pinched { .. } => {
+        return Ok(Choice::Stay(Update::None));
       }
-      PointerEvent::Moved { .. } | PointerEvent::Pinched { .. } => Ok(Choice::Stay(Update::None)),
-    }
-  }
+    };
 
-  fn press_row(
-    &mut self,
-    at: (f64, f64),
-    shown: Visible,
-    room: Size<u32>,
-  ) -> Result<Choice, Never> {
-    let Ok(row) = self.row_under(at, shown, room);
-
-    self.pressed = row;
-
-    match row {
-      Some(row_2) => {
-        self.prompt = Prompt::None;
-        let Ok(()) = self.stand_on(row_2, shown);
-
-        Ok(Choice::Stay(Update::Redraw))
-      }
-      None => Ok(Choice::Stay(Update::None)),
-    }
-  }
-
-  fn release_row(&mut self) -> Result<Choice, Never> {
-    let pressed = self.pressed.take();
-
-    self.choice(Activation::At(pressed))
-  }
-
-  fn scroll_rows(&mut self, step: i32, shown: Visible) -> Result<Choice, Never> {
-    let Ok(last) = self.last();
-
-    match last {
-      0 => Ok(Choice::Stay(Update::None)),
-      1.. => {
-        let row = self.selected.within_limits_add_signed(step).clamp(1, last);
-        let Ok(()) = self.stand_on(row, shown);
-
-        Ok(Choice::Stay(Update::Redraw))
-      }
-    }
+    self.advance(input, shown)
   }
 
   fn row_under(
@@ -2310,7 +2075,7 @@ impl List {
       Some(into) => into.within_limits_divide(ROW),
       None => return Ok(None),
     };
-    let row = self.first.within_limits_add(slot);
+    let row = self.navigation.position.first.within_limits_add(slot);
     let Ok(last) = self.last();
     let Ok(width) = fitted::<_, i32>(room.width);
     let Ok(header) = strip::window_area(width);
@@ -2326,42 +2091,8 @@ impl List {
     )
   }
 
-  fn stand_on(&mut self, row: u32, shown: Visible) -> Result<(), Never> {
-    let Visible(shown_2) = shown;
-
-    self.selected = row;
-
-    self.first = match (
-      row.max(1).cmp(&self.first),
-      row.cmp(&self.first.within_limits_add(shown_2)),
-    ) {
-      (Ordering::Less, _) => row.max(1),
-      (_, Ordering::Equal | Ordering::Greater) => {
-        row.within_limits_add(1).within_limits_subtract(shown_2)
-      }
-      (_, Ordering::Less) => self.first,
-    };
-
-    Ok(())
-  }
-
-  fn choice(&self, activation: Activation<Option<u32>>) -> Result<Choice, Never> {
-    let Ok(selected_row) = activation.resolve(
-      || Some(self.selected),
-      |pressed| pressed.reject(|row| *row != self.selected),
-    );
-    let row = match selected_row {
-      Some(row) => row,
-      None => return Ok(Choice::Stay(Update::None)),
-    };
-
+  fn trash(&mut self, row: u32) -> Result<(), Never> {
     let Ok(note) = self.note(row);
-
-    Ok(Choice::Open(note.map(|note_2| note_2.path.clone())))
-  }
-
-  fn trash(&mut self) -> Result<(), Never> {
-    let Ok(note) = self.note(self.selected);
 
     let at = match note {
       Some(note_2) => &note_2.path,
@@ -2379,14 +2110,10 @@ impl List {
       }
     }
 
-    let Ok(listed) = List::of(&self.folder, None);
+    let Ok(mut listed) = List::of(&self.folder, None);
     let Ok(last) = listed.last();
-
-    *self = List {
-      selected: self.selected.min(last),
-      first: self.first.min(last).max(1),
-      ..listed
-    };
+    let Ok(()) = listed.navigation.restore(self.navigation.position, last);
+    *self = listed;
 
     Ok(())
   }
@@ -2397,6 +2124,8 @@ mod navigation_tests {
   use super::*;
   use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
   use console_core_color::palette::PaletteError;
+  use console_core_state_machine::portable::Effect;
+  use console_panel_user_interface::ui::surface::Keysym;
 
   const ROOM: Size<u32> = Size {
     width: 960,
@@ -2409,7 +2138,12 @@ mod navigation_tests {
       "../../../../files/usr/local/lib/console/palette.sh"
     ));
     let wearing = Wearing::out_of(&palette)?;
+    let Ok(controls) = drawing::Controls::configured()
+      .run(&mut console_panel_user_interface::keys::application::Registry::default());
+    let Ok(drafts) = window::Recovery::under(&folder);
     Ok(App {
+      drafts,
+      controls,
       folder,
       wearing,
       appearance,
@@ -2419,6 +2153,50 @@ mod navigation_tests {
       keyboard: |_| Ok(()),
       view,
     })
+  }
+
+  #[test]
+  fn list_input_keeps_the_delete_highlight_on_the_confirmed_row() {
+    let notes = ["One", "Two"]
+      .into_iter()
+      .map(|title| Note {
+        title: title.to_owned(),
+        opening: String::new(),
+        path: PathBuf::from(title),
+      })
+      .collect();
+    let Ok(navigation) = Navigation::at(ListPosition {
+      selected: 1,
+      first: 1,
+    });
+    let mut list = List {
+      folder: PathBuf::new(),
+      notes,
+      navigation,
+    };
+    let Ok(visible) = shown(ROOM);
+    let redraw = Choice::Stay(Update::Redraw);
+    assert_eq!(
+      list.advance(ListInput::Key(Meaning::More), visible),
+      Ok(redraw.clone())
+    );
+    let wheel = PointerEvent::Scrolled { by: 1.0 };
+    assert_eq!(
+      list.pointed(wheel, visible, ROOM),
+      Ok(Choice::Stay(Update::None))
+    );
+    assert!(matches!(row_tone(1, &list), Ok(RowTone::Destructive)));
+    assert!(matches!(row_tone(2, &list), Ok(RowTone::Normal)));
+    assert_eq!(
+      list.advance(ListInput::Key(Meaning::Close), visible),
+      Ok(redraw.clone())
+    );
+    assert_eq!(list.pointed(wheel, visible, ROOM), Ok(redraw));
+    assert!(matches!(row_tone(2, &list), Ok(RowTone::Focused)));
+    assert_eq!(
+      list.advance(ListInput::Key(Meaning::Choose), visible),
+      Ok(Choice::Open(Some(PathBuf::from("Two"))))
+    );
   }
 
   #[test]
@@ -2463,6 +2241,158 @@ mod navigation_tests {
     let path = blocked.display().to_string();
     assert!(body.starts_with(&path));
     assert_eq!(arguments.next(), None);
+    Ok(())
+  }
+
+  fn recovery_root()
+  -> Result<console_core_atomic_writes::filesystem::TemporaryPath, Box<dyn std::error::Error>> {
+    let path = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("notes-recovery"),
+    )?;
+    let Ok(folder) =
+      console_core_atomic_writes::filesystem::TemporaryPath::directory(path, |_, fault| {
+        console_core_logging::warn!("cleaning up recovery test: {fault}")
+      });
+    Ok(folder)
+  }
+
+  fn checkpoint(app: &mut App) -> io::Result<()> {
+    let Ok(snapshot) = app.snapshot();
+    app.drafts.update(snapshot)?;
+    app.drafts.flush()?;
+    Ok(())
+  }
+
+  #[test]
+  fn untitled_draft_survives_review_and_another_crash_until_autosave()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let root = recovery_root()?;
+    checkpoint_untitled(&root)?;
+    review_and_move_caret(&root)?;
+    autosave_reopened(&root)?;
+    check_retired(&root)?;
+    Ok(())
+  }
+
+  #[test]
+  fn review_reopens_only_the_matching_source_and_discard_does_not_save_or_resurrect_it()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let root = recovery_root()?;
+    let original = root.join("Base.md");
+    checkpoint_source(&root, &original)?;
+    review_and_revise(&root, &original)?;
+    discard_diverged(&root)?;
+    verify_discard(&root, &original)
+  }
+
+  fn verify_discard(root: &Path, original: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    check_retired(root)?;
+    let revised = LocalFiles::run(read_text(original))?;
+    assert_eq!(revised, "# Revised\n");
+    Ok(())
+  }
+
+  fn checkpoint_untitled(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = listed_app(root)?;
+    let Ok(_) = app.open(None);
+    app.folder = root.join("blocked");
+    LocalFiles::run(console_core_atomic_writes::whole(&app.folder, b"file"))?;
+    let Ok(()) = type_keys(&mut app);
+    checkpoint(&mut app)?;
+    assert_eq!(app.edits(), Ok(Edits::Unsaved));
+
+    Ok(())
+  }
+
+  fn review_and_move_caret(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut first = listed_app(root)?;
+    let deferred = first.offer(|_| Ok(window::Review::Later))?;
+    assert_eq!(deferred, None);
+    let reopened = first.offer(|_| Ok(window::Review::Open))?;
+    assert_eq!(reopened, Some(()));
+    let Ok(_) = first.key_pressed(Keysym::Left, ROOM);
+    checkpoint(&mut first)?;
+
+    Ok(())
+  }
+
+  fn autosave_reopened(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut second = listed_app(root)?;
+    let reopened = second.offer(|_| Ok(window::Review::Open))?;
+    assert_eq!(reopened, Some(()));
+
+    check_reopened(&second)?;
+    let Ok(_) = second.key_pressed(Keysym::a, ROOM);
+    assert_eq!(second.edits(), Ok(Edits::Saved));
+    checkpoint(&mut second)?;
+    let saved = LocalFiles::run(read_text(&root.join("aba.md")))?;
+    assert_eq!(saved, "# aba\n\nc\n");
+    Ok(())
+  }
+
+  fn check_reopened(second: &App) -> Result<(), Box<dyn std::error::Error>> {
+    let note = match &second.view {
+      View::Page(page) => page,
+      View::List(_) => return Err(Box::<dyn std::error::Error>::from("missing recovered page")),
+    };
+
+    assert_eq!(note.edits, Edits::Unsaved);
+    assert_eq!(note.area.caret(), Ok(2));
+    assert_eq!(note.area.text(), Ok("ab\nc"));
+    assert_eq!(note.at, None);
+    Ok(())
+  }
+
+  fn checkpoint_source(root: &Path, original: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    LocalFiles::run(console_core_atomic_writes::whole(original, b"# Base\n"))?;
+    let mut app = listed_app(root)?;
+    let Ok(_) = app.open(Some(original.to_owned()));
+
+    let note = match &mut app.view {
+      View::Page(page) => page,
+      View::List(_) => return Err(Box::<dyn std::error::Error>::from("missing source page")),
+    };
+
+    let Ok(area) = TextArea::holding("Sensitive title\nbody");
+    note.area = area;
+    let Ok(()) = note.unkept(&"denied");
+    let Ok(arguments) = app.location();
+    assert!(
+      !arguments
+        .into_iter()
+        .flatten()
+        .any(|arg| arg.contains("Sensitive"))
+    );
+    checkpoint(&mut app)?;
+
+    Ok(())
+  }
+
+  fn review_and_revise(root: &Path, original: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = listed_app(root)?;
+    app.offer(|_| Ok(window::Review::Open))?;
+    assert!(matches!(&app.view, View::Page(note) if note.at.as_deref() == Some(original)));
+    let unchanged = LocalFiles::run(read_text(original))?;
+    assert_eq!(unchanged, "# Base\n");
+    drop(app);
+    LocalFiles::run(console_core_atomic_writes::whole(original, b"# Revised\n"))?;
+    Ok(())
+  }
+
+  fn discard_diverged(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = listed_app(root)?;
+    app.offer(|_| Ok(window::Review::Open))?;
+    assert!(matches!(&app.view, View::Page(note) if note.at.is_none()));
+    assert_eq!(app.page_text(), Ok(Some("Sensitive title\nbody")));
+    app.drafts.discard()?;
+
+    Ok(())
+  }
+
+  fn check_retired(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut other = listed_app(root)?;
+    let retired = other.offer(|_| Ok(window::Review::Open))?;
+    assert_eq!(retired, None);
     Ok(())
   }
 
@@ -2777,7 +2707,8 @@ mod navigation_tests {
 
     match &app.view {
       View::List(list) => {
-        assert_eq!((list.first, list.selected), (3, 5));
+        let position = list.navigation.position;
+        assert_eq!((position.first, position.selected), (3, 5));
 
         Ok(())
       }
@@ -3044,9 +2975,9 @@ fn toolbar_areas(header: Area, close: Area, leading_width: i32) -> Result<(Area,
     .within_limits_subtract(strip::GAP)
     .max(header.origin.x);
   let free = right.within_limits_subtract(header.origin.x);
-  let reserved = leading_width.min(free.within_limits_divide(2));
+  let minimum = leading_width.min(free.within_limits_divide(2));
   let width = free
-    .within_limits_subtract(reserved)
+    .within_limits_subtract(minimum)
     .within_limits_subtract(strip::GAP)
     .clamp(0, COMMAND_WIDTH);
 
@@ -3078,8 +3009,10 @@ fn toolbar_areas(header: Area, close: Area, leading_width: i32) -> Result<(Area,
 impl App {
   fn controls(&self, room: Size<u32>) -> Result<Canvas<Control>, Never> {
     let focus = match &self.view {
-      View::List(List { selected: 0, .. }) => Some(Control::Note(NoteCommand::NewNote)),
-      View::List(_) | View::Page(_) => None,
+      View::List(list) => {
+        (list.navigation.position.selected == 0).then_some(Control::Note(NoteCommand::NewNote))
+      }
+      View::Page(_) => None,
     };
     let Ok(mut canvas) = window_canvas(room, &self.wearing, focus);
     let Ok(width) = fitted::<_, i32>(room.width);
@@ -3274,7 +3207,7 @@ fn list_shapes(list: &List, wearing: &Wearing, room: Size<u32>) -> Result<Vec<Sh
   let Ok(Visible(shown)) = shown(room);
   let Ok(last) = list.last();
 
-  for (slot, row) in (0..shown).zip(list.first..=last) {
+  for (slot, row) in (0..shown).zip(list.navigation.position.first..=last) {
     let Ok(area) = row_area(header, slot);
     let Ok(()) = note_row(&mut canvas, list, row, area, wearing);
   }
@@ -3283,11 +3216,14 @@ fn list_shapes(list: &List, wearing: &Wearing, room: Size<u32>) -> Result<Vec<Sh
 }
 
 fn row_tone(row: u32, list: &List) -> Result<RowTone, Never> {
-  Ok(match ((row == list.selected).then_some(()), list.prompt) {
-    (Some(()), Prompt::None) => RowTone::Focused,
-    (Some(()), Prompt::Delete) => RowTone::Destructive,
-    (None, _) => RowTone::Normal,
-  })
+  let navigation = list.navigation;
+  Ok(
+    match (row == navigation.position.selected, navigation.mode) {
+      (true, Mode::Browsing | Mode::Pressed(_)) => RowTone::Focused,
+      (true, Mode::Confirming(_)) => RowTone::Destructive,
+      (false, _) => RowTone::Normal,
+    },
+  )
 }
 
 fn row_words(tone: RowTone, note: &Note) -> Result<(String, &str), Never> {

@@ -21,14 +21,6 @@ use crate::{Error, Result};
         reason = "Common SVG imports are consumed by the selected family emitters."
     )
 )]
-use base64::Engine as _;
-#[cfg_attr(
-    not(feature = "all-diagrams"),
-    allow(
-        unused_imports,
-        reason = "Common SVG imports are consumed by the selected family emitters."
-    )
-)]
 use indexmap::IndexMap;
 use merman_model::OperationPhase;
 use std::fmt::Write as _;

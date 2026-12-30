@@ -138,16 +138,25 @@ fn arguments(action: &Action) -> Result<Vec<String>, Never> {
       ],
     ),
     Action::Introduce { address, pin: None } => (Bluetooth::Introduce, vec![address.to_string()]),
-    Action::Once(Once::Power(Power::On)) => (Bluetooth::On, Vec::new()),
-    Action::Once(Once::Power(Power::Off)) => (Bluetooth::Off, Vec::new()),
-    Action::Once(Once::Connect(address)) => (Bluetooth::Connect, vec![address.to_string()]),
-    Action::Once(Once::Disconnect(address)) => (Bluetooth::Disconnect, vec![address.to_string()]),
-    Action::Once(Once::Forget(address)) => (Bluetooth::Forget, vec![address.to_string()]),
+    Action::Once(once) => {
+      let Ok(parts) = once_arguments(once);
+      parts
+    }
   };
 
   let Ok(word) = subcommand.word();
 
   Ok(std::iter::once(word.to_string()).chain(rest).collect())
+}
+
+fn once_arguments(once: &Once) -> Result<(Bluetooth, Vec<String>), Never> {
+  Ok(match once {
+    Once::Power(Power::On) => (Bluetooth::On, Vec::new()),
+    Once::Power(Power::Off) => (Bluetooth::Off, Vec::new()),
+    Once::Connect(address) => (Bluetooth::Connect, vec![address.to_string()]),
+    Once::Disconnect(address) => (Bluetooth::Disconnect, vec![address.to_string()]),
+    Once::Forget(address) => (Bluetooth::Forget, vec![address.to_string()]),
+  })
 }
 
 pub fn read(words: &[String]) -> Result<Action, ValidationError> {
@@ -156,27 +165,30 @@ pub fn read(words: &[String]) -> Result<Action, ValidationError> {
   let required = line.require_subcommand();
   let subcommand = required?;
 
+  parse_action(subcommand, &line)
+}
+
+fn parse_action(
+  subcommand: Bluetooth,
+  line: &CommandLine<Bluetooth>,
+) -> Result<Action, ValidationError> {
   match subcommand {
-    Bluetooth::On => alone(&line, Action::Once(Once::Power(Power::On))),
-    Bluetooth::Off => alone(&line, Action::Once(Once::Power(Power::Off))),
-    Bluetooth::Search => alone(&line, Action::Search),
-    Bluetooth::Introduce => introduced(&line),
-    Bluetooth::Connect => {
-      let address = about(&line)?;
-
-      Ok(Action::Once(Once::Connect(address)))
-    }
-    Bluetooth::Disconnect => {
-      let address = about(&line)?;
-
-      Ok(Action::Once(Once::Disconnect(address)))
-    }
-    Bluetooth::Forget => {
-      let address = about(&line)?;
-
-      Ok(Action::Once(Once::Forget(address)))
-    }
+    Bluetooth::Introduce => introduced(line),
+    Bluetooth::Connect => target(line, Once::Connect),
+    Bluetooth::Disconnect => target(line, Once::Disconnect),
+    Bluetooth::Forget => target(line, Once::Forget),
+    Bluetooth::On => alone(line, Action::Once(Once::Power(Power::On))),
+    Bluetooth::Off => alone(line, Action::Once(Once::Power(Power::Off))),
+    Bluetooth::Search => alone(line, Action::Search),
   }
+}
+
+fn target(
+  line: &CommandLine<Bluetooth>,
+  action: fn(Address) -> Once,
+) -> Result<Action, ValidationError> {
+  let address = about(line)?;
+  Ok(Action::Once(action(address)))
 }
 
 fn unpinned(line: &CommandLine<Bluetooth>) -> Result<(), ValidationError> {

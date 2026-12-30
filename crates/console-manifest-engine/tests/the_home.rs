@@ -68,16 +68,16 @@ fn nobody_asks_a_toolkit_where_a_person_lives_either() -> Result<(), Failure> {
 fn the_crate_that_answers_still_carries_the_absence() -> Result<(), Failure> {
   let said = read("crates/console-core-places/src/lib.rs")?;
 
-  assert!(
-    [
-      "impl Effect<Option<PathBuf>, Never, LocationService>",
-      "let Ok(configured) = locations.variable(HOME);",
-      "Ok(configured.map(PathBuf::from))"
-    ]
-    .iter()
-    .all(|part| said.contains(part)),
-    "an absent home is no longer absent, and /root is back within reach"
-  );
+  for part in [
+    "impl Effect<Option<PathBuf>, Never, LocationService>",
+    "let Ok(configured) = locations.variable(HOME);",
+    "Ok(configured.map(PathBuf::from))",
+  ] {
+    assert!(
+      said.contains(part),
+      "missing {part:?}: an absent home is no longer absent, and /root is back within reach"
+    );
+  }
 
   Ok(())
 }

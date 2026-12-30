@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_core_external_programs::Program;
 use console_core_internal_programs::UpdateAuthentication;
@@ -115,7 +115,10 @@ impl Order {
         _ => return Err(UpdateError::from(INVALID)),
       },
       UpdateAuthentication::Password => {
-        let valid = (1..=511).contains(&secret.len()) && !secret.contains(['\0', '\n']);
+        let valid = match secret.len() {
+          1..=511 => !secret.contains(['\0', '\n']),
+          _ => false,
+        };
         let () = valid.then_some(()).ok_or(INVALID)?;
       }
     }
@@ -316,7 +319,14 @@ fn pam_service(method: UpdateAuthentication) -> Result<&'static str, UpdateError
   let attributes = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::link_metadata(Path::new(config)),
   )?;
-  let trusted = attributes.is_file() && attributes.uid() == 0 && attributes.mode() & 0o022 == 0;
+  let trusted = matches!(
+    (
+      attributes.is_file(),
+      attributes.uid(),
+      attributes.mode() & 0o022
+    ),
+    (true, 0, 0)
+  );
   trusted
     .then_some(service)
     .ok_or_else(|| UpdateError::from("update approval requires a root-owned PAM service"))
@@ -513,14 +523,14 @@ fn validate(hash: &str) -> Result<(), UpdateError> {
 
   match parts.as_slice() {
     ["", "y", settings, salt, checksum] => {
-      let valid = (1..=8).contains(&settings.len())
-        && salt.len() == 22
-        && checksum.len() == 43
-        && [settings, salt, checksum].iter().all(|part| {
+      let valid = match (settings.len(), salt.len(), checksum.len()) {
+        (1..=8, 22, 43) => [settings, salt, checksum].iter().all(|part| {
           part
             .bytes()
             .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'/'))
-        });
+        }),
+        _ => false,
+      };
 
       match Validation::from(valid) {
         Validation::Accepted => return Ok(()),

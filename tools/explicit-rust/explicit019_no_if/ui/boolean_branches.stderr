@@ -1,0 +1,202 @@
+error: `bool::then_some` hides a branch behind a boolean
+  --> $DIR/boolean_branches.rs:13:10
+   |
+LL |         .then_some(())
+   |          ^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+   = note: `#[deny(explicit019_no_if)]` on by default
+
+error: a comparison reduces the decision to a boolean
+  --> $DIR/boolean_branches.rs:12:11
+   |
+LL |     (home != work)
+   |           ^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: this two-arm match reduces `Ordering` to a boolean decision
+  --> $DIR/boolean_branches.rs:19:5
+   |
+LL | /     match home.cmp(&work) {
+LL | |         Ordering::Equal => Err(Error::InvalidData),
+LL | |         Ordering::Less | Ordering::Greater => Ok(()),
+LL | |     }
+   | |_____^
+   |
+   = help: decode a kind and match its variants, use a keyed lookup for data, or name the three distinct outcomes
+
+error: `bool::then` hides a branch behind a boolean
+  --> $DIR/boolean_branches.rs:26:19
+   |
+LL |     let _ = ready.then(|| println!("start"));
+   |                   ^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: `bool::then_some` hides a branch behind a boolean
+  --> $DIR/boolean_branches.rs:27:19
+   |
+LL |     let _ = ready.then_some(42);
+   |                   ^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: `bool::ok_or` hides a branch behind a boolean
+  --> $DIR/boolean_branches.rs:28:19
+   |
+LL |     let _ = ready.ok_or(Error::InvalidData);
+   |                   ^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: `bool::ok_or_else` hides a branch behind a boolean
+  --> $DIR/boolean_branches.rs:29:19
+   |
+LL |     let _ = ready.ok_or_else(|| Error::InvalidData);
+   |                   ^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: `bool::then` hides a branch behind a boolean
+  --> $DIR/boolean_branches.rs:30:13
+   |
+LL |     let _ = bool::then(*ready, || 42);
+   |             ^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: `bool::then_some` hides a branch behind a boolean
+  --> $DIR/boolean_branches.rs:31:19
+   |
+LL |     let convert = core::primitive::bool::then_some::<u8>;
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: `bool::ok_or` hides a branch behind a boolean
+  --> $DIR/boolean_branches.rs:34:13
+   |
+LL |     let _ = Flag::ok_or(*ready, Error::InvalidData);
+   |             ^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a boolean query hides the current state
+  --> $DIR/boolean_branches.rs:35:13
+   |
+LL |     assert!(ready.then_some(42).is_some());
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: `bool::then_some` hides a branch behind a boolean
+  --> $DIR/boolean_branches.rs:35:19
+   |
+LL |     assert!(ready.then_some(42).is_some());
+   |                   ^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: `bool::then_some` hides a branch behind a boolean
+  --> $DIR/boolean_branches.rs:39:31
+   |
+LL |     ($input:expr) => { $input.then_some(1) };
+   |                               ^^^^^^^^^
+...
+LL |     let _ = generated!(true);
+   |             ---------------- in this macro invocation
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+   = note: this error originates in the macro `generated` (in Nightly b$DIRlds, run with -Z macro-backtrace for more info)
+
+error: `if` leaves an outcome implicit: the path not taken has no name here
+  --> $DIR/boolean_branches.rs:59:28
+   |
+LL |     ($condition:expr) => { if $condition { 1 } else { 0 } };
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+LL |     let _ = choose!(ready);
+   |             -------------- in this macro invocation
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+   = note: this error originates in the macro `choose` (in Nightly b$DIRlds, run with -Z macro-backtrace for more info)
+
+error: a match over a boolean needs an enum that names the outcomes
+  --> $DIR/boolean_branches.rs:64:13
+   |
+LL |       let _ = match (ready, input) {
+   |  _____________^
+LL | |         (true, Some(_)) => 1,
+LL | |         _ => 0,
+LL | |     };
+   | |_____^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: a match over a boolean needs an enum that names the outcomes
+  --> $DIR/boolean_branches.rs:68:13
+   |
+LL |       let _ = match input {
+   |  _____________^
+LL | |         Some(false) => 0,
+LL | |         Some(true) | None => 1,
+LL | |     };
+   | |_____^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: converting a boolean cannot recover the original state
+  --> $DIR/boolean_branches.rs:73:32
+   |
+LL |         (flag, Some(value)) => u8::from(flag) + u8::from(value),
+   |                                ^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: converting a boolean cannot recover the original state
+  --> $DIR/boolean_branches.rs:73:49
+   |
+LL |         (flag, Some(value)) => u8::from(flag) + u8::from(value),
+   |                                                 ^^^^^^^^^^^^^^^
+   |
+   = help: ask the owner for its current state and match every variant, or handle the event in its state machine
+
+error: this two-arm match reduces `Ordering` to a boolean decision
+  --> $DIR/boolean_branches.rs:79:5
+   |
+LL | /     match order {
+LL | |         Ordering::Less => 1,
+LL | |         _ => 0,
+LL | |     }
+   | |_____^
+   |
+   = help: decode a kind and match its variants, use a keyed lookup for data, or name the three distinct outcomes
+
+error: repeated arms reduce `Ordering` to a boolean decision
+  --> $DIR/boolean_branches.rs:96:46
+   |
+LL |       rows.iter().find_map(|&(named, command)| match named.cmp(spoken) {
+   |  ______________________________________________^
+LL | |         Ordering::Equal => Some(command),
+LL | |         Ordering::Less => None,
+LL | |         Ordering::Greater => None,
+LL | |     })
+   | |_____^
+   |
+   = help: decode a kind and match its variants, use a keyed lookup for data, or name the three distinct outcomes
+
+error: repeated arms reduce `Ordering` to a boolean decision
+  --> $DIR/boolean_branches.rs:104:5
+   |
+LL | /     match order {
+LL | |         Ordering::Less => 1,
+LL | |         Ordering::Equal => 2,
+LL | |         Ordering::Greater => { 1 }
+LL | |     }
+   | |_____^
+   |
+   = help: decode a kind and match its variants, use a keyed lookup for data, or name the three distinct outcomes
+
+error: aborting due to 21 previous errors
+

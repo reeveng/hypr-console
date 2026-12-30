@@ -65,6 +65,17 @@ impl EffectDependencies for Work {
 pub(super) struct Opening;
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = Panel service"]
+#[doc = "Lifetime = 1 attempt to display a panel"]
+#[doc = "Cost = 1 candidate surface alongside the current panel"]
+#[doc = "Failure = A rejected frame or timeout leaves the visible panel in place."]
+#[doc = "Recovery = Report failure to a stand-in or launch a resident request separately."]
+#[doc = "Late events = Each opening has a private receiver. Visible panels ignore frame replies."]
+#[doc = "Authorize Initialize by panel service -> none"]
+#[doc = "Authorize Toggle by panel requester -> Acquire, Duplicate, Dismiss, Launch"]
+#[doc = "Authorize Started by drawing worker owner -> none"]
+#[doc = "Authorize TimeLeft by monotonic clock -> Wait, Reject"]
+#[doc = "Authorize Frame by drawing receiver -> Replace, Reject"]
 impl SingleEffectMachine for Opening {
   type Input = Option<Owner>;
   type State = State;
@@ -82,38 +93,11 @@ impl SingleEffectMachine for Opening {
   }
 
   fn handle(state: State, request: Request) -> Result<SingleTransition<State, Work>, Never> {
-    let (next_state, effect) = match (state, request) {
-      (State::Visible(None), Request::Toggle(_)) => (state, Some(Work::Acquire)),
-      (State::Visible(Some(Owner::StandIn)), Request::Toggle(_)) => (state, Some(Work::Launch)),
-      (State::Visible(Some(Owner::Resident)), Request::Toggle(None)) => {
-        (state, Some(Work::Duplicate))
-      }
-      (State::Visible(Some(Owner::Resident)), Request::Toggle(Some(Again::Keeps))) => {
-        (state, None)
-      }
-      (State::Visible(Some(Owner::Resident)), Request::Toggle(Some(Again::Closes))) => {
-        (State::Visible(None), Some(Work::Dismiss))
-      }
-      (State::Visible(visible), Request::Started(incoming)) => {
-        (State::Drawing { visible, incoming }, None)
-      }
-      (
-        State::Drawing { visible, incoming },
-        Request::TimeLeft(Duration::ZERO) | Request::Frame(Err(DrawingError::Timeout)),
-      ) => reject(visible, incoming, DrawingError::Timeout)?,
-      (State::Drawing { .. }, Request::TimeLeft(remaining)) => {
-        (state, Some(Work::Wait(remaining)))
-      }
-      (State::Drawing { .. }, Request::Frame(Err(DrawingError::Discarded))) => (state, None),
-      (State::Drawing { incoming, .. }, Request::Frame(Ok(()))) => {
-        (State::Visible(Some(incoming)), Some(Work::Replace))
-      }
-      (State::Drawing { visible, incoming }, Request::Frame(Err(fault))) => {
-        reject(visible, incoming, fault)?
-      }
-      (State::Visible(_), Request::TimeLeft(_) | Request::Frame(_))
-      | (State::Drawing { .. }, Request::Toggle(_) | Request::Started(_)) => (state, None),
+    let Ok((next_state, effect)) = match state {
+      State::Visible(visible) => when_visible(visible, request),
+      State::Drawing { visible, incoming } => when_drawing(visible, incoming, request),
     };
+
     Ok(SingleTransition {
       state: next_state,
       effect,
@@ -121,11 +105,54 @@ impl SingleEffectMachine for Opening {
   }
 }
 
-fn reject(
+type Decision = Result<(State, Option<Work>), Never>;
+
+fn when_visible(visible: Option<Owner>, request: Request) -> Decision {
+  let state = State::Visible(visible);
+
+  match request {
+    Request::Toggle(again) => toggle(visible, again),
+    Request::Started(incoming) => Ok((State::Drawing { visible, incoming }, None)),
+    Request::TimeLeft(_) | Request::Frame(_) => Ok((state, None)),
+  }
+}
+
+fn toggle(visible: Option<Owner>, again: Option<Again>) -> Decision {
+  let state = State::Visible(visible);
+
+  Ok(match (visible, again) {
+    (None, _) => (state, Some(Work::Acquire)),
+    (Some(Owner::StandIn), _) => (state, Some(Work::Launch)),
+    (Some(Owner::Resident), None) => (state, Some(Work::Duplicate)),
+    (Some(Owner::Resident), Some(Again::Keeps)) => (state, None),
+    (Some(Owner::Resident), Some(Again::Closes)) => (State::Visible(None), Some(Work::Dismiss)),
+  })
+}
+
+fn when_drawing(visible: Option<Owner>, incoming: Owner, request: Request) -> Decision {
+  let state = State::Drawing { visible, incoming };
+
+  match request {
+    Request::TimeLeft(Duration::ZERO) => reject(visible, incoming, DrawingError::Timeout),
+    Request::TimeLeft(remaining) => Ok((state, Some(Work::Wait(remaining)))),
+    Request::Frame(frame) => after_frame(visible, incoming, frame),
+    Request::Toggle(_) | Request::Started(_) => Ok((state, None)),
+  }
+}
+
+fn after_frame(
   visible: Option<Owner>,
   incoming: Owner,
-  fault: DrawingError,
-) -> Result<(State, Option<Work>), Never> {
+  frame: Result<(), DrawingError>,
+) -> Decision {
+  match frame {
+    Err(DrawingError::Discarded) => Ok((State::Drawing { visible, incoming }, None)),
+    Ok(()) => Ok((State::Visible(Some(incoming)), Some(Work::Replace))),
+    Err(fault) => reject(visible, incoming, fault),
+  }
+}
+
+fn reject(visible: Option<Owner>, incoming: Owner, fault: DrawingError) -> Decision {
   let recovery = match incoming {
     Owner::Resident => Recovery::Launch,
     Owner::StandIn => Recovery::Report,

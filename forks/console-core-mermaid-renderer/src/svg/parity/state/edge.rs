@@ -617,8 +617,8 @@ fn write_state_edge_path(
     let geometry = state_edge_prepare_geometry(ctx, le, arrow_type_end, origin_x, origin_y);
     let hopped_d = ctx.elk_line_hop_paths.get(edge_id).map(String::as_str);
     let rendered_d = hopped_d.unwrap_or(geometry.rendered_d.as_str());
-    let data_points = base64::engine::general_purpose::STANDARD
-        .encode(serde_json::to_vec(&geometry.data_points).unwrap_or_default());
+    let json = serde_json::to_vec(&geometry.data_points)?;
+    let Ok(data_points) = console_core_bytes::base64::encode(json);
     let mut original_style = String::new();
 
     if state_data_look(ctx) == "neo"

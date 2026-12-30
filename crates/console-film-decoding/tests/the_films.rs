@@ -67,6 +67,51 @@ fn middle_of(bitmap: &Bitmap) -> Result<Colour, Box<dyn Error>> {
   })
 }
 
+#[cfg(feature = "soundtrack")]
+#[test]
+fn a_soundtrack_cursor_cannot_read_the_picture_track_or_change_another_cursor()
+-> Result<(), Box<dyn Error>> {
+  use console_core_audio_decoding::core::errors::Error as AudioError;
+  use console_core_audio_decoding::core::units::Time;
+  use console_core_audio_decoding::soundtrack::{Cursor, Soundtrack};
+
+  let silent = film("with-subtitles.av1.mkv")?;
+  assert!(silent.select(Time::default())?.is_none());
+  assert!(matches!(
+    silent.packet(Cursor {
+      track: 0,
+      sample: 0
+    }),
+    Err(AudioError::DecodeError(_))
+  ));
+
+  let movie = film("red-then-blue.vp9.webm")?;
+  let beginning = movie.select(Time::default())?.ok_or("no audio track")?;
+  let middle = movie
+    .select(Time::from(1u32))?
+    .ok_or("seek lost the track")?;
+  assert_eq!(beginning.track.id, middle.track.id);
+  assert_eq!(beginning.first_sample, 0);
+  assert!(middle.first_sample > 0);
+  let first = Cursor {
+    track: beginning.track.id,
+    sample: beginning.first_sample,
+  };
+  let second = Cursor {
+    sample: middle.first_sample,
+    ..first
+  };
+  let Ok(at) = movie.packet(second)?.ts();
+  assert!(at > 0);
+  assert_eq!(movie.packet(first)?.ts(), Ok(0));
+  assert!(matches!(
+    movie.packet(Cursor { sample: u32::MAX, ..first }),
+    Err(AudioError::IoError(fault)) if fault.kind() == std::io::ErrorKind::UnexpectedEof
+  ));
+  assert_eq!(movie.packet(second)?.ts(), Ok(at));
+  Ok(())
+}
+
 #[test]
 fn every_codec_says_how_long_how_big_and_whether_it_sounds() -> Result<(), Box<dyn Error>> {
   for (named, sound) in EVERY_CODEC {

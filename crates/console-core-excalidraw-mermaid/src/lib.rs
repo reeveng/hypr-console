@@ -62,6 +62,15 @@ impl EffectDependencies for Work {
 }
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = One conversion driver owns the input, renderer and operation control."]
+#[doc = "Lifetime = 1 conversion through layout and optional picture rendering"]
+#[doc = "Cost = 2 compute requests at most per fresh conversion"]
+#[doc = "Failure = The provider error becomes the terminal conversion result."]
+#[doc = "Recovery = Resume only the pending stage for the same source."]
+#[doc = "Late events = Replies for another stage or a finished conversion have no effect."]
+#[doc = "Authorize Initialize by conversion caller -> Place, Render"]
+#[doc = "Authorize Layout by layout provider -> Render"]
+#[doc = "Authorize Picture by picture renderer -> none"]
 impl SingleEffectMachine for Conversion {
   type Input = ();
   type State = Stage;

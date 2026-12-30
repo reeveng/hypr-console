@@ -139,6 +139,11 @@ fn main() -> ExitCode {
     }
   };
 
+  let Ok(exit) = confirm((asks, does));
+  exit
+}
+
+fn confirm((asks, does): (String, String)) -> Result<ExitCode, Never> {
   let (confirmed, chose) = std::sync::mpsc::sync_channel(1);
 
   let build = move || {
@@ -163,8 +168,8 @@ fn main() -> ExitCode {
 
   let Ok(()) = surface::show(build, WIDE, None);
 
-  match chose.try_iter().next() {
+  Ok(match chose.try_iter().next() {
     Some(exit) => exit,
     None => ExitCode::FAILURE,
-  }
+  })
 }

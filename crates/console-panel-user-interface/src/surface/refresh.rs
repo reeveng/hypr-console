@@ -6,7 +6,7 @@
 use super::{Dirty, Page, Reading, RowReader, Stale, State, apply_rows, effects, nth};
 use crate::page::{LoadedRows, Rows};
 use console_core_state_machine::refresh::{self, Effect, Policy, Publish, Refresh, Request};
-use console_core_state_machine::{Machine, Never, Queue, Service};
+use console_core_state_machine::{MultiEffectMachine, Never, Queue, Service};
 use std::sync::mpsc::TryRecvError;
 
 const POLICY: Policy = Policy {

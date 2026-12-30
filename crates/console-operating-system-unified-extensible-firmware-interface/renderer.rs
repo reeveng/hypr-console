@@ -1,5 +1,6 @@
 //! Extracts a flat, position-independent user program from the Rust-linked image.
 
+use crate::native_target::NativeTarget;
 use console_core_arithmetic::WithinLimitsMultiply;
 use std::ffi::OsStr;
 use std::fs::{File, Metadata};
@@ -49,10 +50,15 @@ impl BuildTools for LocalBuildTools {
   }
 }
 
-pub enum ProgramSource {
-  Renderer,
-  #[cfg(feature = "native-task-scheduling")]
-  Storage,
+pub struct ProgramSource {
+  pub file: &'static str,
+  pub image: std::path::PathBuf,
+}
+
+#[derive(Clone, Copy)]
+pub struct Compiler<'a> {
+  pub rustc: &'a OsStr,
+  pub target: NativeTarget<'a>,
 }
 
 const PAGE_BYTES: u32 = 4096;
@@ -60,11 +66,10 @@ const MAX_IMAGE_BYTES: u32 = 16 * 1024 * 1024;
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn build<'build, Dependency: BuildTools>(
-  output: &'build Path,
-  rust_compiler: &'build OsStr,
+  compiler: Compiler<'build>,
   program: ProgramSource,
 ) -> impl Effect<Vec<u8>, io::Error, Dependency> + 'build {
-  move |tools: &mut Dependency| build_image(output, rust_compiler, program, tools)
+  move |tools: &mut Dependency| build_image(compiler, program, tools)
 }
 
 fn compiled_image(tools: &mut impl BuildTools, image_path: &Path) -> io::Result<Vec<u8>> {
@@ -77,26 +82,16 @@ fn compiled_image(tools: &mut impl BuildTools, image_path: &Path) -> io::Result<
 }
 
 fn build_image(
-  output: &Path,
-  rust_compiler: &OsStr,
+  compiler: Compiler<'_>,
   program: ProgramSource,
   tools: &mut impl BuildTools,
 ) -> io::Result<Vec<u8>> {
-  let (source, image_path) = match program {
-    ProgramSource::Renderer => (
-      "native-browser/renderer.rs",
-      output.join("native-renderer.efi"),
-    ),
-    #[cfg(feature = "native-task-scheduling")]
-    ProgramSource::Storage => (
-      "native-storage/service.rs",
-      output.join("native-storage.efi"),
-    ),
-  };
-  let Ok(mut command) = command_for(rust_compiler);
+  let image_path = program.image;
+  let Ok(mut command) = command_for(compiler.rustc);
   command
+    .arg("--target")
+    .arg(compiler.target.triple)
     .args([
-      "--target=x86_64-unknown-uefi",
       "--edition=2024",
       "-Copt-level=s",
       "-Cpanic=abort",
@@ -104,7 +99,7 @@ fn build_image(
       "-Cforce-unwind-tables=no",
       "-Clink-arg=/merge:.rdata=.text",
       "-Clink-arg=/Brepro",
-      source,
+      program.file,
       "-o",
     ])
     .arg(&image_path);
@@ -130,10 +125,9 @@ impl From<InvalidProgram> for io::Error {
 }
 
 fn split(bytes: &[u8], position: u32) -> Result<(&[u8], &[u8]), InvalidProgram> {
-  match position.try_into() {
-    Ok(index) => bytes.split_at_checked(index).ok_or(InvalidProgram),
-    Err(_) => Err(InvalidProgram),
-  }
+  let index =
+    console_core_number_conversion::checked_index(position).map_err(|_| InvalidProgram)?;
+  bytes.split_at_checked(index).ok_or(InvalidProgram)
 }
 
 fn word(bytes: &[u8], offset: u32) -> Result<u16, InvalidProgram> {
@@ -148,15 +142,16 @@ fn dword(bytes: &[u8], offset: u32) -> Result<u32, InvalidProgram> {
   Ok(u32::from_le_bytes(*field))
 }
 
-fn pe_start(image: &[u8]) -> Result<&[u8], InvalidProgram> {
+fn pe_start<'image>(
+  image: &'image [u8],
+  target: NativeTarget<'_>,
+) -> Result<&'image [u8], InvalidProgram> {
   let pe_offset = dword(image, 0x3c)?;
   let (_, pe) = split(image, pe_offset)?;
   let (signature, _) = split(pe, 6)?;
 
-  match signature {
-    b"PE\0\0\x64\x86" => Ok(pe),
-    _ => Err(InvalidProgram),
-  }
+  target.check_header(signature).map_err(|_| InvalidProgram)?;
+  Ok(pe)
 }
 
 fn optional_parts(pe: &[u8]) -> Result<(&[u8], &[u8]), InvalidProgram> {
@@ -320,8 +315,11 @@ fn finish_program(found: Found<'_>) -> Result<&[u8], InvalidProgram> {
   found.code.ok_or(InvalidProgram)
 }
 
-pub fn program(image: &[u8]) -> Result<&[u8], InvalidProgram> {
-  let pe = pe_start(image)?;
+pub fn program<'image>(
+  image: &'image [u8],
+  target: NativeTarget<'_>,
+) -> Result<&'image [u8], InvalidProgram> {
+  let pe = pe_start(image, target)?;
   let sections = word(pe, 6)?;
   let (optional, table) = optional_parts(pe)?;
   let entry = pe64(optional)?;

@@ -9,6 +9,15 @@
 pub use console_panel_user_interface_field::field;
 pub use console_panel_user_interface_list::list;
 
+pub mod browsing;
+#[cfg(feature = "drawing")]
+pub mod drawing;
+pub mod focus;
+pub mod keypad;
+pub mod press;
+pub mod preview;
+pub mod tabs;
+
 pub mod theme {
   pub use console_panel_user_interface_theme::theme::{
     Ink, LocalPalette, Surface, current, current_settings, save_settings, spent, spent_with, worn,

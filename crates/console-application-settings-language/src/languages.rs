@@ -130,30 +130,25 @@ fn components(text: &str, separator: char) -> Result<(&str, &str), Never> {
 }
 
 pub fn supported(said: &str) -> Result<Vec<Locale>, Never> {
-  let mut kept: Vec<Locale> = Vec::new();
+  Ok(
+    said
+      .lines()
+      .flat_map(|line| {
+        let mut words = line.split_whitespace();
 
-  for line in said.lines() {
-    let mut words = line.split_whitespace();
-
-    let (name, charset) = match (words.next(), words.next()) {
-      (Some(name), Some(charset)) => (name, charset),
-      (Some(_), None) | (None, Some(_)) | (None, None) => continue,
-    };
-
-    match Equality::from(charset == UTF8) {
-      Equality::Equal => {}
-      Equality::Unequal => continue,
-    }
-
-    let Ok(one) = read(Named { name, charset });
-
-    match one {
-      Some(locale) => kept.push(locale),
-      None => {}
-    }
-  }
-
-  Ok(kept)
+        match (words.next(), words.next()) {
+          (Some(name), Some(UTF8)) => {
+            let Ok(locale) = read(Named {
+              name,
+              charset: UTF8,
+            });
+            locale
+          }
+          _ => None,
+        }
+      })
+      .collect(),
+  )
 }
 
 pub fn generated(said: &str) -> Result<Vec<String>, Never> {
@@ -256,40 +251,43 @@ fn table(said: &str, codes: IsoCodes) -> Result<BTreeMap<String, String>, Never>
     }
   };
 
-  for (_, value) in holding {
-    let entries = match value {
-      serde_json::Value::Array(entries_2) => entries_2,
-      serde_json::Value::Null
-      | serde_json::Value::Bool(_)
-      | serde_json::Value::Number(_)
-      | serde_json::Value::String(_)
-      | serde_json::Value::Object(_) => continue,
-    };
-
-    'records: for entry in entries {
-      let record = match entry.as_object() {
-        Some(record) => record,
-        None => continue 'records,
-      };
-      let name = match record.get("name").and_then(serde_json::Value::as_str) {
-        Some(name) => name,
-        None => continue 'records,
-      };
-      let alpha_2 = record.get("alpha_2").and_then(serde_json::Value::as_str);
-      let alpha_3 = match codes {
-        IsoCodes::Language => record.get("alpha_3").and_then(serde_json::Value::as_str),
-        IsoCodes::Region => None,
-      };
-
-      for code in [alpha_2, alpha_3].into_iter().flatten() {
-        names
-          .entry(code.to_string())
-          .or_insert_with(|| name.to_string());
-      }
-    }
+  for entry in holding
+    .values()
+    .flat_map(serde_json::Value::as_array)
+    .flatten()
+  {
+    let Ok(()) = codes.record(entry, &mut names);
   }
 
   Ok(names)
+}
+
+impl IsoCodes {
+  fn record(
+    &self,
+    entry: &serde_json::Value,
+    names: &mut BTreeMap<String, String>,
+  ) -> Result<(), Never> {
+    let name = match entry.get("name").and_then(serde_json::Value::as_str) {
+      Some(label) => label,
+      None => return Ok(()),
+    };
+    let fields: &[&str] = match self {
+      Self::Language => &["alpha_2", "alpha_3"],
+      Self::Region => &["alpha_2"],
+    };
+
+    for code in fields
+      .iter()
+      .flat_map(|field| entry.get(*field).and_then(serde_json::Value::as_str))
+    {
+      names
+        .entry(code.to_owned())
+        .or_insert_with(|| name.to_owned());
+    }
+
+    Ok(())
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

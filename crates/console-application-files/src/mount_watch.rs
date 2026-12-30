@@ -1,12 +1,14 @@
 //! One local mount-table watch, with a slot for the latest removable mounts.
 
+use console_core_synchronization::nonpoison::try_guard;
 use std::fs::File;
 use std::io;
 use std::os::fd::AsFd;
 use std::path::Path;
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex};
 
 use console_core_atomic_writes::{LocalFiles, read_bounded_bytes};
+use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_operating_system::Effect;
 use console_operating_system::descriptor_wait::LocalPolling;
@@ -34,11 +36,7 @@ pub(crate) struct Updates(Arc<Mutex<Option<Vec<Mount>>>>);
 
 impl Updates {
   pub(crate) fn take(&self) -> Result<Option<Vec<Mount>>, Never> {
-    Ok(match self.0.try_lock() {
-      Ok(mut latest) => latest.take(),
-      Err(TryLockError::WouldBlock) => None,
-      Err(TryLockError::Poisoned(fault)) => fault.into_inner().take(),
-    })
+    Ok(try_guard(self.0.try_lock()).and_then(|mut latest| latest.take()))
   }
 }
 
@@ -71,7 +69,7 @@ pub(crate) fn start() -> impl Effect<
     let latest = Arc::new(Mutex::new(None));
     let updates = Updates(latest.clone());
     let worker = Fiber::start(stop.saying, move || {
-      match watch(&table, &stop.waiting, &latest) {
+      match watch(|work| perform(&table, &stop.waiting, &latest, work)) {
         Ok(()) => Exit::Success(()),
         Err(fault) => Exit::Failure(Cause::Fail(fault)),
       }
@@ -82,81 +80,57 @@ pub(crate) fn start() -> impl Effect<
   }
 }
 
-fn watch(
-  table: &File,
-  stopped: &impl AsFd,
-  latest: &Mutex<Option<Vec<Mount>>>,
-) -> io::Result<()> {
-  let Ok(mut turn) = Monitor::initialize(&(), None);
+fn watch(perform: impl FnMut(Work) -> io::Result<Observation>) -> io::Result<()> {
+  let Ok(start) = Monitor::initialize(&(), None);
+  iterate((start, perform), |(turn, mut run)| {
+    let work = match turn.effect {
+      Some(work) => work,
+      None => return Ok(Step::Halt(Ok(()))),
+    };
 
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "the mount descriptor sleeps until the kernel reports a change or the owner closes the stop pipe"
-    )
-  )]
-  loop {
-    let step = watched(table, stopped, latest, turn.effect)?;
-
-    match step {
-      WatchStep::Done => return Ok(()),
-      WatchStep::Again(observation) => {
-        let Ok(next) = Monitor::handle(turn.state, observation);
-        turn = next;
+    Ok(match run(work) {
+      Ok(reply) => {
+        let Ok(next) = Monitor::handle(turn.state, reply);
+        Step::Again((next, run))
       }
-    }
-  }
+      Err(fault) => Step::Halt(Err(fault)),
+    })
+  })
+  .map_err(io::Error::other)
+  .flatten()
 }
 
-enum WatchStep {
-  Done,
-  Again(Observation),
-}
-
-fn watched(
-  table: &File,
-  stopped: &impl AsFd,
-  latest: &Mutex<Option<Vec<Mount>>>,
-  effect: Option<Work>,
-) -> io::Result<WatchStep> {
-  match effect {
-    Some(Work::Read) => read_table(),
-    Some(Work::PublishAndWait(mounted)) => published(table, stopped, latest, mounted),
-    Some(Work::Wait) => waited(table, stopped),
-    None => Ok(WatchStep::Done),
-  }
-}
-
-fn read_table() -> io::Result<WatchStep> {
-  let observation = match LocalFiles::run(read()) {
+fn read_snapshot() -> Result<Observation, Never> {
+  Ok(match LocalFiles::run(read()) {
     Ok(mounted) => Observation::Read(mounted),
     Err(fault) => {
       console_core_logging::warn!("Files: reading the mount table: {fault}");
       Observation::Failed
     }
-  };
-
-  Ok(WatchStep::Again(observation))
+  })
 }
 
-fn published(
+fn perform(
   table: &File,
   stopped: &impl AsFd,
   latest: &Mutex<Option<Vec<Mount>>>,
-  mounted: Vec<Mount>,
-) -> io::Result<WatchStep> {
-  publish(latest, mounted)?;
-  let Ok(()) = frames::tell(Notice::Card);
-  let change = mounts::wait(stopped.as_fd(), table).run(&mut LocalPolling)?;
+  work: Work,
+) -> io::Result<Observation> {
+  match work {
+    Work::Read => {
+      let Ok(observation) = read_snapshot();
+      return Ok(observation);
+    }
+    Work::PublishAndWait(mounted) => {
+      publish(latest, mounted)?;
+      let Ok(()) = frames::tell(Notice::Card);
+    }
+    Work::Wait => {}
+  }
 
-  Ok(WatchStep::Again(Observation::Woke(change)))
-}
-
-fn waited(table: &File, stopped: &impl AsFd) -> io::Result<WatchStep> {
-  let change = mounts::wait(stopped.as_fd(), table).run(&mut LocalPolling)?;
-
-  Ok(WatchStep::Again(Observation::Woke(change)))
+  mounts::wait(stopped.as_fd(), table)
+    .run(&mut LocalPolling)
+    .map(Observation::Woke)
 }
 
 #[cfg_attr(
@@ -175,4 +149,47 @@ fn publish(latest: &Mutex<Option<Vec<Mount>>>, mounted: Vec<Mount>) -> io::Resul
   };
   drop(replaced);
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn an_unchanged_snapshot_waits_without_publishing_again() -> io::Result<()> {
+    let mut replies = [
+      Observation::Read(Vec::new()),
+      Observation::Woke(Change::Mounts),
+      Observation::Read(Vec::new()),
+      Observation::Woke(Change::Stopped),
+    ]
+    .into_iter();
+    let mut work = Vec::new();
+    let history = &mut work;
+    let script = &mut replies;
+    watch(move |effect| {
+      history.push(effect);
+      script
+        .next()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))
+    })?;
+    assert!(matches!(
+      work.as_slice(),
+      [Work::Read, Work::PublishAndWait(_), Work::Read, Work::Wait]
+    ));
+    Ok(())
+  }
+
+  #[test]
+  fn a_failed_read_waits_but_a_failed_wait_ends_the_watch() {
+    let result = watch(|effect| match effect {
+      Work::Read => Ok(Observation::Failed),
+      Work::Wait => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+      Work::PublishAndWait(_) => Err(io::Error::from(io::ErrorKind::InvalidData)),
+    });
+    assert_eq!(
+      result.map_err(|fault| fault.kind()),
+      Err(io::ErrorKind::BrokenPipe)
+    );
+  }
 }

@@ -18,6 +18,15 @@ impl FileOptions for Provider {
 
 pub(super) struct Positioned<'file>(pub(super) &'file File);
 
+impl console_operating_system_files::WriteAt for Positioned<'_> {
+  type Error = io::Error;
+
+  fn write_all_at(&mut self, _offset: u64, _bytes: &[u8]) -> io::Result<()> {
+    // Seeking before a write would move the shared cursor.
+    Err(io::ErrorKind::Unsupported.into())
+  }
+}
+
 impl ReadAt for Positioned<'_> {
   type Error = io::Error;
 

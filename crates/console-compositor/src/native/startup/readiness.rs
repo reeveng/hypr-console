@@ -68,6 +68,15 @@ effect_services! {
 
 type Turn = SingleTransition<Readiness, Work>;
 
+#[doc = "Owner = native compositor launcher"]
+#[doc = "Lifetime = 1 startup timeout"]
+#[doc = "Cost = 1 check, probe or pause per turn"]
+#[doc = "Failure = Stop on child failure or timeout"]
+#[doc = "Recovery = Retry only while startup time remains"]
+#[doc = "Late events = Ignore replies outside the expected phase"]
+#[doc = "Authorize Initialize by launcher -> Check"]
+#[doc = "Authorize Probed by compositor probe -> Check, Pause"]
+#[doc = "Authorize Waited by session guard -> Probe"]
 impl SingleEffectMachine for Readiness {
   type Input = ();
   type State = Self;
@@ -133,20 +142,15 @@ impl Readiness {
   }
 
   fn socket_failed(fault: io::Error, elapsed: Duration) -> Result<Turn, Never> {
-    let transient = matches!(
-      fault.kind(),
+    match fault.kind() {
       io::ErrorKind::NotFound
-        | io::ErrorKind::ConnectionRefused
-        | io::ErrorKind::TimedOut
-        | io::ErrorKind::WouldBlock
-    );
-
-    match transient.then_some(RETRY) {
-      Some(interval) => {
-        let gap = TIMEOUT.within_limits_subtract(elapsed).min(interval);
+      | io::ErrorKind::ConnectionRefused
+      | io::ErrorKind::TimedOut
+      | io::ErrorKind::WouldBlock => {
+        let gap = TIMEOUT.within_limits_subtract(elapsed).min(RETRY);
         Self::Waiting(WaitFor::Retry).request(Work::Pause(gap, fault))
       }
-      None => Self::finish(Outcome::Failed(StartupFault::ProbeFailed(
+      _ => Self::finish(Outcome::Failed(StartupFault::ProbeFailed(
         native::Error::Io(fault),
       ))),
     }
@@ -210,7 +214,7 @@ mod tests {
         let Ok(next) = Readiness::handle(Probing, Observation::Probed(response, elapsed));
         assert!(matches!(next.state, Waiting(Retry)));
         assert!(
-          matches!(next.effect, Some(Work::Pause(delay, error)) if delay == gap && error.kind() == kind)
+          matches!(next.effect, Some(Work::Pause(delay, error)) if (delay, error.kind()) == (gap, kind))
         );
       }
     }

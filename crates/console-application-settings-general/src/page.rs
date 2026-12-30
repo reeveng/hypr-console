@@ -2,12 +2,15 @@
 
 use console_application_settings_controls::Reading;
 use console_core_never::Never;
+use console_core_schema::Schema;
 use console_default_applications::editors::Application;
 
 use console_panel_user_interface::page::{Aside, Handler, Page};
 
 use console_application_settings_controls::rows::{previewed, the_clock, where_you_are};
-use console_application_settings_navigation::choosing::{Deeper, Destination, SettingsEvent};
+use console_application_settings_navigation::choosing::{
+  Deeper, Destination, Section, SettingsEvent, Setup, TimePage,
+};
 use console_application_settings_navigation::{
   Navigation, back_up, backed, looking_at, open, press, went_up,
 };
@@ -46,36 +49,30 @@ fn defaults_tab<P: crate::General>(
     (Reading::Fresh, _) => {}
   }
 
-  match onto {
-    Destination::QuickWorkspace => {
-      let Ok(back) = back_up(looking);
+  fresh_rows::<P>(looking, Section::from(&onto))
+}
 
-      crate::quick_workspace::rows_with::<P>(back, |workspace| {
-        open(looking, Destination::QuickWorkspaceApps(workspace))
-      })
+fn fresh_rows<P: crate::General>(
+  looking: &Navigation,
+  section: Section<'_>,
+) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
+  match section {
+    Section::Setup(setup) => setup_rows::<P>(looking, setup),
+    Section::TimePage(time) => time_rows::<P>(looking, time),
+    Section::LanguagePage(_) | Section::Background(_) => {
+      setting_rows::<P>(looking, Reading::Fresh)
     }
-    Destination::QuickWorkspaceApps(workspace) => {
-      let Ok(back) = back_up(looking);
-      crate::quick_workspace::app_rows_with::<P>(&workspace.name, back, |assignment| {
-        let address = looking.clone();
-        Handler::and_stay(move |showing| {
-          let Ok(()) = press(
-            &address,
-            SettingsEvent::SetWorkspaceApp(assignment.clone()),
-            showing,
-          );
-        })
-      })
-    }
-    Destination::Search => {
-      let Ok(back) = back_up(looking);
+  }
+}
 
-      let Ok(chosen) = P::engine();
+fn time_rows<P: crate::General>(
+  looking: &Navigation,
+  time: TimePage<'_>,
+) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
+  let Ok(back) = back_up(looking);
 
-      search_rows_with::<P>(&chosen, back)
-    }
-    Destination::Zones => {
-      let Ok(back) = back_up(looking);
+  match time {
+    TimePage::Zones => {
       let Ok(zones) = P::zones();
       let Ok(regions) = hours::regions(&zones);
       let Ok(here) = P::zone(Reading::Fresh);
@@ -90,52 +87,84 @@ fn defaults_tab<P: crate::General>(
         )
       })
     }
-    Destination::Zone(deeper) => {
-      let Ok(back) = back_up(looking);
+    TimePage::Zone(deeper) => {
       let Ok(zones) = P::zones();
       let Ok(places) = hours::places(&zones, &deeper.name);
       let Ok(here) = P::zone(Reading::Fresh);
 
       zone_rows_with::<P>(&deeper.name, &places, here.as_deref(), back)
     }
-    Destination::Clock => {
-      let Ok(back) = back_up(looking);
+    TimePage::Clock => {
       let Ok(now) = P::clock();
 
       clock_rows_with::<P>(now, back)
     }
-    Destination::Settings
-    | Destination::Meeting(_)
-    | Destination::Dictation
-    | Destination::Languages
-    | Destination::Language(_)
-    | Destination::Wallpaper(_)
-    | Destination::Alphabets(_) => setting_rows::<P>(looking, reading),
-
-    Destination::Kind(at) => {
-      let leaving = looking.clone();
-      let chosen = looking.clone();
-
-      let Ok(at_2) = console_core_number_conversion::index(at);
-
-      let kind = match defaults::KINDS.get(at_2) {
-        Some(kind) => kind,
-        None => return Ok(Vec::new()),
-      };
-
-      let Ok(applications) = P::applications();
-
-      defaults::choice_rows(
-        kind,
-        &applications,
-        &|kind_3| P::opening(kind_3, &applications),
-        move |showing| {
-          let Ok(()) = went_up(&leaving, showing);
-        },
-        move |kind_2, application| use_it::<P>(&chosen, kind_2, application),
-      )
-    }
   }
+}
+
+fn setup_rows<P: crate::General>(
+  looking: &Navigation,
+  setup: Setup<'_>,
+) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
+  match setup {
+    Setup::Settings | Setup::Meeting(_) => setting_rows::<P>(looking, Reading::Fresh),
+    Setup::QuickWorkspace => {
+      let Ok(back) = back_up(looking);
+
+      crate::quick_workspace::rows_with::<P>(back, |workspace| {
+        open(looking, Destination::QuickWorkspaceApps(workspace))
+      })
+    }
+    Setup::QuickWorkspaceApps(workspace) => {
+      let Ok(back) = back_up(looking);
+      crate::quick_workspace::app_rows_with::<P>(&workspace.name, back, |assignment| {
+        let address = looking.clone();
+        Handler::and_stay(move |showing| {
+          let Ok(()) = press(
+            &address,
+            SettingsEvent::SetWorkspaceApp(assignment.clone()),
+            showing,
+          );
+        })
+      })
+    }
+    Setup::Search => {
+      let Ok(back) = back_up(looking);
+
+      let Ok(chosen) = P::engine();
+
+      search_rows_with::<P>(&chosen, back)
+    }
+
+    Setup::Kind(at) => kind_rows::<P>(looking, *at),
+  }
+}
+
+fn kind_rows<P: crate::General>(
+  looking: &Navigation,
+  at: u32,
+) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
+  let leaving = looking.clone();
+  let chosen = looking.clone();
+
+  let Ok(at_2) = console_core_number_conversion::index(at);
+
+  let kind = match defaults::KINDS.get(at_2) {
+    Some(kind) => kind,
+    None => return Ok(Vec::new()),
+  };
+
+  let Ok(applications) = P::applications();
+
+  defaults::choice_rows(
+    kind,
+    &applications,
+    &|kind_3| P::opening(kind_3, &applications),
+    move |showing| {
+      let Ok(()) = went_up(&leaving, showing);
+    },
+    move |kind_2, application| use_it::<P>(&chosen, kind_2, application),
+  )
 }
 
 fn where_row(
@@ -232,10 +261,8 @@ fn setting_rows<P: crate::General>(
     Reading::Fresh => {}
   }
 
-  let Ok(placement) = P::placement();
-  rows.extend(placement);
-  let Ok(pointer) = P::pointer();
-  rows.extend(pointer);
+  let Ok(preferences) = P::preferences();
+  rows.extend(preferences);
   let Ok(about) = P::about();
   rows.extend(about);
 
@@ -258,5 +285,33 @@ pub fn page_with<P: crate::General>(title: &str, looking: &Navigation) -> Result
   let drawing = looking.clone();
   let Ok(page) = previewed(title, move |reading| defaults_tab::<P>(&drawing, reading));
 
-  backed(page, looking)
+  let mut watching = page;
+  let Ok(fields) = console_defaults::input::DESKTOP.describe();
+  let input_keys = fields.iter().map(|field| {
+    let Ok(definition) = field.describe();
+    definition.key
+  });
+  let source_keys = crate::search_sources::Source::EVERY
+    .into_iter()
+    .map(|source| {
+      let Ok((key, _)) = source.preference();
+      key
+    });
+
+  for key in [
+    console_default_applications::clock::CLOCK.key,
+    console_default_applications::engines::SEARCH.key,
+  ]
+  .into_iter()
+  .chain(input_keys)
+  .chain(source_keys)
+  {
+    let Ok(updated) = watching.with_subscription(
+      console_program_contract::EventGroup::Default(key.to_owned()),
+      console_events_client::again::always,
+    );
+    watching = updated;
+  }
+
+  backed(watching, looking)
 }

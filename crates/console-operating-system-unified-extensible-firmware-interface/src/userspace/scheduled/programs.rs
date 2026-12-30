@@ -4,9 +4,9 @@ use core::arch::global_asm;
 use core::ops::Range;
 
 use console_core_number_conversion::{fixed_index, index};
-use console_kernel::document_store::REVISION;
 use console_kernel::interrupts::USER_SYSCALL;
 use console_kernel::memory::PAGE;
+use console_operating_system_consoleos::interprocess_communication::document_store::REVISION;
 
 use console_operating_system_consoleos::interprocess_communication::system_call::{
   CALL, CANCEL, EXIT, HEARTBEAT, RESTART, SUBMIT, TAKE, WAIT_FOR_WITHDRAWAL,
@@ -32,6 +32,7 @@ pub(super) struct Program {
   end: *const u8,
 }
 
+// SAFETY REVIEW: owner=scheduled program image | bounds=paired client, storage, stall and worker labels | lifetime=resident kernel text | synchronization=immutable symbols read by loader
 unsafe extern "C" {
   static scheduled_client_start: u8;
   static scheduled_client_end: u8;
@@ -39,31 +40,35 @@ unsafe extern "C" {
   static scheduled_server_end: u8;
   static scheduled_server_stall_start: u8;
   static scheduled_server_stall_end: u8;
-  #[cfg(any(feature = "native-session", feature = "consoleos"))]
-  static scheduled_child_start: u8;
-  #[cfg(any(feature = "native-session", feature = "consoleos"))]
-  static scheduled_child_end: u8;
-  #[cfg(feature = "native-session")]
-  static scheduled_reader_start: u8;
-  #[cfg(feature = "native-session")]
-  static scheduled_reader_end: u8;
-  #[cfg(feature = "consoleos")]
-  static busy_start: u8;
-  #[cfg(feature = "consoleos")]
-  static busy_end: u8;
-  #[cfg(feature = "consoleos")]
-  static field_start: u8;
-  #[cfg(feature = "consoleos")]
-  static field_end: u8;
-  #[cfg(feature = "consoleos")]
-  static draft_start: u8;
-  #[cfg(feature = "consoleos")]
-  static draft_end: u8;
   static scheduled_worker_start: u8;
   static scheduled_worker_end: u8;
 }
 
+// SAFETY REVIEW: owner=child program image | bounds=start and end labels of child text | lifetime=resident kernel text | synchronization=read only during task setup
+unsafe extern "C" {
+  static scheduled_child_start: u8;
+  static scheduled_child_end: u8;
+}
+
+// SAFETY REVIEW: owner=reader program image | bounds=start and end labels of reader text | lifetime=resident kernel text | synchronization=read only during task setup
+unsafe extern "C" {
+  static scheduled_reader_start: u8;
+  static scheduled_reader_end: u8;
+}
+
+#[cfg(feature = "desktop-clients")]
+// SAFETY REVIEW: owner=desktop program image | bounds=paired busy, field and draft labels | lifetime=resident kernel text | synchronization=immutable symbols read by client loader
+unsafe extern "C" {
+  static busy_start: u8;
+  static busy_end: u8;
+  static field_start: u8;
+  static field_end: u8;
+  static draft_start: u8;
+  static draft_end: u8;
+}
+
 #[cfg(feature = "native-ipc-benchmark")]
+// SAFETY REVIEW: owner=benchmark image | bounds=paired IPC run and exit labels | lifetime=resident kernel text | synchronization=read only during task setup
 unsafe extern "C" {
   static ipc_benchmark_start: u8;
   static ipc_benchmark_end: u8;
@@ -88,6 +93,25 @@ fn instruction_address(label: *const u8, base: u64) -> Result<u64, super::Error>
     .ok_or(super::Error::Program)
 }
 
+#[cfg(feature = "desktop-clients")]
+impl Program {
+  #[doc = "Only timer preemption can return control to the seat."]
+  pub(super) const BUSY: Self = Self {
+    start: &raw const busy_start,
+    end: &raw const busy_end,
+  };
+
+  pub(super) const FIELD: Self = Self {
+    start: &raw const field_start,
+    end: &raw const field_end,
+  };
+
+  pub(super) const DRAFT: Self = Self {
+    start: &raw const draft_start,
+    end: &raw const draft_end,
+  };
+}
+
 impl Program {
   pub(super) const CLIENT: Self = Self {
     start: &raw const scheduled_client_start,
@@ -104,32 +128,11 @@ impl Program {
     end: &raw const scheduled_worker_end,
   };
 
-  #[doc = "Only timer preemption can return control to the seat."]
-  #[cfg(feature = "consoleos")]
-  pub(super) const BUSY: Self = Self {
-    start: &raw const busy_start,
-    end: &raw const busy_end,
-  };
-
-  #[cfg(feature = "consoleos")]
-  pub(super) const FIELD: Self = Self {
-    start: &raw const field_start,
-    end: &raw const field_end,
-  };
-
-  #[cfg(feature = "consoleos")]
-  pub(super) const DRAFT: Self = Self {
-    start: &raw const draft_start,
-    end: &raw const draft_end,
-  };
-
-  #[cfg(feature = "native-session")]
   pub(super) const READER: Self = Self {
     start: &raw const scheduled_reader_start,
     end: &raw const scheduled_reader_end,
   };
 
-  #[cfg(any(feature = "native-session", feature = "consoleos"))]
   pub(super) const CHILD: Self = Self {
     start: &raw const scheduled_child_start,
     end: &raw const scheduled_child_end,
@@ -185,9 +188,11 @@ fn program_slice(start: *const u8, end: *const u8) -> Result<&'static [u8], supe
   let Ok(length_index) = index(length);
 
   // SAFETY: the two assembly labels delimit initialized bytes in one resident code section.
+  // SAFETY REVIEW: owner=task loader | bounds=validated length between two program labels | lifetime=entire boot | synchronization=immutable source copied before task runs
   Ok(unsafe { core::slice::from_raw_parts(start, length_index) })
 }
 
+// SAFETY REVIEW: owner=scheduled programs | bounds=label-bounded user code and exact native-storage binary length | lifetime=image retained for restart | synchronization=copied into isolated task mappings before execution
 global_asm!(
   include_str!("programs.S"),
   concat!(".incbin \"", env!("OUT_DIR"), "/native-storage.bin\", 0, {storage_bytes}"),
@@ -216,6 +221,7 @@ global_asm!(
 );
 
 #[cfg(feature = "native-ipc-benchmark")]
+// SAFETY REVIEW: owner=IPC benchmark | bounds=fixed exchange limit and masked ring index | lifetime=benchmark user turn | synchronization=request and reply handoff orders ring access
 global_asm!(
   include_str!("benchmark.S"),
   syscall = const USER_SYSCALL.0,
@@ -237,6 +243,7 @@ global_asm!(
 );
 
 #[cfg(feature = "native-hibernation")]
+// SAFETY REVIEW: owner=hibernation fixture | bounds=start, resume and end labels of one program | lifetime=resident kernel text | synchronization=read only while building saved context
 unsafe extern "C" {
   static sleeping_start: u8;
   static sleeping_resume: u8;
@@ -250,6 +257,7 @@ pub(super) fn resume_address() -> Result<u64, super::Error> {
 }
 
 #[cfg(feature = "native-hibernation")]
+// SAFETY REVIEW: owner=hibernation fixture | bounds=one saved word on task stack and declared register set | lifetime=until resumed task exits | synchronization=user interrupt gate serializes save and resume
 global_asm!(
   ".global sleeping_start, sleeping_resume, sleeping_end",
   "sleeping_start:",
@@ -270,7 +278,8 @@ global_asm!(
   syscall = const USER_SYSCALL.0,
 );
 
-#[cfg(feature = "consoleos")]
+#[cfg(feature = "desktop-clients")]
+// SAFETY REVIEW: owner=background test task | bounds=register-only work in bounded timer slices | lifetime=until scheduler cancellation | synchronization=local task context restored after each trap
 global_asm!(
   ".global busy_start, busy_end",
   "busy_start:",
@@ -279,5 +288,6 @@ global_asm!(
   "busy_end:",
 );
 
-#[cfg(feature = "consoleos")]
+#[cfg(feature = "desktop-clients")]
+// SAFETY REVIEW: owner=desktop clients | bounds=label-bounded programs in separate user mappings | lifetime=until session teardown | synchronization=client access through syscall gate
 global_asm!(include_str!("desktop.S"),syscall = const USER_SYSCALL.0);

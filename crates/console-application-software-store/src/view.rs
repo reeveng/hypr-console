@@ -1,6 +1,6 @@
 //! Software Store data and actions for the shared catalogue and dialogs.
 
-use console_core_iteration::reject::*;
+use console_core_schema::{Identity, Schema};
 use std::cmp::Ordering;
 use std::convert::Infallible;
 
@@ -89,18 +89,7 @@ fn draw_catalogue(
       }
     })
     .collect();
-  let status = match page {
-    PageView::Search => {
-      let Ok(status) = search_subtitle(shop, &rows);
-      status
-    }
-    PageView::InstalledSearch => match rows.as_slice() {
-      [] => String::new(),
-      [_] => "1 installed package found".to_owned(),
-      [_, _, ..] => format!("{} installed packages found", rows.len()),
-    },
-    PageView::Browse | PageView::Installed => String::new(),
-  };
+  let Ok(status) = catalogue_status(shop, page, &rows);
   let Ok(search) = search(shop);
   let Ok(introduction) = introduction(shop, page, &rows);
   let Ok(problem) = search_notice(shop, page);
@@ -137,14 +126,33 @@ fn draw_catalogue(
     room,
     theme.colors,
     interaction,
-    rows.iter().zip(&details).enumerate(),
-    |(index, (item, detail))| {
-      let Ok(position) = fitted::<_, u32>(index);
-      let Ok(entry) = entry(shop, item, detail, Action::Details(position));
-      entry
-    },
+    rows
+      .iter()
+      .zip(&details)
+      .enumerate()
+      .map(|(index, (item, detail))| {
+        let Ok(position) = fitted::<_, u32>(index);
+        let Ok(entry) = entry(shop, item, detail, Action::Details(position));
+        entry
+      }),
   );
   Ok(frame)
+}
+
+fn catalogue_status(shop: &Shop, page: PageView, rows: &[Package]) -> Result<String, Infallible> {
+  match page {
+    PageView::Search => search_subtitle(shop, rows),
+    PageView::InstalledSearch => installed_status(rows),
+    PageView::Browse | PageView::Installed => Ok(String::new()),
+  }
+}
+
+fn installed_status(rows: &[Package]) -> Result<String, Infallible> {
+  Ok(match rows {
+    [] => String::new(),
+    [_] => "1 installed package found".to_owned(),
+    [_, _, ..] => format!("{} installed packages found", rows.len()),
+  })
 }
 
 fn search(shop: &Shop) -> Result<Search<'_, Action>, Infallible> {
@@ -164,23 +172,19 @@ fn search_notice(
   shop: &Shop,
   page: PageView,
 ) -> Result<Option<storefront::Notice<'_, Action>>, Infallible> {
-  Ok(
-    shop
-      .search_problem
-      .as_ref()
-      .reject(|_| page != PageView::Search)
-      .map(|notice| storefront::Notice {
-        message: Message {
-          title: &notice.title,
-          detail: notice.detail.as_deref(),
-        },
-        details: notice.error.as_ref().map(|_| Link {
-          label: "Details",
-          action: Action::SearchDetails,
-        }),
-        retry: Some(Action::RetrySearch),
-      }),
-  )
+  let Ok(problem) =
+    Identity::SCHEMA.when_equivalent(&page, &PageView::Search, || shop.search_problem.as_ref());
+  Ok(problem.flatten().map(|notice| storefront::Notice {
+    message: Message {
+      title: &notice.title,
+      detail: notice.detail.as_deref(),
+    },
+    details: notice.error.as_ref().map(|_| Link {
+      label: "Details",
+      action: Action::SearchDetails,
+    }),
+    retry: Some(Action::RetrySearch),
+  }))
 }
 
 fn search_subtitle(shop: &Shop, rows: &[Package]) -> Result<String, Infallible> {
@@ -229,14 +233,16 @@ fn introduction(
   }
 }
 
+const NO_INSTALLED_MATCHES: (&str, &str, Option<Link<'static, Action>>) = (
+  "No installed packages match",
+  "Try a different name or clear the search.",
+  None,
+);
+
 fn empty(shop: &Shop, page: PageView) -> Result<Introduction<'static, Action>, Infallible> {
   let Ok(search) = shop.searching();
   let Ok(reading) = shop.maintenance.reading();
-  let no_installed_matches = (
-    "No installed packages match",
-    "Try a different name or clear the search.",
-    None,
-  );
+
   let (title, detail, link) = match (
     page,
     search,
@@ -256,36 +262,51 @@ fn empty(shop: &Shop, page: PageView) -> Result<Introduction<'static, Action>, I
       "Try a shorter name or a word like video or paint.",
       None,
     ),
-    (PageView::InstalledSearch, _, _, [_, ..]) => no_installed_matches,
+    (PageView::InstalledSearch, _, _, [_, ..]) => NO_INSTALLED_MATCHES,
     (PageView::Installed | PageView::InstalledSearch | PageView::Browse, _, _, _) => {
-      match (reading, shop.nix_available, shop.profile_available) {
-        (InventoryRead::Pending, _, _) => (
-          "Reading installed packages",
-          "The store is loading your library.",
-          None,
-        ),
-        (InventoryRead::Idle, Installed::Yes, ProfileAvailability::Unavailable) => (
-          "Installed packages are unavailable",
-          "Try refreshing the list.",
-          Some(Link {
-            label: "Refresh",
-            action: Action::Refresh,
-          }),
-        ),
-        (InventoryRead::Idle, Installed::No, _)
-        | (InventoryRead::Idle, Installed::Yes, ProfileAvailability::Ready) => match page {
-          PageView::InstalledSearch => no_installed_matches,
-          PageView::Browse | PageView::Search | PageView::Installed => (
-            "Your shelf is empty",
-            "Choose an app from Browse or Search to install it.",
-            Some(Link {
-              label: "Browse",
-              action: Action::Page(Page::Browse),
-            }),
-          ),
-        },
-      }
+      return empty_inventory(shop, page, reading);
     }
+  };
+  Ok(Introduction::Empty {
+    message: Message {
+      title,
+      detail: Some(detail),
+    },
+    link,
+  })
+}
+
+fn empty_inventory(
+  shop: &Shop,
+  page: PageView,
+  reading: InventoryRead,
+) -> Result<Introduction<'static, Action>, Infallible> {
+  let (title, detail, link) = match (reading, shop.nix_available, shop.profile_available) {
+    (InventoryRead::Pending, _, _) => (
+      "Reading installed packages",
+      "The store is loading your library.",
+      None,
+    ),
+    (InventoryRead::Idle, Installed::Yes, ProfileAvailability::Unavailable) => (
+      "Installed packages are unavailable",
+      "Try refreshing the list.",
+      Some(Link {
+        label: "Refresh",
+        action: Action::Refresh,
+      }),
+    ),
+    (InventoryRead::Idle, Installed::No, _)
+    | (InventoryRead::Idle, Installed::Yes, ProfileAvailability::Ready) => match page {
+      PageView::InstalledSearch => NO_INSTALLED_MATCHES,
+      PageView::Browse | PageView::Search | PageView::Installed => (
+        "Your shelf is empty",
+        "Choose an app from Browse or Search to install it.",
+        Some(Link {
+          label: "Browse",
+          action: Action::Page(Page::Browse),
+        }),
+      ),
+    },
   };
   Ok(Introduction::Empty {
     message: Message {
@@ -320,6 +341,19 @@ fn entry<'a>(
   })
 }
 
+fn removal_message(source: &Source) -> Result<&'static str, Infallible> {
+  Ok(match source {
+    Source::Pacman(_) | Source::Aur(_) => {
+      "Removes this package from the system. Administrator approval is required."
+    }
+    Source::Mise { .. } => {
+      "Removes this installed version. Any project using it may need to install it again."
+    }
+    Source::Flatpak(_) => "Removes this app from the selected Flatpak installation.",
+    Source::Nix(_) => "Removes this package from your Console Store profile.",
+  })
+}
+
 pub fn draw_details(
   shop: &Shop,
   detail: &DetailPage,
@@ -349,18 +383,10 @@ pub fn draw_details(
     }
     DetailPage::Remove(item) => {
       text = format!("Remove {}?", item.package.title);
+      let Ok(description) = removal_message(&item.package.source);
       DialogBody::Confirmation {
         title: &text,
-        description: match &item.package.source {
-          Source::Pacman(_) | Source::Aur(_) => {
-            "Removes this package from the system. Administrator approval is required."
-          }
-          Source::Mise { .. } => {
-            "Removes this installed version. Any project using it may need to install it again."
-          }
-          Source::Flatpak(_) => "Removes this app from the selected Flatpak installation.",
-          Source::Nix(_) => "Removes this package from your Console Store profile.",
-        },
+        description,
         confirm: Link {
           label: "Remove package",
           action: Action::ConfirmRemove,
@@ -392,7 +418,11 @@ fn package_actions<'a>(
   item: &Package,
 ) -> Result<(DetailActions<'a, Action>, Option<Message<'a>>), Infallible> {
   let Ok(pending) = shop.maintenance.pending();
-  let current = pending.reject(|change| change.package.source != item.source);
+  let current = pending.and_then(|change| {
+    let Ok(selected) =
+      Identity::SCHEMA.when_equivalent(&change.package.source, &item.source, || change);
+    selected
+  });
 
   match current {
     Some(change) => {
@@ -412,11 +442,8 @@ fn package_actions_change_feedback<'a>(
   shop: &'a Shop,
   item: &Package,
 ) -> Result<(DetailActions<'a, Action>, Option<Message<'a>>), Infallible> {
-  let feedback = shop
-    .change_feedback
-    .as_ref()
-    .reject(|feedback| feedback.source != item.source);
-  let message = match feedback.map(|entry| &entry.status) {
+  let Ok(feedback) = shop.feedback_for(&item.source);
+  let message = match feedback {
     Some(ChangeStatus::Synchronizing(operation)) => {
       let message = match operation {
         Operation::Install => "Installed. Updating your library…",
@@ -442,54 +469,69 @@ fn available_actions(
   let Ok(availability) = shop.can_change(&item.source);
 
   Ok(match (installed, availability) {
-    (Some(local), permission) => {
-      let Ok(launch) = crate::packages::LocalPrograms::run(local.launch_label());
-      let primary = launch
-        .reject(|_| shop.launching != LaunchStatus::Idle)
-        .map(|label| Link {
-          label,
-          action: Action::Open,
-        });
-      let Ok(removable) = local.removable();
-      let secondary = matches!(permission, Availability::Ready)
-        .then_some(removable)
-        .reject(|removal| *removal != crate::packages::Removal::Optional)
-        .map(|_| Link {
-          label: "Remove",
-          action: Action::Remove,
-        });
-      DetailActions::PrimaryOrStatus {
-        primary,
-        status: match removable {
-          crate::packages::Removal::Optional => "Installed",
-          crate::packages::Removal::Required => "Installed (required by Console)",
-        },
-        secondary,
-      }
-    }
-    (None, Availability::Ready) => DetailActions::WithHint {
-      primary: Link {
-        label: "Install",
-        action: Action::Install,
-      },
-      hint: match &item.source {
-        Source::Nix(_) => "Installs for your user",
-        Source::Pacman(_) => "Installs on the system with pacman",
-        Source::Aur(_) => "Opens a terminal to review and install with yay",
-        Source::Flatpak(_) => "Installs through the selected Flatpak remote",
-        Source::Mise { .. } => "Installs the latest version with mise",
-      },
-    },
+    (Some(local), permission) => return installed_actions(shop, local, permission),
+    (None, Availability::Ready) => return installation_action(&item.source),
     (None, Availability::Busy) => {
       DetailActions::Message("Another package change is in progress.")
     }
-    (None, Availability::Absent) => DetailActions::Message(match &item.source {
-      Source::Nix(_) => "Install Nix to use this catalogue.",
-      Source::Pacman(_) => {
-        "Installing system packages requires a PolicyKit authentication agent."
-      }
-      Source::Aur(_) => "Install Alacritty to review and install this AUR package.",
-      Source::Flatpak(_) | Source::Mise { .. } => "This package source is unavailable.",
-    }),
+    (None, Availability::Absent) => return unavailable_action(&item.source),
   })
+}
+
+fn installed_actions(
+  shop: &Shop,
+  local: &crate::packages::Local,
+  permission: Availability,
+) -> Result<DetailActions<'static, Action>, Infallible> {
+  let Ok(launch) = crate::packages::LocalPrograms::run(local.launch_label());
+  let primary = match shop.launching {
+    LaunchStatus::Idle => launch.map(|label| Link {
+      label,
+      action: Action::Open,
+    }),
+    LaunchStatus::Opening => None,
+  };
+  let Ok(removable) = local.removable();
+  let secondary = match (permission, removable) {
+    (Availability::Ready, crate::packages::Removal::Optional) => Some(Link {
+      label: "Remove",
+      action: Action::Remove,
+    }),
+    (Availability::Busy | Availability::Absent, _) | (_, crate::packages::Removal::Required) => {
+      None
+    }
+  };
+  Ok(DetailActions::PrimaryOrStatus {
+    primary,
+    status: match removable {
+      crate::packages::Removal::Optional => "Installed",
+      crate::packages::Removal::Required => "Installed (required by Console)",
+    },
+    secondary,
+  })
+}
+
+fn installation_action(source: &Source) -> Result<DetailActions<'static, Action>, Infallible> {
+  Ok(DetailActions::WithHint {
+    primary: Link {
+      label: "Install",
+      action: Action::Install,
+    },
+    hint: match source {
+      Source::Nix(_) => "Installs for your user",
+      Source::Pacman(_) => "Installs on the system with pacman",
+      Source::Aur(_) => "Opens a terminal to review and install with yay",
+      Source::Flatpak(_) => "Installs through the selected Flatpak remote",
+      Source::Mise { .. } => "Installs the latest version with mise",
+    },
+  })
+}
+
+fn unavailable_action(source: &Source) -> Result<DetailActions<'static, Action>, Infallible> {
+  Ok(DetailActions::Message(match source {
+    Source::Nix(_) => "Install Nix to use this catalogue.",
+    Source::Pacman(_) => "Installing system packages requires a PolicyKit authentication agent.",
+    Source::Aur(_) => "Install Alacritty to review and install this AUR package.",
+    Source::Flatpak(_) | Source::Mise { .. } => "This package source is unavailable.",
+  }))
 }

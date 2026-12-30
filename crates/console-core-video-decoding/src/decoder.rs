@@ -63,19 +63,31 @@ impl Decoder {
   pub fn for_codec(codec: &Codec, workers: &impl Workers) -> Result<Decoder, DecodeFault> {
     let backend = match codec {
       Codec::Avc(record) => {
-        let decoder =
-          console_core_video_decoding_advanced_video_coding::Decoder::from_avcc(record)
-            .map_err(DecodeFault::Avc)?;
-        Backend::Avc(Box::new(decoder))
+        let Ok(mut decoder) =
+          console_core_video_decoding_advanced_video_coding::Decoder::with_workers(workers);
+        match decoder.configure_avcc(record) {
+          Ok(()) => Backend::Avc(Box::new(decoder)),
+          Err(fault) => {
+            let Ok(()) = decoder.close(workers);
+            return Err(DecodeFault::Avc(fault));
+          }
+        }
       }
       Codec::Hevc(record) => {
-        let decoder =
-          console_core_video_decoding_high_efficiency_video_coding::Decoder::from_hvcc(record)
-            .map_err(DecodeFault::Hevc)?;
-        Backend::Hevc(Box::new(decoder))
+        let Ok(mut decoder) =
+          console_core_video_decoding_high_efficiency_video_coding::Decoder::with_workers(
+            workers,
+          );
+        match decoder.configure_hvcc(record) {
+          Ok(()) => Backend::Hevc(Box::new(decoder)),
+          Err(fault) => {
+            let Ok(()) = decoder.close(workers);
+            return Err(DecodeFault::Hevc(fault));
+          }
+        }
       }
       Codec::Vp9 => {
-        let Ok(decoder) = console_core_video_decoding_vp9::Decoder::new();
+        let Ok(decoder) = console_core_video_decoding_vp9::Decoder::with_workers(workers);
         Backend::Vp9(Box::new(decoder))
       }
       Codec::Av1 => {
@@ -96,8 +108,9 @@ impl Decoder {
   pub fn close(self, workers: &impl Workers) -> Result<(), Never> {
     match self.0 {
       Backend::Av1(decoder) => decoder.close(workers),
-      Backend::Vp9(decoder) => decoder.close(),
-      Backend::Avc(_) | Backend::Hevc(_) => Ok(()),
+      Backend::Vp9(decoder) => decoder.close(workers),
+      Backend::Avc(decoder) => decoder.close(workers),
+      Backend::Hevc(decoder) => decoder.close(workers),
     }
   }
 
@@ -487,5 +500,106 @@ mod plane_tests {
 
     assert_eq!(packed, [1023, 512, 256, 768]);
     ::core::result::Result::Ok(())
+  }
+}
+
+#[cfg(test)]
+mod worker_tests {
+  use super::*;
+  use console_concurrency::HostWorkers;
+  use console_core_parallel_execution::{Failed, Worker};
+  use std::cell::Cell;
+  use std::io;
+  use std::num::NonZeroU32;
+
+  struct Grant {
+    limit: NonZeroU32,
+    refuse_at: Option<u32>,
+    started: Cell<u32>,
+    joined: Cell<u32>,
+  }
+
+  impl Workers for Grant {
+    type StartError = io::Error;
+
+    fn parallelism(&self) -> Result<NonZeroU32, Never> {
+      Ok(self.limit)
+    }
+
+    fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
+      let count = self.started.get().wrapping_add(1);
+      assert!(count < self.limit.get(), "the parser occupies one slot");
+      (self.refuse_at != Some(count))
+        .then_some(())
+        .ok_or(io::ErrorKind::WouldBlock)?;
+      self.started.set(count);
+      HostWorkers::default().start(name, work)
+    }
+
+    fn join(&self, worker: Worker) -> Result<(), Failed> {
+      self.joined.set(self.joined.get().wrapping_add(1));
+      worker.join()
+    }
+  }
+
+  #[test]
+  fn every_backend_uses_the_grant_and_returns_its_workers()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let mut hvcc = vec![1];
+    hvcc.resize(23, 0);
+    for codec in [
+      Codec::Avc(vec![1, 0, 0, 0, 3, 0, 0]),
+      Codec::Hevc(hvcc),
+      Codec::Vp9,
+      Codec::Av1,
+    ] {
+      for width in [1, 2, 3, 4] {
+        let grant = Grant {
+          limit: NonZeroU32::new(width)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?,
+          refuse_at: None,
+          started: Cell::new(0),
+          joined: Cell::new(0),
+        };
+        let decoder = Decoder::for_codec(&codec, &grant)?;
+        let inline = matches!((&codec, width), (_, 1) | (Codec::Av1, 2));
+        assert_eq!(grant.started.get() == 0, inline, "{codec:?}");
+        let Ok(()) = decoder.close(&grant);
+        assert_eq!(grant.joined.get(), grant.started.get(), "{codec:?}");
+      }
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn partial_start_and_invalid_configuration_return_all_handles() -> Result<(), io::Error> {
+    let mut hvcc = vec![1];
+    hvcc.resize(23, 0);
+    for codec in [
+      Codec::Avc(vec![1, 0, 0, 0, 3, 0, 0]),
+      Codec::Hevc(hvcc),
+      Codec::Vp9,
+      Codec::Av1,
+      Codec::Avc(Vec::new()),
+      Codec::Hevc(Vec::new()),
+    ] {
+      let grant = Grant {
+        limit: NonZeroU32::new(4).ok_or(io::ErrorKind::InvalidInput)?,
+        refuse_at: Some(2),
+        started: Cell::new(0),
+        joined: Cell::new(0),
+      };
+      let opened = Decoder::for_codec(&codec, &grant);
+      assert_eq!(grant.started.get(), 1);
+      assert_eq!(grant.joined.get(), 1);
+      match opened {
+        Ok(decoder) => {
+          let Ok(()) = decoder.close(&grant);
+        }
+        Err(DecodeFault::Av1(_) | DecodeFault::Avc(_) | DecodeFault::Hevc(_)) => {}
+        Err(DecodeFault::Vp9(fault)) => return Err(io::Error::other(fault)),
+      }
+    }
+    Ok(())
   }
 }

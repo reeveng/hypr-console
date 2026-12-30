@@ -21,7 +21,7 @@
 //! The file size and decoded field lengths are limited because YAML aliases
 //! can repeat the same input.
 
-use console_core_iteration::reject::*;
+use console_core_schema::{Identity, Schema, first_by_key};
 
 #[cfg(feature = "read")]
 use std::collections::BTreeMap;
@@ -49,22 +49,49 @@ use crate::GamepadError;
 #[cfg(feature = "read")]
 use crate::bounded::{List, Text};
 use crate::devices::Has;
-use crate::vocabulary;
+use crate::{targets, vocabulary};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Words)]
+#[schema(said)]
 pub enum Kind {
-  #[words(said = "key", needs = "keyboard")]
+  #[words(said = "key")]
   Key,
-  #[words(said = "mouse-button", needs = "mouse")]
+  #[words(said = "mouse-button")]
   MouseButton,
-  #[words(said = "mouse-motion", needs = "mouse")]
+  #[words(said = "mouse-motion")]
   MouseMotion,
-  #[words(said = "gamepad-button", needs = "xbox-elite")]
+  #[words(said = "gamepad-button")]
   GamepadButton,
-  #[words(said = "gamepad-axis", needs = "xbox-elite")]
+  #[words(said = "gamepad-axis")]
   GamepadAxis,
-  #[words(said = "gamepad-trigger", needs = "xbox-elite")]
+  #[words(said = "gamepad-trigger")]
   GamepadTrigger,
+}
+
+impl Kind {
+  pub const fn device(self) -> Result<targets::Target, Never> {
+    Ok(match self {
+      Self::Key => targets::Target::Keyboard,
+      Self::MouseButton | Self::MouseMotion => targets::Target::Mouse,
+      Self::GamepadButton | Self::GamepadAxis | Self::GamepadTrigger => targets::Target::Pad,
+    })
+  }
+
+  pub const fn needs(self) -> Result<&'static str, Never> {
+    let Ok(device) = self.device();
+    device.as_str()
+  }
+
+  pub fn from_needs(name: &str) -> Result<Option<Self>, Never> {
+    let Ok(first) = console_core_schema::Effect::run(
+      first_by_key(Self::VARIANTS, name, |kind| {
+        let Ok(device_name) = kind.needs();
+        device_name
+      }),
+      &mut (),
+    );
+    Ok(first.copied())
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -155,21 +182,23 @@ impl Profile {
     let raw = Self::read_from_str(path, yaml)?;
 
     let Ok(mappings) = Self::read_mappings(&raw);
+    let name = match raw.name {
+      Some(name) => name.0,
+      None => stem_at(path)?,
+    };
 
     Ok(Profile {
       path: path.to_path_buf(),
-      name: match raw.name {
-        Some(name) => name.0,
-        None => stem_at(path)?,
-      },
-      description: match raw.description {
-        Some(ref said) => said.0.trim().to_string(),
-        None => String::new(),
-      },
-      target_devices: match raw.target_devices {
-        Some(named) => named.0.into_iter().map(|name| name.0).collect(),
-        None => Vec::new(),
-      },
+      name,
+      description: raw
+        .description
+        .map_or_else(String::new, |said| said.0.trim().to_string()),
+      target_devices: raw
+        .target_devices
+        .into_iter()
+        .flat_map(|named| named.0)
+        .map(|device| device.0)
+        .collect(),
       mappings,
     })
   }
@@ -217,13 +246,28 @@ impl Profile {
 }
 
 impl Profile {
+  pub(crate) fn published_role(
+    &self,
+    device: targets::Target,
+  ) -> Result<Option<&'static str>, Never> {
+    let Ok(name) = device.as_str();
+    let Ok(published) = self.publishes(name);
+
+    Ok(match published {
+      Has::No => None,
+      Has::Yes => {
+        let Ok(role) = device.role();
+        Some(role)
+      }
+    })
+  }
+
   pub fn publishes(&self, target_device: &str) -> Result<Has, Never> {
-    Ok(Has::from(
-      self
-        .target_devices
-        .iter()
-        .any(|named| named == target_device),
-    ))
+    let Ok(found) = console_core_schema::Effect::run(
+      first_by_key(&self.target_devices, target_device, String::as_str),
+      &mut (),
+    );
+    Ok(Has::from(found))
   }
 
   pub fn for_button(&self, spoken: &str) -> Result<Vec<&Mapping>, GamepadError> {
@@ -232,7 +276,13 @@ impl Profile {
       self
         .mappings
         .iter()
-        .reject(|mapping| !matches!(&mapping.source, Source::Button(said) if said == name))
+        .flat_map(|mapping| match &mapping.source {
+          Source::Button(button) => {
+            let Ok(found) = Identity::SCHEMA.when_equivalent(&button.as_str(), &name, || mapping);
+            found
+          }
+          Source::Axis { .. } | Source::Trigger { .. } => None,
+        })
         .collect(),
     )
   }
@@ -295,6 +345,20 @@ fn read_profiles(
   root: &Path,
   files: &mut impl FileSystem,
 ) -> Result<BTreeMap<String, Profile>, GamepadError> {
+  let found = profile_paths(root, files)?;
+  let mut profiles = BTreeMap::new();
+
+  for path in &found {
+    let profile = load_profile(path, files)?;
+    let stem = profile.stem()?;
+    profiles.insert(stem, profile);
+  }
+
+  Ok(profiles)
+}
+
+#[cfg(feature = "read")]
+fn profile_paths(root: &Path, files: &mut impl FileSystem) -> Result<Vec<PathBuf>, GamepadError> {
   let holding = root.join(PROFILE_DIR);
   let listed = filesystem::read_directory(&holding)
     .run(files)
@@ -304,24 +368,26 @@ fn read_profiles(
       Ok(entry_2) => Some(entry_2.path()),
       Err(_unreadable_entry) => None,
     })
-    .reject(|path| !path.extension().is_some_and(|kind| kind == "yaml"))
+    .flat_map(
+      |path| match path.extension().and_then(std::ffi::OsStr::to_str) {
+        Some("yaml") => Some(path),
+        Some(_) | None => None,
+      },
+    )
     .collect();
   found.sort();
-  let mut profiles = BTreeMap::new();
+  Ok(found)
+}
 
-  for path in &found {
-    let file = filesystem::open_read_only(path)
-      .run(files)
-      .map_err(|fault| GamepadError::Read(path.clone(), fault))?;
-    let yaml = console_core_bounded_reads::run(file, text(MAX_PROFILE_BYTES))
-      .map_err(|fault| GamepadError::Read(path.clone(), std::io::Error::from(fault)))?;
-    let profile = Profile::read(path, &yaml)?;
-    let stem = profile.stem()?;
+#[cfg(feature = "read")]
+fn load_profile(path: &Path, files: &mut impl FileSystem) -> Result<Profile, GamepadError> {
+  let file = filesystem::open_read_only(path)
+    .run(files)
+    .map_err(|fault| GamepadError::Read(path.to_path_buf(), fault))?;
+  let yaml = console_core_bounded_reads::run(file, text(MAX_PROFILE_BYTES))
+    .map_err(|fault| GamepadError::Read(path.to_path_buf(), std::io::Error::from(fault)))?;
 
-    profiles.insert(stem, profile);
-  }
-
-  Ok(profiles)
+  Profile::read(path, &yaml)
 }
 
 #[cfg(feature = "read")]
@@ -514,55 +580,50 @@ fn read_label(raw: &RawMapping) -> Result<String, Never> {
 
 #[cfg(feature = "read")]
 fn read_target(raw: &RawTargetEvent) -> Result<Option<Target>, Never> {
-  let named = |kind, name: &str| {
-    Some(Target {
-      kind,
-      name: name.to_string(),
-    })
-  };
-
-  Ok(match (&raw.keyboard, &raw.mouse, &raw.gamepad) {
-    (Some(key), _, _) => named(Kind::Key, &key.0),
+  let (kind, name) = match (&raw.keyboard, &raw.mouse) {
+    (Some(key), _) => (Kind::Key, key.0.as_str()),
     (
       _,
       Some(RawMouse {
         button: Some(button),
         ..
       }),
-      _,
-    ) => named(Kind::MouseButton, &button.0),
+    ) => (Kind::MouseButton, button.0.as_str()),
     (
       _,
       Some(RawMouse {
         motion: Some(_), ..
       }),
-      _,
-    ) => named(Kind::MouseMotion, "Motion"),
-    (
-      _,
-      _,
-      Some(RawGamepad {
-        button: Some(button),
-        ..
-      }),
-    ) => named(Kind::GamepadButton, &button.0),
-    (
-      _,
-      _,
-      Some(RawGamepad {
-        axis: Some(axis), ..
-      }),
-    ) => named(Kind::GamepadAxis, &axis.name.0),
-    (
-      _,
-      _,
-      Some(RawGamepad {
-        trigger: Some(trigger),
-        ..
-      }),
-    ) => named(Kind::GamepadTrigger, &trigger.name.0),
-    _ => None,
-  })
+    ) => (Kind::MouseMotion, "Motion"),
+    _ => return gamepad_target(raw.gamepad.as_ref()),
+  };
+
+  Ok(Some(Target {
+    kind,
+    name: name.to_string(),
+  }))
+}
+
+#[cfg(feature = "read")]
+fn gamepad_target(raw: Option<&RawGamepad>) -> Result<Option<Target>, Never> {
+  let (kind, name) = match raw {
+    Some(RawGamepad {
+      button: Some(button),
+      ..
+    }) => (Kind::GamepadButton, &button.0),
+    Some(RawGamepad {
+      axis: Some(axis), ..
+    }) => (Kind::GamepadAxis, &axis.name.0),
+    Some(RawGamepad {
+      trigger: Some(trigger),
+      ..
+    }) => (Kind::GamepadTrigger, &trigger.name.0),
+    Some(_) | None => return Ok(None),
+  };
+  Ok(Some(Target {
+    kind,
+    name: name.clone(),
+  }))
 }
 
 #[cfg(test)]
@@ -790,5 +851,11 @@ mapping:
     assert_eq!(Kind::Key.needs(), Ok("keyboard"));
     assert_eq!(Kind::MouseMotion.needs(), Ok("mouse"));
     assert_eq!(Kind::GamepadTrigger.needs(), Ok("xbox-elite"));
+    assert_eq!(Kind::from_needs("mouse"), Ok(Some(Kind::MouseButton)));
+    assert_eq!(
+      Kind::from_needs("xbox-elite"),
+      Ok(Some(Kind::GamepadButton))
+    );
+    assert_eq!(Kind::from_needs("unknown"), Ok(None));
   }
 }

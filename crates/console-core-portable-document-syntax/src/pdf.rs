@@ -102,7 +102,7 @@ impl Pdf {
     let Ok(xref) = self.xref();
     let Ok(trailer_data) = xref.trailer_data();
     Ok(match trailer_data.version {
-      Some(catalog_version) => catalog_version,
+      Some(catalogue_version) => catalogue_version,
       None => self.header_version,
     })
   }
@@ -221,8 +221,8 @@ mod tests {
   }
 
   #[test]
-  fn pdf_version_catalog() -> Result<(), LoadPdfError> {
-    let data = include_bytes!("../tests/fixtures/version-catalog.pdf").to_vec();
+  fn pdf_version_catalogue() -> Result<(), LoadPdfError> {
+    let data = include_bytes!("../tests/fixtures/version-catalogue.pdf").to_vec();
     let pdf = Pdf::new(data)?;
 
     let Ok(version) = pdf.version();

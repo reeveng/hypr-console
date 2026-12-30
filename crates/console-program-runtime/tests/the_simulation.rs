@@ -10,7 +10,9 @@ use std::thread;
 
 use console_core_bytes::Bytes;
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, Transition,
+};
 use console_program_contract::{
   Answer, Command, Effect, EffectKind, Event, Exit, ExitStatus, Fork, JobId, JobOwner,
   Subscription, Task, Timer, WriteAnswer,
@@ -86,7 +88,22 @@ struct State {
 
 struct Program;
 
-impl Machine for Program {
+#[doc = "Owner = the simulation harness owns the scripted event list"]
+#[doc = "Lifetime = 1 turn per simulated event"]
+#[doc = "Cost = 1 script batch per event"]
+#[doc = "Failure = record failure in the test world"]
+#[doc = "Recovery = reset the test world for each run"]
+#[doc = "Late events = the simulator controls event order and termination"]
+#[doc = "Authorize Initialize by test script -> Custom, Fork, Interrupt, Notify, Print, Prompt, Run, Spawn, Stop, Stream, Subscribe, Unsubscribe, Write"]
+#[doc = "Authorize Chosen by simulation -> none"]
+#[doc = "Authorize Custom by test script -> Custom, Fork, Interrupt, Notify, Print, Prompt, Run, Spawn, Stop, Stream, Subscribe, Unsubscribe, Write"]
+#[doc = "Authorize Modified by simulation -> none"]
+#[doc = "Authorize Opened by test script -> Custom, Fork, Interrupt, Notify, Print, Prompt, Run, Spawn, Stop, Stream, Subscribe, Unsubscribe, Write"]
+#[doc = "Authorize Replied by simulation -> none"]
+#[doc = "Authorize Stopping by test script -> Custom, Fork, Interrupt, Notify, Print, Prompt, Run, Spawn, Stop, Stream, Subscribe, Unsubscribe, Write"]
+#[doc = "Authorize Tick by simulated timer -> Subscribe, Unsubscribe"]
+#[doc = "Authorize Written by simulation -> none"]
+impl MultiEffectMachine for Program {
   type Input = Rules;
   type State = State;
   type Request = Event<Request>;
@@ -95,7 +112,7 @@ impl Machine for Program {
   fn initialize(
     input: &Rules,
     _previous: Option<State>,
-    effects: &mut Queue<Effect<Work>>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<State, Never> {
     let Ok(()) = effects.offer_all(input.initialized.clone());
 
@@ -110,7 +127,7 @@ impl Machine for Program {
   fn handle(
     mut state: State,
     event: Event<Request>,
-    effects: &mut Queue<Effect<Work>>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<State, Never> {
     match event {
       Event::Opened => {
@@ -139,7 +156,7 @@ fn on_tick(
   state: &State,
   timer: Timer,
   elapsed: Duration,
-  effects: &mut Queue<Effect<Work>>,
+  effects: &mut impl EffectCollector<Effect<Work>>,
 ) -> Result<(), Never> {
   match state.rules.repeat {
     Repeat::Once => effects.offer(Effect::Unsubscribe(Subscription::Timer(timer))),
@@ -1099,4 +1116,233 @@ fn execution_services_project_each_borrow_by_role() {
   let Ok(executor) = services.service(TransitionRole);
   let Ok(initial) = TransitionExecutor::<Program>::initialize(*executor, &Rules::default());
   assert!(initial.effects.is_empty());
+}
+
+#[test]
+fn ready_shutdown_interrupts_a_burst_after_initialization_instead_of_waiting_for_drain()
+-> Result<(), Box<dyn Error>> {
+  let burst = Effect::Custom(Work::Record(1));
+  let rules = Rules {
+    initialized: vec![burst.clone()],
+    opened: vec![burst.clone()],
+    ..Rules::default()
+  };
+  let expected = Expected {
+    effect: burst,
+    replies: vec![
+      After {
+        delay: Duration::ZERO,
+        event: Event::Custom(Request::Effects(Vec::new())),
+      };
+      80
+    ],
+  };
+  let Ok(mut world) = Simulation::new(vec![expected.clone(), expected], Subscribed::Yes);
+  world.schedule(Duration::ZERO, Wake::Stop(Exit::Success))?;
+  let program = execute::<Program, _>(&rules, Limit::Turns(120));
+  let done = console_program_runtime::Effect::run(program, &mut world)?;
+
+  assert_eq!(world.events.get(80), Some(&Event::Opened));
+  assert_eq!(world.events.last(), Some(&Event::Stopping));
+  assert_eq!(done.turns, 114);
+  assert_eq!(done.state.stopping, 1);
+  assert_eq!(world.elapsed(), Ok(Duration::ZERO));
+  Ok(())
+}
+
+#[test]
+fn a_probe_cannot_advance_virtual_time_or_skip_a_same_time_arrival() -> Result<(), SimulationError>
+{
+  let Ok(mut world) = Simulation::<Request, Work>::new(Vec::new(), Subscribed::Yes);
+  let later = Duration::from_secs(8);
+  world.schedule(later, Wake::Disconnected)?;
+  world.schedule(Duration::ZERO, Wake::Deadline)?;
+  world.schedule(Duration::ZERO, Wake::Stop(Exit::Success))?;
+  assert_eq!(world.try_receive(), Ok(Some(Wake::Deadline)));
+  assert_eq!(world.try_receive(), Ok(Some(Wake::Stop(Exit::Success))));
+  assert_eq!(world.try_receive(), Ok(None));
+  assert_eq!(world.elapsed(), Ok(Duration::ZERO));
+  assert_eq!(world.receive(None), Ok(Wake::Disconnected));
+  assert_eq!(world.elapsed(), Ok(later));
+  world.finish()
+}
+
+#[derive(Default)]
+enum TickBatch {
+  #[default]
+  Pair,
+  Backlogged,
+}
+
+#[derive(Default)]
+struct Busy {
+  now: Duration,
+  events: Vec<Event<Request>>,
+  replies: u32,
+  batch: TickBatch,
+}
+
+impl Clock for Busy {
+  fn elapsed(&self) -> Result<Duration, Never> {
+    Ok(self.now)
+  }
+}
+
+impl Platform for Busy {
+  type Event = Request;
+  type Effect = Work;
+  type Error = Never;
+
+  fn listening(&self) -> Result<Subscribed, Never> {
+    Ok(Subscribed::No)
+  }
+
+  fn receive(&mut self, _: Option<Duration>) -> Result<Wake<Request>, Never> {
+    Ok(Wake::Disconnected)
+  }
+
+  fn perform(
+    &mut self,
+    work: &Effect<Work>,
+    _: Option<Invocation>,
+  ) -> Result<Vec<Event<Request>>, Never> {
+    self.now = Duration::from_secs(2);
+    self.replies = self.replies.within_limits_add(1);
+
+    Ok(match self.replies {
+      0..=70 => vec![Event::Custom(Request::Effects(vec![work.clone()]))],
+      71.. => Vec::new(),
+    })
+  }
+
+  fn tick(&mut self, _: &Timer, _: Duration) -> Result<Vec<Event<Request>>, Never> {
+    use console_program_contract::Choice;
+    let mut batch = match self.batch {
+      TickBatch::Pair => Vec::new(),
+      TickBatch::Backlogged => vec![Event::Chosen(Choice::No); 70],
+    };
+    batch.extend([Event::Chosen(Choice::No), Event::Chosen(Choice::Yes)]);
+    Ok(batch)
+  }
+
+  fn event(&mut self, event: &Event<Request>) -> Result<(), Never> {
+    self.events.push(event.clone());
+    Ok(())
+  }
+}
+
+fn busy_rules() -> Result<Rules, Never> {
+  Ok(Rules {
+    opened: vec![
+      Effect::Subscribe(Subscription::Once(EARLY)),
+      Effect::Custom(Work::Record(1)),
+    ],
+    ..Rules::default()
+  })
+}
+
+#[test]
+fn idle_deadlines_keep_priority_over_a_simultaneous_stop_at_the_burst_boundary()
+-> Result<(), Box<dyn Error>> {
+  let burst = Effect::Custom(Work::Record(1));
+  let other = Timer {
+    name: "second",
+    ..EARLY
+  };
+  let rules = Rules {
+    opened: vec![
+      Effect::Subscribe(Subscription::Once(other)),
+      Effect::Subscribe(Subscription::Once(EARLY)),
+      burst.clone(),
+    ],
+    ..Rules::default()
+  };
+  let expected = Expected {
+    effect: burst,
+    replies: vec![
+      After {
+        delay: Duration::ZERO,
+        event: Event::Custom(Request::Effects(Vec::new())),
+      };
+      31
+    ],
+  };
+  let Ok(mut world) = Simulation::new(vec![expected], Subscribed::Yes);
+  world.schedule(EARLY.interval, Wake::Stop(Exit::Success))?;
+  let program = execute::<Program, _>(&rules, Limit::Turns(45));
+  let done = console_program_runtime::Effect::run(program, &mut world)?;
+  assert_eq!(done.exit, Exit::Success);
+  assert_eq!(
+    world.events.get(32),
+    Some(&Event::Tick(EARLY, EARLY.interval))
+  );
+  assert_eq!(
+    world.events.get(33),
+    Some(&Event::Tick(other, EARLY.interval))
+  );
+  assert_eq!(world.events.get(34), Some(&Event::Stopping));
+  world.finish()?;
+  Ok(())
+}
+
+#[test]
+fn a_long_callback_batch_cannot_be_overtaken_by_another_due_timer() -> Result<(), Box<dyn Error>>
+{
+  let Ok(mut rules) = busy_rules();
+  let other = Timer {
+    name: "second",
+    ..EARLY
+  };
+  rules
+    .opened
+    .insert(0, Effect::Subscribe(Subscription::Once(other)));
+  let mut world = Busy {
+    batch: TickBatch::Backlogged,
+    ..Busy::default()
+  };
+  let program = execute::<Program, _>(&rules, Limit::Turns(250));
+  let done = console_program_runtime::Effect::run(program, &mut world)?;
+  assert_eq!(done.exit, Exit::Success);
+  let when = Duration::from_secs(2);
+  assert_eq!(world.events.get(106), Some(&Event::Tick(EARLY, when)));
+  assert_eq!(world.events.get(212), Some(&Event::Tick(other, when)));
+  assert_eq!(world.replies, 71);
+  Ok(())
+}
+
+#[test]
+fn a_busy_timer_preserves_callback_order_and_resumes_the_interrupted_reply_chain()
+-> Result<(), Box<dyn Error>> {
+  use console_program_contract::Choice;
+
+  let Ok(rules) = busy_rules();
+  let mut world = Busy::default();
+  let program = execute::<Program, _>(&rules, Limit::Turns(90));
+  let done = console_program_runtime::Effect::run(program, &mut world)?;
+  assert_eq!(done.exit, Exit::Success);
+  assert_eq!(world.events.get(34), Some(&Event::Chosen(Choice::No)));
+  assert_eq!(world.events.get(35), Some(&Event::Chosen(Choice::Yes)));
+  assert_eq!(
+    world.events.get(36),
+    Some(&Event::Tick(EARLY, Duration::from_secs(2)))
+  );
+  assert_eq!(world.replies, 71);
+  assert_eq!(world.events.last(), Some(&Event::Stopping));
+  Ok(())
+}
+
+#[test]
+fn a_busy_timer_still_pays_for_every_queued_callback() {
+  let Ok(rules) = busy_rules();
+  let mut world = Busy::default();
+  let limit = Limit::Budget {
+    turns: 90,
+    deadline: Duration::from_secs(10),
+    effects: 100,
+    queued: 3,
+  };
+  let program = execute::<Program, _>(&rules, limit);
+  let outcome = console_program_runtime::Effect::run(program, &mut world);
+  assert_eq!(outcome, Err(ExecutionError::QueueLimit(3)));
+  assert_eq!(world.events.len(), 34);
 }

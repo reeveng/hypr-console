@@ -35,7 +35,7 @@ console-core-portable-network-graphics-files = { path = "../../crates/console-co
 console-core-portable-document-rasterizer = { path = "../../crates/console-core-portable-document-rasterizer" }
 console-core-portable-document-syntax = { path = "../../crates/console-core-portable-document-syntax" }
 console-core-postscript-tokens = { path = "../../crates/console-core-postscript-tokens" }
-console-core-scalable-vector-graphics = { path = "../../crates/console-core-scalable-vector-graphics", default-features = false }
+console-core-scalable-vector-graphics = { path = "../../crates/console-core-scalable-vector-graphics", default-features = false, features = ["svgz"] }
 console-core-scalable-vector-graphics-rasterizer = { path = "../../crates/console-core-scalable-vector-graphics-rasterizer" }
 console-core-subtitle-files = { path = "../../crates/console-core-subtitle-files" }
 console-core-text-encodings = { path = "../../crates/console-core-text-encodings" }
@@ -48,9 +48,6 @@ libfuzzer-sys = "=0.4.10"
 png = "=0.18.1"
 quick-xml = "=0.42.0"
 read-fonts = "=0.39.2"
-
-[patch.crates-io]
-kurbo = { path = "../../forks/console-core-curve-geometry/compat" }
 
 [[test]]
 name = "audio_metadata"

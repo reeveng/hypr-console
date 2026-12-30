@@ -60,3 +60,11 @@ impl FileOptions for UnixFiles {
     Ok(builder)
   }
 }
+
+impl console_operating_system_files::WriteAt for Positioned<'_> {
+  type Error = io::Error;
+
+  fn write_all_at(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+    self.0.write_all_at(bytes, offset)
+  }
+}

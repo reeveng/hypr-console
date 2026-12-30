@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 
 use crate::playlist::{Context, Order, Over, SavedQueue};
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer};
+use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
 use console_core_places::{Base, LocalPlaces, Locations};
 
@@ -122,10 +123,7 @@ pub fn of(said: &str) -> Result<Option<Bookmark>, Never> {
 
   let Ok(at) = bookmark_at(&fields);
 
-  Ok(Some(Bookmark {
-    song: song_3,
-    at: crate::Seconds(at),
-  }))
+  Ok(Some(Bookmark { song: song_3, at }))
 }
 
 fn bookmark_song(
@@ -141,16 +139,10 @@ fn bookmark_song(
   }
 }
 
-fn bookmark_at(fields: &std::collections::BTreeMap<&str, &str>) -> Result<f64, Never> {
-  let position = match fields.get(AT).map(|at| at.parse::<f64>()) {
-    Some(Ok(parsed)) => parsed,
-    None => return Ok(0.0),
-    Some(Err(_invalid_position)) => return Ok(0.0),
-  };
-
-  Ok(match (position.is_finite(), position >= 0.0) {
-    (true, true) => position,
-    (false, _) | (true, false) => 0.0,
+fn bookmark_at(fields: &std::collections::BTreeMap<&str, &str>) -> Result<crate::Seconds, Never> {
+  Ok(match fields.get(AT).map(|at| at.parse::<FiniteF64>()) {
+    Some(Ok(parsed)) => crate::Seconds(f64::from(parsed).max(0.0)),
+    None | Some(Err(_)) => crate::Seconds(0.0),
   })
 }
 
@@ -159,12 +151,26 @@ pub fn write<Dependency: BookmarkStorage>(
   song: &Path,
   at: crate::Seconds,
 ) -> impl Effect<(), Never, Dependency> {
+  move |storage: &mut Dependency| write_position(song, at).run(storage).map(drop)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PositionSaved {
+  Yes,
+  No,
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub(crate) fn write_position<Dependency: BookmarkStorage>(
+  song: &Path,
+  at: crate::Seconds,
+) -> impl Effect<PositionSaved, Never, Dependency> {
   move |storage: &mut Dependency| {
     let Ok(where_) = where_().run(storage.places());
 
     let at_ = match where_ {
       Some(at_) => at_,
-      None => return Ok(()),
+      None => return Ok(PositionSaved::No),
     };
 
     let Ok(said) = serialize(song, at);
@@ -172,11 +178,12 @@ pub fn write<Dependency: BookmarkStorage>(
     match console_core_atomic_writes::whole_with_folders(&at_, said.as_bytes())
       .run(storage.files())
     {
-      Ok(()) => {}
-      Err(fault) => console_core_logging::warn!("music-player: {}: {fault}", at_.display()),
+      Ok(()) => Ok(PositionSaved::Yes),
+      Err(fault) => {
+        console_core_logging::warn!("music-player: {}: {fault}", at_.display());
+        Ok(PositionSaved::No)
+      }
     }
-
-    Ok(())
   }
 }
 
@@ -441,7 +448,7 @@ pub(crate) fn write_queue<Dependency: BookmarkStorage>(
     let Ok(state) = Base::State.ours().run(storage.places());
     let path = match state {
       Some(root) => root.join(QUEUE),
-      None => return Ok(QueueSaved::Yes),
+      None => return Ok(QueueSaved::No),
     };
     let Ok(encoded) = encode_queue(queue);
 
@@ -504,15 +511,17 @@ mod tests {
 
   #[test]
   fn an_offset_no_one_can_read_is_the_start_of_the_song_and_not_a_lost_song() {
-    let kept = of("[playing]\nsong=/a.flac\nat=the middle\n");
+    for offset in ["the middle", "-5", "NaN", "inf", "1e999"] {
+      let kept = of(&format!("[playing]\nsong=/a.flac\nat={offset}\n"));
 
-    assert_eq!(
-      kept,
-      Ok(Some(Bookmark {
-        song: PathBuf::from("/a.flac"),
-        at: crate::Seconds(0.0)
-      }))
-    );
+      assert_eq!(
+        kept,
+        Ok(Some(Bookmark {
+          song: PathBuf::from("/a.flac"),
+          at: crate::Seconds(0.0)
+        }))
+      );
+    }
   }
 
   #[test]

@@ -111,28 +111,37 @@ pub(super) fn worker<Host: Services + Send + 'static, Threads: threads::ThreadSe
 
 fn finish(request: Request, host: &mut impl Services) -> Result<(), Never> {
   match request {
-    Request::Text(region) => match capture(region, host) {
-      Ok(Captured::Copied) => notify("Text copied to clipboard").run(host),
-      Ok(Captured::Empty) => notify("No text found in the selection").run(host),
+    Request::Text(region) => finish_text(region, host),
+    Request::Screenshot(region) => finish_screenshot(region, host),
+  }
+}
+
+fn finish_text(region: Rectangle<i64>, host: &mut impl Services) -> Result<(), Never> {
+  match capture(region, host) {
+    Ok(Captured::Copied) => notify("Text copied to clipboard").run(host),
+    Ok(Captured::Empty) => notify("No text found in the selection").run(host),
+    Err(fault) => {
+      console_core_logging::warn!("text capture: {fault}");
+      notify("Couldn’t capture text").run(host)
+    }
+  }
+}
+
+fn finish_screenshot(
+  region: Option<Rectangle<i64>>,
+  host: &mut impl Services,
+) -> Result<(), Never> {
+  match screen_capture::screenshot(region).run(host.pictures()) {
+    Ok(shot) => match shot.announce().run(host.pictures()) {
+      Ok(()) => Ok(()),
       Err(fault) => {
-        console_core_logging::warn!("text capture: {fault}");
-        notify("Couldn’t capture text").run(host)
+        console_core_logging::warn!("couldn’t announce screenshot: {fault}");
+        notify("Screenshot saved to Pictures").run(host)
       }
     },
-    Request::Screenshot(region) => {
-      match screen_capture::screenshot(region).run(host.pictures()) {
-        Ok(shot) => match shot.announce().run(host.pictures()) {
-          Ok(()) => Ok(()),
-          Err(fault) => {
-            console_core_logging::warn!("couldn’t announce screenshot: {fault}");
-            notify("Screenshot saved to Pictures").run(host)
-          }
-        },
-        Err(fault) => {
-          console_core_logging::warn!("screenshot: {fault}");
-          notify("Couldn’t save screenshot").run(host)
-        }
-      }
+    Err(fault) => {
+      console_core_logging::warn!("screenshot: {fault}");
+      notify("Couldn’t save screenshot").run(host)
     }
   }
 }
@@ -144,14 +153,14 @@ enum Captured {
 
 fn capture(region: Rectangle<i64>, host: &mut impl Services) -> io::Result<Captured> {
   let text = recognize(region, host)?;
-  let text_2 = text.trim_end();
+  let trimmed = text.trim_end();
 
-  match text_2.as_bytes() {
+  match trimmed.as_bytes() {
     [] => return Ok(Captured::Empty),
     [_, ..] => {}
   }
 
-  copy(text_2, host)?;
+  copy(trimmed, host)?;
   Ok(Captured::Copied)
 }
 
@@ -161,49 +170,36 @@ fn recognize(region: Rectangle<i64>, host: &mut impl Services) -> io::Result<Str
   let Ok(mut reading) = Program::Tesseract.command();
 
   match picture {
-    Some(picture_2) => {
-      reading.stdin(picture_2);
+    Some(stream) => {
+      reading.stdin(stream);
     }
-    ::core::option::Option::None => {
-      match host.wait(&mut grim) {
-        Ok(_reaped) => {}
-        Err(fault) => {
-          console_core_logging::warn!("waiting for grim after missing image stream: {fault}");
-        }
-      }
-
-      return Err(io::Error::other("grim opened no image stream"));
-    }
+    None => return missing_image(&mut grim, host),
   }
 
   reading.args(["stdin", "stdout", "--psm", "6", "-l", OCR_LANGUAGES]);
   let text = host.read_text(&mut reading);
   drop(reading);
   let grabbed = host.wait(&mut grim);
-  let text_2 = text.map_err(|fault| io::Error::other(format!("tesseract: {fault}")))?;
-  let grabbed_2 = grabbed?;
+  recognized(text, grabbed)
+}
 
-  match grabbed_2.code() {
-    Some(0) => {}
-    Some(_) | None => {
-      return Err(io::Error::other(format!(
-        "grim exited with {grabbed}",
-        grabbed = grabbed_2
-      )));
+fn missing_image(grim: &mut Detached, host: &mut impl Services) -> io::Result<String> {
+  match host.wait(grim) {
+    Ok(_reaped) => {}
+    Err(fault) => {
+      console_core_logging::warn!("waiting for grim after missing image stream: {fault}");
     }
   }
 
-  match text_2.status.code() {
-    Some(0) => {}
-    Some(_) | None => {
-      return Err(io::Error::other(format!(
-        "tesseract exited with {}",
-        text_2.status
-      )));
-    }
-  }
+  Err(io::Error::other("grim opened no image stream"))
+}
 
-  String::from_utf8(text_2.stdout).map_err(io::Error::other)
+fn recognized(text: io::Result<Output>, grabbed: io::Result<ExitStatus>) -> io::Result<String> {
+  let output = text.map_err(|fault| io::Error::other(format!("tesseract: {fault}")))?;
+  let image = grabbed?;
+  check_status("grim", image)?;
+  check_status("tesseract", output.status)?;
+  String::from_utf8(output.stdout).map_err(io::Error::other)
 }
 
 fn copy(text: &str, host: &mut impl Services) -> io::Result<()> {
@@ -220,20 +216,14 @@ fn copy(text: &str, host: &mut impl Services) -> io::Result<()> {
   let status = host.wait(&mut clipboard)?;
   written?;
 
-  copy_code(status)
+  check_status("clipboard copy", status)
 }
 
-fn copy_code(status: ExitStatus) -> io::Result<()> {
+fn check_status(program: &str, status: ExitStatus) -> io::Result<()> {
   match status.code() {
-    Some(0) => {}
-    Some(_) | None => {
-      return Err(io::Error::other(format!(
-        "clipboard copy exited with {status}"
-      )));
-    }
+    Some(0) => Ok(()),
+    Some(_) | None => Err(io::Error::other(format!("{program} exited with {status}"))),
   }
-
-  Ok(())
 }
 
 #[must_use = "this effect does nothing until it is run"]

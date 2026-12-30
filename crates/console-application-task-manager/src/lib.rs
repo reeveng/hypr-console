@@ -16,7 +16,7 @@ use console_compositor::{Clients, DispatchResult, LocalCompositor, Window, Windo
 use console_core_arguments::{Command, Operands};
 use console_core_atomic_writes::{Effect, filesystem};
 use console_core_never::Never;
-use console_core_state_machine::{Machine, Queue};
+use console_core_state_machine::{Queued, SingleEffectMachine, SingleTransition};
 use console_notifications_client::{Application, LocalNotifications, notify};
 use console_operating_system::processes::{
   ProcessId,
@@ -215,7 +215,17 @@ enum SelectionRequest {
 }
 
 #[doc = "Reject unknown services."]
-impl Machine for WindowSelection {
+#[doc = "Owner = Task manager card"]
+#[doc = "Lifetime = 1 card session"]
+#[doc = "Cost = 1 selected window per card"]
+#[doc = "Failure = Inspection needs a matching window and process."]
+#[doc = "Recovery = Choose another task or go back."]
+#[doc = "Late events = A stale inspection cannot replace a different selection."]
+#[doc = "Authorize Initialize by card -> none"]
+#[doc = "Authorize Choose by window list -> none"]
+#[doc = "Authorize Inspect by window list -> none"]
+#[doc = "Authorize Back by card navigation -> Close, Stay"]
+impl SingleEffectMachine for WindowSelection {
   type Input = ();
   type State = Option<Task>;
   type Request = SelectionRequest;
@@ -224,48 +234,56 @@ impl Machine for WindowSelection {
   fn initialize(
     _input: &Self::Input,
     previous: Option<Self::State>,
-    _effects: &mut Queue<Self::Effect>,
-  ) -> Result<Self::State, Never> {
-    Ok(match previous {
-      Some(selected) => selected,
-      None => None,
+  ) -> Result<SingleTransition<Self::State, ActionOutcome>, Never> {
+    Ok(SingleTransition {
+      state: match previous {
+        Some(selected) => selected,
+        None => None,
+      },
+      effect: None,
     })
   }
 
   fn handle(
     selected: Self::State,
     request: Self::Request,
-    effects: &mut Queue<Self::Effect>,
-  ) -> Result<Self::State, Never> {
-    match request {
-      SelectionRequest::Choose(task) => Ok(Some(*task)),
-      SelectionRequest::Inspect { address, pid } => Self::inspect(selected, address, pid),
-      SelectionRequest::Back => {
-        let (next, action) = match selected {
-          Some(
-            mut task @ Task {
-              view: View::Privacy,
-              ..
-            },
-          ) => {
-            task.view = View::Actions;
-            (Some(task), ActionOutcome::Stay)
-          }
-          Some(Task {
-            view: View::Actions,
-            ..
-          }) => (None, ActionOutcome::Stay),
-          None => (None, ActionOutcome::Close),
-        };
-        let Ok(()) = effects.offer(action);
-
-        Ok(next)
+  ) -> Result<SingleTransition<Self::State, ActionOutcome>, Never> {
+    let (state, effect) = match request {
+      SelectionRequest::Choose(task) => (Some(*task), None),
+      SelectionRequest::Inspect { address, pid } => {
+        let Ok(next) = Self::inspect(selected, address, pid);
+        (next, None)
       }
-    }
+      SelectionRequest::Back => {
+        let Ok((next, action)) = Self::back(selected);
+        (next, Some(action))
+      }
+    };
+
+    Ok(SingleTransition { state, effect })
   }
 }
 
 impl WindowSelection {
+  fn back(selected: Option<Task>) -> Result<(Option<Task>, ActionOutcome), Never> {
+    Ok(match selected {
+      Some(
+        mut task @ Task {
+          view: View::Privacy,
+          ..
+        },
+      ) => {
+        task.view = View::Actions;
+        (Some(task), ActionOutcome::Stay)
+      }
+      Some(Task {
+        view: View::Actions,
+        ..
+      }) => (None, ActionOutcome::Stay),
+      None => (None, ActionOutcome::Close),
+    })
+  }
+
   #[doc = "Uses no services."]
   fn inspect(selected: Option<Task>, address: String, pid: i64) -> Result<Option<Task>, Never> {
     let mut task = match selected {
@@ -283,7 +301,7 @@ impl WindowSelection {
   }
 }
 
-type Selection = Actor<WindowSelection>;
+type Selection = Actor<Queued<WindowSelection>>;
 
 fn placeholder(message: &str) -> Result<Vec<Row>, Never> {
   let Ok(row) = Row::placeholder(message);
@@ -296,6 +314,14 @@ fn task_rows(names: &BTreeMap<String, String>, selected: &Selection) -> Result<V
     Ok(open) => open,
     Err(_cannot_list_windows) => return placeholder("Couldn’t read open windows"),
   };
+  task_list(open, names, selected)
+}
+
+fn task_list(
+  open: Vec<Window>,
+  names: &BTreeMap<String, String>,
+  selected: &Selection,
+) -> Result<Vec<Row>, Never> {
   let mut tasks = Vec::with_capacity(open.len());
 
   for window in open {
@@ -321,29 +347,32 @@ fn task_rows(names: &BTreeMap<String, String>, selected: &Selection) -> Result<V
   let mut rows = Vec::with_capacity(tasks.len());
 
   for task in tasks {
-    let selection = selected.clone();
-    let Ok(row) = Row::stacked(Picture::None, &task.name, Aside(&task.detail));
-    let Ok(handler) = Handler::and_stay(move |showing| {
-      match selection.send(SelectionRequest::Choose(Box::new(task.clone()))) {
-        Ok(_chosen) => showing.replace(2),
-        Err(SendError::Closed | SendError::MachineDefect(_)) => {
-          let Ok(()) = console_notifications_client::LocalNotifications::run(
-            console_notifications_client::notify(
-              console_notifications_client::Application("Task Manager"),
-              "Couldn’t select that window",
-              None,
-            ),
-          );
-        }
-      }
-    });
-    let Ok(choosing) = row.choosing(handler);
-    let Ok(opening) = choosing.opening();
-
-    rows.push(opening);
+    let Ok(row) = task_row(task, selected);
+    rows.push(row);
   }
 
   Ok(rows)
+}
+
+fn task_row(task: Task, selected: &Selection) -> Result<Row, Never> {
+  let selection = selected.clone();
+  let Ok(row) = Row::stacked(Picture::None, &task.name, Aside(&task.detail));
+  let Ok(handler) = Handler::and_stay(move |showing| {
+    match selection.send(SelectionRequest::Choose(Box::new(task.clone()))) {
+      Ok(_chosen) => showing.replace(2),
+      Err(SendError::Closed | SendError::MachineDefect(_)) => {
+        let Ok(()) = console_notifications_client::LocalNotifications::run(
+          console_notifications_client::notify(
+            console_notifications_client::Application("Task Manager"),
+            "Couldn’t select that window",
+            None,
+          ),
+        );
+      }
+    }
+  });
+  let Ok(choosing) = row.choosing(handler);
+  choosing.opening()
 }
 
 fn back(selected: &Selection, showing: &dyn Showing) -> Result<ActionOutcome, Never> {
@@ -524,14 +553,20 @@ fn privacy_snapshot(window: &Window) -> Result<Option<Snapshot>, Never> {
 }
 
 fn describe_snapshot(snapshot: Option<Snapshot>, rows: &mut Vec<Row>) -> Result<(), Never> {
-  let Snapshot { coverage, observed } = match snapshot {
+  let current = match snapshot {
     None => {
       let Ok(row) = Row::placeholder("Window or process unavailable");
       rows.push(row);
       return Ok(());
     }
-    Some(current) => current,
+    Some(available) => available,
   };
+
+  describe_observations(current, rows)
+}
+
+fn describe_observations(snapshot: Snapshot, rows: &mut Vec<Row>) -> Result<(), Never> {
+  let Snapshot { coverage, observed } = snapshot;
 
   match coverage {
     Coverage::BestEffort => {}
@@ -606,12 +641,12 @@ pub fn door(_asked: &[String]) -> Result<Door, Never> {
 }
 
 pub fn card(_asked: &[String]) -> Result<Card, Never> {
-  Card::supervised::<WindowSelection, _>((), |selected| {
-    let catalog = std::sync::OnceLock::new();
+  Card::supervised::<Queued<WindowSelection>, _>((), |selected| {
+    let catalogue = std::sync::OnceLock::new();
     let browsing = selected.clone();
     let backing = selected.clone();
     let Ok(rows) = Rows::computed(move || {
-      let desktop_names = catalog.get_or_init(|| {
+      let desktop_names = catalogue.get_or_init(|| {
         let Ok(roots) = LocalPlaces::run(console_core_places::applications());
         let Ok(found) = LocalDesktopFiles::run(names(&roots));
         found
@@ -753,25 +788,40 @@ mod tests {
     let first = open.first().ok_or("missing fixture")?;
     let Ok(chosen) = task(first.clone(), &BTreeMap::new());
     let console_actor::Booted { actor, scope, .. } =
-      console_actor::HostWorkers::run(console_actor::boot::<WindowSelection, _>(()))?;
-    let _chosen = actor.send(SelectionRequest::Choose(Box::new(chosen)))?;
-    let _stale = actor.send(SelectionRequest::Inspect {
+      console_actor::HostWorkers::run(console_actor::boot::<Queued<WindowSelection>, _>(()))?;
+    let inspect = |pid| SelectionRequest::Inspect {
       address: first.address.clone(),
-      pid: 11,
-    })?;
-    let stale = actor.get()?;
-    assert_eq!(stale.map(|task| task.view), Some(View::Actions));
-    let _open = actor.send(SelectionRequest::Inspect {
-      address: first.address.clone(),
-      pid: first.pid,
-    })?;
-    let inspecting = actor.get()?;
-    assert_eq!(inspecting.map(|task| task.view), Some(View::Privacy));
-    let effects = actor.send(SelectionRequest::Back)?;
-    assert_eq!(effects, [ActionOutcome::Stay]);
-    let returned = actor.get()?;
-    assert_eq!(returned.map(|task| task.view), Some(View::Actions));
+      pid,
+    };
+    let choose = SelectionRequest::Choose(Box::new(chosen));
+
+    for (request, effect, view) in [
+      (choose, None, View::Actions),
+      (inspect(11), None, View::Actions),
+      (inspect(first.pid), None, View::Privacy),
+      (
+        SelectionRequest::Back,
+        Some(ActionOutcome::Stay),
+        View::Actions,
+      ),
+    ] {
+      check_selection(&actor, request, effect, view)?;
+    }
+
     let Ok(()) = console_actor::HostWorkers::run(scope.close());
+    Ok(())
+  }
+
+  fn check_selection(
+    actor: &Selection,
+    request: SelectionRequest,
+    effect: Option<ActionOutcome>,
+    view: View,
+  ) -> Result<(), Box<dyn std::error::Error>> {
+    let effects = actor.send(request)?;
+    assert_eq!(effects.as_slice(), effect.as_slice());
+    let selected = actor.get()?;
+    assert_eq!(selected.map(|task| task.view), Some(view));
     Ok(())
   }
 
@@ -792,7 +842,7 @@ mod tests {
     let Ok(target) = task(first.clone(), &BTreeMap::new());
     let Ok(another) = task(second.clone(), &BTreeMap::new());
     let console_actor::Booted { actor, scope, .. } =
-      console_actor::HostWorkers::run(console_actor::boot::<WindowSelection, _>(()))?;
+      console_actor::HostWorkers::run(console_actor::boot::<Queued<WindowSelection>, _>(()))?;
 
     let _chosen = actor.send(SelectionRequest::Choose(Box::new(target.clone())))?;
     assert_eq!(confirmed_target(&target, &actor), Ok(WindowPresence::Open));

@@ -4,13 +4,11 @@ use super::{
   Address, Arguments, Caller, Client, Command, Error, HandleError, Kernel, Packet, Registers,
   RestrictedExecution, Task, decode, foreground::Stop, programs,
 };
-#[cfg(feature = "native-session")]
 use super::{Budget, Program, Runtime, Serial};
 use console_core_arithmetic::WithinLimitsAdd;
 use console_kernel::handles::{ProcessId, WAITING_MESSAGES_LIMIT};
-use console_kernel::programs::Exit;
 use console_operating_system_consoleos::process_supervision::pipe::Child;
-#[cfg(feature = "native-session")]
+use console_operating_system_consoleos::programs::Exit;
 use core::fmt::Write;
 use core::task::Poll;
 
@@ -20,7 +18,6 @@ pub(super) enum Pause {
   Input(u64),
 }
 
-#[cfg(feature = "native-session")]
 impl Runtime<'_> {
   pub(super) fn check_children(
     &mut self,
@@ -91,7 +88,6 @@ impl Runtime<'_> {
   }
 }
 
-#[cfg(feature = "native-session")]
 fn outcome(pause: Pause, expected: Exit) -> Result<Exit, Error> {
   let exit = match pause {
     Pause::Exit(exit) => exit,

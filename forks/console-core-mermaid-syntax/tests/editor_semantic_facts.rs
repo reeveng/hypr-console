@@ -38,9 +38,9 @@ fn fixtures_root() -> PathBuf {
 
 #[cfg(feature = "editor-facts")]
 fn fixture_render_contexts() -> &'static RenderContextCatalog {
-    static CATALOG: OnceLock<RenderContextCatalog> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        RenderContextCatalog::load(fixtures_root()).expect("valid fixture render context catalog")
+    static CATALOGUE: OnceLock<RenderContextCatalog> = OnceLock::new();
+    CATALOGUE.get_or_init(|| {
+        RenderContextCatalog::load(fixtures_root()).expect("valid fixture render context catalogue")
     })
 }
 
@@ -183,7 +183,7 @@ fn formal_fixture_corpus_keeps_supported_editor_facts_available() {
             .get(metadata.diagram_type.as_str())
             .unwrap_or_else(|| {
                 panic!(
-                    "{} detected uncataloged diagram type {}",
+                    "{} detected uncatalogued diagram type {}",
                     relative.display(),
                     metadata.diagram_type
                 )

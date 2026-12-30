@@ -3,51 +3,40 @@
 
 use alloc::collections::BTreeMap;
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_iteration::reject::*;
-
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 
 use super::{MessageId, QueuedMessage};
 
-pub(super) enum QueueStatus {
+#[doc = "Only the occupied state owns an index, so direct packets cannot bypass an orphaned tail."]
+pub(super) enum WaitingMessages {
   Empty,
-  Occupied,
-}
-
-pub(super) struct WaitingMessages {
-  first: Option<(MessageId, QueuedMessage)>,
-  additional: BTreeMap<MessageId, QueuedMessage>,
+  Occupied {
+    first: (MessageId, QueuedMessage),
+    additional: BTreeMap<MessageId, QueuedMessage>,
+  },
 }
 
 impl WaitingMessages {
-  pub(super) const EMPTY: Self = Self {
-    first: None,
-    additional: BTreeMap::new(),
-  };
-
   pub(super) fn count(&self) -> Result<u64, Never> {
-    let Ok(additional) = fixed_index(self.additional.len());
-
-    Ok(
-      self
-        .first
-        .as_ref()
-        .map_or(additional, |_| additional.within_limits_add(1)),
-    )
-  }
-
-  pub(super) fn status(&self) -> Result<QueueStatus, Never> {
-    Ok(
-      self
-        .first
-        .as_ref()
-        .map_or(QueueStatus::Empty, |_| QueueStatus::Occupied),
-    )
+    Ok(match self {
+      Self::Empty => 0,
+      Self::Occupied { additional, .. } => {
+        let Ok(count) = fixed_index(additional.len());
+        count.within_limits_add(1)
+      }
+    })
   }
 
   pub(super) fn front(&self) -> Result<Option<&QueuedMessage>, Never> {
-    Ok(self.first.as_ref().map(|(_, message)| message))
+    Ok(match self {
+      Self::Empty => None,
+      Self::Occupied {
+        first: (_, message),
+        ..
+      } => Some(message),
+    })
   }
 
   pub(super) fn push(
@@ -55,12 +44,15 @@ impl WaitingMessages {
     identifier: MessageId,
     message: QueuedMessage,
   ) -> Result<(), Never> {
-    let Ok(status) = self.status();
-
-    match status {
-      QueueStatus::Empty => self.first = Some((identifier, message)),
-      QueueStatus::Occupied => {
-        let _previous = self.additional.insert(identifier, message);
+    match self {
+      Self::Empty => {
+        *self = Self::Occupied {
+          first: (identifier, message),
+          additional: BTreeMap::new(),
+        };
+      }
+      Self::Occupied { additional, .. } => {
+        let _previous = additional.insert(identifier, message);
       }
     }
 
@@ -68,45 +60,56 @@ impl WaitingMessages {
   }
 
   pub(super) fn pop(&mut self) -> Result<Option<QueuedMessage>, Never> {
-    let earliest = self.first.take();
-    self.first = self.additional.pop_first();
-
-    Ok(earliest.map(|(_, message)| message))
+    let (first, mut additional) = match core::mem::replace(self, Self::Empty) {
+      Self::Empty => return Ok(None),
+      Self::Occupied { first, additional } => (first, additional),
+    };
+    *self = match additional.pop_first() {
+      Some(next) => Self::Occupied {
+        first: next,
+        additional,
+      },
+      None => Self::Empty,
+    };
+    Ok(Some(first.1))
   }
 
   pub(super) fn get_mut(
     &mut self,
     identifier: MessageId,
   ) -> Result<Option<&mut QueuedMessage>, Never> {
-    Ok(
-      match self.first.as_mut().reject(|(key, _)| *key != identifier) {
-        Some((_, message)) => Some(message),
-        None => self.additional.get_mut(&identifier),
+    Ok(match self {
+      Self::Empty => None,
+      Self::Occupied {
+        first: (key, message),
+        additional,
+      } => match Equality::from(*key == identifier) {
+        Equality::Equal => Some(message),
+        Equality::Unequal => additional.get_mut(&identifier),
       },
-    )
+    })
   }
 
   pub(super) fn into_messages(self) -> Result<impl Iterator<Item = QueuedMessage>, Never> {
-    Ok(
-      self
-        .first
-        .into_iter()
-        .map(|(_, message)| message)
-        .chain(self.additional.into_values()),
-    )
+    let (first, rest) = match self {
+      Self::Empty => (None, None),
+      Self::Occupied { first, additional } => (Some(first.1), Some(additional.into_values())),
+    };
+    Ok(first.into_iter().chain(rest.into_iter().flatten()))
   }
 
   #[cfg(test)]
   pub(super) fn entries(
     &self,
   ) -> Result<impl Iterator<Item = (&MessageId, &QueuedMessage)>, Never> {
-    Ok(
-      self
-        .first
-        .iter()
-        .map(|(key, message)| (key, message))
-        .chain(self.additional.iter()),
-    )
+    let (first, rest) = match self {
+      Self::Empty => (None, None),
+      Self::Occupied {
+        first: (key, message),
+        additional,
+      } => (Some((key, message)), Some(additional.iter())),
+    };
+    Ok(first.into_iter().chain(rest.into_iter().flatten()))
   }
 }
 
@@ -132,7 +135,7 @@ mod proofs {
     let initial: u8 = kani::any();
     let changed: u8 = kani::any();
 
-    let mut waiting = WaitingMessages::EMPTY;
+    let mut waiting = WaitingMessages::Empty;
     let Ok(()) = waiting.push(identifier, packet(initial));
     let Ok(count) = waiting.count();
     assert!(count == 1);

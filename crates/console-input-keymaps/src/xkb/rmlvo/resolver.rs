@@ -1,4 +1,4 @@
-use crate::xkb::code::Code;
+use crate::xkb::code::{Code, byte_offset};
 use crate::xkb::code_loader::CodeLoader;
 use crate::xkb::code_loader::CodeType;
 use crate::xkb::code_map::CodeMap;
@@ -95,15 +95,6 @@ enum Availability {
   Claimed,
 }
 
-impl From<bool> for Availability {
-  fn from(open: bool) -> Self {
-    match open {
-      true => Self::Open,
-      false => Self::Claimed,
-    }
-  }
-}
-
 #[derive(Copy, Clone)]
 enum RuleMatch {
   Matching,
@@ -145,12 +136,12 @@ enum Verdict {
   Fails,
 }
 
-impl From<bool> for Verdict {
-  fn from(holds: bool) -> Self {
-    match holds {
-      true => Self::Holds,
-      false => Self::Fails,
-    }
+impl Verdict {
+  fn member(found: Option<&Interned>) -> Result<Self, Never> {
+    Ok(match found {
+      Some(_) => Self::Holds,
+      None => Self::Fails,
+    })
   }
 }
 
@@ -550,8 +541,8 @@ impl Walk<'_> {
     tables: &mut Tables<'_, '_, '_>,
     include: Spanned<Interned>,
   ) -> Result<Next, Never> {
-    match Availability::from(self.active_includes.insert(include.val)) {
-      Availability::Claimed => {
+    match self.active_includes.replace(include.val) {
+      Some(_) => {
         let Ok(()) = tables.diagnostics.push(
           tables.map,
           DiagnosticKind::RecursiveInclude,
@@ -559,7 +550,7 @@ impl Walk<'_> {
         );
         return Ok(Next::Line);
       }
-      Availability::Open => {}
+      None => {}
     }
 
     let Ok(lexer) = create_lexer(tables, include);
@@ -574,14 +565,8 @@ impl Walk<'_> {
   }
 
   fn mapping(&mut self, keys: &[MappingKey], values: &[MappingValue]) -> Result<(), Never> {
-    let options = match keys.iter().find(|key| matches!(key, MappingKey::Option)) {
-      Some(MappingKey::Option) => OptionKey::Present,
-      Some(MappingKey::Model | MappingKey::Layout(_) | MappingKey::Variant(_)) | None => {
-        OptionKey::Absent
-      }
-    };
-    let Ok(groups) = group_keys(keys);
-    self.mapping = Mapping::Reading { options, groups };
+    let Ok(mapping) = Mapping::reading(keys);
+    self.mapping = mapping;
     self.mapping_keys.clear();
     self.mapping_keys.extend_from_slice(keys);
     self.mapping_values.clear();
@@ -699,16 +684,18 @@ impl Walk<'_> {
       GroupKeys::Ranged => {}
     }
 
+    let mut remaining = Availability::Claimed;
+
     for group in &mut self.matched_groups {
       let Ok(()) = Self::settle_for_group(group);
+
+      match group.availability {
+        Availability::Open => remaining = Availability::Open,
+        Availability::Claimed => {}
+      }
     }
 
-    let open = self
-      .matched_groups
-      .iter()
-      .any(|group| group.availability == Availability::Open);
-
-    match Availability::from(open) {
+    match remaining {
       Availability::Open => {}
       Availability::Claimed => self.mapping = Mapping::Skipping,
     }
@@ -760,23 +747,32 @@ impl Walk<'_> {
   }
 }
 
-fn group_keys(keys: &[MappingKey]) -> Result<GroupKeys, Never> {
-  let grouped = keys
-    .iter()
-    .any(|key| matches!(key, MappingKey::Layout(_) | MappingKey::Variant(_)));
-  let ranged = keys.iter().any(|key| {
-    matches!(
-      key,
-      MappingKey::Layout(Some(MappingKeyIndex::Later | MappingKeyIndex::Any))
-        | MappingKey::Variant(Some(MappingKeyIndex::Later | MappingKeyIndex::Any))
-    )
-  });
+impl Mapping {
+  fn reading(keys: &[MappingKey]) -> Result<Self, Never> {
+    let mut options = OptionKey::Absent;
+    let mut groups = GroupKeys::Absent;
 
-  Ok(match (grouped, ranged) {
-    (false, _) => GroupKeys::Absent,
-    (true, false) => GroupKeys::Fixed,
-    (true, true) => GroupKeys::Ranged,
-  })
+    for key in keys {
+      match key {
+        MappingKey::Model => {}
+        MappingKey::Option => options = OptionKey::Present,
+        MappingKey::Layout(index) | MappingKey::Variant(index) => {
+          groups = match (groups, index) {
+            (GroupKeys::Ranged, _) | (_, Some(MappingKeyIndex::Later | MappingKeyIndex::Any)) => {
+              GroupKeys::Ranged
+            }
+            (
+              GroupKeys::Absent | GroupKeys::Fixed,
+              None
+              | Some(MappingKeyIndex::Single | MappingKeyIndex::First | MappingKeyIndex::Value(_)),
+            ) => GroupKeys::Fixed,
+          };
+        }
+      }
+    }
+
+    Ok(Self::Reading { options, groups })
+  }
 }
 
 fn holds(
@@ -824,52 +820,58 @@ fn holds_for_key(
 }
 
 fn model_holds(facts: &Facts<'_>, key: RuleKey) -> Result<Verdict, Never> {
-  let found = match key {
-    RuleKey::Star | RuleKey::Any => true,
-    RuleKey::None => facts.model.is_none(),
-    RuleKey::Some => facts.model.is_some(),
-    RuleKey::Macro(name) => match (facts.model, facts.macros.get(&name)) {
-      (Some(model), Some(members)) => members.contains(&model),
-      (Some(_), None) | (None, Some(_) | None) => false,
-    },
-    RuleKey::Ident(i) => facts.model == Some(i),
-  };
-
-  Ok(Verdict::from(found))
+  match key {
+    RuleKey::Star => Ok(Verdict::Holds),
+    RuleKey::Any | RuleKey::None | RuleKey::Some | RuleKey::Macro(_) | RuleKey::Ident(_) => {
+      named_holds(facts, facts.model, key)
+    }
+  }
 }
 
 fn option_holds(facts: &Facts<'_>, key: RuleKey) -> Result<Verdict, Never> {
-  let found = match key {
-    RuleKey::Star | RuleKey::Any => true,
-    RuleKey::None => facts.options.is_empty(),
-    RuleKey::Some => !facts.options.is_empty(),
-    RuleKey::Macro(name) => facts
-      .macros
-      .get(&name)
-      .is_some_and(|members| !members.is_disjoint(facts.options)),
-    RuleKey::Ident(i) => facts.options.contains(&i),
-  };
-
-  Ok(Verdict::from(found))
+  match key {
+    RuleKey::Star | RuleKey::Any => Ok(Verdict::Holds),
+    RuleKey::None => Ok(match facts.options.len() {
+      0 => Verdict::Holds,
+      1.. => Verdict::Fails,
+    }),
+    RuleKey::Some => Verdict::member(facts.options.iter().next()),
+    RuleKey::Macro(name) => {
+      let matched = facts
+        .macros
+        .get(&name)
+        .and_then(|members| members.intersection(facts.options).next());
+      Verdict::member(matched)
+    }
+    RuleKey::Ident(i) => Verdict::member(facts.options.get(&i)),
+  }
 }
 
-fn group_holds(
+fn named_holds(
   facts: &Facts<'_>,
   named: Option<Interned>,
   key: RuleKey,
 ) -> Result<Verdict, Never> {
-  let found = match key {
-    RuleKey::Any => true,
-    RuleKey::None => named.is_none(),
-    RuleKey::Star | RuleKey::Some => named.is_some(),
-    RuleKey::Macro(name) => match (named, facts.macros.get(&name)) {
-      (Some(held), Some(members)) => members.contains(&held),
-      (Some(_), None) | (None, Some(_) | None) => false,
-    },
-    RuleKey::Ident(i) => named == Some(i),
-  };
-
-  Ok(Verdict::from(found))
+  match (key, named) {
+    (RuleKey::Any, _) | (RuleKey::None, None) | (RuleKey::Star | RuleKey::Some, Some(_)) => {
+      Ok(Verdict::Holds)
+    }
+    (RuleKey::None, Some(_))
+    | (RuleKey::Star | RuleKey::Some | RuleKey::Macro(_) | RuleKey::Ident(_), None) => {
+      Ok(Verdict::Fails)
+    }
+    (RuleKey::Macro(name), Some(held)) => {
+      let matched = facts
+        .macros
+        .get(&name)
+        .and_then(|members| members.get(&held));
+      Verdict::member(matched)
+    }
+    (RuleKey::Ident(i), Some(held)) => Ok(match Equality::from(held == i) {
+      Equality::Equal => Verdict::Holds,
+      Equality::Unequal => Verdict::Fails,
+    }),
+  }
 }
 
 fn groups_hold(
@@ -914,7 +916,7 @@ fn groups_hold_matched_any(
 
     state.rule = match (state.rule, range.contains(&position)) {
       (RuleMatch::Matching, true) => {
-        let Ok(verdict) = group_holds(facts, named, key);
+        let Ok(verdict) = named_holds(facts, named, key);
 
         match verdict {
           Verdict::Holds => {
@@ -1233,11 +1235,11 @@ impl Expansions<'_, '_, '_> {
     segment: Segment,
     span: Span,
   ) -> Result<Flushed, Never> {
-    match SuffixMatch::from(self.stash.ends_with(b":all")) {
-      SuffixMatch::Found => {
+    match self.stash.as_slice() {
+      [.., b':', b'a', b'l', b'l'] => {
         let Ok(()) = self.flush_every_group(expansion, span);
       }
-      SuffixMatch::NotFound => {
+      _ => {
         let Ok(()) = self.flush_once(expansion, segment.merge_mode, span);
       }
     }
@@ -1316,16 +1318,6 @@ fn after(bytes: &[u8], from: u32) -> Result<&[u8], Never> {
   })
 }
 
-fn closing(bytes: &[u8], wanted: u8) -> Result<Option<u32>, Never> {
-  Ok(match bytes.iter().position(|b| *b == wanted) {
-    Some(position) => {
-      let Ok(at) = fitted::<_, u32>(position);
-      Some(at)
-    }
-    None => None,
-  })
-}
-
 fn measure(rest: &[u8]) -> Result<Measured, Never> {
   let Ok(length) = fitted::<_, u32>(rest.len());
 
@@ -1335,7 +1327,7 @@ fn measure(rest: &[u8]) -> Result<Measured, Never> {
   };
   let (letter, consumed, after_letter) = match lead {
     b'(' => {
-      let Ok(close) = closing(after_lead, b')');
+      let Ok(close) = byte_offset(after_lead, b')');
 
       return measure_close(length, close);
     }
@@ -1350,7 +1342,7 @@ fn measure(rest: &[u8]) -> Result<Measured, Never> {
     b'i' | b'm' => Measured::Found(consumed),
     b'l' | b'v' => match after_letter.split_first() {
       Some((b'[', inside)) => {
-        let Ok(close) = closing(inside, b']');
+        let Ok(close) = byte_offset(inside, b']');
 
         match close {
           Some(at) => Measured::Found(consumed.within_limits_add(at).within_limits_add(2)),
@@ -1525,16 +1517,49 @@ fn create_lexer(
   Ok(Some(lexer))
 }
 
-enum SuffixMatch {
-  Found,
-  NotFound,
-}
+#[cfg(test)]
+mod tests {
+  use super::*;
 
-impl ::core::convert::From<bool> for SuffixMatch {
-  fn from(suffix_matches: bool) -> Self {
-    match suffix_matches {
-      true => Self::Found,
-      false => Self::NotFound,
-    }
+  #[test]
+  fn later_fixed_columns_keep_the_mapping_ranged() {
+    let Ok(mapping) = Mapping::reading(&[
+      MappingKey::Layout(Some(MappingKeyIndex::Any)),
+      MappingKey::Option,
+      MappingKey::Variant(Some(MappingKeyIndex::First)),
+    ]);
+    assert!(matches!(
+      mapping,
+      Mapping::Reading {
+        groups: GroupKeys::Ranged,
+        options: OptionKey::Present,
+      }
+    ));
+  }
+
+  #[test]
+  fn wildcard_matches_absent_model_but_requires_a_named_group() {
+    let facts = Facts {
+      model: None,
+      options: &HashSet::new(),
+      macros: &HashMap::new(),
+      groups: &[],
+    };
+    assert!(matches!(
+      model_holds(&facts, RuleKey::Star),
+      Ok(Verdict::Holds)
+    ));
+    assert!(matches!(
+      named_holds(&facts, None, RuleKey::Star),
+      Ok(Verdict::Fails)
+    ));
+    assert!(matches!(
+      named_holds(&facts, None, RuleKey::Any),
+      Ok(Verdict::Holds)
+    ));
+    assert!(matches!(
+      option_holds(&facts, RuleKey::None),
+      Ok(Verdict::Holds)
+    ));
   }
 }

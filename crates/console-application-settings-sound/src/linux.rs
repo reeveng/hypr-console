@@ -123,32 +123,45 @@ fn turn_to(target: sound::VolumeTarget) -> Result<Level, Never> {
   })
 }
 
+fn adjusted_stream(
+  stream: &sound::Thing,
+  app: Option<&sound::App>,
+) -> Result<Option<i64>, Never> {
+  let Ok(node) = stream.node();
+
+  match node {
+    sound::AudioNode::Internal => return Ok(None),
+    sound::AudioNode::Application => {}
+  }
+
+  let Ok(volume) = sound::adjusted(stream);
+  Ok(match (volume, app) {
+    (sound::StreamVolume::Default, _) => None,
+    (sound::StreamVolume::Adjusted, None) => Some(stream.index),
+    (sound::StreamVolume::Adjusted, Some(requested)) => {
+      let Ok(identity) = stream.app();
+      (&identity == requested).then_some(stream.index)
+    }
+  })
+}
+
 fn reset_app_volumes(
   app: Option<&sound::App>,
 ) -> core::result::Result<(), console_core_never::Never> {
-  {
-    let Ok(playing) = of_kind("sink-input");
-    let default = format!("{}%", sound::DEFAULT_APP_VOLUME);
+  let Ok(playing) = of_kind("sink-input");
+  let default = format!("{}%", sound::DEFAULT_APP_VOLUME);
 
-    for stream in playing.iter().reject(|stream| match stream.node() {
-      Ok(sound::AudioNode::Internal) => true,
-      Ok(sound::AudioNode::Application) => match sound::adjusted(stream) {
-        Ok(sound::StreamVolume::Default) => true,
-        Ok(sound::StreamVolume::Adjusted) => app.is_some_and(|requested| {
-          let Ok(identity) = stream.app();
-          &identity != requested
-        }),
-      },
-    }) {
-      match set_volume(VolumeSetting {
+  for stream in &playing {
+    let Ok(target) = adjusted_stream(stream, app);
+
+    for index in target.into_iter() {
+      let Ok(_change) = set_volume(VolumeSetting {
         kind: "sink-input",
-        index: stream.index,
+        index,
         volume: &default,
-      }) {
-        Ok(VolumeChange::Applied | VolumeChange::Failed) => {}
-      }
+      });
     }
-  };
+  }
 
   Ok(())
 }

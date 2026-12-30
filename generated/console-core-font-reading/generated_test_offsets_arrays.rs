@@ -239,7 +239,7 @@ impl<'a> KindsOfOffsets<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(KindsOfOffsets::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - KindsOfOffsets::MIN_SIZE;
 
 impl Default for KindsOfOffsets<'_> {
     fn default() -> Self {
@@ -507,9 +507,7 @@ impl<'a> KindsOfArraysOfOffsets<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    KindsOfArraysOfOffsets::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - KindsOfArraysOfOffsets::MIN_SIZE;
 
 impl Default for KindsOfArraysOfOffsets<'_> {
     fn default() -> Self {
@@ -712,7 +710,7 @@ impl<'a> KindsOfArrays<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(KindsOfArrays::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - KindsOfArrays::MIN_SIZE;
 
 impl Default for KindsOfArrays<'_> {
     fn default() -> Self {
@@ -870,7 +868,7 @@ impl<'a> VarLenHaver<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(VarLenHaver::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - VarLenHaver::MIN_SIZE;
 
 impl Default for VarLenHaver<'_> {
     fn default() -> Self {
@@ -958,13 +956,11 @@ impl<'a> Dummy<'a> {
 
     pub fn _reserved_byte_range(&self) -> Result<Range<u64>, Never> {
         let Ok(previous) = self.value_byte_range();
-        let start = previous.end;
-        let end = start.within_limits_add(u16::RAW_BYTE_LEN);
-        Ok(start..end)
+        transforms::fixed_field_range::<u16>(previous.end)
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Dummy::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Dummy::MIN_SIZE;
 
 impl Default for Dummy<'_> {
     fn default() -> Self {
@@ -1005,10 +1001,10 @@ pub struct Shmecord {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<Shmecord>() == 6);
-  assert!(core::mem::align_of::<Shmecord>() == 1);
-  assert!(core::mem::offset_of!(Shmecord, length) == 0);
-  assert!(core::mem::offset_of!(Shmecord, breadth) == 2);
+  let _: [(); 6] = [(); core::mem::size_of::<Shmecord>()];
+  let _: [(); 1] = [(); core::mem::align_of::<Shmecord>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(Shmecord, length)];
+  let _: [(); 2] = [(); core::mem::offset_of!(Shmecord, breadth)];
 };
 
 impl Shmecord {

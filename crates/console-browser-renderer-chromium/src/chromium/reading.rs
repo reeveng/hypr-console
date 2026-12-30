@@ -15,7 +15,7 @@ enum Stage {
 struct Pending {
   id: u64,
   stage: Stage,
-  command: Option<u64>,
+  command_id: Option<u64>,
 }
 
 #[derive(Default)]
@@ -24,14 +24,14 @@ pub(super) struct State(Option<Pending>);
 impl State {
   #[must_use]
   pub(super) fn awaiting(&self) -> Result<Option<u64>, Never> {
-    Ok(self.0.as_ref().and_then(|pending| pending.command))
+    Ok(self.0.as_ref().and_then(|pending| pending.command_id))
   }
 }
 
 pub(super) enum Request {
   Start(u64),
   Sent(u64),
-  Reply { command: u64, result: Option<Value> },
+  Reply { command_id: u64, result: Option<Value> },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -53,6 +53,16 @@ impl EffectDependencies for Effect {
 
 pub(super) struct Reading;
 
+#[doc = "Owner = reader request for the active page"]
+#[doc = "Lifetime = 3 DevTools stages per request"]
+#[doc = "Cost = 1 command or publication per turn"]
+#[doc = "Failure = Publish empty text when a stage has no value"]
+#[doc = "Recovery = Start replaces the outstanding request"]
+#[doc = "Late events = Only the pending command id advances the stage"]
+#[doc = "Authorize Initialize by renderer -> none"]
+#[doc = "Authorize Reply by matching command -> CreateWorld, ReadText, Publish"]
+#[doc = "Authorize Sent by DevTools writer -> none"]
+#[doc = "Authorize Start by page owner -> FindMainFrame"]
 impl SingleEffectMachine for Reading {
   type Input = ();
   type State = State;
@@ -72,21 +82,21 @@ impl SingleEffectMachine for Reading {
   ) -> Result<SingleTransition<State, Effect>, Never> {
     match request {
       Request::Start(id) => sending(id, Stage::MainFrame, Effect::FindMainFrame),
-      Request::Sent(command) => {
+      Request::Sent(command_id) => {
         let _updated = state
           .0
           .as_mut()
-          .map(|pending| pending.command.get_or_insert(command));
+          .map(|pending| pending.command_id.get_or_insert(command_id));
 
         Ok(SingleTransition {
           state,
           effect: None,
         })
       }
-      Request::Reply { command, result } => {
+      Request::Reply { command_id, result } => {
         let Ok(awaiting) = state.awaiting();
 
-        match (state.0, awaiting == Some(command)) {
+        match (state.0, awaiting == Some(command_id)) {
           (Some(pending), true) => replied(pending, result.as_ref()),
           (pending, false) | (pending @ None, true) => Ok(SingleTransition {
             state: State(pending),
@@ -138,7 +148,7 @@ fn sending(
     state: State(Some(Pending {
       id,
       stage,
-      command: None,
+      command_id: None,
     })),
     effect: Some(effect),
   })
@@ -165,7 +175,7 @@ mod tests {
     let Ok(late) = Reading::handle(
       sent_2.state,
       Request::Reply {
-        command: 10,
+        command_id: 10,
         result: None,
       },
     );
@@ -175,7 +185,7 @@ mod tests {
     let Ok(failed) = Reading::handle(
       late.state,
       Request::Reply {
-        command: 11,
+        command_id: 11,
         result: None,
       },
     );
@@ -195,7 +205,7 @@ mod tests {
     assert_eq!(started.effect, Some(Effect::FindMainFrame));
     let mut state = started.state;
 
-    for (command, result, effect) in [
+    for (command_id, result, effect) in [
       (
         10,
         json!({ "frameTree": { "frame": { "id": "page" } }}),
@@ -217,11 +227,11 @@ mod tests {
         },
       ),
     ] {
-      let Ok(sent) = Reading::handle(state, Request::Sent(command));
+      let Ok(sent) = Reading::handle(state, Request::Sent(command_id));
       let Ok(next) = Reading::handle(
         sent.state,
         Request::Reply {
-          command,
+          command_id,
           result: Some(result),
         },
       );

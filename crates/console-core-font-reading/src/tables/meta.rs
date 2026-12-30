@@ -1,6 +1,7 @@
 //! The [meta (Metadata)](https://docs.microsoft.com/en-us/typography/opentype/spec/meta) table
 
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_schema::{Effect, Identity, Schema};
 include!("../../../../generated/console-core-font-reading/generated_meta.rs");
 
 pub const DLNG: Tag = {
@@ -81,19 +82,17 @@ impl VarSize for ScriptLangTag<'_> {
     let Ok(tail) = data.split_off(pos);
     let tail_2 = tail.ok_or(ReadError::OutOfBounds)?;
     let Ok(bytes) = tail_2.as_bytes();
-    let ::core::result::Result::Ok(size) = ::console_core_number_conversion::fixed_index(
-      match bytes.iter().position(|byte| *byte == b',') {
-        Some(position) => position.within_limits_add(1),
-        None => bytes.len(),
-      },
-    );
-    let Ok(size_2) = console_core_number_conversion::fitted(
-      match ::console_core_number_conversion::index(size) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      },
-    );
+    let Ok(separator) = Identity::<u8>::SCHEMA
+      .position_by_key(bytes, &b',', |byte| byte)
+      .run(&mut ());
 
-    Ok(size_2)
+    Ok(match separator {
+      Some(position) => position.within_limits_add(1),
+      None => {
+        let Ok(size) = console_core_number_conversion::fitted(bytes.len());
+        size
+      }
+    })
   }
 }
 
@@ -103,7 +102,7 @@ impl<'a> FontRead<'a> for ScriptLangTag<'a> {
 
     core::str::from_utf8(value_3)
       .map_err(|_| ReadError::MalformedData("LangScriptTag must be utf8"))
-      .map(|s| ScriptLangTag(s.trim_matches(|c| matches!(c, ' ' | ','))))
+      .map(|s| ScriptLangTag(s.trim_matches([' ', ','])))
   }
 }
 

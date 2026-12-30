@@ -25,7 +25,6 @@
 //! setup migrations wait for the first installation to finish.
 
 use console_core_atomic_writes::{Effect, LocalFiles};
-use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 
 use console_core_external_programs::Program;
@@ -41,20 +40,6 @@ use crate::install::{self, User};
 use crate::machine::{self, Ran};
 use crate::pruning;
 use crate::unapplied::Unapplied;
-
-enum MigrationDirectory {
-  Usable,
-  Unavailable,
-}
-
-impl From<bool> for MigrationDirectory {
-  fn from(usable: bool) -> Self {
-    match usable {
-      true => Self::Usable,
-      false => Self::Unavailable,
-    }
-  }
-}
 
 pub fn attic() -> Result<PathBuf, Unapplied> {
   let Ok(date) = Program::Date.name();
@@ -100,10 +85,15 @@ pub fn run(user: User<'_>, timing: Timing) -> Result<(), Unapplied> {
   let outstanding = match pending {
     Outstanding::Run(migrations) => migrations
       .into_iter()
-      .reject(|migration| {
+      .flat_map(|migration| {
         let Ok(when) = migration.timing();
 
-        when != timing
+        match (timing, when) {
+          (Timing::AfterDeployment, Timing::AfterDeployment)
+          | (Timing::BeforeDeployment, Timing::BeforeDeployment) => Some(migration),
+          (Timing::AfterDeployment, Timing::BeforeDeployment)
+          | (Timing::BeforeDeployment, Timing::AfterDeployment) => None,
+        }
       })
       .collect::<Vec<_>>(),
     Outstanding::Remember(migrations) => return remember_sweeps(Path::new(KEPT), &migrations),
@@ -248,14 +238,17 @@ fn remove_if_empty(on: String) -> Result<(), Unapplied> {
       Ok(())
     }
     Err(fault) => {
-      let can_continue = matches!(
-        fault.kind(),
-        std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
-      );
+      use std::cmp::Ordering::{Equal, Greater, Less};
+      use std::io::ErrorKind;
 
-      match MigrationDirectory::from(can_continue) {
-        MigrationDirectory::Usable => Ok(()),
-        MigrationDirectory::Unavailable => Err(Unapplied::Directory(PathBuf::from(on), fault)),
+      let kind = fault.kind();
+
+      match (
+        kind.cmp(&ErrorKind::NotFound),
+        kind.cmp(&ErrorKind::DirectoryNotEmpty),
+      ) {
+        (Equal, _) | (_, Equal) => Ok(()),
+        (Less | Greater, Less | Greater) => Err(Unapplied::Directory(PathBuf::from(on), fault)),
       }
     }
   }
@@ -454,7 +447,10 @@ mod tests {
     let setup: Vec<Migration> = EVERY
       .iter()
       .copied()
-      .reject(|migration| !migration.steps.contains(&Step::SetupNixDaemon))
+      .flat_map(|migration| match migration.steps {
+        [Step::SetupNixDaemon] => Some(migration),
+        _ => None,
+      })
       .collect();
 
     assert_eq!(pending, Outstanding::Run(setup));

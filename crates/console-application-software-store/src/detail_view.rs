@@ -1,30 +1,23 @@
 //! Store details and their input focus within the catalogue window.
 
-use std::cmp::Ordering;
 use std::convert::Infallible;
 
-use console_core_geometry::Point;
-use console_core_state_machine::SingleEffectMachine;
-use console_panel_user_interface::canvas::{Area, FocusDirection, Interaction};
-use console_panel_user_interface::keys::{
-  Driving, Meaning, Navigation, NavigationEffect, NavigationInput, NavigationKeys,
+use console_panel_user_interface::canvas::{Area, Interaction};
+use console_panel_user_interface::storefront::input::{
+  DialogKey, DialogMode, DialogPointer, Input,
 };
-use console_panel_user_interface::strip;
 use console_panel_user_interface::ui::surface::{
-  Hover, KeyPressKind, KeyboardFocus, Keysym, PhysicalKeyPress, PointerEvent, RepaintHover,
-  Surface,
+  Hover, KeyboardFocus, PhysicalKeyPress, PointerEvent, RepaintHover, Surface,
 };
 
 use crate::view::{self, Frame, Theme};
-use crate::{Action, DetailPage, Drawing, Editing, Shop, tab_direction};
+use crate::{Action, DetailPage, Drawing, Editing, Shop};
 
 pub struct DetailView {
   frame: Frame,
   drawing: Drawing,
   focus: Option<Action>,
   hover: Hover<(Area, Action)>,
-  pressed: Option<(Action, Point<f64>)>,
-  navigation: Navigation,
 }
 
 impl DetailView {
@@ -34,8 +27,6 @@ impl DetailView {
       drawing: Drawing::Pending,
       focus: None,
       hover: Hover::default(),
-      pressed: None,
-      navigation: Navigation::Ready,
     })
   }
 
@@ -43,7 +34,6 @@ impl DetailView {
     match advance {
       Editing::Updated => {
         self.drawing = Drawing::Pending;
-        self.pressed = None;
       }
       Editing::Unchanged => {}
     }
@@ -69,7 +59,9 @@ impl DetailView {
 
     match focus {
       KeyboardFocus::Here => {}
-      KeyboardFocus::Elsewhere => self.navigation = Navigation::Ready,
+      KeyboardFocus::Elsewhere => {
+        let Ok(()) = shop.controls.reset_keys();
+      }
     }
 
     self.events_text_input_changes(surface, shop, theme)
@@ -85,7 +77,7 @@ impl DetailView {
     let events = surface.pointer_events()?;
 
     for event in events {
-      let Ok(action) = self.pointer(surface, event);
+      let Ok(action) = self.pointer(surface, &mut shop.controls, event);
       let Ok(()) = self.activate(shop, action);
       self.paint(surface, shop, theme)?;
     }
@@ -125,106 +117,52 @@ impl DetailView {
     Ok(())
   }
 
-  fn key(&mut self, shop: &Shop, press: PhysicalKeyPress) -> Result<Option<Action>, Infallible> {
-    let key = press.translated.key;
-    let modifiers = press.translated.modifiers;
-    let kind = press.translated.kind;
-
-    match (key, kind) {
-      (Keysym::Escape, KeyPressKind::Initial) => return Ok(Some(Action::Back)),
-      (Keysym::Escape, KeyPressKind::Repeated) => return Ok(None),
-      (Keysym::Tab | Keysym::ISO_Left_Tab, _) => {
-        let Ok(direction) = tab_direction(key, modifiers);
-        let Ok(()) = self.walk(direction);
-        return Ok(None);
-      }
-      _ => {}
-    }
-
-    let driving = match shop.detail {
-      Some(DetailPage::Remove(_)) => Driving::Sure,
-      Some(DetailPage::Package(_) | DetailPage::Error { .. }) | None => Driving::Panel,
-    };
-    let Ok(turn) = NavigationKeys::handle(
-      self.navigation,
-      NavigationInput::Press {
-        key: press,
-        driving,
-      },
-    );
-    self.navigation = turn.state;
-
-    self.key_with_turn(turn)
-  }
-
-  fn key_with_turn(
+  fn key(
     &mut self,
-    turn: console_core_state_machine::SingleTransition<Navigation, NavigationEffect>,
+    shop: &mut Shop,
+    press: PhysicalKeyPress,
   ) -> Result<Option<Action>, Infallible> {
-    match turn.effect {
-      Some(NavigationEffect::Apply(Meaning::Close | Meaning::Abandon)) => Ok(Some(Action::Back)),
-      Some(NavigationEffect::Apply(Meaning::Choose)) => Ok(self.focus),
-      Some(NavigationEffect::Apply(Meaning::Step(step) | Meaning::Nudge(step))) => {
-        self.key_for_apply(step)
-      }
-      Some(NavigationEffect::Apply(Meaning::More | Meaning::None | Meaning::Tab(_)))
-      | Some(NavigationEffect::Tab(_))
-      | None => Ok(None),
-    }
-  }
-
-  fn key_for_apply(&mut self, step: i32) -> Result<Option<Action>, Infallible> {
-    let direction = match step.cmp(&0) {
-      Ordering::Less => FocusDirection::Previous,
-      Ordering::Equal | Ordering::Greater => FocusDirection::Next,
+    let mode = match shop.detail {
+      Some(DetailPage::Remove(_)) => DialogMode::Confirmation,
+      Some(DetailPage::Package(_) | DetailPage::Error { .. }) | None => DialogMode::Details,
     };
-    let Ok(()) = self.walk(direction);
-    Ok(None)
+    let Ok(command) = shop
+      .controls
+      .dialog_key(&self.frame, press, self.focus, mode);
+    self.apply_key(command)
   }
 
-  fn walk(&mut self, direction: FocusDirection) -> Result<(), Infallible> {
-    let Ok(focus) = self.frame.canvas.targets.tab(self.focus, direction);
-    self.focus = focus;
-    self.drawing = Drawing::Pending;
-    Ok(())
+  fn apply_key(
+    &mut self,
+    command: Option<DialogKey<Action>>,
+  ) -> Result<Option<Action>, Infallible> {
+    Ok(match command {
+      Some(DialogKey::Back) => Some(Action::Back),
+      Some(DialogKey::Choose(action)) => Some(action),
+      Some(DialogKey::Focus(target)) => {
+        self.focus = target;
+        self.drawing = Drawing::Pending;
+        None
+      }
+      None => None,
+    })
   }
 
   fn pointer(
     &mut self,
     surface: &mut Surface,
+    controls: &mut Input<Action>,
     event: PointerEvent,
   ) -> Result<Option<Action>, Infallible> {
-    match event {
-      PointerEvent::Down { at: (x, y) } => {
-        let point = Point { x, y };
-        let Ok(target) = self.frame.canvas.targets.action(point);
-        self.pressed = target.map(|action| (action, point));
-        self.navigation = Navigation::Ready;
-
-        match (target, y.partial_cmp(&f64::from(strip::HEIGHT))) {
-          (None, Some(Ordering::Less)) => {
-            let Ok(()) = surface.move_window();
-          }
-          (Some(_), _) | (None, Some(Ordering::Equal | Ordering::Greater) | None) => {}
-        }
+    let Ok(command) = controls.dialog_pointer(&self.frame, event);
+    Ok(match command {
+      Some(DialogPointer::MoveWindow) => {
+        let Ok(()) = surface.move_window();
+        None
       }
-      PointerEvent::Up => {
-        let action = self.pressed.take().and_then(|(pressed, point)| {
-          let Ok(released) = self.frame.canvas.targets.action(point);
-          (released == Some(pressed)).then_some(pressed)
-        });
-        return Ok(action);
-      }
-      PointerEvent::Moved { at: (x, y) } => match self.pressed.as_mut() {
-        Some((_, point)) => *point = Point { x, y },
-        None => {}
-      },
-      PointerEvent::Cancelled | PointerEvent::Left => self.pressed = None,
-      PointerEvent::Pinched { .. } => self.pressed = None,
-      PointerEvent::Scrolled { .. } => {}
-    }
-
-    Ok(None)
+      Some(DialogPointer::Activate(action)) => Some(action),
+      None => None,
+    })
   }
 
   fn activate(&mut self, shop: &mut Shop, selected: Option<Action>) -> Result<(), Infallible> {

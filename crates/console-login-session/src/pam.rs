@@ -52,45 +52,45 @@ pub struct Conversation {
 }
 
 const _: () = {
-  assert!(std::mem::size_of::<Handle>() == 0);
-  assert!(std::mem::align_of::<Handle>() == 1);
-  assert!(std::mem::offset_of!(Handle, private) == 0);
+  let _: [(); 0] = [(); std::mem::size_of::<Handle>()];
+  let _: [(); 1] = [(); std::mem::align_of::<Handle>()];
+  let _: [(); 0] = [(); std::mem::offset_of!(Handle, private)];
 };
 
 #[cfg(target_pointer_width = "64")]
 const _: () = {
-  assert!(std::mem::size_of::<Message>() == 16);
-  assert!(std::mem::align_of::<Message>() == 8);
-  assert!(std::mem::offset_of!(Message, style) == 0);
-  assert!(std::mem::offset_of!(Message, text) == 8);
+  let _: [(); 16] = [(); std::mem::size_of::<Message>()];
+  let _: [(); 8] = [(); std::mem::align_of::<Message>()];
+  let _: [(); 0] = [(); std::mem::offset_of!(Message, style)];
+  let _: [(); 8] = [(); std::mem::offset_of!(Message, text)];
 
-  assert!(std::mem::size_of::<Response>() == 16);
-  assert!(std::mem::align_of::<Response>() == 8);
-  assert!(std::mem::offset_of!(Response, answer) == 0);
-  assert!(std::mem::offset_of!(Response, code) == 8);
+  let _: [(); 16] = [(); std::mem::size_of::<Response>()];
+  let _: [(); 8] = [(); std::mem::align_of::<Response>()];
+  let _: [(); 0] = [(); std::mem::offset_of!(Response, answer)];
+  let _: [(); 8] = [(); std::mem::offset_of!(Response, code)];
 
-  assert!(std::mem::size_of::<Conversation>() == 16);
-  assert!(std::mem::align_of::<Conversation>() == 8);
-  assert!(std::mem::offset_of!(Conversation, answer) == 0);
-  assert!(std::mem::offset_of!(Conversation, data) == 8);
+  let _: [(); 16] = [(); std::mem::size_of::<Conversation>()];
+  let _: [(); 8] = [(); std::mem::align_of::<Conversation>()];
+  let _: [(); 0] = [(); std::mem::offset_of!(Conversation, answer)];
+  let _: [(); 8] = [(); std::mem::offset_of!(Conversation, data)];
 };
 
 #[cfg(target_pointer_width = "32")]
 const _: () = {
-  assert!(std::mem::size_of::<Message>() == 8);
-  assert!(std::mem::align_of::<Message>() == 4);
-  assert!(std::mem::offset_of!(Message, style) == 0);
-  assert!(std::mem::offset_of!(Message, text) == 4);
+  let _: [(); 8] = [(); std::mem::size_of::<Message>()];
+  let _: [(); 4] = [(); std::mem::align_of::<Message>()];
+  let _: [(); 0] = [(); std::mem::offset_of!(Message, style)];
+  let _: [(); 4] = [(); std::mem::offset_of!(Message, text)];
 
-  assert!(std::mem::size_of::<Response>() == 8);
-  assert!(std::mem::align_of::<Response>() == 4);
-  assert!(std::mem::offset_of!(Response, answer) == 0);
-  assert!(std::mem::offset_of!(Response, code) == 4);
+  let _: [(); 8] = [(); std::mem::size_of::<Response>()];
+  let _: [(); 4] = [(); std::mem::align_of::<Response>()];
+  let _: [(); 0] = [(); std::mem::offset_of!(Response, answer)];
+  let _: [(); 4] = [(); std::mem::offset_of!(Response, code)];
 
-  assert!(std::mem::size_of::<Conversation>() == 8);
-  assert!(std::mem::align_of::<Conversation>() == 4);
-  assert!(std::mem::offset_of!(Conversation, answer) == 0);
-  assert!(std::mem::offset_of!(Conversation, data) == 4);
+  let _: [(); 8] = [(); std::mem::size_of::<Conversation>()];
+  let _: [(); 4] = [(); std::mem::align_of::<Conversation>()];
+  let _: [(); 0] = [(); std::mem::offset_of!(Conversation, answer)];
+  let _: [(); 4] = [(); std::mem::offset_of!(Conversation, data)];
 };
 
 #[link(name = "pam")]

@@ -28,7 +28,6 @@ use storage::*;
 
 type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 const PATTERN: &str = "login-pattern";
-const STATE: &str = ".local/state/console-setup";
 const HELP: &str = "console-setup [--status | --menu | --first-run | --desktop | --undo |
   --login | --restore-login | --restore-host delay|watches|zram ... |
   --browser-engines webkit|servo|chromium ...]";
@@ -39,6 +38,13 @@ struct Account {
   home: PathBuf,
   release: PathBuf,
   config: PathBuf,
+}
+
+impl Account {
+  fn setup_state(&self) -> Result<PathBuf, Never> {
+    let Ok(state) = console_core_places::Base::State.under(&self.home);
+    Ok(state.join("console-setup"))
+  }
 }
 
 trait Requirement {
@@ -218,15 +224,86 @@ fn install_login() -> Result<()> {
   login::install(&user)
 }
 
-fn privileged(action: &str, names: &[String]) -> Result<()> {
-  match (action, names) {
-    ("--apply-host", [_, ..]) => host::change(names, host::Operation::Apply),
-    ("--restore-host", [_, ..]) => host::change(names, host::Operation::Restore),
-    ("--restore-login", []) => login::restore(),
-    ("--apply-login", []) => install_login(),
-    _ => Err(Box::<dyn std::error::Error>::from(
-      "Run Console Setup as your desktop account. It requests sudo when needed.",
-    )),
+mod administration {
+  use super::{LocalPlaces, Locations, Result, host, install_login, login};
+
+  pub(super) enum Caller<'a> {
+    Desktop(u32),
+    Administrator(SetupGrant<'a>),
+  }
+
+  pub(super) struct SetupGrant<'a>(Change<'a>);
+
+  enum Change<'a> {
+    Host(host::Operation, &'a [String]),
+    RestoreLogin,
+    InstallLogin,
+  }
+
+  pub(super) fn caller<'a>(action: &str, names: &'a [String]) -> Result<Caller<'a>> {
+    let Ok(uid) = LocalPlaces.user_id();
+    classify(uid, action, names)
+  }
+
+  fn classify<'a>(uid: u32, action: &str, names: &'a [String]) -> Result<Caller<'a>> {
+    match uid {
+      0 => administrator(action, names),
+      1.. => Ok(Caller::Desktop(uid)),
+    }
+  }
+
+  fn administrator<'a>(action: &str, names: &'a [String]) -> Result<Caller<'a>> {
+    let change = match (action, names) {
+      ("--apply-host", [_, ..]) => Change::Host(host::Operation::Apply, names),
+      ("--restore-host", [_, ..]) => Change::Host(host::Operation::Restore, names),
+      ("--restore-login", []) => Change::RestoreLogin,
+      ("--apply-login", []) => Change::InstallLogin,
+      (_, _) => {
+        return Err(Box::<dyn std::error::Error>::from(
+          "Run Console Setup as your desktop account. It requests sudo when needed.",
+        ));
+      }
+    };
+
+    Ok(Caller::Administrator(SetupGrant(change)))
+  }
+
+  pub(super) fn privileged(grant: SetupGrant<'_>) -> Result<()> {
+    match grant.0 {
+      Change::Host(operation, names) => host::change(names, operation),
+      Change::RestoreLogin => login::restore(),
+      Change::InstallLogin => install_login(),
+    }
+  }
+
+  #[cfg(test)]
+  mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_root_invocation_with_the_right_arguments_gets_a_grant() {
+      let names = [String::from("delay")];
+      assert!(matches!(
+        classify(1000, "--apply-host", &names),
+        Ok(Caller::Desktop(1000))
+      ));
+      assert!(matches!(
+        classify(0, "--apply-host", &names),
+        Ok(Caller::Administrator(_))
+      ));
+
+      let empty: &[String] = &[];
+
+      for (action, arguments) in [
+        ("--apply-host", empty),
+        ("--apply-login", names.as_slice()),
+        ("--undo", empty),
+      ] {
+        assert!(
+          matches!(classify(0, action, arguments), Err(fault) if fault.to_string().contains("desktop account"))
+        );
+      }
+    }
   }
 }
 
@@ -264,21 +341,27 @@ fn named_command(user: &Account, action: &str, names: &[String]) -> Result<()> {
 }
 
 fn run(action: &str, names: &[String]) -> Result<()> {
-  let Ok(uid) = LocalPlaces.user_id();
-
-  match (action, names, uid) {
-    ("--help" | "-h", [], _) => {
+  match (action, names) {
+    ("--help" | "-h", []) => {
       println!("{HELP}");
-      Ok(())
+      return Ok(());
     }
-    (_, _, 0) => privileged(action, names),
-    _ => {
-      let user = account(uid)?;
-      let Ok(home) = LocalPlaces::run(console_core_places::home());
-      (home.as_ref() == Some(&user.home)).require("Unexpected home directory")?;
-      desktop_command(&user, action, names)
-    }
+    _ => {}
   }
+
+  let caller = administration::caller(action, names)?;
+
+  match caller {
+    administration::Caller::Administrator(grant) => administration::privileged(grant),
+    administration::Caller::Desktop(uid) => run_desktop(uid, action, names),
+  }
+}
+
+fn run_desktop(uid: u32, action: &str, names: &[String]) -> Result<()> {
+  let user = account(uid)?;
+  let Ok(home) = LocalPlaces::run(console_core_places::home());
+  (home.as_ref() == Some(&user.home)).require("Unexpected home directory")?;
+  desktop_command(&user, action, names)
 }
 
 fn pause(action: &str) -> Result<()> {

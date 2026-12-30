@@ -20,22 +20,8 @@
 //! }
 //! ```
 //!
-//! A file rather than a question put to the daemon, for the reason the strip
-//! under the bar is a file: the bell reads this every time a notification
-//! moves, and a reading that costs a subprocess and a round trip is a reading
-//! the bar cannot take as often as the thing changes. What the daemon holds is
-//! its own; what is here is a copy of it written where anything can look.
-//!
-//! Both halves are read in one go, which is the other half of the same
-//! argument. The panel used to ask twice -- once for what was waiting and once
-//! for the history -- and the two answers were two moments; a tab opened
-//! between them showed a notification in neither list or in both.
-//!
-//! Nothing here is required to be there. Every field but the id is allowed to
-//! be missing, because a notification is someone else's text; and a daemon
-//! that is not running has written no file at all -- which is no notifications
-//! rather than a fault of its own, because the bell has to go quiet when the
-//! daemon dies rather than light up.
+//! The daemon broadcasts a summary after each change. The full panel and
+//! recovery reads use this snapshot, with current and archived items together.
 
 use console_core_never::Never;
 use console_core_words::Words;
@@ -168,7 +154,49 @@ pub struct Inbox {
   pub stream_quiet: DoNotDisturb,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Waiting {
+  pub many: u32,
+  pub wrong: Error,
+  pub do_not_disturb: DoNotDisturb,
+}
+
+impl Waiting {
+  pub fn of<'a>(
+    held: impl IntoIterator<Item = &'a Notification>,
+    do_not_disturb: DoNotDisturb,
+  ) -> Result<Self, Never> {
+    use console_core_arithmetic::WithinLimitsAdd;
+    let mut result = Self {
+      do_not_disturb,
+      ..Self::default()
+    };
+    for notice in held {
+      result.many = result.many.within_limits_add(1);
+      if let Ok(Error::Yes) = notice.wrong() {
+        result.wrong = Error::Yes;
+      }
+    }
+    Ok(result)
+  }
+}
+
+impl From<console_events_client::bus::InboxSummary> for Waiting {
+  fn from(summary: console_events_client::bus::InboxSummary) -> Self {
+    Self {
+      many: summary.waiting,
+      wrong: Error::from(summary.critical),
+      do_not_disturb: DoNotDisturb::from(summary.quiet),
+    }
+  }
+}
+
 impl Inbox {
+  pub fn summary(&self) -> Result<Waiting, Never> {
+    let Ok(quiet) = self.effective_do_not_disturb();
+    Waiting::of(&self.waiting, quiet)
+  }
+
   pub fn effective_do_not_disturb(&self) -> Result<DoNotDisturb, Never> {
     self.do_not_disturb.with_hold(self.stream_quiet)
   }

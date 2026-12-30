@@ -11,6 +11,7 @@ use console_operating_system_consoleos::input::{
     Panel::{Network, Sound},
   },
 };
+use console_program_contract::services::desktop::controls::{DocumentAction, TextAction};
 use routing::{
   Event::{self, BackgroundKey, Key, Passive, Touch},
   Route::{Control, Menu},
@@ -56,7 +57,10 @@ fn escape_can_close_a_panel_while_the_launcher_is_waiting_on_a_reply() {
     assert_eq!(surface.handle(escape), Ok(Menu(Dismiss)));
     assert_eq!(surface.handle(BackgroundKey(0x35)), Ok(Control(Forward)));
     assert_eq!(surface.handle(Key(0x35)), Ok(Control(Paint)));
-    assert_eq!(surface.handle(Key(0x28)), Ok(Control(Select(0x3a))));
+    assert_eq!(
+      surface.handle(Key(0x28)),
+      Ok(Control(Select(DocumentAction::Editor)))
+    );
   }
 }
 
@@ -69,7 +73,10 @@ fn the_keyboard_owns_the_tab_band_until_escape() {
   }
 
   let Ok(tap) = contact((0, 0), Press);
-  assert_eq!(surface.handle(tap), Ok(Control(Type(4))));
+  assert_eq!(
+    surface.handle(tap),
+    Ok(Control(Type(TextAction::Insert('a'))))
+  );
   assert_eq!(surface.handle(Passive), Ok(Control(Consume)));
   assert_eq!(surface.handle(BackgroundKey(ESCAPE)), Ok(Control(Consume)));
   assert_eq!(surface.handle(Key(ESCAPE)), Ok(Control(Restore)));

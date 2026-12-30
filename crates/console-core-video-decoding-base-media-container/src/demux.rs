@@ -108,6 +108,9 @@ pub struct Track {
   pub volume: i16,
   pub matrix: [i32; 9],
   pub entries: Vec<SampleEntry>,
+  /// The single encoded sound entry for the audio codec registry. The registry
+  /// can configure the decoder without opening the movie or rebuilding tables.
+  pub audio_description: Option<Vec<u8>>,
   pub samples: Vec<Sample>,
   pub edits: Vec<Edit>,
   pub edit_offset: i64,
@@ -806,6 +809,7 @@ fn empty_track() -> Result<Track, Never> {
     volume: 0,
     matrix: IDENTITY,
     entries: Vec::new(),
+    audio_description: None,
     samples: Vec::new(),
     edits: Vec::new(),
     edit_offset: 0,
@@ -1313,6 +1317,13 @@ fn sample_table_box_full_header(
   let Ok(count_2) = index(count);
   let Ok(rest) = cursor.rest();
   let Ok(described) = boxes(rest);
+
+  // Keep only an ordinary audio description. An oversized or multi-entry
+  // description cannot be passed to the single-configuration audio reader.
+  track.audio_description = match (track.kind, count, rest.len()) {
+    (TrackKind::Audio, 1, ..=1_048_576) => Some(rest.to_vec()),
+    (_, _, _) => None,
+  };
 
   for each in described.take(count_2) {
     let entry = each?;

@@ -163,7 +163,7 @@ impl<'a> Varc<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Varc::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Varc::MIN_SIZE;
 
 impl Default for Varc<'_> {
     fn default() -> Self {
@@ -317,9 +317,7 @@ impl<'a> MultiItemVariationStore<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    MultiItemVariationStore::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MultiItemVariationStore::MIN_SIZE;
 
 impl Default for MultiItemVariationStore<'_> {
     fn default() -> Self {
@@ -432,9 +430,7 @@ impl<'a> SparseVariationRegionList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    SparseVariationRegionList::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - SparseVariationRegionList::MIN_SIZE;
 
 impl Default for SparseVariationRegionList<'_> {
     fn default() -> Self {
@@ -539,9 +535,7 @@ impl<'a> SparseVariationRegion<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    SparseVariationRegion::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - SparseVariationRegion::MIN_SIZE;
 
 impl Default for SparseVariationRegion<'_> {
     fn default() -> Self {
@@ -593,12 +587,12 @@ pub struct SparseRegionAxisCoordinates {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<SparseRegionAxisCoordinates>() == 8);
-  assert!(core::mem::align_of::<SparseRegionAxisCoordinates>() == 1);
-  assert!(core::mem::offset_of!(SparseRegionAxisCoordinates, axis_index) == 0);
-  assert!(core::mem::offset_of!(SparseRegionAxisCoordinates, start) == 2);
-  assert!(core::mem::offset_of!(SparseRegionAxisCoordinates, peak) == 4);
-  assert!(core::mem::offset_of!(SparseRegionAxisCoordinates, end) == 6);
+  let _: [(); 8] = [(); core::mem::size_of::<SparseRegionAxisCoordinates>()];
+  let _: [(); 1] = [(); core::mem::align_of::<SparseRegionAxisCoordinates>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(SparseRegionAxisCoordinates, axis_index)];
+  let _: [(); 2] = [(); core::mem::offset_of!(SparseRegionAxisCoordinates, start)];
+  let _: [(); 4] = [(); core::mem::offset_of!(SparseRegionAxisCoordinates, peak)];
+  let _: [(); 6] = [(); core::mem::offset_of!(SparseRegionAxisCoordinates, end)];
 };
 
 impl SparseRegionAxisCoordinates {
@@ -745,9 +739,7 @@ impl<'a> MultiItemVariationData<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(
-    MultiItemVariationData::MIN_SIZE
-); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - MultiItemVariationData::MIN_SIZE;
 
 impl Default for MultiItemVariationData<'_> {
     fn default() -> Self {
@@ -860,7 +852,7 @@ impl<'a> ConditionList<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(ConditionList::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - ConditionList::MIN_SIZE;
 
 impl Default for ConditionList<'_> {
     fn default() -> Self {

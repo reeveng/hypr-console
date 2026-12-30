@@ -9,6 +9,7 @@
 
 pub mod pool;
 
+use console_core_iteration::RejectSome;
 use console_core_time::Duration;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
@@ -201,14 +202,10 @@ fn check_knock(
       }
 
       Ok(match heard.recv_timeout(Duration::from_millis(200)) {
-        Ok(Received::Event(change)) => match change.event_group.cmp(watched) {
-          std::cmp::Ordering::Equal => Ready::Yes,
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-            *spoken_for = Some(change);
-
-            Ready::Yes
-          }
-        },
+        Ok(Received::Event(change)) => {
+          *spoken_for = Some(change).reject(|received| &received.event_group == watched);
+          Ready::Yes
+        }
         Ok(Received::Connected) => Ready::NotYet,
         Err(_nothing_arrived_yet) => Ready::NotYet,
       })

@@ -115,17 +115,12 @@ fn main() -> ExitCode {
 }
 
 fn fetch(request: Request) -> Result<ExitCode, Never> {
-  let Request {
-    kind,
-    url,
-    title: called,
-  } = request;
-  let Ok(folder) = getting::into(kind).run(&mut (LocalPlaces, LocalFiles));
+  let Ok(folder) = getting::into(request.kind).run(&mut (LocalPlaces, LocalFiles));
   let into = match folder.as_os_str().as_encoded_bytes() {
     [] => Path::new("."),
     [_, ..] => folder.as_path(),
   };
-  let Ok(nothing) = sentence(&called, NOTHING);
+  let Ok(nothing) = sentence(&request.title, NOTHING);
 
   match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(into)) {
     Ok(()) => {}
@@ -137,48 +132,57 @@ fn fetch(request: Request) -> Result<ExitCode, Never> {
     }
   }
 
-  match kind {
-    Kind::Sound | Kind::Film => {
-      let Ok(existing) = already(into, &url);
+  request.download(into, &nothing)
+}
 
-      match existing {
-        Some(have) => {
-          let named = match called.as_deref() {
-            Some(requested) => requested,
-            None => &have,
-          };
-          let Ok(()) = notify_arrived(named, into, ALREADY);
-
-          return Ok(ExitCode::SUCCESS);
-        }
-        None => {}
-      }
+impl Request {
+  fn existing(&self, into: &Path) -> Result<Option<String>, Never> {
+    match self.kind {
+      Kind::Sound | Kind::Film => already(into, &self.url),
+      Kind::Book => Ok(None),
     }
-    Kind::Book => {}
   }
 
-  let download = Fetch {
-    kind,
-    url: &url,
-    into,
-    title: match called.as_deref() {
-      Some(title) => title,
-      None => "",
-    },
-  };
+  fn download(&self, into: &Path, nothing: &str) -> Result<ExitCode, Never> {
+    let Ok(existing) = self.existing(into);
 
-  match staged(download) {
-    Ok(path) => {
-      let Ok(arrived) = arrived(path.file_name());
-
-      let Ok(()) = notify_arrived(&arrived, into, IS_IN);
-
-      Ok(ExitCode::SUCCESS)
+    match existing {
+      Some(have) => {
+        let named = match self.title.as_deref() {
+          Some(requested) => requested,
+          None => &have,
+        };
+        let Ok(()) = notify_arrived(named, into, ALREADY);
+        Ok(ExitCode::SUCCESS)
+      }
+      None => self.transfer(into, nothing),
     }
-    Err(fault) => failed(Content {
-      summary: &nothing,
-      body: &fault.to_string(),
-    }),
+  }
+
+  fn transfer(&self, into: &Path, nothing: &str) -> Result<ExitCode, Never> {
+    let download = Fetch {
+      kind: self.kind,
+      url: &self.url,
+      into,
+      title: match self.title.as_deref() {
+        Some(title) => title,
+        None => "",
+      },
+    };
+
+    match staged(download) {
+      Ok(path) => {
+        let Ok(arrived) = arrived(path.file_name());
+
+        let Ok(()) = notify_arrived(&arrived, into, IS_IN);
+
+        Ok(ExitCode::SUCCESS)
+      }
+      Err(fault) => failed(Content {
+        summary: nothing,
+        body: &fault.to_string(),
+      }),
+    }
   }
 }
 

@@ -42,7 +42,16 @@ impl Pool {
     who: Who,
     event_group: EventGroup,
   ) -> Result<Option<Change>, Never> {
-    let last = self.last.get(&event_group).cloned();
+    // Connected is local to the reader. A change can arrive before the
+    // relay registers it. Request a fresh observation after registration
+    // instead of replaying a song or bell from a previous owner.
+    let last = self
+      .last
+      .get(&event_group)
+      .map(|previous| match event_group {
+        EventGroup::Player | EventGroup::Notifications => crate::sources::REFRESH.to_owned(),
+        _ => previous.clone(),
+      });
 
     let event_groups = match self.subscribers.get_mut(&who) {
       Some(event_groups) => event_groups,
@@ -71,28 +80,17 @@ impl Pool {
   }
 
   fn remove_listener(&mut self, who: Who, event_group: &EventGroup) -> Result<(), Never> {
-    enum Subscription {
-      Retire,
-      Retain,
-    }
-
-    let subscription = match self.listeners.get_mut(event_group) {
-      Some(listeners) => {
-        let _ = listeners.remove(&who);
-
-        match listeners.len() {
-          0 => Subscription::Retire,
-          1.. => Subscription::Retain,
-        }
-      }
-      None => Subscription::Retain,
+    let listeners = match self.listeners.get_mut(event_group) {
+      Some(listeners) => listeners,
+      None => return Ok(()),
     };
+    let _ = listeners.remove(&who);
 
-    match subscription {
-      Subscription::Retire => {
+    match listeners.len() {
+      0 => {
         let _ = self.listeners.remove(event_group);
       }
-      Subscription::Retain => {}
+      1.. => {}
     }
 
     Ok(())
@@ -112,6 +110,15 @@ impl Pool {
         .copied()
         .collect(),
     )
+  }
+
+  pub(crate) fn listening(&self, group: &EventGroup) -> Result<bool, Never> {
+    Ok(self.listeners.contains_key(group))
+  }
+
+  pub(crate) fn forget(&mut self, group: &EventGroup) -> Result<(), Never> {
+    self.last.remove(group);
+    Ok(())
   }
 
   pub fn event_groups(&self) -> Result<BTreeSet<EventGroup>, Never> {
@@ -266,6 +273,28 @@ mod tests {
     let Ok(two) = pool.joined();
 
     assert_ne!(one, two);
+  }
+
+  #[test]
+  fn late_admission_requests_a_fresh_reading_after_registration() {
+    for group in [EventGroup::Player, EventGroup::Notifications] {
+      let mut pool = Pool::default();
+      let Ok(first) = pool.joined();
+      assert_eq!(pool.subscribe(first, group.clone()), Ok(None));
+      let Ok(_) = pool.publish(&Change {
+        event_group: group.clone(),
+        text: "obsolete".to_owned(),
+      });
+      let Ok(who) = pool.joined();
+      let Ok(admission) = pool.subscribe(who, group.clone());
+      assert_eq!(
+        admission,
+        Some(Change {
+          event_group: group,
+          text: crate::sources::REFRESH.to_owned(),
+        })
+      );
+    }
   }
 
   #[test]

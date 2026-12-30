@@ -112,21 +112,25 @@ struct Cached {
   audio: Option<Audio>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[derive(
+  Clone,
+  Copy,
+  Debug,
+  PartialEq,
+  Eq,
+  PartialOrd,
+  Ord,
+  Deserialize,
+  Serialize,
+  console_core_words::Words,
+)]
 pub enum Evidence {
+  #[words(label = "Similar title. Listen to compare.")]
   Title,
+  #[words(label = "Similar waveform. Listen to compare.")]
   Waveform,
+  #[words(label = "Identical decoded audio")]
   IdenticalAudio,
-}
-
-impl Evidence {
-  pub fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Title => "Similar title. Listen to compare.",
-      Self::Waveform => "Similar waveform. Listen to compare.",
-      Self::IdenticalAudio => "Identical decoded audio",
-    })
-  }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -360,6 +364,16 @@ fn load_audio(
     None => {}
   }
 
+  measure_revision(song, expected, path, &at, files)
+}
+
+fn measure_revision(
+  song: &Song,
+  expected: FileRevision,
+  path: String,
+  at: &Path,
+  files: &mut (impl FileSystem + Reader + Writer),
+) -> Result<Option<Audio>, Never> {
   let audio = match measure(&song.path, files) {
     Ok(audio) => audio,
     Err(fault) => {
@@ -377,7 +391,7 @@ fn load_audio(
         revision: current,
         audio,
       };
-      let Ok(()) = record(&at, &saved).run(files);
+      let Ok(()) = record(at, &saved).run(files);
 
       Ok(saved.audio)
     }
@@ -476,19 +490,31 @@ fn forget_removed(
   files: &mut (impl FileSystem + Reader + Writer),
 ) -> io::Result<()> {
   for path in removed {
-    let Ok(at) = cache_path(cache, path);
-
-    let Ok(stored) = read_json::<Cached, _>(&at).run(files);
-
-    match stored {
-      Some(saved) => match saved.path.cmp(path) {
-        Ordering::Equal => remove(&at).run(files)?,
-        Ordering::Less | Ordering::Greater => {}
-      },
-      None => {}
-    }
+    forget_track(cache, path, files)?;
   }
 
+  prune_findings(cache, removed, files)
+}
+
+fn forget_track(
+  cache: &Path,
+  path: &str,
+  files: &mut (impl FileSystem + Reader + Writer),
+) -> io::Result<()> {
+  let Ok(at) = cache_path(cache, path);
+  let Ok(stored) = read_json::<Cached, _>(&at).run(files);
+
+  match stored.reject(|saved| saved.path != path) {
+    Some(_matching) => remove(&at).run(files),
+    None => Ok(()),
+  }
+}
+
+fn prune_findings(
+  cache: &Path,
+  removed: &BTreeSet<String>,
+  files: &mut (impl Reader + Writer),
+) -> io::Result<()> {
   let at = cache.join(FINDINGS_FILE);
 
   let Ok(stored) = read_json::<Vec<Finding>, _>(&at).run(files);
@@ -659,55 +685,87 @@ pub fn compare(songs: &[Song], audio: &[Option<Audio>]) -> Result<Vec<Finding>, 
   let mut edges: Vec<Vec<(u64, Evidence)>> = vec![Vec::new(); songs.len()];
 
   for (at, song) in songs.iter().enumerate() {
-    let Ok(title) = song.says();
-    let Ok(base) = base_title(title);
-    let Ok(artist) = normalized(&song.tags.artist);
-    let mut similar = BTreeMap::new();
     let Ok(track) = fixed_index(at);
-
-    match (base.chars().nth(3).is_some()).then_some(base) {
-      Some(normalized_title) => {
-        let titled = titles
-          .entry(format!("{artist}/{normalized_title}"))
-          .or_default();
-        similar.extend(titled.iter().map(|other| (*other, Evidence::Title)));
-        titled.push(track);
-      }
-      None => {}
-    }
-
-    match audio.get(at).and_then(Option::as_ref) {
-      Some(captured) => {
-        let Ok(second) = compare_for_captured(captured);
-        let nearby =
-          lengths.range(second.within_limits_subtract(2)..=second.within_limits_add(2));
-        let Ok(()) = link_waveforms(
-          &mut similar,
-          audio,
-          captured,
-          nearby.flat_map(|(_, items)| items),
-        );
-        lengths.entry(second).or_default().push(track);
-      }
-      None => {}
-    }
-
-    for (other, evidence) in similar {
-      match edges.get_mut(at) {
-        Some(current) => current.push((other, evidence)),
-        None => {}
-      }
-
-      let Ok(neighbor) = index(other);
-
-      match edges.get_mut(neighbor) {
-        Some(neighbor_2) => neighbor_2.push((track, evidence)),
-        None => {}
-      }
-    }
+    let Ok(mut similar) = matching_titles(track, song, &mut titles);
+    let Ok(()) = matching_audio(track, audio, &mut lengths, &mut similar);
+    let Ok(()) = connect(track, similar, &mut edges);
   }
 
   groups(songs, &edges)
+}
+
+fn matching_titles(
+  track: u64,
+  song: &Song,
+  titles: &mut BTreeMap<String, Vec<u64>>,
+) -> Result<BTreeMap<u64, Evidence>, Never> {
+  let Ok(title) = song.says();
+  let Ok(base) = base_title(title);
+  let Ok(artist) = normalized(&song.tags.artist);
+  let mut similar = BTreeMap::new();
+
+  match (base.chars().nth(3).is_some()).then_some(base) {
+    Some(normalized_title) => {
+      let titled = titles
+        .entry(format!("{artist}/{normalized_title}"))
+        .or_default();
+      similar.extend(titled.iter().map(|other| (*other, Evidence::Title)));
+      titled.push(track);
+    }
+    None => {}
+  }
+
+  Ok(similar)
+}
+
+fn matching_audio(
+  track: u64,
+  audio: &[Option<Audio>],
+  lengths: &mut BTreeMap<u64, Vec<u64>>,
+  similar: &mut BTreeMap<u64, Evidence>,
+) -> Result<(), Never> {
+  let Ok(at) = index(track);
+
+  match audio.get(at).and_then(Option::as_ref) {
+    Some(captured) => {
+      let Ok(second) = compare_for_captured(captured);
+      let nearby = lengths.range(second.within_limits_subtract(2)..=second.within_limits_add(2));
+      let Ok(()) = link_waveforms(
+        similar,
+        audio,
+        captured,
+        nearby.flat_map(|(_, items)| items),
+      );
+      lengths.entry(second).or_default().push(track);
+    }
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn connect(
+  track: u64,
+  similar: BTreeMap<u64, Evidence>,
+  edges: &mut [Vec<(u64, Evidence)>],
+) -> Result<(), Never> {
+  let Ok(at) = index(track);
+
+  for (other, evidence) in similar {
+    match edges.get_mut(at) {
+      Some(current) => current.push((other, evidence)),
+      None => {}
+    }
+
+    let Ok(neighbor) = index(other);
+
+    match edges.get_mut(neighbor) {
+      Some(neighbor_2) => neighbor_2.push((track, evidence)),
+      None => {}
+    }
+  }
+
+  Ok(())
 }
 
 fn compare_for_captured(captured: &Audio) -> Result<u64, Never> {
@@ -746,52 +804,19 @@ fn groups(songs: &[Song], edges: &[Vec<(u64, Evidence)>]) -> Result<Vec<Finding>
   let mut seen = BTreeSet::new();
   let mut findings = Vec::new();
 
-  for (at, links) in edges.iter().enumerate() {
+  for (at, _links) in edges
+    .iter()
+    .enumerate()
+    .reject(|(_, links)| links.is_empty())
+  {
     let Ok(track) = fixed_index(at);
-
-    match links.as_slice() {
-      [] => continue,
-      [_, ..] => {}
-    }
 
     let first = match seen.insert(track).then_some(track) {
       Some(first) => first,
       None => continue,
     };
 
-    let start = (
-      VecDeque::from([first]),
-      Vec::new(),
-      Evidence::IdenticalAudio,
-      seen,
-    );
-    let grouped = iterate(
-      start,
-      |(mut waiting, mut tracks, mut evidence, mut seen_2)| {
-        let next = match waiting.pop_front() {
-          Some(item) => item,
-          None => return Ok(Step::Halt((Finding { tracks, evidence }, seen_2))),
-        };
-        let Ok(item) = index(next);
-
-        match songs.get(item) {
-          Some(song) => {
-            let Ok(path) = key(&song.path);
-            let Ok(revision) = song.revision();
-            tracks.push(FoundTrack { path, revision });
-          }
-          None => {}
-        }
-
-        for (other, why) in edges.get(item).into_iter().flatten() {
-          evidence = evidence.min(*why);
-
-          waiting.extend(seen_2.insert(*other).then_some(*other));
-        }
-
-        Ok(Step::Again((waiting, tracks, evidence, seen_2)))
-      },
-    );
+    let grouped = component(first, seen, songs, edges);
 
     match grouped {
       Ok((finding, visited)) => {
@@ -803,6 +828,47 @@ fn groups(songs: &[Song], edges: &[Vec<(u64, Evidence)>]) -> Result<Vec<Finding>
   }
 
   Ok(findings)
+}
+
+fn component(
+  first: u64,
+  seen: BTreeSet<u64>,
+  songs: &[Song],
+  edges: &[Vec<(u64, Evidence)>],
+) -> Result<(Finding, BTreeSet<u64>), console_core_iteration::Endless> {
+  let start = (
+    VecDeque::from([first]),
+    Vec::new(),
+    Evidence::IdenticalAudio,
+    seen,
+  );
+  iterate(
+    start,
+    |(mut waiting, mut tracks, mut evidence, mut seen_2)| {
+      let next = match waiting.pop_front() {
+        Some(item) => item,
+        None => return Ok(Step::Halt((Finding { tracks, evidence }, seen_2))),
+      };
+      let Ok(item) = index(next);
+
+      match songs.get(item) {
+        Some(song) => {
+          let Ok(path) = key(&song.path);
+          let Ok(revision) = song.revision();
+          tracks.push(FoundTrack { path, revision });
+        }
+        None => {}
+      }
+
+      for (other, why) in edges.get(item).into_iter().flatten() {
+        evidence = evidence.min(*why);
+
+        waiting.extend(seen_2.insert(*other).then_some(*other));
+      }
+
+      Ok(Step::Again((waiting, tracks, evidence, seen_2)))
+    },
+  )
 }
 
 use console_core_atomic_writes::filesystem::{self, FileSystem};

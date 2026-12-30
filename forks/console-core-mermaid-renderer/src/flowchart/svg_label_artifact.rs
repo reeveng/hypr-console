@@ -2454,7 +2454,8 @@ mod tests {
             panic!("HTML label must be prepared before terminal emission")
         };
         let wrapped = format!("<root>{xhtml}</root>");
-        let document = roxmltree::Document::parse(&wrapped).expect("prepared label is valid XHTML");
+        let document =
+            crate::xml_dom::Document::parse(&wrapped).expect("prepared label is valid XHTML");
         assert_eq!(
             document
                 .descendants()
@@ -3036,7 +3037,7 @@ mod tests {
         let measurer = crate::text::DeterministicTextMeasurer::default();
         let owner = FlowchartSvgLabelOwner::Node(0);
 
-        builder.measure_for_layout_with_terminal_foreground(
+        let metrics = builder.measure_for_layout_with_terminal_foreground(
             owner,
             "node-a",
             FlowchartLabelMetricsRequest {
@@ -3054,6 +3055,7 @@ mod tests {
             FlowchartSvgWidthMode::Bbox,
         );
 
+        assert_eq!(metrics.width, 42.0);
         assert_eq!(
             builder
                 .pending
@@ -3166,7 +3168,7 @@ mod tests {
     #[test]
     fn prepared_math_retention_counts_the_terminal_render_identity_and_owner_slot() {
         let style = TextStyle {
-            font_family: Some("Catalog Sans".to_string()),
+            font_family: Some("Catalogue Sans".to_string()),
             ..TextStyle::default()
         };
         let foreground = super::super::FlowchartTerminalForeground::new(
@@ -3201,7 +3203,7 @@ mod tests {
                     + FLOWCHART_RENDER_ID_RECORD_BYTES
                     + FLOWCHART_PREPARED_OWNER_SLOT_BYTES
                     + "$$x$$".len()
-                    + "Catalog Sans".len()
+                    + "Catalogue Sans".len()
                     + foreground.value().len()
                     + occurrence_id.as_str().len()
         );

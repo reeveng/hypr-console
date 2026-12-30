@@ -1,10 +1,16 @@
 //! Table layout arithmetic saturates counts at the bounds of the file-position type.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_font_types::FixedSize;
 use console_core_never::Never;
 use console_core_number_conversion::{Ends, fitted};
+use core::ops::Range;
 
 use crate::{FontData, ReadError, VarSize};
+
+pub(crate) fn fixed_field_range<T: FixedSize>(start: u64) -> Result<Range<u64>, Never> {
+  Ok(start..start.within_limits_add(T::RAW_BYTE_LEN))
+}
 
 pub(crate) fn to_u64<T: Ends + PartialOrd + Copy>(value: T) -> Result<u64, Never>
 where

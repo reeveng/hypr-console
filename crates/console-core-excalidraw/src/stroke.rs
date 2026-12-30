@@ -60,55 +60,83 @@ pub(crate) fn decorate(
     ([.., base, tip], Some(shape)) => (*base, *tip, shape),
     _ => return Ok(Decoration::None),
   };
-  let x = f64::from(tip.x);
-  let y = f64::from(tip.y);
-  let dx = x - f64::from(base.x);
-  let dy = y - f64::from(base.y);
-  let length = dx.hypot(dy).max(1.0);
-  let point = |forward: f64, side: f64| {
-    rounded(Point {
-      x: x - (dx * forward + dy * side) / length,
-      y: y - (dy * forward - dx * side) / length,
-    })
-  };
-  let size = (length * 0.35).min(14.0);
-  let Ok(left) = point(size, size * 0.45);
-  let Ok(right) = point(size, -size * 0.45);
+  shape.append(points, base, tip)
+}
 
-  let decoration = match shape {
-    Arrowhead::Arrow => Decoration::Open(4),
-    Arrowhead::Bar | Arrowhead::TriangleOutline => Decoration::Open(3),
-    Arrowhead::Circle => Decoration::Filled(16),
-    Arrowhead::CircleOutline => Decoration::Open(16),
-    Arrowhead::Diamond => Decoration::Filled(4),
-    Arrowhead::DiamondOutline => Decoration::Open(4),
-    Arrowhead::Triangle => Decoration::Filled(3),
-  };
+impl Arrowhead {
+  fn append(
+    self,
+    points: &mut Vec<Point<i32>>,
+    base: Point<i32>,
+    tip: Point<i32>,
+  ) -> Result<Decoration, Never> {
+    let x = f64::from(tip.x);
+    let y = f64::from(tip.y);
+    let dx = x - f64::from(base.x);
+    let dy = y - f64::from(base.y);
+    let length = dx.hypot(dy).max(1.0);
+    let point = |forward: f64, side: f64| {
+      rounded(Point {
+        x: x - (dx * forward + dy * side) / length,
+        y: y - (dy * forward - dx * side) / length,
+      })
+    };
+    let size = (length * 0.35).min(14.0);
+    let Ok(left) = point(size, size * 0.45);
+    let Ok(right) = point(size, -size * 0.45);
 
-  match shape {
-    Arrowhead::Bar => {
-      let Ok(a) = point(0.0, 6.0);
-      let Ok(b) = point(0.0, -6.0);
-      points.extend([a, b, tip]);
-    }
-    Arrowhead::Circle | Arrowhead::CircleOutline => {
-      for step in 1..16 {
-        let angle = f64::from(step) * std::f64::consts::TAU / 16.0;
-        let Ok(at) = point(4.0 - 4.0 * angle.cos(), 4.0 * angle.sin());
-        points.push(at);
+    match self {
+      Arrowhead::Bar => {
+        let Ok(a) = point(0.0, 6.0);
+        let Ok(b) = point(0.0, -6.0);
+        points.extend([a, b, tip]);
+        Ok(Decoration::Open(3))
       }
-
-      points.push(tip);
+      Arrowhead::Circle | Arrowhead::CircleOutline => {
+        let Ok(()) = circle(points, point, tip);
+        self.decoration(16)
+      }
+      Arrowhead::Triangle | Arrowhead::TriangleOutline => {
+        points.extend([left, right, tip]);
+        self.decoration(3)
+      }
+      Arrowhead::Diamond | Arrowhead::DiamondOutline => {
+        let Ok(back) = point(size * 2.0, 0.0);
+        points.extend([left, back, right, tip]);
+        self.decoration(4)
+      }
+      Arrowhead::Arrow => {
+        points.extend([left, tip, right, tip]);
+        Ok(Decoration::Open(4))
+      }
     }
-    Arrowhead::Triangle | Arrowhead::TriangleOutline => points.extend([left, right, tip]),
-    Arrowhead::Diamond | Arrowhead::DiamondOutline => {
-      let Ok(back) = point(size * 2.0, 0.0);
-      points.extend([left, back, right, tip]);
-    }
-    Arrowhead::Arrow => points.extend([left, tip, right, tip]),
   }
 
-  Ok(decoration)
+  fn decoration(self, count: u32) -> Result<Decoration, Never> {
+    Ok(match self {
+      Self::Circle | Self::Triangle | Self::Diamond => Decoration::Filled(count),
+      Self::Arrow
+      | Self::Bar
+      | Self::CircleOutline
+      | Self::TriangleOutline
+      | Self::DiamondOutline => Decoration::Open(count),
+    })
+  }
+}
+
+fn circle(
+  points: &mut Vec<Point<i32>>,
+  point: impl Fn(f64, f64) -> Result<Point<i32>, Never>,
+  tip: Point<i32>,
+) -> Result<(), Never> {
+  for step in 1..16 {
+    let angle = f64::from(step) * std::f64::consts::TAU / 16.0;
+    let Ok(at) = point(4.0 - 4.0 * angle.cos(), 4.0 * angle.sin());
+    points.push(at);
+  }
+
+  points.push(tip);
+  Ok(())
 }
 
 impl Path {
@@ -151,10 +179,10 @@ impl Path {
         .enumerate()
         .flat_map(move |(number, &[a, b])| {
           let Ok(segment) = fitted::<_, u32>(number);
-          let (ink, period) = match (shaft.contains(&segment), self.pattern) {
-            (true, Stroke::Dashed) => (9.0, 16.0),
-            (true, Stroke::Dotted) => (1.0, 6.0),
-            _ => return Some([a, b]).into_iter().chain(Vec::new()),
+          let Ok(pattern) = self.pattern.dashes(&shaft, segment);
+          let (ink, period) = match pattern {
+            Some(pair) => pair,
+            None => return Some([a, b]).into_iter().chain(Vec::new()),
           };
           let x = f64::from(a.x);
           let y = f64::from(a.y);
@@ -165,10 +193,10 @@ impl Path {
           offset = (phase + length) % period;
           let Ok(count) = whole_u32(((phase + length) / period).ceil());
 
-          match count.cmp(&budget) {
-            Ordering::Greater => return Some([a, b]).into_iter().chain(Vec::new()),
-            Ordering::Less | Ordering::Equal => budget = budget.within_limits_subtract(count),
-          }
+          budget = match budget.checked_sub(count) {
+            Some(remaining) => remaining,
+            None => return Some([a, b]).into_iter().chain(Vec::new()),
+          };
 
           let at = |distance: f64| {
             rounded(Point {
@@ -176,26 +204,72 @@ impl Path {
               y: y + dy * distance / length.max(1.0),
             })
           };
-          let mut strokes = Vec::new();
-
-          for step in 0..count {
-            let pos = f64::from(step) * period - phase;
-            let from = pos.max(0.0);
-            let to = (pos + ink).min(length);
-
-            match from.total_cmp(&to) {
-              Ordering::Greater | Ordering::Equal => continue,
-              Ordering::Less => {}
-            }
-
-            let Ok(first) = at(from);
-            let Ok(last) = at(to);
-            strokes.push([first, last]);
-          }
-
+          let run = DashRun {
+            count,
+            phase,
+            length,
+            ink,
+            period,
+          };
+          let Ok(strokes) = run.segments(at);
           None.into_iter().chain(strokes)
         }),
     )
+  }
+}
+
+impl Stroke {
+  fn dashes(
+    self,
+    shaft: &std::ops::Range<u32>,
+    segment: u32,
+  ) -> Result<Option<(f64, f64)>, Never> {
+    Ok(match (shaft.contains(&segment), self) {
+      (true, Stroke::Dashed) => Some((9.0, 16.0)),
+      (true, Stroke::Dotted) => Some((1.0, 6.0)),
+      (false, _) | (true, Stroke::Solid) => None,
+    })
+  }
+}
+
+struct DashRun<Length> {
+  count: u32,
+  phase: Length,
+  length: Length,
+  ink: Length,
+  period: Length,
+}
+
+impl DashRun<f64> {
+  fn segments(
+    self,
+    at: impl Fn(f64) -> Result<Point<i32>, Never>,
+  ) -> Result<Vec<[Point<i32>; 2]>, Never> {
+    let Self {
+      count,
+      phase,
+      length,
+      ink,
+      period,
+    } = self;
+    let mut strokes = Vec::new();
+
+    for step in 0..count {
+      let pos = f64::from(step) * period - phase;
+      let from = pos.max(0.0);
+      let to = (pos + ink).min(length);
+
+      match from.total_cmp(&to) {
+        Ordering::Greater | Ordering::Equal => continue,
+        Ordering::Less => {}
+      }
+
+      let Ok(first) = at(from);
+      let Ok(last) = at(to);
+      strokes.push([first, last]);
+    }
+
+    Ok(strokes)
   }
 }
 

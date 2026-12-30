@@ -4,3 +4,6 @@
 #![forbid(unsafe_code)]
 
 pub use console_kernel::screen::*;
+
+mod drawing;
+pub use drawing::Frame;

@@ -18,6 +18,8 @@ std = [
 ]
 
 [dependencies]
+console-core-arithmetic.workspace = true
+console-core-geometry.workspace = true
 console-core-universally-unique-identifiers.workspace = true
 console-core-effect.workspace = true
 console-core-fixed-capacity-vectors.workspace = true
@@ -31,7 +33,6 @@ console-events-wire = { path = "../console-events-wire", default-features = fals
 console-core-state-machine = { path = "../console-core-state-machine", features = ["alloc"], default-features = false }
 
 [dev-dependencies]
-console-core-arithmetic.workspace = true
 console-core-number-conversion.workspace = true
 
 [lints]

@@ -109,7 +109,13 @@ impl Framebuffer {
   ) -> io::Result<OutputMode> {
     let (width, height) = dimensions;
     let bytes = u64::from(pitch).within_limits_multiply(u64::from(height));
-    let fits = pitch >= width.within_limits_multiply(4) && bytes <= MAX_FRAMEBUFFER_BYTES;
+    let fits = matches!(
+      (
+        pitch >= width.within_limits_multiply(4),
+        bytes <= MAX_FRAMEBUFFER_BYTES
+      ),
+      (true, true)
+    );
 
     match (width, height, fits) {
       (1..=4096, 1..=4096, true) => {}

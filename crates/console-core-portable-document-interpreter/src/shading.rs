@@ -46,17 +46,11 @@ impl ShadingFunction {
 
         for func in m {
           let Ok(eval) = func.eval(input.clone());
-          out.push(
-            *(match (match eval {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
-            })
-            .first()
-            {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
-            }),
-          );
+
+          match eval.and_then(|values| values.first().copied()) {
+            Some(component) => out.push(component),
+            None => return Ok(None),
+          }
         }
 
         Some(out)
@@ -187,16 +181,7 @@ impl Shading {
 
       let color_space = space?;
 
-      let Ok(kind) = match shading_number {
-        1 => read_function_shading(dict, &color_space),
-        2 => read_gradient(dict, &color_space, GradientGeometry::Axial),
-        3 => read_gradient(dict, &color_space, GradientGeometry::Radial),
-        4..=7 => match stream {
-          Some(mesh_stream) => read_mesh(dict, mesh_stream, &color_space, shading_number),
-          None => Ok(None),
-        },
-        _unsupported_shading => Ok(None),
-      };
+      let Ok(kind) = read_shading_type(dict, stream, &color_space, shading_number);
 
       let shading_type = kind?;
 
@@ -214,6 +199,23 @@ impl Shading {
         }),
       })
     }))
+  }
+}
+
+fn read_shading_type(
+  dict: &Dict<'_>,
+  stream: Option<&Stream<'_>>,
+  color_space: &ColorSpace,
+  shading_number: u8,
+) -> Result<Option<ShadingType>, Never> {
+  match shading_number {
+    1 => read_function_shading(dict, color_space),
+    2 => read_gradient(dict, color_space, GradientGeometry::Axial),
+    3 => read_gradient(dict, color_space, GradientGeometry::Radial),
+    4..=7 => stream.map_or(Ok(None), |mesh_stream| {
+      read_mesh(dict, mesh_stream, color_space, shading_number)
+    }),
+    _unsupported_shading => Ok(None),
   }
 }
 
@@ -287,48 +289,41 @@ fn gradient_coordinates(
   dict: &Dict<'_>,
   geometry: GradientGeometry,
 ) -> Result<Option<GradientCoordinates>, Never> {
-  let coordinates = match geometry {
-    GradientGeometry::Axial => {
-      let Ok(read) = dict.get::<[f32; 4]>(COORDS);
+  match geometry {
+    GradientGeometry::Axial => axial_coordinates(dict),
+    GradientGeometry::Radial => radial_coordinates(dict),
+  }
+}
 
-      let (x0, y0, x1, y1) = match read {
-        Some([matched_x0, matched_y0, matched_x1, matched_y1]) => {
-          (matched_x0, matched_y0, matched_x1, matched_y1)
-        }
-        ::core::option::Option::None => return Ok(None),
-      };
+fn axial_coordinates(dict: &Dict<'_>) -> Result<Option<GradientCoordinates>, Never> {
+  let Ok(read) = dict.get::<[f32; 4]>(COORDS);
+  Ok(read.map(|[x0, y0, x1, y1]| {
+    let Ok(across) = (x0 - x1).nearly(0.0);
+    let Ok(down) = (y0 - y1).nearly(0.0);
 
-      let Ok(across) = (x0 - x1).nearly(0.0);
-      let Ok(down) = (y0 - y1).nearly(0.0);
-
-      match (across, down) {
-        (crate::util::Nearly::Equal, crate::util::Nearly::Equal) => GradientCoordinates::Empty,
-        _ => GradientCoordinates::Draw([x0, y0, x1, y1, 0.0, 0.0]),
-      }
+    match (across, down) {
+      (crate::util::Nearly::Equal, crate::util::Nearly::Equal) => GradientCoordinates::Empty,
+      _ => GradientCoordinates::Draw([x0, y0, x1, y1, 0.0, 0.0]),
     }
-    GradientGeometry::Radial => {
-      let Ok(read) = dict.get::<[f32; 6]>(COORDS);
+  }))
+}
 
-      let coords = match read {
-        Some(coordinates) => coordinates,
-        None => return Ok(None),
-      };
-      let [x0, y0, r0, x1, y1, r1] = coords;
+fn radial_coordinates(dict: &Dict<'_>) -> Result<Option<GradientCoordinates>, Never> {
+  let Ok(read) = dict.get::<[f32; 6]>(COORDS);
+  Ok(read.map(|coords| {
+    let [x0, y0, r0, x1, y1, r1] = coords;
 
-      let Ok(across) = (x0 - x1).nearly(0.0);
-      let Ok(down) = (y0 - y1).nearly(0.0);
-      let Ok(radius) = (r0 - r1).nearly(0.0);
+    let Ok(across) = (x0 - x1).nearly(0.0);
+    let Ok(down) = (y0 - y1).nearly(0.0);
+    let Ok(radius) = (r0 - r1).nearly(0.0);
 
-      match (across, down, radius) {
-        (crate::util::Nearly::Equal, crate::util::Nearly::Equal, crate::util::Nearly::Equal) => {
-          GradientCoordinates::Empty
-        }
-        _ => GradientCoordinates::Draw(coords),
+    match (across, down, radius) {
+      (crate::util::Nearly::Equal, crate::util::Nearly::Equal, crate::util::Nearly::Equal) => {
+        GradientCoordinates::Empty
       }
+      _ => GradientCoordinates::Draw(coords),
     }
-  };
-
-  Ok(Some(coordinates))
+  }))
 }
 
 #[derive(Clone, Copy)]
@@ -372,90 +367,91 @@ fn read_mesh(
   };
   let Ok(coord_bits) = dict.get::<u8>(BITS_PER_COORDINATE);
   let Ok(component_bits) = dict.get::<u8>(BITS_PER_COMPONENT);
-
-  let (coordinate, component) = {
-    let outcome_coordinate = (coord_bits, component_bits);
-
-    match outcome_coordinate {
-      (Some(matched_coordinate), Some(matched_component)) => {
-        (matched_coordinate, matched_component)
-      }
-      (::core::option::Option::None, _) | (_, ::core::option::Option::None) => return Ok(None),
-    }
+  let (coordinate, component) = match coord_bits.zip(component_bits) {
+    Some(widths) => widths,
+    None => return Ok(None),
   };
 
   let Ok(function) = read_function(dict, color_space);
   let Ok(decode_array) = dict.get::<Array<'_>>(DECODE);
 
-  let decode_fields = match decode_array {
-    Some(matched_decode_fields) => matched_decode_fields,
-    ::core::option::Option::None => return Ok(None),
-  };
-
-  let Ok(decode_values) = decode_fields.iter::<f32>();
-  let decode: Vec<_> = decode_values.collect();
   let Ok(layout) = mesh_topology(dict, shading_number);
 
-  Ok(layout.and_then(|topology| {
-    let encoding = MeshColorEncoding::from(function.as_ref());
-    let Ok(decoded_reader) = MeshReader::new(
-      &data,
-      SampleWidths {
-        coordinate,
-        component,
-      },
-      encoding,
-      &decode,
-    );
+  Ok(
+    decode_array
+      .zip(layout)
+      .and_then(|(decode_fields, topology)| {
+        let Ok(decode_values) = decode_fields.iter::<f32>();
+        let decode: Vec<_> = decode_values.collect();
 
-    let reader = decoded_reader?;
+        let encoding = MeshColorEncoding::from(function.as_ref());
+        let Ok(decoded_reader) = MeshReader::new(
+          &data,
+          SampleWidths {
+            coordinate,
+            component,
+          },
+          encoding,
+          &decode,
+        );
 
-    match topology {
-      MeshTopology::FreeForm { flag_bits } => {
-        let Ok(triangles) = read_free_form_triangles(reader, flag_bits);
-        triangles.map(|triangles_2| ShadingType::TriangleMesh {
-          triangles: triangles_2,
-          function,
-        })
-      }
-      MeshTopology::Lattice { vertices_per_row } => {
-        let Ok(triangles) = read_lattice_triangles(reader, vertices_per_row);
-        triangles.map(|triangles_3| ShadingType::TriangleMesh {
-          triangles: triangles_3,
-          function,
-        })
-      }
-      MeshTopology::Coons { flag_bits } => {
-        let Ok(patches) = read_patch_mesh(reader, flag_bits, PatchSize::Coons);
-        patches.map(|patches_2| ShadingType::CoonsPatchMesh {
-          patches: patches_2
-            .into_iter()
-            .map(|patch| {
-              let [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, ..] = patch.points;
-              CoonsPatch {
-                control_points: [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11],
-                colors: patch.colors,
-              }
-            })
-            .collect(),
-          function,
-        })
-      }
-      MeshTopology::Tensor { flag_bits } => {
-        let Ok(patches) = read_patch_mesh(reader, flag_bits, PatchSize::Tensor);
-        patches.map(|patches_3| ShadingType::TensorProductPatchMesh {
-          patches: patches_3
-            .into_iter()
-            .map(|patch| TensorProductPatch {
-              control_points: patch.points,
-              colors: patch.colors,
-            })
-            .collect(),
-          function,
-        })
-      }
+        let reader = decoded_reader?;
+        let Ok(shading) = decode_mesh(reader, topology, function);
+        shading
+      }),
+  )
+}
+
+fn decode_mesh(
+  reader: MeshReader<'_>,
+  topology: MeshTopology,
+  function: Option<ShadingFunction>,
+) -> Result<Option<ShadingType>, Never> {
+  Ok(match topology {
+    MeshTopology::FreeForm { flag_bits } => {
+      let Ok(triangles) = read_free_form_triangles(reader, flag_bits);
+      triangles.map(|triangles_2| ShadingType::TriangleMesh {
+        triangles: triangles_2,
+        function,
+      })
     }
-  }))
+    MeshTopology::Lattice { vertices_per_row } => {
+      let Ok(triangles) = read_lattice_triangles(reader, vertices_per_row);
+      triangles.map(|triangles_3| ShadingType::TriangleMesh {
+        triangles: triangles_3,
+        function,
+      })
+    }
+    MeshTopology::Coons { flag_bits } => {
+      let Ok(patches) = read_patch_mesh(reader, flag_bits, PatchSize::Coons);
+      patches.map(|patches_2| ShadingType::CoonsPatchMesh {
+        patches: patches_2
+          .into_iter()
+          .map(|patch| {
+            let [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, ..] = patch.points;
+            CoonsPatch {
+              control_points: [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11],
+              colors: patch.colors,
+            }
+          })
+          .collect(),
+        function,
+      })
+    }
+    MeshTopology::Tensor { flag_bits } => {
+      let Ok(patches) = read_patch_mesh(reader, flag_bits, PatchSize::Tensor);
+      patches.map(|patches_3| ShadingType::TensorProductPatchMesh {
+        patches: patches_3
+          .into_iter()
+          .map(|patch| TensorProductPatch {
+            control_points: patch.points,
+            colors: patch.colors,
+          })
+          .collect(),
+        function,
+      })
+    }
+  })
 }
 
 impl CacheKey for Shading {
@@ -622,7 +618,7 @@ impl TensorProductPatch {
       [p10, p15, p14, p5],
       [p9, p8, p7, p6],
     ];
-    Ok(kurbo::bezier::evaluate_bicubic_patch(ordered, p))
+    kurbo::bezier::evaluate_bicubic_patch(ordered, p)
   }
 
   pub fn to_triangles(&self, buffer: &mut Vec<Triangle>) -> Result<(), Never> {
@@ -670,23 +666,10 @@ fn read_free_form_triangles(
       Err(_incomplete_trailing_vertex) => break,
     };
 
-    let next = match (first.flag, previous) {
-      (0, _previous) => {
-        let second = match reader.vertex(VertexFlag::Read(flag_bits)) {
-          Ok(vertex) => vertex,
-          Err(_incomplete_second_vertex) => return Ok(None),
-        };
-        let third = match reader.vertex(VertexFlag::Read(flag_bits)) {
-          Ok(vertex) => vertex,
-          Err(_incomplete_third_vertex) => return Ok(None),
-        };
-
-        [first, second, third]
-      }
-      (1, Some([_a, b, c])) => [b, c, first],
-      (2, Some([a, _b, c])) => [a, c, first],
-      (3.., Some(held)) => held,
-      (_, None) => return Ok(None),
+    let Ok(result) = next_triangle(&mut reader, flag_bits, first, previous);
+    let next = match result {
+      Some(vertices) => vertices,
+      None => return Ok(None),
     };
     let Ok(()) = read_stream_byte(&mut triangles, &next);
 
@@ -694,6 +677,37 @@ fn read_free_form_triangles(
   }
 
   Ok(Some(triangles))
+}
+
+fn next_triangle(
+  reader: &mut MeshReader<'_>,
+  flag_bits: u8,
+  first: TriangleVertex,
+  previous: Option<[TriangleVertex; 3]>,
+) -> Result<Option<[TriangleVertex; 3]>, Never> {
+  match (first.flag, previous) {
+    (0, _) => fresh_triangle(reader, flag_bits, first),
+    (1, Some([_a, b, c])) => Ok(Some([b, c, first])),
+    (2, Some([a, _b, c])) => Ok(Some([a, c, first])),
+    (3.., Some(held)) => Ok(Some(held)),
+    (_, None) => Ok(None),
+  }
+}
+
+fn fresh_triangle(
+  reader: &mut MeshReader<'_>,
+  flag_bits: u8,
+  first: TriangleVertex,
+) -> Result<Option<[TriangleVertex; 3]>, Never> {
+  let second = match reader.vertex(VertexFlag::Read(flag_bits)) {
+    Ok(vertex) => vertex,
+    Err(_incomplete_second_vertex) => return Ok(None),
+  };
+  let third = match reader.vertex(VertexFlag::Read(flag_bits)) {
+    Ok(vertex) => vertex,
+    Err(_incomplete_third_vertex) => return Ok(None),
+  };
+  Ok(Some([first, second, third]))
 }
 
 fn read_stream_byte(
@@ -931,43 +945,33 @@ fn inflate_triangle(mut triangle: Triangle) -> Result<Triangle, Never> {
 }
 
 fn read_lattice_triangles(
-  mut reader: MeshReader<'_>,
+  reader: MeshReader<'_>,
+
   vertices_per_row: u32,
 ) -> Result<Option<Vec<Triangle>>, Never> {
-  let width = {
-    let optional_width = core::num::NonZeroU32::new(vertices_per_row);
-
-    match optional_width {
-      Some(matched_width) => matched_width,
-      ::core::option::Option::None => return Ok(None),
-    }
+  let width = match core::num::NonZeroU32::new(vertices_per_row) {
+    Some(width) => width,
+    None => return Ok(None),
   };
+  read_rows(reader, width)
+}
 
+fn read_rows(
+  mut reader: MeshReader<'_>,
+  width: core::num::NonZeroU32,
+) -> Result<Option<Vec<Triangle>>, Never> {
   let mut previous: Option<Vec<TriangleVertex>> = None;
   let mut triangles = Vec::new();
 
-  'rows: for _stream_byte in reader.bits.data {
-    let mut row = Vec::new();
-
-    for _ in 0..width.get() {
-      let vertex = match reader.vertex(VertexFlag::Unflagged) {
-        Ok(vertex) => vertex,
-        Err(_incomplete_trailing_row) => break 'rows,
-      };
-
-      row.push(vertex);
-    }
+  for _stream_byte in reader.bits.data {
+    let row = match read_row(&mut reader, width) {
+      Ok(row) => row,
+      Err(_incomplete_trailing_row) => break,
+    };
 
     match previous {
       Some(top) => {
-        let Ok(upper) = neighbors(&top);
-        let Ok(lower) = neighbors(&row);
-
-        for ((a, b), (c, d)) in upper.zip(lower) {
-          let Ok(first) = Triangle::new(a.clone(), c.clone(), b.clone());
-          let Ok(second) = Triangle::new(d.clone(), c.clone(), b.clone());
-          triangles.extend([first, second]);
-        }
+        let Ok(()) = connect_rows(&mut triangles, &top, &row);
       }
       None => {}
     }
@@ -976,6 +980,37 @@ fn read_lattice_triangles(
   }
 
   Ok(Some(triangles))
+}
+
+fn read_row(
+  reader: &mut MeshReader<'_>,
+  width: core::num::NonZeroU32,
+) -> Result<Vec<TriangleVertex>, MeshReadError> {
+  let mut row = Vec::new();
+
+  for _ in 0..width.get() {
+    let vertex = reader.vertex(VertexFlag::Unflagged)?;
+    row.push(vertex);
+  }
+
+  Ok(row)
+}
+
+fn connect_rows(
+  triangles: &mut Vec<Triangle>,
+  top: &[TriangleVertex],
+  row: &[TriangleVertex],
+) -> Result<(), Never> {
+  let Ok(upper) = neighbors(top);
+  let Ok(lower) = neighbors(row);
+
+  for ((a, b), (c, d)) in upper.zip(lower) {
+    let Ok(first) = Triangle::new(a.clone(), c.clone(), b.clone());
+    let Ok(second) = Triangle::new(d.clone(), c.clone(), b.clone());
+    triangles.extend([first, second]);
+  }
+
+  Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -1008,83 +1043,83 @@ impl PatchData {
     size: PatchSize,
     previous: Option<&Self>,
   ) -> Result<Self, MeshReadError> {
-    let mut result = Self {
-      points: [Point::ZERO; 16],
-      colors: [vec![], vec![], vec![], vec![]],
-    };
-    let [
-      p0,
-      p1,
-      p2,
-      p3,
-      p4,
-      p5,
-      p6,
-      p7,
-      p8,
-      p9,
-      p10,
-      p11,
-      p12,
-      p13,
-      p14,
-      p15,
-    ] = &mut result.points;
-    let [c0, c1, c2, c3] = &mut result.colors;
+    let [p0, p1, p2, p3] = Self::first_edge(reader, &flag, previous)?;
+    let [p4, p5, p6, p7, p8, p9, p10, p11] = Self::points(reader)?;
+    let [p12, p13, p14, p15] = Self::interior_points(reader, size)?;
+    let colors = Self::read_colors(reader, flag, previous)?;
+    Ok(Self {
+      points: [
+        p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15,
+      ],
+      colors,
+    })
+  }
 
-    match flag {
-      PatchFlag::Fresh => {
-        for point in [p0, p1, p2, p3] {
-          let checked_value = reader.point()?;
-          *point = checked_value;
-        }
-      }
-      PatchFlag::Shared(edge) => {
-        let checked_value_2 = previous.ok_or(MeshReadError::MissingPreviousPatch)?;
-        let Ok(points) = checked_value_2.edge_points(edge);
-        let [a, b, c, d] = points;
-        *p0 = a;
-        *p1 = b;
-        *p2 = c;
-        *p3 = d;
-      }
-    }
-
-    for point in [p4, p5, p6, p7, p8, p9, p10, p11] {
-      let checked_value_3 = reader.point()?;
-      *point = checked_value_3;
-    }
-
+  fn interior_points(
+    reader: &mut MeshReader<'_>,
+    size: PatchSize,
+  ) -> Result<[Point; 4], MeshReadError> {
     match size {
-      PatchSize::Coons => {}
-      PatchSize::Tensor => {
-        for point in [p12, p13, p14, p15] {
-          let checked_value_4 = reader.point()?;
-          *point = checked_value_4;
-        }
-      }
+      PatchSize::Coons => Ok([Point::ZERO; 4]),
+      PatchSize::Tensor => Self::points(reader),
+    }
+  }
+
+  fn points<const N: usize>(reader: &mut MeshReader<'_>) -> Result<[Point; N], MeshReadError> {
+    let mut points = [Point::ZERO; N];
+
+    for point in &mut points {
+      let sample = reader.point()?;
+      *point = sample;
     }
 
+    Ok(points)
+  }
+
+  fn first_edge(
+    reader: &mut MeshReader<'_>,
+    flag: &PatchFlag,
+    previous: Option<&Self>,
+  ) -> Result<[Point; 4], MeshReadError> {
     match flag {
-      PatchFlag::Fresh => {
-        let first_color = reader.colors()?;
-        *c0 = first_color;
-        let second_color = reader.colors()?;
-        *c1 = second_color;
-      }
+      PatchFlag::Fresh => Self::points(reader),
       PatchFlag::Shared(edge) => {
-        let checked_value_7 = previous.ok_or(MeshReadError::MissingPreviousPatch)?;
-        let Ok([first, second]) = checked_value_7.edge_colors(edge);
-        *c0 = first.clone();
-        *c1 = second.clone();
+        let prior = previous.ok_or(MeshReadError::MissingPreviousPatch)?;
+        let Ok(points) = prior.edge_points(*edge);
+        Ok(points)
       }
     }
+  }
 
-    let third_color = reader.colors()?;
-    *c2 = third_color;
-    let fourth_color = reader.colors()?;
-    *c3 = fourth_color;
-    Ok(result)
+  fn read_colors(
+    reader: &mut MeshReader<'_>,
+    flag: PatchFlag,
+    previous: Option<&Self>,
+  ) -> Result<[ColorComponents; 4], MeshReadError> {
+    let [first, second] = Self::first_colors(reader, flag, previous)?;
+    let [third, fourth] = Self::color_pair(reader)?;
+    Ok([first, second, third, fourth])
+  }
+
+  fn color_pair(reader: &mut MeshReader<'_>) -> Result<[ColorComponents; 2], MeshReadError> {
+    let first = reader.colors()?;
+    let second = reader.colors()?;
+    Ok([first, second])
+  }
+
+  fn first_colors(
+    reader: &mut MeshReader<'_>,
+    flag: PatchFlag,
+    previous: Option<&Self>,
+  ) -> Result<[ColorComponents; 2], MeshReadError> {
+    match flag {
+      PatchFlag::Fresh => Self::color_pair(reader),
+      PatchFlag::Shared(edge) => {
+        let prior = previous.ok_or(MeshReadError::MissingPreviousPatch)?;
+        let Ok([first, second]) = prior.edge_colors(edge);
+        Ok([first.clone(), second.clone()])
+      }
+    }
   }
 
   fn edge_points(&self, edge: PatchEdge) -> Result<[Point; 4], Never> {
@@ -1106,6 +1141,18 @@ impl PatchData {
   }
 }
 
+impl PatchFlag {
+  fn decode(value: u32) -> Result<Option<Self>, Never> {
+    Ok(match value {
+      0 => Some(Self::Fresh),
+      1 => Some(Self::Shared(PatchEdge::First)),
+      2 => Some(Self::Shared(PatchEdge::Second)),
+      3 => Some(Self::Shared(PatchEdge::Third)),
+      _unsupported => None,
+    })
+  }
+}
+
 fn read_patch_mesh(
   mut reader: MeshReader<'_>,
   flag_bits: u8,
@@ -1115,12 +1162,11 @@ fn read_patch_mesh(
 
   for _stream_bit in reader.bits.data.iter().flat_map(|_| 0_u8..8) {
     let Ok(encoded) = reader.bits.read(flag_bits);
-    let flag = match encoded {
-      Some(0) => PatchFlag::Fresh,
-      Some(1) => PatchFlag::Shared(PatchEdge::First),
-      Some(2) => PatchFlag::Shared(PatchEdge::Second),
-      Some(3) => PatchFlag::Shared(PatchEdge::Third),
-      Some(_unsupported_flag) => break,
+    let flag = match encoded.and_then(|value| {
+      let Ok(decoded) = PatchFlag::decode(value);
+      decoded
+    }) {
+      Some(flag) => flag,
       None => break,
     };
 
@@ -1181,17 +1227,20 @@ fn read_function(
 
 #[cfg(test)]
 mod tests {
-  use super::{MeshColorEncoding, MeshReader, SampleWidths, read_lattice_triangles};
+  use super::{
+    MeshColorEncoding, MeshReader, PatchSize, SampleWidths, read_lattice_triangles,
+    read_patch_mesh,
+  };
 
   #[derive(Debug)]
   enum FixtureError {
     MissingMeshReader,
+    MissingPatches,
   }
 
-  #[test]
-  fn zero_width_lattice_is_rejected() -> Result<(), FixtureError> {
+  fn mesh_reader(data: &[u8]) -> Result<MeshReader<'_>, FixtureError> {
     let Ok(fixture_reader) = MeshReader::new(
-      &[0, 0, 0],
+      data,
       SampleWidths {
         coordinate: 8,
         component: 8,
@@ -1200,12 +1249,44 @@ mod tests {
       &[0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
     );
 
-    let reader = match fixture_reader {
-      Some(matched_reader) => matched_reader,
-      ::core::option::Option::None => return Err(FixtureError::MissingMeshReader),
-    };
+    fixture_reader.ok_or(FixtureError::MissingMeshReader)
+  }
 
+  #[test]
+  fn zero_width_lattice_is_rejected() -> Result<(), FixtureError> {
+    let reader = mesh_reader(&[0, 0, 0])?;
     assert!(matches!(read_lattice_triangles(reader, 0), Ok(None)));
+    Ok(())
+  }
+
+  #[test]
+  fn coons_patch_reuses_the_edge_and_reads_only_the_remaining_samples() -> Result<(), FixtureError>
+  {
+    let mut data = vec![0];
+    data.extend(0_u8..24);
+    data.extend([0, 255, 0, 255]);
+    data.push(1);
+    data.extend(24_u8..40);
+    data.extend([255, 255]);
+    let reader = mesh_reader(&data)?;
+    let Ok(decoded) = read_patch_mesh(reader, 8, PatchSize::Coons);
+    let patches = decoded.ok_or(FixtureError::MissingPatches)?;
+    let [first, second] =
+      <[_; 2]>::try_from(patches).map_err(|_| FixtureError::MissingPatches)?;
+    let [_, _, _, a, b, c, d, ..] = first.points;
+    let [e, f, g, h, ..] = second.points;
+    assert_eq!([a, b, c, d], [e, f, g, h]);
+    assert_eq!(second.colors, [vec![1.0], vec![0.0], vec![1.0], vec![1.0]]);
+    Ok(())
+  }
+
+  #[test]
+  fn a_shared_edge_requires_a_previous_patch() -> Result<(), FixtureError> {
+    let reader = mesh_reader(&[1])?;
+    assert!(matches!(
+      read_patch_mesh(reader, 8, PatchSize::Tensor),
+      Ok(None)
+    ));
     Ok(())
   }
 }

@@ -2,7 +2,7 @@
 //! back to whom, what a fall costs, and what is still there after a restart.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_iteration::reject::*;
+use console_core_schema::{Schema, Snapshot};
 use console_core_time::Duration;
 use std::num::NonZeroU16;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
@@ -14,8 +14,8 @@ use console_actor::{
 };
 use console_core_atomic_writes::LocalFiles;
 use console_core_state_machine::{
-  Decoder, EffectDependencies, Encoder, Machine, Never, ParseError, Queue, Serializable,
-  SerializableMachine, Service, Version, restore,
+  Decoder, EffectCollector, EffectDependencies, Encoder, MultiEffectMachine, Never, ParseError,
+  Serializable, SerializableMachine, Service, Version,
 };
 use console_core_temporary_directories::fresh;
 use console_program_lifetime::threads::{self, LocalThreads};
@@ -74,7 +74,18 @@ fn fall() -> ! {
   panic!("the machine fell where it was told to")
 }
 
-impl Machine for Walk {
+#[doc = "Owner = walk actor"]
+#[doc = "Lifetime = 1 mailbox turn"]
+#[doc = "Cost = 1 depth update or echo"]
+#[doc = "Failure = A fall terminates the worker"]
+#[doc = "Recovery = Restore the last saved depth"]
+#[doc = "Late events = Only the live mailbox accepts requests"]
+#[doc = "Authorize Initialize by actor host -> StandingAt"]
+#[doc = "Authorize Down by mailbox sender -> none"]
+#[doc = "Authorize Echo by mailbox sender -> Echoed"]
+#[doc = "Authorize Fall by mailbox sender -> none"]
+#[doc = "Authorize Up by mailbox sender -> none"]
+impl MultiEffectMachine for Walk {
   type Input = Depth;
   type State = Depth;
   type Request = Request;
@@ -83,7 +94,7 @@ impl Machine for Walk {
   fn initialize(
     input: &Depth,
     previous: Option<Depth>,
-    effects: &mut Queue<Effect>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Depth, Never> {
     let start = match previous {
       Some(kept) => kept,
@@ -94,7 +105,11 @@ impl Machine for Walk {
     Ok(start)
   }
 
-  fn handle(state: Depth, request: Request, effects: &mut Queue<Effect>) -> Result<Depth, Never> {
+  fn handle(
+    state: Depth,
+    request: Request,
+    effects: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<Depth, Never> {
     match request {
       Request::Down => Ok(Depth(state.0.within_limits_add(1))),
       Request::Up => Ok(Depth(state.0.within_limits_subtract(1))),
@@ -143,10 +158,14 @@ fn boot_kept_walk(
 
 fn kept(store: &KeyValueStore, wanted: Depth) -> Result<Option<Depth>, Never> {
   Ok(match LocalFiles::run(store.get(KEY)) {
-    Ok(Some(bytes)) => match restore::<Walk>(&bytes) {
-      Ok(found) => Some(found).reject(|saved| *saved != wanted),
-      Err(_not_yet_a_snapshot) => None,
-    },
+    Ok(Some(bytes)) => {
+      let restored = Snapshot::<Walk>::SCHEMA.decode_matching_effect(&bytes, &wanted);
+
+      match console_actor::Effect::run(restored, &mut ()) {
+        Ok(found) => found,
+        Err(_not_yet_a_snapshot) => None,
+      }
+    }
     Ok(None) => None,
     Err(_unreadable) => None,
   })
@@ -163,9 +182,25 @@ fn it_holds_a_state_without_a_lock() -> Result<(), Failure> {
   walk.actor.send(Request::Up)?;
 
   assert_eq!(walk.actor.get(), Ok(Depth(1)));
+  assert_eq!(walk.actor.project(|depth| Ok(depth.0)), Ok(1));
 
   let Ok(()) = HostWorkers::run(walk.scope.close());
+  assert_eq!(walk.actor.project(|depth| Ok(depth.0)), Err(Closed));
 
+  Ok(())
+}
+
+#[test]
+fn a_failed_projection_releases_the_reader_and_keeps_the_actor_state() -> Result<(), Failure> {
+  let walk = HostWorkers::run(boot::<Walk, _>(Depth(3)))?;
+  walk.actor.send(Request::Down)?;
+  let reader = walk.actor.clone();
+  let failed = within(PATIENCE, move || reader.project::<u64>(|_| fall()))?;
+  assert_eq!(failed, Err(Closed));
+  assert_eq!(walk.actor.project(|depth| Ok(depth.0)), Ok(4));
+  walk.actor.send(Request::Up)?;
+  assert_eq!(walk.actor.get(), Ok(Depth(3)));
+  let Ok(()) = HostWorkers::run(walk.scope.close());
   Ok(())
 }
 
@@ -318,17 +353,35 @@ enum GatedRequest {
 
 struct Gated;
 
-impl Machine for Gated {
+#[doc = "Owner = gated test actor"]
+#[doc = "Lifetime = 1 bounded mailbox turn"]
+#[doc = "Cost = 1 gate wait or echo"]
+#[doc = "Failure = A missing release fails the test"]
+#[doc = "Recovery = Restart the actor with a fresh gate"]
+#[doc = "Late events = The worker consumes the gate once"]
+#[doc = "Authorize Initialize by test host -> none"]
+#[doc = "Authorize Echo by mailbox sender -> Echoed"]
+#[doc = "Authorize Hold by mailbox sender -> none"]
+#[doc = "Forbid StandingAt"]
+impl MultiEffectMachine for Gated {
   type Input = ();
   type State = ();
   type Request = GatedRequest;
   type Effect = Effect;
 
-  fn initialize(_: &(), _: Option<()>, _: &mut Queue<Effect>) -> Result<(), Never> {
+  fn initialize(
+    _: &(),
+    _: Option<()>,
+    _: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<(), Never> {
     Ok(())
   }
 
-  fn handle(_: (), request: GatedRequest, effects: &mut Queue<Effect>) -> Result<(), Never> {
+  fn handle(
+    _: (),
+    request: GatedRequest,
+    effects: &mut impl EffectCollector<Self::Effect>,
+  ) -> Result<(), Never> {
     match request {
       #[cfg_attr(
         dylint_lib = "explicit105_no_blocking_in_handler",

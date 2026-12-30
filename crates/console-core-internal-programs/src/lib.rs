@@ -75,32 +75,77 @@ pub enum UpdateAuthentication {
   Password,
 }
 
+struct AuthenticationWords {
+  key: &'static str,
+  label: &'static str,
+}
+
 impl UpdateAuthentication {
   pub const ALL: [Self; 3] = [Self::Fingerprint, Self::Pattern, Self::Password];
 
-  pub const fn key(self) -> Result<&'static str, Never> {
+  const fn words(self) -> Result<AuthenticationWords, Never> {
     Ok(match self {
-      Self::Fingerprint => "fingerprint",
-      Self::Pattern => "pattern",
-      Self::Password => "password",
+      Self::Fingerprint => AuthenticationWords {
+        key: "fingerprint",
+        label: "Fingerprint",
+      },
+      Self::Pattern => AuthenticationWords {
+        key: "pattern",
+        label: "Pattern",
+      },
+      Self::Password => AuthenticationWords {
+        key: "password",
+        label: "Password",
+      },
     })
+  }
+
+  pub const fn key(self) -> Result<&'static str, Never> {
+    let Ok(words) = self.words();
+    Ok(words.key)
   }
 
   pub const fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Fingerprint => "Fingerprint",
-      Self::Pattern => "Pattern",
-      Self::Password => "Password",
-    })
+    let Ok(words) = self.words();
+    Ok(words.label)
   }
 
   pub fn from_key(key: &str) -> Result<Option<Self>, Never> {
-    Ok(match key {
-      "fingerprint" => Some(Self::Fingerprint),
-      "pattern" => Some(Self::Pattern),
-      "password" => Some(Self::Password),
-      _ => None,
-    })
+    use core::cmp::Ordering;
+
+    for method in Self::ALL {
+      let Ok(expected) = method.key();
+
+      match key.cmp(expected) {
+        Ordering::Equal => return Ok(Some(method)),
+        Ordering::Less | Ordering::Greater => {}
+      }
+    }
+
+    Ok(None)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::UpdateAuthentication;
+
+  #[test]
+  fn update_keys_round_trip_and_display_labels_are_not_keys() {
+    let spellings = [
+      ("fingerprint", "Fingerprint"),
+      ("pattern", "Pattern"),
+      ("password", "Password"),
+    ];
+
+    for (method, (key, label)) in UpdateAuthentication::ALL.into_iter().zip(spellings) {
+      assert_eq!(method.key(), Ok(key));
+      assert_eq!(method.label(), Ok(label));
+      assert_eq!(UpdateAuthentication::from_key(key), Ok(Some(method)));
+      assert_eq!(UpdateAuthentication::from_key(label), Ok(None));
+    }
+
+    assert_eq!(UpdateAuthentication::from_key(""), Ok(None));
   }
 }
 
@@ -162,7 +207,7 @@ ours! {
     Bar, "console-bar";
     Battery, "console-battery";
     Books, "console-application-books";
-    BooksCatalog, "books-catalog";
+    BooksCatalogue, "books-catalog";
     Brightness, "console-brightness";
     Browser, "console-browser";
     BrowserChromium, "console-browser-renderer-chromium";

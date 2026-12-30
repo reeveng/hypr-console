@@ -119,7 +119,14 @@ pub fn page(title: &str) -> Result<Page, Never> {
 
 pub fn page_with<P: Sound, M: crate::MicrophoneSettings>(title: &str) -> Result<Page, Never> {
   let Ok(page) = previewed(title, sound_settings::<P, M>);
-  page.with_subscription(console_program_contract::EventGroup::Sound, P::changed)
+  let Ok(playback) =
+    page.with_subscription(console_program_contract::EventGroup::Sound, P::changed);
+  playback.with_subscription(
+    console_program_contract::EventGroup::Default(
+      console_sound_effects::SoundEffects::SWITCH.key.to_owned(),
+    ),
+    console_events_client::again::always,
+  )
 }
 
 #[cfg(test)]
@@ -130,6 +137,13 @@ mod tests {
   #[test]
   fn the_sound_tab_refreshes_for_playback_and_microphone_changes() -> Result<(), &'static str> {
     let Ok(page) = page("Sound");
+    let effects = page
+      .listens
+      .get(&console_program_contract::EventGroup::Default(
+        "sound-effects".to_owned(),
+      ))
+      .ok_or("the Sound tab has no sound-effects subscription")?;
+    assert_eq!(effects(""), Ok(Worth::Querying));
     let subscription = page
       .listens
       .get(&console_program_contract::EventGroup::Sound)

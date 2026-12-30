@@ -1,7 +1,6 @@
 #[path = "../src/userspace/document/field.rs"]
 mod field;
-#[path = "../src/input/turn.rs"]
-mod input;
+use console_operating_system_consoleos::input;
 #[path = "../src/userspace/document/machine.rs"]
 mod machine;
 #[path = "../native-browser/wire.rs"]
@@ -211,7 +210,6 @@ fn the_cursor_always_fits_and_backspace_stops_at_the_start() {
   assert_eq!(buffer, [0; 16]);
 }
 
-#[cfg(feature = "consoleos")]
 #[test]
 fn the_preview_leaves_tablet_input_to_the_session() {
   use console_operating_system_consoleos::input::tablet::Contact;

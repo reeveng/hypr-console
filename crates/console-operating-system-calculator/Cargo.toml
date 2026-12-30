@@ -7,8 +7,6 @@ license.workspace = true
 
 [dependencies]
 console-application-calculator-configuration.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
 console-operating-system.workspace = true
 
 [lints]

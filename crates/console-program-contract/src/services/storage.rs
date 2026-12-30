@@ -1,27 +1,46 @@
 //! An opened version is a snapshot. A save checks its base and publishes the
 //! new version with its operation receipt before returning. Sync is separate.
 
-use console_core_computer_concepts::{ByteCount, BytePosition};
-
-use super::Grant;
-use crate::replication::{File, Operation, Version};
 use console_core_effect::portable::Effect;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Block(pub u64);
 
-pub trait BlockDevice {
+pub trait BlockReading {
   type Error;
 
   fn read_blocks(&mut self, start: Block, into: &mut [u8]) -> Result<(), Self::Error>;
+}
+
+pub trait BlockWriting {
+  type Error;
 
   fn write_blocks(&mut self, start: Block, bytes: &[u8]) -> Result<(), Self::Error>;
+}
+
+pub trait BlockSynchronization {
+  type Error;
 
   fn flush(&mut self) -> Result<(), Self::Error>;
 }
 
+#[doc = "A volume that reads, writes and flushes through one device error type."]
+pub trait BlockDevice:
+  BlockReading
+  + BlockWriting<Error = <Self as BlockReading>::Error>
+  + BlockSynchronization<Error = <Self as BlockReading>::Error>
+{
+}
+
+impl<D> BlockDevice for D where
+  D: BlockReading
+    + BlockWriting<Error = <D as BlockReading>::Error>
+    + BlockSynchronization<Error = <D as BlockReading>::Error>
+{
+}
+
 #[must_use = "run the effect to read blocks"]
-pub fn read_blocks<P: BlockDevice>(
+pub fn read_blocks<P: BlockReading>(
   start: Block,
   into: &mut [u8],
 ) -> impl Effect<(), P::Error, P> {
@@ -29,78 +48,18 @@ pub fn read_blocks<P: BlockDevice>(
 }
 
 #[must_use = "run the effect to write blocks"]
-pub fn write_blocks<P: BlockDevice>(start: Block, bytes: &[u8]) -> impl Effect<(), P::Error, P> {
+pub fn write_blocks<P: BlockWriting>(start: Block, bytes: &[u8]) -> impl Effect<(), P::Error, P> {
   move |device: &mut P| device.write_blocks(start, bytes)
 }
 
 #[must_use = "run the effect to flush preceding writes"]
-pub fn flush<P: BlockDevice>() -> impl Effect<(), P::Error, P> {
+pub fn flush<P: BlockSynchronization>() -> impl Effect<(), P::Error, P> {
   P::flush
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Access {
-  Read,
-  Edit,
-  Transfer,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Opened {
-  pub grant: Grant,
-  pub version: Version,
-}
-
-pub trait FileSystem {
-  type Error;
-
-  fn open(&mut self, grant: Grant, file: File, access: Access) -> Result<Opened, Self::Error>;
-
-  fn read(
-    &mut self,
-    document: Opened,
-    offset: BytePosition,
-    into: &mut [u8],
-  ) -> Result<ByteCount, Self::Error>;
-
-  fn save(
-    &mut self,
-    operation: Operation,
-    base: Opened,
-    contents: &[u8],
-  ) -> Result<Version, Self::Error>;
-
-  fn rename(&mut self, document: Opened, name: &str) -> Result<(), Self::Error>;
-}
-
-#[must_use = "run the effect to open the file"]
-pub fn open<P: FileSystem>(
-  grant: Grant,
-  file: File,
-  access: Access,
-) -> impl Effect<Opened, P::Error, P> {
-  move |provider: &mut P| provider.open(grant, file, access)
-}
-
-#[must_use = "run the effect to read the opened version"]
-pub fn read<P: FileSystem>(
-  document: Opened,
-  offset: BytePosition,
-  into: &mut [u8],
-) -> impl Effect<ByteCount, P::Error, P> {
-  move |provider: &mut P| provider.read(document, offset, into)
-}
-
-#[must_use = "run the effect to commit the edit"]
-pub fn save<P: FileSystem>(
-  operation: Operation,
-  base: Opened,
-  contents: &[u8],
-) -> impl Effect<Version, P::Error, P> {
-  move |provider: &mut P| provider.save(operation, base, contents)
-}
-
-#[must_use = "run the effect to change the document name"]
-pub fn rename<P: FileSystem>(document: Opened, name: &str) -> impl Effect<(), P::Error, P> {
-  move |provider: &mut P| provider.rename(document, name)
-}
+pub use console_core_effect::filesystem::{
+  Access, DirectoryEntry, DirectoryListing, File, FileAppending, FileNaming, FileOpening,
+  FileReading, FileWriting, Item, ItemCopying, ItemCreating, ItemKind, ItemLookup, ItemMoving,
+  ItemRemoving, Opened, PlatformError, SaveReceipts, SystemError, Version, append, create,
+  duplicate, lookup, move_to, next_child, open, read, receipt, remove, rename, save,
+};

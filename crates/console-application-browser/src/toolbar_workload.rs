@@ -8,7 +8,8 @@ use console_core_color::palette::Wearing;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_web_engine::FrameLayout;
-use console_input_key_symbols::Keysym;
+use console_input_key_symbols::{KeyPress, Keysym};
+use console_panel_user_interface::ui::browsing::{Navigation, WindowInput};
 use console_panel_user_interface::ui::painting::Frame;
 
 use crate::renderer::Renderer;
@@ -80,7 +81,8 @@ impl Workload {
         Step::Erase
       }
       Step::Erase => {
-        let Ok(action) = self.toolbar.key(Keysym::BackSpace, 0, ADDRESS);
+        let Ok(press) = KeyPress::unmodified(Keysym::BackSpace);
+        let Ok(action) = self.toolbar.input(WindowInput::Edit(press), ADDRESS);
         let _observed = black_box(action);
 
         Step::Type
@@ -125,10 +127,10 @@ fn buffer(size: Size<u32>) -> Result<Vec<u8>, Box<dyn Error>> {
 }
 
 fn start_edit(toolbar: &mut Toolbar) -> Result<(), io::Error> {
-  let Ok(action) = toolbar.key(Keysym::l, toolbar::CONTROL, ADDRESS);
+  let Ok(action) = toolbar.navigation(Navigation::Location);
   let () = matches!(action, Action::Handled)
     .then_some(())
-    .ok_or_else(|| io::Error::other("Ctrl+L must begin address editing"))?;
+    .ok_or_else(|| io::Error::other("the location command must begin address editing"))?;
   let Ok(()) = toolbar.text(ADDRESS);
 
   Ok(())

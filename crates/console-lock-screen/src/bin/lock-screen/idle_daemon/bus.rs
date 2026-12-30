@@ -33,6 +33,21 @@ impl Login {
     let mut watch = Bus::system().run(connector)?;
     Bus::subscribe("type='signal',sender='org.freedesktop.login1'").run(&mut watch)?;
     let mut query = Bus::system().run(connector)?;
+    let path = Self::session_path(&mut query)?;
+    let idle_inhibition = Self::idle_inhibition(&mut query)?;
+    let Ok((incoming, outgoing)) = watch.split();
+
+    Ok((
+      Self {
+        incoming,
+        outgoing,
+        path,
+      },
+      idle_inhibition,
+    ))
+  }
+
+  fn session_path(query: &mut Bus) -> Result<String> {
     let Ok(session) = Message::call(&Whom {
       to: LOGIN,
       at: LOGIN_PATH,
@@ -40,7 +55,7 @@ impl Login {
       calling: "GetSession",
     });
     let Ok(resolve_session) = session.carrying("s", vec![Value::Word("auto".to_owned())]);
-    let resolved = Bus::call(&resolve_session).run(&mut query)?;
+    let resolved = Bus::call(&resolve_session).run(query)?;
     let path = match resolved.values.as_slice() {
       [Value::Path(path)] => path.clone(),
       _ => {
@@ -49,6 +64,10 @@ impl Login {
         ))));
       }
     };
+    Ok(path)
+  }
+
+  fn idle_inhibition(query: &mut Bus) -> Result<Inhibition> {
     let Ok(property) = Message::call(&Whom {
       to: LOGIN,
       at: LOGIN_PATH,
@@ -62,23 +81,14 @@ impl Login {
         Value::Word(BLOCK_INHIBITED.to_owned()),
       ],
     );
-    let current = Bus::call(&read_inhibitors).run(&mut query)?;
+    let current = Bus::call(&read_inhibitors).run(query)?;
     let Ok(reported) = Self::connect_with_reported(&current);
     let idle_inhibition = reported.ok_or_else(|| {
       io::Error::other(format!(
         "logind could not read idle inhibitors: {current:?}"
       ))
     })?;
-    let Ok((incoming, outgoing)) = watch.split();
-
-    Ok((
-      Self {
-        incoming,
-        outgoing,
-        path,
-      },
-      idle_inhibition,
-    ))
+    Ok(idle_inhibition)
   }
 
   fn connect_with_reported(current: &Message) -> core::result::Result<Option<Inhibition>, Never> {
@@ -284,8 +294,18 @@ impl Inhibitors {
     message: &Message,
     session: Session,
   ) -> core::result::Result<Option<Message>, Never> {
-    let answered = match (
-      message.kind,
+    match message.kind {
+      Kind::Signal => {
+        let Ok(()) = self.owner_changed(message);
+        Ok(None)
+      }
+      Kind::Answer | Kind::ErrorReply => Ok(None),
+      Kind::Call => self.call(message, session).map(Some),
+    }
+  }
+
+  fn owner_changed(&mut self, message: &Message) -> core::result::Result<(), Never> {
+    match (
       message.path.as_deref(),
       message.interface.as_deref(),
       message.member.as_deref(),
@@ -293,93 +313,94 @@ impl Inhibitors {
       message.sender.as_deref(),
     ) {
       (
-        Kind::Signal,
         Some("/org/freedesktop/DBus"),
         Some(DBUS),
         Some("NameOwnerChanged"),
         [_, Value::Word(owner), Value::Word(replacement)],
         Some(DBUS),
-      ) => {
-        match replacement.as_str() {
-          "" => self.cookies.retain(|_, client| client != owner),
-          _ => {}
-        }
-
-        return Ok(None);
-      }
-      (
-        Kind::Call,
-        Some(SCREEN_PATH | "/ScreenSaver"),
-        Some(SCREEN_SAVER),
-        Some("Inhibit"),
-        [Value::Word(_app), Value::Word(_reason)],
-        Some(client),
-      ) => match self.last_cookie.checked_add(1) {
-        Some(cookie) => {
-          self.last_cookie = cookie;
-          let _vacant = self.cookies.insert(cookie, client.to_owned());
-          let Ok(answer) = message.answering();
-          answer.carrying("u", vec![Value::Unsigned32(cookie)])
-        }
-        None => message.failing(
-          ErrorName("org.freedesktop.DBus.Error.LimitsExceeded"),
-          "No more inhibitor cookies are available",
-        ),
+      ) => match replacement.as_str() {
+        "" => self.cookies.retain(|_, client| client != owner),
+        _ => {}
       },
-      (
-        Kind::Call,
-        Some(SCREEN_PATH | "/ScreenSaver"),
-        Some(SCREEN_SAVER),
-        Some("UnInhibit"),
-        [Value::Unsigned32(cookie)],
-        Some(client),
-      ) => {
-        let Ok(()) = self.reply_for_client(cookie, client);
+      _ => {}
+    }
 
-        message.answering()
-      }
+    Ok(())
+  }
+
+  fn call(
+    &mut self,
+    message: &Message,
+    session: Session,
+  ) -> core::result::Result<Message, Never> {
+    match (
+      message.path.as_deref(),
+      message.interface.as_deref(),
+      message.member.as_deref(),
+      message.values.as_slice(),
+    ) {
       (
-        Kind::Call,
         Some(SCREEN_PATH | "/ScreenSaver"),
         Some(SCREEN_SAVER),
-        Some("GetActive"),
-        [],
+        Some("Inhibit" | "UnInhibit" | "GetActive"),
         _,
-      ) => {
-        let Ok(answer) = message.answering();
-        let Ok(active) = truth(session);
-        answer.carrying("b", vec![Value::Truth(active)])
-      }
+      ) => self.screen_call(message, session),
       (
-        Kind::Call,
         Some(SCREEN_PATH | "/ScreenSaver"),
         Some("org.freedesktop.DBus.Introspectable"),
         Some("Introspect"),
         [],
-        _,
       ) => {
         let Ok(answer) = message.answering();
         let Ok(xml) = Value::word(INTROSPECTION);
         answer.carrying("s", vec![xml])
       }
-      (
-        Kind::Call,
-        Some(SCREEN_PATH | "/ScreenSaver"),
-        Some(SCREEN_SAVER),
-        Some("Inhibit" | "UnInhibit" | "GetActive"),
-        _,
-        _,
-      ) => message.complaining(
+      _ => message.complaining(ValidationError::UnknownMethod, "Unknown ScreenSaver method"),
+    }
+  }
+
+  fn screen_call(
+    &mut self,
+    message: &Message,
+    session: Session,
+  ) -> core::result::Result<Message, Never> {
+    match (
+      message.member.as_deref(),
+      message.values.as_slice(),
+      message.sender.as_deref(),
+    ) {
+      (Some("Inhibit"), [Value::Word(_app), Value::Word(_reason)], Some(client)) => {
+        self.inhibit(message, client)
+      }
+      (Some("UnInhibit"), [Value::Unsigned32(cookie)], Some(client)) => {
+        let Ok(()) = self.reply_for_client(cookie, client);
+        message.answering()
+      }
+      (Some("GetActive"), [], _) => {
+        let Ok(answer) = message.answering();
+        let Ok(active) = truth(session);
+        answer.carrying("b", vec![Value::Truth(active)])
+      }
+      _ => message.complaining(
         ValidationError::InvalidArgs,
         "Invalid ScreenSaver arguments",
       ),
-      (Kind::Call, _, _, _, _, _) => {
-        message.complaining(ValidationError::UnknownMethod, "Unknown ScreenSaver method")
-      }
-      (Kind::Signal | Kind::Answer | Kind::ErrorReply, _, _, _, _, _) => return Ok(None),
-    };
+    }
+  }
 
-    answered.map(Some)
+  fn inhibit(&mut self, message: &Message, client: &str) -> core::result::Result<Message, Never> {
+    match self.last_cookie.checked_add(1) {
+      Some(cookie) => {
+        self.last_cookie = cookie;
+        let _vacant = self.cookies.insert(cookie, client.to_owned());
+        let Ok(answer) = message.answering();
+        answer.carrying("u", vec![Value::Unsigned32(cookie)])
+      }
+      None => message.failing(
+        ErrorName("org.freedesktop.DBus.Error.LimitsExceeded"),
+        "No more inhibitor cookies are available",
+      ),
+    }
   }
 
   fn reply_for_client(&mut self, cookie: &u32, client: &str) -> core::result::Result<(), Never> {

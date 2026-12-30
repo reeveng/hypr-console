@@ -28,12 +28,17 @@
 //! job still happens on the way in, in the same breath as saying where the job
 //! went.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fmt;
 
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+use console_core_schema::{Codec, Equivalence, Identity, Schema};
 use console_core_words::Words;
+use console_input_event_devices::KeyCode;
+use console_input_gamepad::devices::Has;
+use console_input_gamepad::front::Front;
 use console_input_gamepad::vocabulary::{self, Names};
 
 use crate::Unbound;
@@ -42,6 +47,7 @@ use crate::keys::{self, KeyKind};
 pub const NOTHING: &str = "";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Words)]
+#[schema(word)]
 pub enum Input {
   #[words(word = "pad", says = "Controller")]
   Pad,
@@ -49,17 +55,23 @@ pub enum Input {
   Keyboard,
 }
 
-pub const EVERY: [Input; 2] = [Input::Pad, Input::Keyboard];
-
 impl Input {
-  fn of_word(word: &str) -> Result<Option<Self>, Never> {
-    Ok(EVERY.into_iter().find(|input| {
-      let Ok(said) = input.word();
-
-      said == word
-    }))
+  #[doc = "Select rows by their input, preserving priority for both defaults and edited chords."]
+  pub fn select<T>(
+    self,
+    rows: &[T],
+    input: fn(&T) -> Self,
+  ) -> Result<impl Iterator<Item = &T> + Clone, Never> {
+    Ok(rows.iter().flat_map(
+      move |row| match Self::SCHEMA.equivalence_of_valid(&input(row), &self) {
+        Ok(Equivalence::Equal) => Some(row),
+        Ok(Equivalence::Different) => None,
+      },
+    ))
   }
 }
+
+pub const EVERY: [Input; 2] = [Input::Pad, Input::Keyboard];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Played {
@@ -71,15 +83,6 @@ pub enum Played {
 pub enum Fits {
   Yes,
   No,
-}
-
-impl From<bool> for Fits {
-  fn from(fits: bool) -> Self {
-    match fits {
-      true => Self::Yes,
-      false => Self::No,
-    }
-  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -123,41 +126,36 @@ impl Binding {
 
   pub fn fits(&self, on: Input, held: &[&str], pressed: &str) -> Result<Fits, Never> {
     let Ok(played) = self.played();
+    let Ok(press) = Identity::<(Played, Input, &str)>::SCHEMA.equivalent(
+      &(played, self.on, self.pressed.as_str()),
+      &(Played::ByAPress, on, pressed),
+    );
+
+    match press {
+      Equivalence::Different => return Ok(Fits::No),
+      Equivalence::Equal => {}
+    }
+
     let held_words: BTreeSet<&str> = held.iter().copied().collect();
 
-    let ours = (played, self.on, self.pressed.as_str()) == (Played::ByAPress, on, pressed)
-      && self
-        .held
-        .iter()
-        .all(|word| held_words.contains(word.as_str()));
+    for word in &self.held {
+      match held_words.get(word.as_str()) {
+        Some(_) => {}
+        None => return Ok(Fits::No),
+      }
+    }
 
-    Ok(Fits::from(ours))
+    Ok(Fits::Yes)
   }
 
   pub fn read(said: &str) -> Result<Self, Unbound> {
-    let said_2 = said.trim();
-
-    match said_2.len() {
-      0 => {
-        let Ok(nothing) = Binding::unbound();
-
-        return Ok(nothing);
-      }
-      1.. => {}
-    }
-
-    let (on, gesture) = input_and_gesture(said_2)?;
-    let Ok((held, pressed)) = pressed_word(gesture);
-    let binding = Binding { on, held, pressed };
-    binding.makes_sense()?;
-
-    Ok(binding)
+    Shortcut.decode(said)
   }
 
   fn makes_sense(&self) -> Result<(), Unbound> {
     match self.on {
       Input::Pad => self.on_the_pad(),
-      Input::Keyboard => self.on_the_keyboard(),
+      Input::Keyboard => self.on_the_keyboard().map(|_chord| ()),
     }
   }
 
@@ -199,37 +197,159 @@ impl Binding {
     Ok(())
   }
 
-  fn pressed_key(&self) -> Result<(), Unbound> {
+  fn pressed_key(&self) -> Result<KeyCode, Unbound> {
     let Ok(modifier) = keys::is_a_modifier(&self.pressed);
 
     match modifier {
       KeyKind::AModifier => Err(Unbound::AModifier(self.pressed.clone(), self.to_string())),
-      KeyKind::AKey => {
-        keys::key_named(&self.pressed)?;
-
-        Ok(())
-      }
+      KeyKind::AKey => keys::key_named(&self.pressed),
     }
   }
 
-  fn on_the_keyboard(&self) -> Result<(), Unbound> {
-    self.pressed_key()?;
-
-    for word in &self.held {
-      held_key(word)?;
-    }
-
-    Ok(())
+  fn on_the_keyboard(&self) -> Result<KeyboardChord<'_>, Unbound> {
+    let code = self.pressed_key()?;
+    let held = keys::modifier_mask(&self.held)?;
+    Ok(KeyboardChord {
+      code,
+      held,
+      words: &self.held,
+    })
   }
 }
 
-fn held_key(word: &str) -> Result<(), Unbound> {
-  let Ok(modifier) = keys::is_a_modifier(word);
+#[doc = "A checked physical key and modifier mask. Keep the original words for compositor output."]
+pub struct KeyboardChord<'a> {
+  pub code: KeyCode,
+  pub held: u64,
+  words: &'a [String],
+}
 
-  match modifier {
-    KeyKind::AModifier => Ok(()),
-    KeyKind::AKey => Err(Unbound::AKey(word.to_owned())),
+impl KeyboardChord<'_> {
+  pub fn compositor(&self) -> Result<String, Unbound> {
+    keys::bind_code(self.words, self.code)
   }
+}
+
+#[doc = "A single keyboard or gamepad chord. An empty string explicitly unbinds a job."]
+pub struct Shortcut;
+
+impl Shortcut {
+  #[doc = "Select the bindings for one input in their original priority order."]
+  pub fn for_input<'a>(
+    &self,
+    bindings: &'a [Binding],
+    on: Input,
+  ) -> Result<impl Iterator<Item = &'a Binding> + Clone + use<'a>, Never> {
+    on.select(bindings, |binding| binding.on)
+  }
+
+  #[doc = "The controller's button report only constrains pad buttons. Triggers are axes."]
+  pub fn available_on(&self, binding: &Binding, front: &Front) -> Result<Has, Never> {
+    match binding.on {
+      Input::Keyboard => return Ok(Has::Yes),
+      Input::Pad => {}
+    }
+
+    for word in binding.held.iter().chain([&binding.pressed]) {
+      let Ok(kind) = vocabulary::is_trigger(word);
+
+      match kind {
+        Names::ATrigger => continue,
+        Names::AButton => {}
+      }
+
+      let button = match vocabulary::button_name(word) {
+        Ok(button) => button,
+        Err(_unrecognized) => return Ok(Has::No),
+      };
+
+      match front.can_send(button) {
+        Ok(Has::Yes) => {}
+        Ok(Has::No) => return Ok(Has::No),
+      }
+    }
+
+    Ok(Has::Yes)
+  }
+
+  #[doc = "Project a keyboard binding to its physical key. Pad bindings have no keyboard action."]
+  pub fn keyboard<'a>(&self, value: &'a Binding) -> Result<Option<KeyboardChord<'a>>, Unbound> {
+    match value.on {
+      Input::Keyboard => value.on_the_keyboard().map(Some),
+      Input::Pad => Ok(None),
+    }
+  }
+}
+
+impl Schema for Shortcut {
+  type Value = Binding;
+  type Encoded = str;
+  type Description = console_core_schema::Choices<Input>;
+  type Requirements = ();
+  type Error = Unbound;
+
+  fn describe(&self) -> Result<Self::Description, Never> {
+    Ok(Input::SCHEMA)
+  }
+
+  fn check(&self, value: &Binding) -> Result<(), Unbound> {
+    match (value.on, value.held.as_slice(), value.pressed.as_str()) {
+      (Input::Pad, [], NOTHING) => Ok(()),
+      _ => value.makes_sense(),
+    }
+  }
+
+  fn read(&self, said: &str, _: &mut ()) -> Result<Binding, Unbound> {
+    let text = said.trim();
+
+    match text.len() {
+      0 => {
+        let Ok(nothing) = Binding::unbound();
+        return Ok(nothing);
+      }
+      1.. => {}
+    }
+
+    parse_binding(text)
+  }
+
+  fn write(&self, value: &Binding, _: &mut ()) -> Result<String, Unbound> {
+    Ok(value.to_string())
+  }
+
+  fn order_of_valid(&self, left: &Binding, right: &Binding) -> Result<Ordering, Never> {
+    match (left.on, right.on) {
+      (Input::Keyboard, Input::Keyboard) => {
+        let Ok(left_mask) = keys::mask(&left.held);
+        let Ok(right_mask) = keys::mask(&right.held);
+
+        Ok(match (left_mask, right_mask) {
+          (None, None) => left.cmp(right),
+          (Some(_), _) | (None, Some(_)) => {
+            (left_mask, &left.pressed).cmp(&(right_mask, &right.pressed))
+          }
+        })
+      }
+      (Input::Pad, _) | (Input::Keyboard, Input::Pad) => Ok(left.cmp(right)),
+    }
+  }
+
+  fn equivalence_of_valid(&self, left: &Binding, right: &Binding) -> Result<Equivalence, Never> {
+    self.equivalence_from_order(left, right)
+  }
+}
+
+fn parse_binding(text: &str) -> Result<Binding, Unbound> {
+  let (on, gesture) = input_and_gesture(text)?;
+  let Ok((held, pressed)) = pressed_word(gesture);
+  let binding = Binding { on, held, pressed };
+
+  match gesture.len() {
+    0 => binding.makes_sense()?,
+    1.. => {}
+  }
+
+  Ok(binding)
 }
 
 fn input_and_gesture(said: &str) -> Result<(Input, &str), Unbound> {
@@ -237,15 +357,10 @@ fn input_and_gesture(said: &str) -> Result<(Input, &str), Unbound> {
     Some(parts) => parts,
     None => return Ok((Input::Pad, said)),
   };
-  let Ok(named) = Input::of_word(word.trim());
-
-  match named {
-    Some(on) => Ok((on, rest.trim())),
-    None => Err(Unbound::NoSuchInput(
-      word.trim().to_string(),
-      said.to_string(),
-    )),
-  }
+  let input = Input::SCHEMA
+    .decode(word.trim())
+    .map_err(|_| Unbound::NoSuchInput(word.trim().to_owned(), said.to_owned()))?;
+  Ok((input, rest.trim()))
 }
 
 fn pressed_word(gesture: &str) -> Result<(Vec<String>, String), Never> {
@@ -283,6 +398,28 @@ mod tests {
   use std::error::Error;
 
   #[test]
+  fn defaults_and_edits_preserve_the_same_input_priority() {
+    let defaults = [
+      (Input::Pad, "b"),
+      (Input::Keyboard, "space"),
+      (Input::Pad, "a"),
+    ];
+    let edits = defaults.map(|(on, button)| {
+      let Ok(binding) = Binding::chord(on, &[], button);
+      binding
+    });
+    let Ok(selected) = Input::Pad.select(&defaults, |entry| entry.0);
+    let Ok(applied) = Shortcut.for_input(&edits, Input::Pad);
+    assert_eq!(selected.map(|row| row.1).collect::<Vec<_>>(), ["b", "a"]);
+    assert_eq!(
+      applied
+        .map(|binding| binding.pressed.as_str())
+        .collect::<Vec<_>>(),
+      ["b", "a"]
+    );
+  }
+
+  #[test]
   fn a_binding_is_read_the_way_it_is_written() -> Result<(), Box<dyn Error>> {
     let held = Binding::read("l2 + right-paddle-bottom")?;
 
@@ -311,6 +448,23 @@ mod tests {
     assert_eq!(chord.held, vec!["left-paddle-top".to_string()]);
     assert_eq!(chord.depth(), Ok(1));
 
+    Ok(())
+  }
+
+  #[test]
+  fn projecting_a_chord_checks_the_key_and_modifiers_once() -> Result<(), Box<dyn Error>> {
+    let binding = Binding::read("keyboard: super + ctrl + i")?;
+    let physical = Shortcut.keyboard(&binding)?;
+    let key = physical.ok_or("missing keyboard chord")?;
+    assert_eq!(key.code, KeyCode::KEY_I);
+    assert_eq!(key.held, 68);
+    let text = key.compositor()?;
+    assert_eq!(text, "SUPER+CTRL+code:31");
+    let Ok(invalid) = Binding::chord(Input::Keyboard, &["i"], "k");
+    assert!(matches!(Shortcut.keyboard(&invalid), Err(Unbound::AKey(_))));
+    let Ok(pad) = Binding::pad("a");
+    let unsupported = Shortcut.keyboard(&pad)?;
+    assert!(unsupported.is_none());
     Ok(())
   }
 

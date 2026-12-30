@@ -9,19 +9,15 @@
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 mod legacy;
-#[cfg(feature = "consoleos")]
-mod owner;
-#[cfg(feature = "consoleos")]
-use owner::Owner;
+
+use console_operating_system_consoleos::input::controllers::Owner;
 
 const _: () = assert!(core::mem::size_of::<*const u8>() == core::mem::size_of::<u64>());
 mod regs;
 mod ring;
-#[cfg(feature = "consoleos")]
 mod tablet;
-#[cfg(feature = "consoleos")]
+#[cfg(feature = "installed-generation")]
 pub(super) mod volume;
-#[cfg(feature = "consoleos")]
 pub(super) use tablet::Tablet;
 
 use console_core_computer_concepts::Equality;
@@ -164,7 +160,6 @@ impl Error {
 #[derive(Clone, Copy)]
 enum Protocol {
   Keys,
-  #[cfg(feature = "consoleos")]
   Tablet,
 }
 
@@ -228,17 +223,14 @@ impl Platform {
 
     match self {
       Self::Remapped { unit, .. } => unit.covers(requester).map_err(Error::Ivrs),
-      #[cfg(feature = "consoleos")]
       Self::Virtual => {
-        let Ok(owner) = Owner::emulated(requester.0);
+        let Ok(owner) = crate::generation::CONTROLLERS.owner(requester.0);
 
         match owner {
           Owner::Keyboard => Ok(ivrs::Coverage::Assigned),
           Owner::Tablet | Owner::Volume => Ok(ivrs::Coverage::Skipped),
         }
       }
-      #[cfg(not(feature = "consoleos"))]
-      Self::Virtual => Ok(ivrs::Coverage::Assigned),
       Self::Unavailable => Ok(ivrs::Coverage::Skipped),
     }
   }
@@ -1059,20 +1051,15 @@ impl Controller {
     let Ok(end) = console_core_number_conversion::index(size);
     let data = config.get_mut(..end).ok_or(Error::Descriptor)?;
     self.descriptor(device, 2, data)?;
-    self.classify_endpoint(
-      #[cfg(feature = "consoleos")]
-      device,
-      data,
-    )
+    self.classify_endpoint(device, data)
   }
 
   fn classify_endpoint(
     &mut self,
-    #[cfg(feature = "consoleos")] device: Device,
+    device: Device,
     data: &[u8],
   ) -> Result<Option<Endpoint>, Error> {
     match self.protocol {
-      #[cfg(feature = "consoleos")]
       Protocol::Tablet => self.tablet_endpoint(device, data),
       Protocol::Keys => {
         let Ok(endpoint) = Endpoint::from_configuration(data);
@@ -1130,7 +1117,6 @@ impl Controller {
         let _boot_protocol =
           self.request(device, [0x21, 0x0b, 0, 0, endpoint.interface, 0, 0, 0])?;
       }
-      #[cfg(feature = "consoleos")]
       Protocol::Tablet => {}
     }
 
@@ -1175,9 +1161,9 @@ impl Controller {
     let packet = u32::from(endpoint.packet);
     let (kind, transfer) = match endpoint.kind {
       EndpointKind::Control => (EP_TYPE_CONTROL, 8),
-      #[cfg(feature = "consoleos")]
+      #[cfg(feature = "installed-generation")]
       EndpointKind::BulkIn => (6, packet),
-      #[cfg(feature = "consoleos")]
+      #[cfg(feature = "installed-generation")]
       EndpointKind::BulkOut => (2, packet),
       EndpointKind::InterruptIn => (EP_TYPE_INTERRUPT_IN, packet | packet.wrapping_shl(16)),
     };
@@ -1276,9 +1262,9 @@ struct SlotContext {
 }
 
 enum EndpointKind {
-  #[cfg(feature = "consoleos")]
+  #[cfg(feature = "installed-generation")]
   BulkIn,
-  #[cfg(feature = "consoleos")]
+  #[cfg(feature = "installed-generation")]
   BulkOut,
   Control,
   InterruptIn,
@@ -1577,7 +1563,6 @@ impl Keyboard {
 
         Some(report)
       }
-      #[cfg(feature = "consoleos")]
       (Protocol::Tablet, 2) => {
         let mut report = [0; BootReport::LENGTH];
         let Ok(buffer) = self.controller.dma.at(Dma::BUFFER);
@@ -1616,6 +1601,7 @@ fn clear_page(address: u64) -> Result<(), Never> {
 
   // SAFETY: only unused or disabled device pages and the input context
   // after command completion are cleared. Each region is a full DMA page.
+  // SAFETY REVIEW: owner=xHCI driver | bounds=one 4096-byte DMA page | lifetime=before reuse of inactive page | synchronization=device disabled or previous command completed
   unsafe { ptr::with_exposed_provenance_mut::<u8>(pointer).write_bytes(0, 4096) };
 
   Ok(())
@@ -1633,6 +1619,7 @@ fn copy_buffer_locally(address: u64, dest: &mut [u8]) -> Result<(), Never> {
     let Ok(at) = console_core_number_conversion::index(byte_address);
     // SAFETY: completion was acquired from the event ring before this read.
     // The buffer has a whole page and the caller requests at most 512 bytes.
+    // SAFETY REVIEW: owner=xHCI transfer driver | bounds=one byte in a response of at most 512 bytes | lifetime=until buffer is posted again | synchronization=volatile read after acquiring completion
     *out = unsafe { ptr::with_exposed_provenance::<u8>(at).read_volatile() };
   }
 
@@ -1648,6 +1635,7 @@ fn copy_buffer_locally(address: u64, dest: &mut [u8]) -> Result<(), Never> {
 )]
 fn timestamp_locally() -> Result<u64, Never> {
   // SAFETY: all polling runs on the boot CPU and the x86-64 target has a TSC.
+  // SAFETY REVIEW: owner=boot processor | bounds=one TSC sample | lifetime=current controller wait | synchronization=local read on polling CPU
   Ok(unsafe { _rdtsc() })
 }
 

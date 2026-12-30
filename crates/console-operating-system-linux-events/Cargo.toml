@@ -13,7 +13,6 @@ console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-places.workspace = true
-console-core-reconnect.workspace = true
 console-core-state-machine.workspace = true
 console-core-time.workspace = true
 console-events-wire.workspace = true

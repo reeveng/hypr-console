@@ -31,8 +31,6 @@
 //! and asking whether that file exists would be asking the machine a question
 //! the manifest cannot answer.
 
-use console_core_iteration::reject::*;
-
 mod reading;
 
 use std::collections::BTreeSet;
@@ -41,52 +39,19 @@ use std::path::Path;
 use console_manifest_engine::machines;
 use reading::{Failure, Section, read, root, section};
 
-enum ProgramName {
-  Known,
-  Unknown,
-}
-
-impl From<bool> for ProgramName {
-  fn from(known: bool) -> Self {
-    match known {
-      true => Self::Known,
-      false => Self::Unknown,
-    }
-  }
-}
-
-fn crates() -> Result<Vec<String>, Failure> {
-  let Ok(root) = root();
-  let mut found = Vec::new();
-
-  let entries = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(root.join("crates")),
-  )?;
-
-  for entry in entries {
-    let entry_2 = entry?;
-    let at = entry_2.path();
-
-    crates_for_entries(&mut found, &at)?;
-  }
-
-  Ok(found)
-}
-
-fn crates_for_entries(found: &mut Vec<String>, at: &std::path::PathBuf) -> Result<(), Failure> {
-  let metadata = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(at),
-  )?;
-
-  match (
-    metadata.is_dir(),
-    at.file_name().and_then(|name| name.to_str()),
-  ) {
-    (true, Some(name)) => found.push(name.to_string()),
-    (true, None) | (false, _) => {}
-  }
-
-  Ok(())
+fn crates() -> Result<BTreeSet<String>, Failure> {
+  let paths = reading::crate_paths()?;
+  Ok(
+    paths
+      .iter()
+      .flat_map(|path| {
+        path
+          .file_name()
+          .and_then(|name| name.to_str())
+          .map(str::to_owned)
+      })
+      .collect(),
+  )
 }
 
 fn entries() -> Result<Vec<String>, Failure> {
@@ -102,11 +67,16 @@ fn entries() -> Result<Vec<String>, Failure> {
   for entry in entries {
     let entry_2 = entry?;
     let path = entry_2.path();
-    let desktop = path.extension().and_then(|kind| kind.to_str()) == Some("desktop");
+    let extension = path.extension().and_then(|kind| kind.to_str());
 
-    match (desktop, path.file_stem().and_then(|stem| stem.to_str())) {
-      (true, Some(stem)) => found.push(stem.to_string()),
-      (true, None) | (false, _) => {}
+    match extension {
+      Some("desktop") => found.extend(
+        path
+          .file_stem()
+          .and_then(|stem| stem.to_str())
+          .map(str::to_owned),
+      ),
+      Some(_) | None => {}
     }
   }
 
@@ -117,8 +87,7 @@ fn entries() -> Result<Vec<String>, Failure> {
 
 fn known() -> Result<BTreeSet<String>, Failure> {
   let held = read("desktop.conf")?;
-  let crates = crates()?;
-  let mut names: BTreeSet<String> = crates.into_iter().collect();
+  let mut names = crates()?;
   let build = installed(Section::Build)?;
   let packages = section(&held, Section::Packages)?;
 
@@ -180,14 +149,17 @@ fn prepare_stale(known: &BTreeSet<String>) -> Result<Vec<String>, Failure> {
   let mut stale = Vec::new();
 
   for name in entries {
-    match ProgramName::from(known.contains(&name)) {
-      ProgramName::Known => continue,
-      ProgramName::Unknown => {}
+    match known.get(&name) {
+      Some(_) => continue,
+      None => {}
     }
 
     let program = executable(&name)?;
 
-    stale.extend((!program.is_some_and(|command| known.contains(&command))).then_some(name));
+    match program.as_ref().and_then(|command| known.get(command)) {
+      Some(_) => {}
+      None => stale.push(name),
+    }
   }
 
   Ok(stale)
@@ -199,13 +171,19 @@ fn every_entry_the_mime_list_points_at_is_one_this_tree_installs() -> Result<(),
   let entries = entries()?;
   let held: BTreeSet<String> = entries.into_iter().collect();
 
-  let missing: Vec<String> = list
+  let missing: Vec<&str> = list
     .lines()
     .flat_map(|line| line.split_once('='))
-    .flat_map(|(_kind, said)| said.split(';').map(str::trim).map(str::to_string))
-    .reject(|said| !said.starts_with("console-"))
-    .reject(|said| !said.ends_with(".desktop"))
-    .reject(|said| held.contains(said.trim_end_matches(".desktop")))
+    .flat_map(|(_kind, said)| said.split(';').map(str::trim))
+    .flat_map(|entry| {
+      let part = entry.strip_prefix("console-")?;
+      let _ = part.strip_suffix(".desktop")?;
+
+      match held.get(entry.trim_end_matches(".desktop")) {
+        Some(_) => None,
+        None => Some(entry),
+      }
+    })
     .collect();
 
   assert!(
@@ -223,7 +201,12 @@ fn the_manifest_installs_every_entry_that_is_in_the_tree() -> Result<(), Failure
   let entries = entries()?;
   let unnamed: Vec<String> = entries
     .into_iter()
-    .reject(|name| installed.contains(&format!("/usr/share/applications/{name}.desktop")))
+    .flat_map(
+      |name| match installed.get(&format!("/usr/share/applications/{name}.desktop")) {
+        Some(_) => None,
+        None => Some(name),
+      },
+    )
     .collect();
 
   assert!(

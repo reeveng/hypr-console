@@ -1,21 +1,9 @@
 //! How long to wait before the next try, and whether there is one.
 //!
-//! Two crates had answered this, each in its own words. `console-waiting`
-//! asked a question every fifty milliseconds until a patience ran out, and
-//! called the pair a `Schedule`. `console-core-reconnect` waited a second
-//! before making a subscription again, twice as long after every try that
-//! fell straight over, never longer than a minute, and from a second again
-//! once a try had stood -- and called that `Between`, with two free functions
-//! beside it that said the same thing a second time. Both are one question,
-//! how long until the next and is there a next, and two answers to one
-//! question are two answers waiting to disagree.
-//!
-//! effect's `Schedule` is that question as a value, and its words are taken
-//! here: a schedule is `spaced` or `exponential`, lasts `up_to` a span or
-//! forever, and may `reset_after` a quiet stretch. What effect builds from
-//! `union` and `intersect` this keeps as three fields, because every schedule
-//! the tree has is one spacing, one lasting and one reset, and a
-//! combinator nobody calls is a second way to say the same schedule.
+//! Choose `spaced` for a delay after each attempt, `fixed` for a period
+//! measured from its start or `exponential` for backoff. Set an elapsed time
+//! limit with `up_to` and reset an exponential gap with `reset_after`.
+//! Combine policies with [`Policy`]. Each run gets an independent cursor.
 //!
 //! A schedule is a value and decides nothing on its own. Its `driver` is the
 //! machine that steps it: handed how long it has been since the first try
@@ -40,9 +28,12 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+mod policy;
+pub mod polling;
 use console_core_never::Never;
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
+pub use policy::{Combined, Cursor, Delays, Limited, Policy, Recurrences};
 
 pub const BETWEEN: Duration = Duration::from_millis(50);
 
@@ -51,6 +42,7 @@ const GROWTH: u32 = 2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spacing {
   Spaced(Duration),
+  Fixed(Duration),
   Exponential { first: Duration, longest: Duration },
 }
 
@@ -92,6 +84,7 @@ pub struct Driver {
 }
 
 #[doc = "What to do when the next gap would cross the time limit."]
+#[derive(Clone, Copy)]
 pub enum GapPolicy {
   #[doc = "Probe once at the deadline."]
   UntilDeadline,
@@ -164,6 +157,20 @@ impl Schedule {
     })
   }
 
+  #[doc = "Measure the interval from the beginning of each attempt. Overruns resume without a catch-up burst."]
+  pub fn fixed(period: Duration) -> Result<Self, Never> {
+    Ok(Self {
+      spacing: Spacing::Fixed(period),
+      lasting: Lasting::Forever,
+      reset: Reset::Never,
+    })
+  }
+
+  #[doc = "Allow this many additional runs with a cooperative yield between them."]
+  pub fn recurs(times: u32) -> Result<Recurrences, Never> {
+    Ok(Recurrences(times))
+  }
+
   pub fn exponential(first: Duration, longest: Duration) -> Result<Schedule, Never> {
     Ok(Schedule {
       spacing: Spacing::Exponential { first, longest },
@@ -205,39 +212,20 @@ impl Schedule {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit055_no_unbounded_loop",
-    expect(
-      explicit055_no_unbounded_loop,
-      reason = "delays owns this sequence source and Driver::next ends its scan with Finished; forever schedules and gaps that never advance simulated time need a caller bound such as take"
-    )
-  )]
-  pub fn delays(self) -> Result<impl Iterator<Item = Duration>, Never> {
-    let Ok(driver) = self.driver();
-
-    Ok(
-      core::iter::repeat(()).scan((driver, Duration::ZERO), |(active, total), ()| {
-        let Ok(decided) = active.next(Elapsed {
-          total: *total,
-          this_try: Duration::ZERO,
-        });
-
-        match decided {
-          Decision::Continue(gap) => {
-            *total = total.within_limits_add(gap);
-
-            Some(gap)
-          }
-          Decision::Finished => None,
-        }
-      }),
-    )
+  pub fn delays(self) -> Result<Delays<Driver>, Never> {
+    self.intervals()
   }
 }
 
 impl Driver {
   pub fn next(&mut self, elapsed: Elapsed) -> Result<Decision, Never> {
-    let Ok(gap) = self.after_quiet(elapsed.this_try);
+    let gap = match self.schedule.spacing {
+      Spacing::Fixed(period) => period.within_limits_subtract(elapsed.this_try),
+      Spacing::Spaced(_) | Spacing::Exponential { .. } => {
+        let Ok(next) = self.after_quiet(elapsed.this_try);
+        next
+      }
+    };
     let Ok(lasted) = self.next_lasted(elapsed);
 
     Ok(match lasted {
@@ -285,14 +273,14 @@ enum Lasted {
 
 fn first(spacing: Spacing) -> Result<Duration, Never> {
   Ok(match spacing {
-    Spacing::Spaced(between) => between,
+    Spacing::Spaced(between) | Spacing::Fixed(between) => between,
     Spacing::Exponential { first, longest: _ } => first,
   })
 }
 
 fn grown(spacing: Spacing, gap: Duration) -> Result<Duration, Never> {
   Ok(match spacing {
-    Spacing::Spaced(between) => between,
+    Spacing::Spaced(between) | Spacing::Fixed(between) => between,
     Spacing::Exponential { first: _, longest } => gap.within_limits_multiply(GROWTH).min(longest),
   })
 }

@@ -70,6 +70,13 @@ impl Point<f64> {
     })
   }
 
+  pub const fn reflected_across(self, center: Self) -> Result<Self, Never> {
+    Ok(Self {
+      x: center.x * 2.0 - self.x,
+      y: center.y * 2.0 - self.y,
+    })
+  }
+
   pub const fn distance_squared(self, other: Self) -> Result<f64, Never> {
     let x = self.x - other.x;
     let y = self.y - other.y;
@@ -99,6 +106,15 @@ mod tests {
       y: -f64::MAX,
     };
     assert_eq!(at.midpoint(at), Ok(at));
+  }
+
+  #[test]
+  fn a_point_and_its_reflection_have_the_supplied_midpoint() {
+    let point = Point { x: 7.0, y: -3.0 };
+    let center = Point { x: -1.0, y: 2.0 };
+    let Ok(reflected) = point.reflected_across(center);
+    assert_eq!(reflected, Point { x: -9.0, y: 7.0 });
+    assert_eq!(reflected.midpoint(point), Ok(center));
   }
 
   #[test]

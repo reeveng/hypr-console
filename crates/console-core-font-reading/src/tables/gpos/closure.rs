@@ -185,9 +185,9 @@ impl LookupClosure for PositionLookup<'_> {
     }
 
     let Ok(glyphs) = c.glyphs();
-    let intersects = self.intersects(glyphs)?;
+    let overlap = self.intersects(glyphs).map(Overlap::from)?;
 
-    match Overlap::from(intersects) {
+    match overlap {
       Overlap::Disjoint => {
         let Ok(()) = c.set_lookup_inactive(lookup_index);
         return Ok(());
@@ -407,9 +407,9 @@ impl Intersect for PairPosFormat1<'_> {
             Err(unreadable_layout_record) => Err(unreadable_layout_record),
           }?;
 
-          let intersects = pair_set.intersects(glyph_set)?;
+          let overlap = pair_set.intersects(glyph_set).map(Overlap::from)?;
 
-          match Overlap::from(intersects) {
+          match overlap {
             Overlap::Intersecting => {
               return Ok(true);
             }
@@ -438,9 +438,9 @@ impl Intersect for PairPosFormat1<'_> {
             }
           };
 
-          let intersects = pair_set_3.intersects(glyph_set)?;
+          let overlap = pair_set_3.intersects(glyph_set).map(Overlap::from)?;
 
-          match Overlap::from(intersects) {
+          match overlap {
             Overlap::Intersecting => {
               return Ok(true);
             }

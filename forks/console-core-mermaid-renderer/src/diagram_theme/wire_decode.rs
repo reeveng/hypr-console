@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use base64::Engine as _;
+use console_core_bytes::base64;
 use merman_theme_contract as wire;
 
 use crate::DiagramFamilyId;
@@ -10,7 +10,7 @@ use super::admission::{
     FontEmbeddingRequirement, FontSource, TextLayoutCapability, ThemeCapability, ThemeRequirements,
 };
 use super::assets::{
-    FontAssetSpec, FontCatalogError, FontCatalogSpec, FontContainer, GenericFontFamily,
+    FontAssetSpec, FontCatalogueError, FontCatalogueSpec, FontContainer, GenericFontFamily,
     detect_font_container,
 };
 use super::canvas::{
@@ -812,14 +812,14 @@ fn decode_assets(
     let mapping_count = aliases
         .len()
         .checked_add(generic_families.len())
-        .ok_or(FontCatalogError::CatalogCountOverflow)?;
+        .ok_or(FontCatalogueError::CatalogueCountOverflow)?;
     resources.check_font_alias_count(mapping_count)?;
 
     let mut ids = BTreeSet::new();
 
     for font in &fonts {
         if !ids.insert(font.id.as_str()) {
-            return Err(<crate::diagram_theme::compiler::ThemeCompileError as ::core::convert::From<crate::diagram_theme::assets::FontCatalogError>>::from(FontCatalogError::DuplicateAssetId {
+            return Err(<crate::diagram_theme::compiler::ThemeCompileError as ::core::convert::From<crate::diagram_theme::assets::FontCatalogueError>>::from(FontCatalogueError::DuplicateAssetId {
                 id: font.id.clone(),
             }));
         }
@@ -829,7 +829,7 @@ fn decode_assets(
         total.checked_add(font.data_base64.len())
     });
     resources.check_theme_base64_bytes(
-        base64_bytes.ok_or(FontCatalogError::CatalogByteCountOverflow)?,
+        base64_bytes.ok_or(FontCatalogueError::CatalogueByteCountOverflow)?,
     )?;
 
     let available_sources = value
@@ -889,7 +889,7 @@ fn decode_assets(
         let prefix_len = font.data_base64.len().min(8);
         let prefix = decode_canonical_base64(&font.data_base64.as_bytes()[..prefix_len])?;
         let actual_format = detect_font_container(&prefix)
-            .ok_or(FontCatalogError::UnsupportedFontContainer { asset_index })?;
+            .ok_or(FontCatalogueError::UnsupportedFontContainer { asset_index })?;
 
         if actual_format != declared_format {
             return Err(<crate::diagram_theme::compiler::ThemeCompileError as ::core::convert::From<crate::diagram_theme::ThemeCompileValidationError>>::from(ThemeCompileValidationError::InvalidValue {
@@ -901,7 +901,7 @@ fn decode_assets(
             resources.check_font_asset_compressed_bytes(projected_bytes)?;
         } else {
             resources.check_font_asset_decoded_bytes(projected_bytes)?;
-            resources.check_font_catalog_decoded_bytes(projected_bytes)?;
+            resources.check_font_catalogue_decoded_bytes(projected_bytes)?;
         }
 
         let bytes = decode_canonical_base64(font.data_base64.as_bytes())?;
@@ -911,31 +911,31 @@ fn decode_assets(
         ));
     }
 
-    let mut catalog = FontCatalogSpec::new(font_specs);
+    let mut catalogue = FontCatalogueSpec::new(font_specs);
 
     for alias in aliases {
-        catalog = catalog.with_alias(alias.alias, alias.target);
+        catalogue = catalogue.with_alias(alias.alias, alias.target);
     }
 
     for (generic, target) in generic_families_2 {
-        catalog = catalog.with_generic_family(generic, target);
+        catalogue = catalogue.with_generic_family(generic, target);
     }
 
     match available_sources {
         Some(available_sources_2) => {
-            catalog = catalog.with_available_sources(available_sources_2);
+            catalogue = catalogue.with_available_sources(available_sources_2);
         },
         ::core::option::Option::None => {},
     }
 
     match embedding {
         Some(embedding_2) => {
-            catalog = catalog.with_embedding_requirement(embedding_2);
+            catalogue = catalogue.with_embedding_requirement(embedding_2);
         },
         ::core::option::Option::None => {},
     }
 
-    Ok(Some(ThemeAssets::default().with_font_catalog(catalog)))
+    Ok(Some(ThemeAssets::default().with_font_catalogue(catalogue)))
 }
 
 fn projected_canonical_base64_bytes(value: &str) -> Result<usize, ThemeCompileError> {
@@ -964,13 +964,13 @@ fn projected_canonical_base64_bytes(value: &str) -> Result<usize, ThemeCompileEr
 }
 
 fn decode_canonical_base64(value: &[u8]) -> Result<Vec<u8>, ThemeCompileError> {
-    base64::engine::general_purpose::STANDARD
-        .decode(value)
-        .map_err(|_| {
-            <crate::diagram_theme::compiler::ThemeCompileError as ::core::convert::From<crate::diagram_theme::ThemeCompileValidationError>>::from(ThemeCompileValidationError::InvalidValue {
-                field: "assets.fonts.data_base64",
-            })
-        })
+    let bytes = base64::decode_canonical(value).map_err(|_invalid| {
+        ThemeCompileValidationError::InvalidValue {
+            field: "assets.fonts.data_base64",
+        }
+    })?;
+    let Ok(decoded) = bytes.into_vec();
+    Ok(decoded)
 }
 
 fn decode_line_height(value: wire::ThemeLineHeightWireV1) -> Result<LineHeight, ThemeCompileError> {

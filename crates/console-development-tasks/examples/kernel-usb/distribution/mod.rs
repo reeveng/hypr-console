@@ -1,6 +1,7 @@
 //! Host commands for the native ConsoleOS disk and disposable test machines.
 use super::{BoundToParent, Failure, FirmwareImage, Monitor, ovmf, resolver, workspace};
 use console_core_atomic_writes::{LocalFiles, filesystem, publish, whole};
+use console_core_checksums::sha256::{self, Sha256};
 use console_core_never::Never;
 use console_core_processes::commands::{COMMAND_BUDGET, capture_command, command_status};
 use console_core_randomness::{Randomness, SystemRandomness};
@@ -11,7 +12,6 @@ use console_core_time::Duration;
 use console_operating_system::files::transactions;
 use console_waiting::clock::SystemMonotonicClock;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 #[cfg(test)]
 use std::fs;
 use std::fs::File;
@@ -19,12 +19,14 @@ use std::io::{self, Seek, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 mod acceptance;
 mod checks;
 mod disk;
 mod image;
+mod release;
+mod scheduling;
 #[cfg(test)]
 mod tests;
 mod vm;
@@ -39,7 +41,8 @@ fn hex(bytes: &[u8]) -> std::result::Result<String, Never> {
 }
 
 fn digest(bytes: &[u8]) -> std::result::Result<String, Never> {
-  hex(&Sha256::digest(bytes))
+  let Ok(hash) = sha256::of(bytes);
+  hex(&hash)
 }
 
 fn sync(mut file: &File) -> io::Result<()> {
@@ -53,21 +56,27 @@ fn sync_directory(path: &Path) -> io::Result<()> {
 
 fn checksum(path: &Path) -> Result<String> {
   let file = LocalFiles::run(filesystem::open_read_only(path))?;
-  let reader = io::BufReader::with_capacity(65_536, file);
-  let hash = hash_contents(reader)?;
-  let Ok(encoded) = hex(&hash.finalize());
+  let mut reader = io::BufReader::with_capacity(65_536, file);
+  let hash = console_core_atomic_writes::Effect::run(hash_contents(), &mut reader)?;
+  let Ok(bytes) = hash.finalize();
+  let Ok(encoded) = hex(&bytes);
   Ok(encoded)
 }
 
-fn hash_contents(reader: io::BufReader<File>) -> Result<Sha256> {
+#[must_use = "the reader is consumed only when the checksum effect runs"]
+fn hash_contents<Reader: io::Read>()
+-> impl console_core_atomic_writes::Effect<Sha256, Failure, io::BufReader<Reader>> {
   use console_core_iteration::{Step, iterate};
-  iterate((reader, Sha256::new()), |(mut input, mut hash)| {
-    Ok(match hash_block(&mut input, &mut hash) {
-      Ok(Block::Read) => Step::Again((input, hash)),
-      Ok(Block::End) => Step::Halt(Ok(hash)),
-      Err(error) => Step::Halt(Err(Failure::from(error))),
-    })
-  })?
+
+  |reader: &mut io::BufReader<Reader>| {
+    iterate((reader, Sha256::default()), |(input, mut hash)| {
+      Ok(match hash_block(input, &mut hash) {
+        Ok(Block::Read) => Step::Again((input, hash)),
+        Ok(Block::End) => Step::Halt(Ok(hash)),
+        Err(error) => Step::Halt(Err(Failure::from(error))),
+      })
+    })?
+  }
 }
 
 enum Block {
@@ -75,14 +84,14 @@ enum Block {
   End,
 }
 
-fn hash_block(input: &mut io::BufReader<File>, hash: &mut Sha256) -> io::Result<Block> {
+fn hash_block(input: &mut io::BufReader<impl io::Read>, hash: &mut Sha256) -> io::Result<Block> {
   use std::io::BufRead;
   let bytes = input.fill_buf()?;
 
   match bytes {
     [] => Ok(Block::End),
     [_, ..] => {
-      hash.update(bytes);
+      let Ok(()) = hash.update(bytes);
       input.consume(input.buffer().len());
       Ok(Block::Read)
     }
@@ -115,8 +124,8 @@ fn scratch<T>(use_dir: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
 }
 
 fn lock(path: &Path) -> Result<File> {
-  let file = transactions::open_user_lock_file(path)?;
-  file.lock()?;
+  let file = LocalFiles::run(filesystem::open_user_lock_file(path))?;
+  console_core_atomic_writes::Effect::run(filesystem::lock(), &mut &file)?;
   Ok(file)
 }
 
@@ -185,15 +194,22 @@ fn startup(image: &Path, options: &[&str]) -> Result<()> {
 fn installed(name: &str, flags: &[&str], image: &Path) -> Result<()> {
   match (name, flags) {
     ("image", []) => image::build(image, "consoleos"),
+    ("verify-build", []) => {
+      image::build(image, console_repository::distribution::GENERATION)?;
+      image::audit(image)
+    }
+    ("package", []) => release::package(image),
+    ("update-release", []) => release::update(),
     ("verify", []) => image::audit(image),
+    ("launch-check", options) => window::latency::run(image, options),
     ("benchmark", []) => checks::benchmark(),
-    ("prepare", []) => vm::firmware::prebuild(image),
     _ => session(name, flags, image),
   }
 }
 
 fn session(name: &str, flags: &[&str], image: &Path) -> Result<()> {
   match (name, flags) {
+    ("prepare", []) => vm::firmware::prebuild(image),
     (
       "boot" | "accounts" | "install" | "update" | "rollback" | "accounts-update"
       | "accounts-rollback",

@@ -6,8 +6,7 @@
 //! device than the daemon reads, which is the fault this crate exists to stop,
 //! arrived at from inside.
 
-use console_core_iteration::reject::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::os::fd::{AsFd, BorrowedFd};
 
 use console_core_never::Never;
@@ -89,21 +88,7 @@ struct Claimed {
 }
 
 pub struct Claim {
-  held: Vec<Claimed>,
-}
-
-enum Selection {
-  Found,
-  Absent,
-}
-
-impl From<bool> for Selection {
-  fn from(found: bool) -> Self {
-    match found {
-      true => Self::Found,
-      false => Self::Absent,
-    }
-  }
+  held: Vec<Option<Claimed>>,
 }
 
 fn index_wanted(
@@ -126,7 +111,7 @@ fn index_wanted(
 fn hold_found(
   seen: Vec<(String, Device)>,
   found: &BTreeMap<String, DeviceKind>,
-) -> Result<Vec<Claimed>, ClaimError> {
+) -> Result<Vec<Option<Claimed>>, ClaimError> {
   let mut held = Vec::new();
 
   for (path, device) in seen {
@@ -139,7 +124,7 @@ fn hold_found(
 
     let taken = take(path, which, device)?;
 
-    held.push(taken);
+    held.push(Some(taken));
   }
 
   Ok(held)
@@ -162,9 +147,9 @@ impl Claim {
       .collect();
     let Ok(found) = index_wanted(wanted, &said);
 
-    match Selection::from(!found.is_empty()) {
-      Selection::Absent => return Err(ClaimError::NothingToTake),
-      Selection::Found => {}
+    match found.first_key_value() {
+      None => return Err(ClaimError::NothingToTake),
+      Some(_) => {}
     }
 
     let held = hold_found(seen, &found)?;
@@ -177,19 +162,32 @@ impl Claim {
       self
         .held
         .iter()
+        .flatten()
         .map(|taken| (taken.which, taken.path.as_str()))
         .collect(),
     )
   }
 
   pub fn descriptors(&self) -> Result<Vec<BorrowedFd<'_>>, Never> {
-    Ok(self.held.iter().map(|taken| taken.device.as_fd()).collect())
+    Ok(
+      self
+        .held
+        .iter()
+        .flatten()
+        .map(|taken| taken.device.as_fd())
+        .collect(),
+    )
   }
 
   pub fn spans(&self, which: DeviceKind) -> Result<Spans, ClaimError> {
     let mut spans = Spans::new();
 
-    for taken in self.held.iter().reject(|taken| taken.which != which) {
+    for taken in self.held.iter().flatten() {
+      match taken.which.cmp(&which) {
+        std::cmp::Ordering::Equal => {}
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => continue,
+      }
+
       let told = match run_shared(Device::absolute(), &taken.device) {
         Ok(told) => told,
         Err(fault) => {
@@ -213,27 +211,25 @@ impl Claim {
   pub fn receive(&mut self) -> Result<Received, Never> {
     let mut heard = Received::default();
 
-    let mut lost: Vec<String> = Vec::new();
+    for slot in &mut self.held {
+      let taken = match slot {
+        Some(taken) => taken,
+        None => continue,
+      };
 
-    for taken in &mut self.held {
       match console_operating_system::Effect::run(Device::read_events(), &mut taken.device) {
         Ok(arrived) => heard
           .events
           .extend(arrived.into_iter().map(|event| (taken.which, event))),
         Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::WouldBlock) {
-          ::core::cmp::Ordering::Equal => {}
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          std::cmp::Ordering::Equal => {}
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
             heard.unplugged.push(taken.which);
-            lost.push(taken.path.clone());
+            *slot = None;
           }
         },
       }
     }
-
-    let gone: BTreeSet<&str> = lost.iter().map(String::as_str).collect();
-    self
-      .held
-      .retain(|taken| !gone.contains(taken.path.as_str()));
 
     Ok(heard)
   }
@@ -241,7 +237,7 @@ impl Claim {
 
 impl Drop for Claim {
   fn drop(&mut self) {
-    for taken in &mut self.held {
+    for taken in self.held.iter_mut().flatten() {
       #[cfg_attr(
         dylint_lib = "explicit060_no_reasonless_discard",
         expect(

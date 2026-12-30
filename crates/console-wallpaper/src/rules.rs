@@ -16,25 +16,20 @@ use crate::moon::Moon;
 use crate::place::{self, Name, WallpaperFiles};
 use crate::sun::{Season, Sky};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, console_core_words::Words)]
 pub enum Category {
+  #[words(label = "Time of day")]
   Time,
+  #[words(label = "Weather")]
   Weather,
+  #[words(label = "Season")]
   Season,
+  #[words(label = "Moon phase")]
   Moon,
 }
 
 impl Category {
   pub const EVERY: [Self; 4] = [Self::Time, Self::Weather, Self::Season, Self::Moon];
-
-  pub const fn label(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Time => "Time of day",
-      Self::Weather => "Weather",
-      Self::Season => "Season",
-      Self::Moon => "Moon phase",
-    })
-  }
 
   pub fn options(self) -> Result<Vec<&'static str>, Never> {
     match self {

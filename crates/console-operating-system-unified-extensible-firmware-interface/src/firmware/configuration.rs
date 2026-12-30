@@ -61,6 +61,7 @@ pub struct Calculator(Option<(GetVariable, SetVariable)>);
 pub(crate) fn calculator(system: *const SystemTable) -> Result<Calculator, Never> {
   // SAFETY: efi_main receives the live UEFI system table. Its runtime services
   // table and the entry points copied here remain mapped at physical addresses.
+  // SAFETY REVIEW: owner=UEFI runtime variable service | bounds=one runtime table and its variable function pointers | lifetime=retained physical runtime mapping | synchronization=copied by the boot CPU before handover
   let services = unsafe {
     system
       .as_ref()

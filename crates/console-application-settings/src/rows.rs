@@ -9,7 +9,7 @@ pub use console_application_settings_controls::rows::{
   turned_by, where_you_are,
 };
 pub use console_application_settings_display::rows::{
-  ScreenScale, following, home_rows, screen_rows, warmth,
+  ScreenControls, ScreenScale, following, home_rows, screen_rows, warmth,
 };
 pub use console_application_settings_general::rows::{
   called_row, clock_rows, engine_says, game_row, region_rows, search_rows, set_engine_command,
@@ -152,18 +152,18 @@ mod tests {
     let Ok(grid) = grid();
     let Ok(lit) = shown(50);
 
-    screen_rows(
-      Some(lit),
-      level,
-      None,
-      NightShift::Off,
-      Some(ScreenScale {
+    screen_rows(ScreenControls {
+      brightness: Some(lit),
+      dim: level,
+      room: None,
+      warm: NightShift::Off,
+      scale: Some(ScreenScale {
         connector: None,
         zoom: standing,
         turn: None,
       }),
-      grid,
-    )
+      home: grid,
+    })
   }
 
   fn battery() -> Result<Vec<Row>, Never> {
@@ -476,18 +476,18 @@ mod tests {
     let Ok(level) = nothing();
     let Ok(grid) = grid();
     let Ok(lit) = shown(50);
-    let Ok(rows) = screen_rows(
-      Some(lit),
-      level,
-      None,
-      NightShift::Off,
-      Some(ScreenScale {
+    let Ok(rows) = screen_rows(ScreenControls {
+      brightness: Some(lit),
+      dim: level,
+      room: None,
+      warm: NightShift::Off,
+      scale: Some(ScreenScale {
         connector: None,
         zoom: None,
         turn: Some(Turn::Left),
       }),
-      grid,
-    );
+      home: grid,
+    });
     let (ways, chosen) = offered(&rows, &Word::Rotation.english())?;
     let left = Word::RotatedLeft.english();
 

@@ -1,5 +1,5 @@
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_computer_concepts::Equality;
+use console_core_computer_concepts::{Equality, Membership};
 use console_core_never::Never;
 pub(crate) mod error;
 
@@ -12,8 +12,8 @@ use crate::xkb::diagnostic::DiagnosticSink;
 use crate::xkb::group::GroupIdx;
 use crate::xkb::interner::Interned;
 use crate::xkb::interner::Interner;
-use crate::xkb::meaning::Meaning;
 use crate::xkb::meaning::MeaningCache;
+use crate::xkb::meaning::{Keywords, Meaning};
 use crate::xkb::rmlvo::parser::error::AFTER_EXCLAM;
 use crate::xkb::rmlvo::parser::error::ANY_IDENT;
 use crate::xkb::rmlvo::parser::error::Expected;
@@ -103,19 +103,23 @@ pub(crate) struct RuleValue {
 const LAYOUT: &[u8] = b"layout";
 const VARIANT: &[u8] = b"variant";
 
-const MAPPING_VALUES: [(Meaning, MappingValue); 5] = [
-  (Meaning::Keycodes, MappingValue::Keycodes),
-  (Meaning::Symbols, MappingValue::Symbols),
-  (Meaning::Types, MappingValue::Types),
-  (Meaning::Compat, MappingValue::Compat),
-  (Meaning::Geometry, MappingValue::Geometry),
-];
+const MAPPING_VALUES: Keywords<MappingValue> = Keywords {
+  words: &[
+    (Meaning::Keycodes, MappingValue::Keycodes),
+    (Meaning::Symbols, MappingValue::Symbols),
+    (Meaning::Types, MappingValue::Types),
+    (Meaning::Compat, MappingValue::Compat),
+    (Meaning::Geometry, MappingValue::Geometry),
+  ],
+};
 
-const RULE_KEYWORDS: [(Meaning, RuleKey); 3] = [
-  (Meaning::LessThan_Any_GreaterThan, RuleKey::Any),
-  (Meaning::LessThan_None_GreaterThan, RuleKey::None),
-  (Meaning::LessThan_Some_GreaterThan, RuleKey::Some),
-];
+const RULE_KEYWORDS: Keywords<RuleKey> = Keywords {
+  words: &[
+    (Meaning::LessThan_Any_GreaterThan, RuleKey::Any),
+    (Meaning::LessThan_None_GreaterThan, RuleKey::None),
+    (Meaning::LessThan_Some_GreaterThan, RuleKey::Some),
+  ],
+};
 
 pub(crate) fn parse_line<'a>(
   map: &mut CodeMap,
@@ -138,19 +142,11 @@ pub(crate) fn parse_line<'a>(
 }
 
 fn mapping_value(meaning: Meaning) -> Result<Option<MappingValue>, Never> {
-  Ok(
-    MAPPING_VALUES
-      .iter()
-      .find(|(named, _value)| meaning == *named)
-      .map(|(_named, value)| *value),
-  )
+  MAPPING_VALUES.get(meaning)
 }
 
 fn rule_keyword(meaning: Meaning, ident: Interned) -> Result<RuleKey, Never> {
-  let keyword = RULE_KEYWORDS
-    .iter()
-    .find(|(named, _key)| meaning == *named)
-    .map(|(_named, key)| *key);
+  let Ok(keyword) = RULE_KEYWORDS.get(meaning);
 
   Ok(match keyword {
     Some(key) => key,
@@ -384,9 +380,9 @@ impl Parser<'_, '_, '_> {
 
     let Ok(val) = self.interner.get(ident.val);
 
-    match val.iter().find(|byte| **byte == b'%') {
-      Some(b'%') => {}
-      ::core::option::Option::None | ::core::option::Option::Some(_) => {
+    match Membership::from(val.contains(&b'%')) {
+      Membership::Included => {}
+      Membership::Excluded => {
         let Ok(map) = ident.map(Line::Include);
         return Ok(map);
       }

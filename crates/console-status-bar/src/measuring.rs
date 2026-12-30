@@ -101,26 +101,25 @@ fn keep_span(
   fitting: Fitting,
   width: u32,
 ) -> Result<Fit, Never> {
-  match ::core::cmp::PartialOrd::partial_cmp(&(size.width), &(width)) {
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => return Ok(Fit::Yes),
-    Some(::core::cmp::Ordering::Greater) | None => {}
-  }
-
-  match span.face {
-    Face::Small => return Ok(Fit::No),
-    Face::Icon | Face::Clock | Face::SideClock | Face::SideReading | Face::Reading => {}
+  match (size.width.cmp(&width), span.face) {
+    (std::cmp::Ordering::Less | std::cmp::Ordering::Equal, _) => return Ok(Fit::Yes),
+    (std::cmp::Ordering::Greater, Face::Small) => return Ok(Fit::No),
+    (
+      std::cmp::Ordering::Greater,
+      Face::Icon | Face::Clock | Face::SideClock | Face::SideReading | Face::Reading,
+    ) => {}
   }
 
   let Ok((text, fits)) = shortened(span, fitting, width);
 
-  match ::core::cmp::PartialOrd::partial_cmp(&(fits.width), &(width)) {
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
+  match fits.width.cmp(&width) {
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
       span.text = text;
       *size = fits;
 
       Ok(Fit::Yes)
     }
-    Some(::core::cmp::Ordering::Greater) | None => Ok(Fit::No),
+    std::cmp::Ordering::Greater => Ok(Fit::No),
   }
 }
 

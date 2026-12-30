@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="280" viewBox="-16 -16 832 146">
+  <title>Console OS · Twin lines</title>
+  <defs>
+    <path id="round" d="M0 68A38 38 0 1 1 76 68A38 38 0 1 1 0 68Z"/>
+    <path id="s" d="M68 30H19A19 19 0 0 0 19 68H51A19 19 0 0 1 51 106H2"/>
+    <g id="name" fill="none">
+      <path d="M72 30H38A38 38 0 0 0 38 106H72"/>
+      <use href="#round" x="85"/>
+      <path d="M183 106V66A36 36 0 0 1 255 66V106"/>
+      <use href="#s" x="278"/>
+      <use href="#round" x="365"/>
+      <path d="M464 0V82Q464 106 492 106"/>
+      <path d="M568 106H538A38 38 0 1 1 576 68H521"/>
+      <use href="#round" x="633"/>
+      <use href="#s" x="731"/>
+    </g>
+    <mask id="gap" maskUnits="userSpaceOnUse" x="-16" y="-16" width="832" height="146">
+      <rect x="-16" y="-16" width="832" height="146" fill="white"/>
+      <use href="#name" stroke="black" stroke-width="5"/>
+    </mask>
+  </defs>
+  <use href="#name" stroke="#f3f1e7" stroke-width="16" mask="url(#gap)"/>
+</svg>

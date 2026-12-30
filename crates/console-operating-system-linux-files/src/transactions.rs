@@ -184,24 +184,28 @@ pub fn clone_extents(target: &File, source: &File) -> std::io::Result<()> {
 
 pub fn copy_range(
   range: std::ops::Range<u64>,
+  files: (std::os::fd::BorrowedFd<'_>, std::os::fd::BorrowedFd<'_>),
+) -> std::io::Result<u64> {
+  copy_range_at(range, 0, files)
+}
+
+pub fn copy_range_at(
+  range: std::ops::Range<u64>,
+  target: u64,
   (source, destination): (std::os::fd::BorrowedFd<'_>, std::os::fd::BorrowedFd<'_>),
 ) -> std::io::Result<u64> {
-  use console_core_number_conversion::checked_index;
+  use console_core_number_conversion::{checked_index, fixed_index};
   let length = range
     .end
     .checked_sub(range.start)
     .ok_or(std::io::ErrorKind::InvalidInput)?;
   let count = checked_index(length).map_err(|_too_wide| std::io::ErrorKind::InvalidInput)?;
   let mut from = range.start;
-  let mut written = 0;
-  let _copied = rustix::fs::copy_file_range(
-    source,
-    Some(&mut from),
-    destination,
-    Some(&mut written),
-    count,
-  )?;
-  Ok(written)
+  let mut to = target;
+  let Ok(bytes) =
+    rustix::fs::copy_file_range(source, Some(&mut from), destination, Some(&mut to), count)
+      .map(fixed_index)?;
+  Ok(bytes)
 }
 
 #[cfg(test)]
@@ -217,6 +221,19 @@ mod range_copy {
     let mut file = File::from(descriptor);
     file.write_all(bytes)?;
     Ok(file)
+  }
+
+  #[test]
+  fn positioned_copy_preserves_both_edges_and_reports_only_bytes_copied() -> io::Result<()> {
+    let source = memory_file("source", b"prefix:abc")?;
+    let destination = memory_file("destination", b"123456")?;
+    let files = (source.as_fd(), destination.as_fd());
+    let copied = super::copy_range_at(7..13, 2, files)?;
+    assert_eq!(copied, 3);
+    let mut bytes = [0; 6];
+    destination.read_exact_at(&mut bytes, 0)?;
+    assert_eq!(&bytes, b"12abc6");
+    Ok(())
   }
 
   #[test]

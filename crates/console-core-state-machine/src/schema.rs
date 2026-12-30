@@ -92,6 +92,85 @@ pub trait Serializable: Sized {
   fn decode(decoder: &mut Decoder<'_>) -> Result<Self, ParseError>;
 }
 
+#[doc = "An explicitly selected, versioned subset of program state."]
+pub trait RecoveryRecord: Serializable + Eq {
+  const APPLICATION: &'static str;
+  const VERSION: u8;
+
+  fn to_bytes(&self) -> Result<Vec<u8>, Never> {
+    let Ok(mut encoder) = Encoder::new();
+    let Ok(()) = encoder.byte(Self::VERSION);
+    let Ok(()) = self.encode(&mut encoder);
+    encoder.finish()
+  }
+
+  fn from_bytes(bytes: &[u8]) -> Result<Self, ParseError> {
+    let Ok(mut decoder) = Decoder::new(bytes);
+    let version = decoder.byte()?;
+    let record = match version.cmp(&Self::VERSION) {
+      core::cmp::Ordering::Equal => Self::decode(&mut decoder)?,
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+        return Err(ParseError::Version(Version(version)));
+      }
+    };
+    decoder.finish()?;
+    Ok(record)
+  }
+}
+
+#[doc = "Declare the fields that can safely survive a restart, in storage order."]
+#[doc = "Change the version whenever the field layout changes."]
+#[cfg_attr(
+  dylint_lib = "explicit080_macro_budget",
+  expect(
+    explicit080_macro_budget,
+    reason = "The recovery schema must derive the encoder and decoder in the same declared field order and associate both with the same application and version"
+  )
+)]
+#[macro_export]
+macro_rules! recovery_record {
+  ($visibility:vis struct $record:ident ($application:literal, $version:literal) {
+    $($field:ident: $type:ty),+ $(,)?
+  }) => {
+    #[derive(Clone, PartialEq, Eq)]
+    $visibility struct $record { $(pub $field: $type),+ }
+
+    impl $crate::RecoveryRecord for $record {
+      const APPLICATION: &'static str = $application;
+      const VERSION: u8 = $version;
+    }
+
+    impl $crate::Serializable for $record {
+      fn encode(&self, out: &mut $crate::Encoder) -> Result<(), $crate::Never> {
+        $(let Ok(()) = $crate::Serializable::encode(&self.$field, out);)+
+        Ok(())
+      }
+
+      fn decode(input: &mut $crate::Decoder<'_>) -> Result<Self, $crate::ParseError> {
+        $(let $field = <$type as $crate::Serializable>::decode(input)?;)+
+        Ok(Self { $($field),+ })
+      }
+    }
+  };
+}
+
+impl<const N: usize> Serializable for [u8; N] {
+  fn encode(&self, encoder: &mut Encoder) -> Result<(), Never> {
+    encoder.bytes(self)
+  }
+
+  fn decode(decoder: &mut Decoder<'_>) -> Result<Self, ParseError> {
+    let mut bytes = [0; N];
+
+    for byte in &mut bytes {
+      let value = decoder.byte()?;
+      *byte = value;
+    }
+
+    Ok(bytes)
+  }
+}
+
 #[derive(Debug)]
 pub struct Encoder {
   bytes: Vec<u8>,

@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use console_compositor::{Window, setup::SessionClient};
-use console_core_state_machine::{Machine, Never, Queue, effect_services};
+use console_core_state_machine::{EffectCollector, MultiEffectMachine, Never, effect_services};
 
 use super::{Differs, is_same_client};
 
@@ -39,7 +39,15 @@ effect_services! {
   }
 }
 
-impl<'a> Machine for Restoration<'a> {
+#[doc = "Owner = the session restorer owns the pending placements"]
+#[doc = "Lifetime = 1 turn per compositor observation"]
+#[doc = "Cost = 1 placement per matched window per observation"]
+#[doc = "Failure = leave unmatched windows pending within the retry limit"]
+#[doc = "Recovery = observe again while attempts remain"]
+#[doc = "Late events = only place windows still awaiting restoration"]
+#[doc = "Authorize Initialize by session driver -> Observe"]
+#[doc = "Authorize Observed by compositor -> Observe, Place"]
+impl<'a> MultiEffectMachine for Restoration<'a> {
   type Input = Targets<'a>;
   type State = Claims<'a>;
   type Request = Observed;
@@ -48,7 +56,7 @@ impl<'a> Machine for Restoration<'a> {
   fn initialize(
     targets: &Targets<'a>,
     _previous: Option<Self::State>,
-    effects: &mut Queue<Effect<'a>>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Self::State, Never> {
     match targets.windows {
       [_, ..] => {
@@ -66,7 +74,7 @@ impl<'a> Machine for Restoration<'a> {
   fn handle(
     mut claims: Self::State,
     Observed(clients): Observed,
-    effects: &mut Queue<Effect<'a>>,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Self::State, Never> {
     let visible: BTreeSet<_> = clients
       .iter()
@@ -106,7 +114,7 @@ impl<'a> Machine for Restoration<'a> {
 }
 
 impl<'a> Claims<'a> {
-  fn await_missing(&self, effects: &mut Queue<Effect<'a>>) -> Result<(), Never> {
+  fn await_missing(&self, effects: &mut impl EffectCollector<Effect<'a>>) -> Result<(), Never> {
     match self.placed.len().cmp(&self.targets.windows.len()) {
       Ordering::Less => effects.offer(Effect::Observe),
       Ordering::Equal | Ordering::Greater => Ok(()),
@@ -119,11 +127,15 @@ impl<'a> Claims<'a> {
       .iter()
       .map(|tag| tag.trim_end_matches('*'))
       .collect();
-    let claimed_tag = self
-      .targets
-      .tags
-      .iter()
-      .any(|(address, tag)| !self.placed.contains_key(address) && tags.contains(tag.as_str()));
+    let claimed_tag = self.targets.tags.iter().any(|(address, tag)| {
+      matches!(
+        (
+          self.placed.contains_key(address),
+          tags.contains(tag.as_str())
+        ),
+        (false, true)
+      )
+    });
     let unclaimed = self
       .targets
       .windows

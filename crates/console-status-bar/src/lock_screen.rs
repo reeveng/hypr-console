@@ -47,7 +47,9 @@ use console_core_internal_programs::InternalProgram;
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service,
+};
 use console_core_walking::where_it_is;
 use console_core_words::Words;
 use console_draw_surface::Activation;
@@ -56,7 +58,8 @@ use console_input_event_devices::presses::ButtonPress;
 use crate::measuring::{every, sized};
 use crate::reading::{Reading, SILENT, StatusItem, Tone};
 use crate::showing::{
-  BarAction, Face, Filling, Fitting, Layout, Lit, Rendered, Slot, Span, Wearing, along, beneath,
+  BarAction, BarCommand, Device, Face, Filling, Fitting, Layout, Lit, Rendered, Slot, Span,
+  Wearing, along, beneath,
 };
 
 pub const POWER: &str = "\u{f0425}";
@@ -133,14 +136,12 @@ pub struct LockScreenBar {
   pub focus: Option<BarAction>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LockScreenBarEvent {
-  Read(StatusItem, Option<Reading>),
-  Ticked(String),
-  Tapped(BarAction),
-  Pressed(ButtonPress),
-  Entered,
-  Dismissed,
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum LockScreenBarEvent => enum Event {
+    Status { Read(item: StatusItem, reading: Option<Reading>), Ticked(clock: String) },
+    Interaction { Tapped(action: BarAction), Pressed(press: ButtonPress), Entered, Dismissed },
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,8 +174,6 @@ enum Toward {
   Start,
   End,
 }
-
-type Effects = Queue<LockScreenBarEffect>;
 
 fn choices(menu: Menu) -> Result<Vec<(BarAction, Span)>, Never> {
   let icon = |text: &str| Span {
@@ -299,36 +298,31 @@ impl LockScreenBar {
     })
   }
 
-  fn done(self, action: BarAction, effects: &mut Effects) -> Result<LockScreenBar, Never> {
+  fn done(
+    self,
+    action: Device,
+    effects: &mut impl EffectCollector<LockScreenBarEffect>,
+  ) -> Result<LockScreenBar, Never> {
     match action {
-      BarAction::Volume(volume) => {
+      Device::Volume(volume) => {
         let Ok(()) = effects.offer(LockScreenBarEffect::Volume(volume));
         let Ok(()) = effects.offer(LockScreenBarEffect::Read(StatusItem::Sound));
 
         Ok(self)
       }
-      BarAction::Power(power) => {
+      Device::Power(power) => {
         let Ok(()) = effects.offer(LockScreenBarEffect::Power(power));
 
         self.left()
       }
-      BarAction::Menu(_)
-      | BarAction::Calendar
-      | BarAction::Launcher
-      | BarAction::Keyboard
-      | BarAction::Clipboard
-      | BarAction::Workspace(_)
-      | BarAction::Settings(_)
-      | BarAction::Music
-      | BarAction::Applet(_)
-      | BarAction::Notifications => Ok(self),
+      Device::Menu(_) => Ok(self),
     }
   }
 
   fn activated(
     self,
     activation: Activation<BarAction>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<LockScreenBarEffect>,
   ) -> Result<LockScreenBar, Never> {
     let action = {
       let Ok(optional_action) = activation.resolve(|| self.focus, Some);
@@ -339,8 +333,16 @@ impl LockScreenBar {
       }
     };
 
-    match (activation, action) {
-      (Activation::At(_), BarAction::Menu(menu)) => {
+    match BarCommand::from(action) {
+      BarCommand::Device(Device::Menu(menu)) => self.open_menu(activation, menu),
+      BarCommand::Device(device) => self.done(device, effects),
+      BarCommand::Tool(_) | BarCommand::Desktop(_) => Ok(self),
+    }
+  }
+
+  fn open_menu(self, activation: Activation<BarAction>, menu: Menu) -> Result<Self, Never> {
+    match activation {
+      Activation::At(_) => {
         let Ok(menu_2) = self.activated_for_menu(menu);
 
         Ok(LockScreenBar {
@@ -349,7 +351,7 @@ impl LockScreenBar {
           ..self
         })
       }
-      (Activation::Focused, BarAction::Menu(menu)) => {
+      Activation::Focused => {
         let Ok(row) = row_of(menu);
         let focus_2 = row.first().copied();
 
@@ -359,20 +361,6 @@ impl LockScreenBar {
           ..self
         })
       }
-      (
-        _,
-        BarAction::Volume(_)
-        | BarAction::Power(_)
-        | BarAction::Calendar
-        | BarAction::Launcher
-        | BarAction::Keyboard
-        | BarAction::Clipboard
-        | BarAction::Workspace(_)
-        | BarAction::Settings(_)
-        | BarAction::Music
-        | BarAction::Applet(_)
-        | BarAction::Notifications,
-      ) => self.done(action, effects),
     }
   }
 
@@ -387,36 +375,71 @@ impl LockScreenBar {
     self,
     focus: BarAction,
     press: ButtonPress,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<LockScreenBarEffect>,
   ) -> Result<LockScreenBar, Never> {
     let Ok(within) = self.within(focus);
-    let Ok(line) = self.line(within);
-    let walked = |toward: Toward| {
-      let Ok(focus_2) = stepped(&line, focus, toward);
-
-      focus_2
-    };
 
     match (within, press) {
       (Within::Nowhere, _) => self.entered(),
-      (Within::Bar | Within::Row(_), ButtonPress::Left) => Ok(LockScreenBar {
-        focus: Some(walked(Toward::Start)),
-        ..self
-      }),
-      (Within::Bar | Within::Row(_), ButtonPress::Right) => Ok(LockScreenBar {
-        focus: Some(walked(Toward::End)),
-        ..self
-      }),
-      (Within::Bar, ButtonPress::Up) | (Within::Row(_), ButtonPress::Down) => Ok(self),
+      (_, ButtonPress::Left) => self.walked(within, focus, Toward::Start),
+      (_, ButtonPress::Right) => self.walked(within, focus, Toward::End),
+      (_, ButtonPress::Choose) => self.activated(Activation::Focused, effects),
+      (Within::Bar | Within::Row(_), ButtonPress::Up | ButtonPress::Down | ButtonPress::Back) => {
+        self.retreat(within, press)
+      }
+    }
+  }
+
+  fn walked(self, within: Within, focus: BarAction, toward: Toward) -> Result<Self, Never> {
+    let Ok(line) = self.line(within);
+    let Ok(next) = stepped(&line, focus, toward);
+
+    Ok(Self {
+      focus: Some(next),
+      ..self
+    })
+  }
+
+  fn retreat(self, within: Within, press: ButtonPress) -> Result<Self, Never> {
+    match (within, press) {
       (Within::Bar, ButtonPress::Down | ButtonPress::Back) => self.left(),
-      (Within::Row(menu), ButtonPress::Up | ButtonPress::Back) => Ok(LockScreenBar {
+      (Within::Row(menu), ButtonPress::Up | ButtonPress::Back) => Ok(Self {
         focus: Some(BarAction::Menu(menu)),
         menu: None,
         ..self
       }),
-      (Within::Bar | Within::Row(_), ButtonPress::Choose) => {
-        self.activated(Activation::Focused, effects)
+      (Within::Nowhere, _)
+      | (Within::Bar, ButtonPress::Up)
+      | (Within::Row(_), ButtonPress::Down)
+      | (_, ButtonPress::Left | ButtonPress::Right | ButtonPress::Choose) => Ok(self),
+    }
+  }
+
+  fn observed(mut self, status: Status) -> Result<Self, Never> {
+    match status {
+      Status::Read(item, Some(reading)) => {
+        let _was = self.readings.insert(item, reading);
       }
+      Status::Read(item, None) => {
+        let _was = self.readings.remove(&item);
+      }
+      Status::Ticked(clock) => self.clock = clock,
+    }
+
+    Ok(self)
+  }
+
+  fn interact(
+    self,
+    input: Interaction,
+    effects: &mut impl EffectCollector<LockScreenBarEffect>,
+  ) -> Result<Self, Never> {
+    match (input, self.focus) {
+      (Interaction::Tapped(action), _) => self.activated(Activation::At(action), effects),
+      (Interaction::Pressed(press), Some(focus)) => self.pressed(focus, press, effects),
+      (Interaction::Pressed(_), None) => Ok(self),
+      (Interaction::Entered, _) => self.entered(),
+      (Interaction::Dismissed, _) => self.left(),
     }
   }
 
@@ -544,7 +567,20 @@ impl LockScreenBar {
   }
 }
 
-impl Machine for LockScreenBar {
+#[doc = "Owner = the lock screen owns bar state and focus"]
+#[doc = "Lifetime = 1 turn per lock screen event"]
+#[doc = "Cost = 1 volume change and one reading per adjustment"]
+#[doc = "Failure = keep the bar responsive when a reading fails"]
+#[doc = "Recovery = refresh status on a later reading"]
+#[doc = "Late events = handle presses through the current focus"]
+#[doc = "Authorize Initialize by lock screen -> none"]
+#[doc = "Authorize Dismissed by lock screen -> none"]
+#[doc = "Authorize Entered by lock screen -> none"]
+#[doc = "Authorize Pressed by focused controls -> Power, Read, Volume"]
+#[doc = "Authorize Read by lock screen -> none"]
+#[doc = "Authorize Tapped by touch controls -> Power, Read, Volume"]
+#[doc = "Authorize Ticked by lock screen -> none"]
+impl MultiEffectMachine for LockScreenBar {
   type Input = ();
   type State = LockScreenBar;
   type Request = LockScreenBarEvent;
@@ -553,7 +589,7 @@ impl Machine for LockScreenBar {
   fn initialize(
     _input: &(),
     _previous: Option<LockScreenBar>,
-    _effects: &mut Effects,
+    _effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<LockScreenBar, Never> {
     Ok(LockScreenBar::default())
   }
@@ -561,29 +597,11 @@ impl Machine for LockScreenBar {
   fn handle(
     bar: LockScreenBar,
     event: LockScreenBarEvent,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<LockScreenBar, Never> {
-    match event {
-      LockScreenBarEvent::Read(item, Some(reading)) => {
-        let mut readings = bar.readings;
-        let _was = readings.insert(item, reading);
-
-        Ok(LockScreenBar { readings, ..bar })
-      }
-      LockScreenBarEvent::Read(item, None) => {
-        let mut readings = bar.readings;
-        let _was = readings.remove(&item);
-
-        Ok(LockScreenBar { readings, ..bar })
-      }
-      LockScreenBarEvent::Ticked(clock) => Ok(LockScreenBar { clock, ..bar }),
-      LockScreenBarEvent::Tapped(action) => bar.activated(Activation::At(action), effects),
-      LockScreenBarEvent::Pressed(press) => match bar.focus {
-        Some(focus) => bar.pressed(focus, press, effects),
-        None => Ok(bar),
-      },
-      LockScreenBarEvent::Entered => bar.entered(),
-      LockScreenBarEvent::Dismissed => bar.left(),
+    match Event::from(event) {
+      Event::Status(status) => bar.observed(status),
+      Event::Interaction(input) => bar.interact(input, effects),
     }
   }
 }

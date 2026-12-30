@@ -25,6 +25,7 @@ name = "controller-profile"
 path = "src/bin/controller-profile.rs"
 
 [dependencies]
+console-defaults.workspace = true
 console-core-arithmetic.workspace = true
 console-core-failures.workspace = true
 console-waiting.workspace = true
@@ -44,17 +45,17 @@ console-panel-user-interface.workspace = true
 console-events-client.workspace = true
 console-input-alphabets.workspace = true
 console-input-bindings.workspace = true
+console-input-configuration = { workspace = true, features = ["bindings"] }
 console-input-language.workspace = true
 console-input-gamepad.workspace = true
 console-program-contract.workspace = true
-console-operating-system = { workspace = true, features = ["raw-input"] }
+console-operating-system = { workspace = true, features = ["raw-input", "keyboard"] }
 console-core-atomic-writes.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true
 console-core-internal-programs.workspace = true
 console-core-places.workspace = true
 console-core-time.workspace = true
-serde_json = "1"
 console-input-event-devices.workspace = true
 console-operating-system-descriptors.workspace = true
 console-core-state-machine.workspace = true

@@ -1,0 +1,19 @@
+warning: parsing a hexadecimal integer accepts more spellings than a pair of hex digits
+  --> $DIR/byte_pairs.rs:8:13
+   |
+LL |     let _ = u8::from_str_radix("A0", 16);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for encoded bytes use `console_core_bytes::hex::decode_pair` or `hex::decode` for a sequence. Keep integer parsing for variable-width numbers
+   = note: `#[warn(explicit131_owned_hex_bytes)]` on by default
+
+warning: parsing a hexadecimal integer accepts more spellings than a pair of hex digits
+  --> $DIR/byte_pairs.rs:9:13
+   |
+LL |     let _ = Byte::from_str_radix("A0", HEX);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for encoded bytes use `console_core_bytes::hex::decode_pair` or `hex::decode` for a sequence. Keep integer parsing for variable-width numbers
+
+warning: 2 warnings emitted
+

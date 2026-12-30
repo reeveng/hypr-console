@@ -739,9 +739,7 @@ struct Interpolated {
 
 fn reserved(request: &Request<'_>) -> Result<Reserve, Never> {
   let mut total = request.total.max(0);
-  let Ok(skip) = reserved_skip(total);
-
-  total = total.wrapping_sub(skip);
+  let Ok(skip) = set_aside(&mut total, ONE_BIT);
 
   let (intensity, dual_stereo) = match request.channels {
     2 => {
@@ -750,13 +748,9 @@ fn reserved(request: &Request<'_>) -> Result<Reserve, Never> {
       match wanted.cmp(&total) {
         Ordering::Greater => (0, 0),
         Ordering::Less | Ordering::Equal => {
-          total = total.wrapping_sub(wanted);
-
-          let Ok(dual) = reserved_dual(total);
-
-          total = total.wrapping_sub(dual);
-
-          (wanted, dual)
+          let Ok(intensity) = set_aside(&mut total, wanted);
+          let Ok(dual) = set_aside(&mut total, ONE_BIT);
+          (intensity, dual)
         }
       }
     }
@@ -771,25 +765,37 @@ fn reserved(request: &Request<'_>) -> Result<Reserve, Never> {
   })
 }
 
-fn reserved_skip(total: i32) -> Result<i32, Never> {
-  Ok(match total.cmp(&ONE_BIT) {
-    Ordering::Equal | Ordering::Greater => ONE_BIT,
-    Ordering::Less => 0,
-  })
+fn set_aside(available: &mut i32, requested: i32) -> Result<i32, Never> {
+  match (requested, available.checked_sub(requested)) {
+    (0.., Some(left @ 0..)) => {
+      *available = left;
+      Ok(requested)
+    }
+    (..0, _) | (_, Some(..0) | None) => Ok(0),
+  }
+}
+
+#[test]
+fn bits_are_set_aside_only_when_the_whole_request_fits() {
+  let mut available = ONE_BIT;
+
+  assert_eq!(set_aside(&mut available, i32::MAX), Ok(0));
+  assert_eq!(set_aside(&mut available, -1), Ok(0));
+  assert_eq!(available, ONE_BIT);
+  assert_eq!(set_aside(&mut available, ONE_BIT), Ok(ONE_BIT));
+  assert_eq!(available, 0);
 }
 
 fn reserved_wanted(request: &Request<'_>) -> Result<i32, Never> {
-  let Ok(at) = index(request.end.wrapping_sub(request.start));
+  let width = match request.end.checked_sub(request.start) {
+    Some(width) => width,
+    None => return Ok(0),
+  };
+  let Ok(at) = index(width);
+
   Ok(match LOG2_FRAC_TABLE.get(at) {
     Some(bits) => *bits,
     None => 0,
-  })
-}
-
-fn reserved_dual(total: i32) -> Result<i32, Never> {
-  Ok(match total.cmp(&ONE_BIT) {
-    Ordering::Equal | Ordering::Greater => ONE_BIT,
-    Ordering::Less => 0,
   })
 }
 
@@ -1439,11 +1445,12 @@ fn fine(
   let Ok(stereo) = stereo_allocation_bit(request);
   let mut fine_quant = [0i32; 21];
   let mut fine_priority = [0i32; 21];
-  let mut balance = 0i32;
+  let mut carry = 0i32;
 
   for band in request.start..placed.coded_bands {
     let Ok(held) = of(bits, band);
-    let Ok(mut answer) = fine_band(mode, request, placed, band, held.wrapping_add(balance));
+    let Ok(allocated) = fitted(i64::from(held).within_limits_add(i64::from(carry)));
+    let Ok(mut answer) = fine_band(mode, request, placed, band, allocated);
 
     match answer.excess.cmp(&0) {
       Ordering::Greater => {
@@ -1454,7 +1461,8 @@ fn fine(
         let extra_bits = extra_fine.wrapping_mul(wide).wrapping_shl(BITRES);
 
         answer.fine = answer.fine.wrapping_add(extra_fine);
-        answer.priority = match extra_bits.cmp(&answer.excess.wrapping_sub(balance)) {
+        let consumed = i64::from(extra_bits).within_limits_add(i64::from(carry));
+        answer.priority = match consumed.cmp(&i64::from(answer.excess)) {
           Ordering::Equal | Ordering::Greater => 1,
           Ordering::Less => 0,
         };
@@ -1467,7 +1475,7 @@ fn fine(
     let Ok(()) = set(&mut fine_quant, band, answer.fine);
     let Ok(()) = set(&mut fine_priority, band, answer.priority);
 
-    balance = answer.excess;
+    carry = answer.excess;
   }
 
   for band in placed.coded_bands..request.end {
@@ -1478,7 +1486,7 @@ fn fine(
     let Ok(()) = fine_for_band(&mut fine_priority, band, fine);
   }
 
-  Ok((fine_quant, fine_priority, balance))
+  Ok((fine_quant, fine_priority, carry))
 }
 
 fn fine_for_band(fine_priority: &mut [i32; 21], band: u32, fine: i32) -> Result<(), Never> {

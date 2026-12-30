@@ -8,21 +8,29 @@ use console_core_never::Never;
 #[cfg(all(unix, not(target_os = "android")))]
 use console_core_writing_scripts::Script;
 
-#[cfg(not(any(all(unix, not(target_os = "android")), target_os = "windows")))]
-#[path = "other.rs"]
-mod platform;
+#[cfg(feature = "directories")]
+extern crate std;
+#[cfg(feature = "directories")]
+pub mod directories;
 
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
-mod platform;
-
-#[cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))]
-#[path = "unix.rs"]
-mod platform;
-
-#[cfg(target_os = "windows")]
-#[path = "windows.rs"]
-mod platform;
+cfg_select! {
+  target_os = "macos" => {
+    #[path = "macos.rs"]
+    mod platform;
+  }
+  windows => {
+    #[path = "windows.rs"]
+    mod platform;
+  }
+  all(unix, not(target_os = "android")) => {
+    #[path = "unix.rs"]
+    mod platform;
+  }
+  _ => {
+    #[path = "other.rs"]
+    mod platform;
+  }
+}
 
 #[cfg(all(unix, not(target_os = "android")))]
 fn mapped_fallback(

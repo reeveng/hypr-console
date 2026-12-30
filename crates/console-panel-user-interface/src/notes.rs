@@ -131,7 +131,24 @@ pub fn write<Dependency: PanelStorage>(
   note: Note<'_>,
   said: &str,
 ) -> impl Effect<(), Never, Dependency> {
-  move |storage: &mut Dependency| write_with(note, said, storage)
+  move |storage: &mut Dependency| {
+    let Ok(location) = beside(note).run(storage.places());
+    let path = match location {
+      Some(path) => path,
+      None => return Ok(()),
+    };
+    let write = console_core_atomic_writes::whole_with_folders(&path, said.as_bytes());
+
+    match write.run(storage.files()) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!(
+        "console: {}: keeping a panel's note: {fault}",
+        path.display()
+      ),
+    }
+
+    Ok(())
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -140,71 +157,48 @@ pub fn remember<Dependency: PanelStorage>(
   note: Note<'_>,
   value: &str,
 ) -> impl Effect<(), Never, Dependency> {
-  use std::os::unix::fs::PermissionsExt;
-
   move |storage: &mut Dependency| {
-    let Ok(previous) = read(note).run(storage);
-    let saved = match previous.as_deref() {
-      Some(text) => text,
-      None => "",
-    };
-
-    match saved.cmp(value) {
-      std::cmp::Ordering::Equal => return Ok(()),
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
-    }
-
     let Ok(location) = beside(note).run(storage.places());
     let path = match location {
       Some(path) => path,
       None => return Ok(()),
     };
-    let write = console_core_atomic_writes::whole_with_folders_and_permissions(
-      &path,
-      value.as_bytes(),
-      std::fs::Permissions::from_mode(0o600),
-    );
+    let Ok(previous) = read_from(&path, storage.files());
 
-    match write.run(storage.files()) {
-      Ok(()) => {}
-      Err(fault) => console_core_logging::warn!("console: saving window state: {fault}"),
-    }
-
-    Ok(())
+    remember_change(&path, previous.as_deref(), value, storage.files())
   }
 }
 
-fn write_with(note: Note<'_>, said: &str, storage: &mut impl PanelStorage) -> Result<(), Never> {
-  let Ok(beside) = beside(note).run(storage.places());
-
-  let path = match beside {
-    Some(path) => path,
-    None => return Ok(()),
+fn remember_change(
+  path: &Path,
+  previous: Option<&str>,
+  value: &str,
+  files: &mut impl Writer,
+) -> Result<(), Never> {
+  let saved = match previous {
+    Some(text) => text,
+    None => "",
   };
 
-  let holding = match path.parent() {
-    Some(holding) => holding,
-    None => return Ok(()),
-  };
-
-  match filesystem::create_folders(holding).run(storage.files()) {
-    Ok(_) => {}
-    Err(fault) => {
-      console_core_logging::warn!(
-        "console: {}: keeping a panel's note: {fault}",
-        holding.display()
-      );
-
-      return Ok(());
-    }
+  match saved.cmp(value) {
+    std::cmp::Ordering::Equal => return Ok(()),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
   }
 
-  match console_core_atomic_writes::whole(&path, said.as_bytes()).run(storage.files()) {
+  save_position(path, value, files)
+}
+
+fn save_position(path: &Path, value: &str, files: &mut impl Writer) -> Result<(), Never> {
+  use std::os::unix::fs::PermissionsExt;
+  let write = console_core_atomic_writes::whole_with_folders_and_permissions(
+    path,
+    value.as_bytes(),
+    std::fs::Permissions::from_mode(0o600),
+  );
+
+  match write.run(files) {
     Ok(()) => {}
-    Err(fault) => console_core_logging::warn!(
-      "console: {}: keeping a panel's note: {fault}",
-      path.display()
-    ),
+    Err(fault) => console_core_logging::warn!("console: saving window state: {fault}"),
   }
 
   Ok(())
@@ -222,18 +216,25 @@ pub fn read<Dependency: PanelStorage>(
       None => return Ok(None),
     };
 
-    match filesystem::read_text(&path).run(storage.files()) {
-      Ok(text) => Ok(Some(text)),
-      Err(fault) => match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(fault.kind()),
-        &::core::convert::identity(std::io::ErrorKind::NotFound),
-      ) {
-        ::core::cmp::Ordering::Equal => Ok(None),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          console_core_logging::debug!("reading the panel note at {}: {fault}", path.display());
-          Ok(None)
+    read_from(&path, storage.files())
+  }
+}
+
+fn read_from(
+  path: &Path,
+  files: &mut impl filesystem::FileSystem,
+) -> Result<Option<String>, Never> {
+  match filesystem::read_text(path).run(files) {
+    Ok(text) => Ok(Some(text)),
+    Err(fault) => {
+      match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => {}
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+          console_core_logging::debug!("reading the panel note at {}: {fault}", path.display())
         }
-      },
+      }
+
+      Ok(None)
     }
   }
 }

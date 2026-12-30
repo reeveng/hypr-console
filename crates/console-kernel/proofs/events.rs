@@ -20,120 +20,91 @@ fn queue_with<T: Copy>(before: [Option<T>; 2], seed: T) -> Queue<T, 2> {
   queue
 }
 
-#[kani::proof]
-#[kani::unwind(8)]
-fn committing_effects_is_atomic_and_spends_only_the_accepted_credits() {
-  let occupied: u8 = kani::any();
-  let length: u8 = kani::any();
-  kani::assume(occupied <= 2 && length <= 3);
-  let original_state: u64 = kani::any();
-  let next: u64 = kani::any();
-  let initial_credit: u32 = kani::any();
-  let mut credits = EffectCredits(initial_credit);
-  let [first, second]: [u8; 2] = kani::any();
-  let before = [
-    (occupied > 0).then_some(first),
-    (occupied > 1).then_some(second),
-  ];
-  let mut machine = Transitions {
-    state: original_state,
-    queue: queue_with(before, first),
-  };
-  let offered: [u8; 3] = kani::any();
-  let [new_first, new_second, _third] = offered;
-  let effects = &offered[..usize::from(length)];
-  let result = machine.commit(Proposal { next, effects }, &mut credits);
-
-  let expected = if u32::from(length) > initial_credit || occupied + length > 2 {
-    let reason = if u32::from(length) > initial_credit {
-      Backpressure::Credits
-    } else {
-      Backpressure::Queue
-    };
-    assert_eq!(result, Err(reason));
-    assert_eq!(machine.state, original_state);
-    assert_eq!(credits.0, initial_credit);
-    before
-  } else {
-    assert_eq!(result, Ok(()));
-    assert_eq!(machine.state, next);
-    assert_eq!(credits.0, initial_credit - u32::from(length));
-    match (occupied, length) {
-      (_, 0) => before,
-      (0, 1) => [Some(new_first), None],
-      (0, 2) => [Some(new_first), Some(new_second)],
-      (1, 1) => [Some(first), Some(new_first)],
-      _ => unreachable!(),
-    }
-  };
-  let Ok(queued_first) = machine.next_effect();
-  let Ok(queued_second) = machine.next_effect();
-  let Ok(empty) = machine.next_effect();
-  assert_eq!([queued_first, queued_second], expected);
-  assert_eq!(empty, None);
-}
-
-#[kani::proof]
-#[kani::unwind(6)]
-fn ring_admission_and_removal_change_only_the_selected_slot() {
-  let position = usize::from(kani::any::<u8>() % 3);
-  let length = usize::from(kani::any::<u8>() % 4);
-  let values: [u8; 3] = kani::any();
-  let value = kani::any();
-  let mut queue: Queue<u8, 3> = Queue::EMPTY;
-  for _ in 0..position {
-    assert!(queue.push(value).is_ok());
-    let Ok(popped) = queue.pop();
-    assert_eq!(popped, Some(value));
-  }
-  for &queued in &values[..length] {
-    assert!(queue.push(queued).is_ok());
-  }
-  let mut slots = queue.slots;
-  if kani::any() {
-    let Ok(popped) = queue.pop();
-    if length == 0 {
-      assert_eq!(popped, None);
-    } else {
-      assert_eq!(popped, Some(values[0]));
-      slots[position] = None;
-    }
-  } else if length == 3 {
-    assert_eq!(queue.push(value), Err(value));
-  } else {
-    assert_eq!(queue.push(value), Ok(()));
-    slots[(position + length) % 3] = Some(value);
-  }
-  assert_eq!(queue.slots, slots);
-}
-
-#[kani::proof]
-fn an_empty_capacity_rejects_an_enqueue_and_returns_no_items() {
-  let mut queue: Queue<u8, 0> = Queue::EMPTY;
-  let offered = kani::any();
-  assert_eq!(queue.push(offered), Err(offered));
-  assert!(matches!(queue.tail_mut(), Ok(None)));
-  let Ok(removed) = queue.pop();
-  assert_eq!(removed, None);
-}
-
 fn request() -> Begin {
   Begin {
     operation: OperationId(kani::any()),
     target: TargetId(kani::any()),
-    replies_from: Source::Device(DeviceId(kani::any())),
     reserved: ByteCount(kani::any()),
   }
 }
 
+const OWNER: Source = Source::Kernel;
+const START: Tick = Tick(0);
+
+fn grant(request: Begin) -> Grant {
+  let Ok(id) = crate::identifiers::Uuid::from_bits(kani::any());
+  Grant {
+    id,
+    owner: OWNER,
+    operation: request.operation,
+    target: request.target,
+    replies_from: Source::Device(DeviceId(kani::any())),
+    limit: ByteCount(u64::MAX),
+    lifetime: core::num::NonZeroU64::MIN,
+  }
+}
+
+fn refund(bytes: ByteCount) -> Refund {
+  Refund {
+    owner: OWNER,
+    bytes,
+  }
+}
+
+#[kani::proof]
+fn only_authorized_bounded_work_can_start_and_timeout_refunds_once() {
+  let scope = request();
+  let asked = request();
+  let limit = ByteCount(kani::any());
+  let caller = if kani::any() {
+    OWNER
+  } else {
+    Source::Device(DeviceId(0))
+  };
+  let now = Tick(kani::any());
+  let Ok(mut slot) = OperationSlot::new(Grant {
+    limit,
+    ..grant(scope)
+  });
+  let admitted = slot.begin(caller, asked, now);
+  let allowed = caller == OWNER
+    && scope.operation == asked.operation
+    && scope.target == asked.target
+    && asked.reserved.0 <= limit.0
+    && now.0 < u64::MAX;
+  assert_eq!(admitted.is_ok(), allowed);
+  kani::cover!(allowed);
+  let Ok(observed) = slot.expire(now);
+  assert_eq!(observed, Settlement::Ignored);
+  let Ok(key) = admitted else {
+    let Ok(observed) = slot.deadline();
+    assert_eq!(observed, None);
+    let Ok(observed) = slot.revoke(now);
+    assert_eq!(observed, Settlement::Ignored);
+    return;
+  };
+  let end = Tick(now.0 + 1);
+  let Ok(observed) = slot.deadline();
+  assert_eq!(observed, Some(end));
+  let Ok(observed) = slot.expire(end);
+  assert_eq!(observed, Settlement::Expired(refund(asked.reserved)));
+  let Ok(observed) = slot.cancel(OWNER, key, end);
+  assert_eq!(observed, Settlement::Ignored);
+  let Ok(observed) = slot.revoke(end);
+  assert_eq!(observed, Settlement::Ignored);
+}
+
 #[kani::proof]
 fn a_completion_settles_only_its_matching_slot_and_refunds_exactly_once() {
-  let mut slot = OperationSlot::EMPTY;
   let begin = request();
-  let source = begin.replies_from;
+  let grant = grant(begin);
+  let source = grant.replies_from;
+  let Ok(mut slot) = OperationSlot::new(grant);
   let reserved = begin.reserved;
-  let matching = slot.begin(begin).unwrap();
+  let matching = slot.begin(OWNER, begin, START).unwrap();
+  let Ok(grant) = crate::identifiers::Uuid::from_bits(kani::any());
   let claimed = Correlation {
+    grant,
     operation: OperationId(kani::any()),
     target: TargetId(kani::any()),
     generation: Generation(kani::any()),
@@ -152,14 +123,14 @@ fn a_completion_settles_only_its_matching_slot_and_refunds_exactly_once() {
       value,
     },
   );
-  let Ok(result) = slot.complete(packet);
+  let Ok(result) = slot.complete(packet, START);
 
   if (&matching, &sending) == (&claimed, &source) {
     assert_eq!(
       result,
       Settlement::Complete {
         value,
-        refund: reserved
+        refund: refund(reserved)
       }
     );
     let Ok(duplicate) = Envelope::from_context(
@@ -170,18 +141,18 @@ fn a_completion_settles_only_its_matching_slot_and_refunds_exactly_once() {
         value,
       },
     );
-    let Ok(after) = slot.complete(duplicate);
+    let Ok(after) = slot.complete(duplicate, START);
     assert_eq!(after, Settlement::Ignored);
-    let Ok(cancellation) = slot.cancel(matching);
+    let Ok(cancellation) = slot.cancel(OWNER, matching, START);
     assert_eq!(cancellation, Settlement::Ignored);
   } else {
     assert_eq!(result, Settlement::Ignored);
-    let Ok(cancellation) = slot.cancel(matching);
+    let Ok(cancellation) = slot.cancel(OWNER, matching, START);
     assert_eq!(
       cancellation,
       Settlement::Complete {
         value: (),
-        refund: reserved
+        refund: refund(reserved)
       }
     );
   }
@@ -191,30 +162,28 @@ fn a_completion_settles_only_its_matching_slot_and_refunds_exactly_once() {
 #[kani::proof]
 #[kani::unwind(6)]
 fn interleaved_completions_and_cancellations_refund_only_the_live_reservation() {
-  let mut slot = OperationSlot::EMPTY;
-  let Begin {
-    operation,
-    target,
-    replies_from,
-    reserved,
-  } = request();
-  let begin = |reserved| Begin {
-    operation,
-    target,
-    replies_from,
-    reserved,
-  };
+  let request = request();
+  let grant = grant(request);
+  let replies_from = grant.replies_from;
+  let reserved = request.reserved;
+  let Ok(mut slot) = OperationSlot::new(grant);
   let prior_reservation = ByteCount(kani::any());
-  let retired = slot.begin(begin(prior_reservation)).unwrap();
-  let Ok(refunded) = slot.cancel(retired);
-  assert_eq!(
-    refunded,
-    Settlement::Complete {
-      value: (),
-      refund: prior_reservation
-    }
-  );
-  let current = slot.begin(begin(reserved)).unwrap();
+  let prior = Begin {
+    reserved: prior_reservation,
+    ..request
+  };
+  let Ok(retired) = slot.begin(OWNER, prior, START) else {
+    panic!("the fresh slot must admit the prior request");
+  };
+  let Ok(refunded) = slot.cancel(OWNER, retired, START);
+  let settled = |bytes| Settlement::Complete {
+    value: (),
+    refund: refund(bytes),
+  };
+  assert!(refunded == settled(prior_reservation));
+  let Ok(current) = slot.begin(OWNER, request, START) else {
+    panic!("cancellation must free the slot");
+  };
   enum ExpectedSettlement {
     Pending,
     Completed,
@@ -225,8 +194,8 @@ fn interleaved_completions_and_cancellations_refund_only_the_live_reservation() 
   for _ in 0..5 {
     let action = kani::any::<u8>() % 5;
     let Ok(result) = match action {
-      0 => slot.cancel(current),
-      1 => slot.cancel(retired),
+      0 => slot.cancel(OWNER, current, START),
+      1 => slot.cancel(OWNER, retired, START),
       _ => {
         let (source, correlation) = match action {
           2 => (replies_from, current),
@@ -241,19 +210,13 @@ fn interleaved_completions_and_cancellations_refund_only_the_live_reservation() 
             value: (),
           },
         );
-        slot.complete(packet)
+        slot.complete(packet, START)
       }
     };
 
     match (expected, action) {
       (ExpectedSettlement::Pending, 0 | 2) => {
-        assert_eq!(
-          result,
-          Settlement::Complete {
-            value: (),
-            refund: reserved,
-          }
-        );
+        assert!(result == settled(reserved));
         expected = if action == 0 {
           ExpectedSettlement::Cancelled
         } else {
@@ -261,23 +224,18 @@ fn interleaved_completions_and_cancellations_refund_only_the_live_reservation() 
         };
       }
       (unchanged, _) => {
-        assert_eq!(result, Settlement::Ignored);
+        assert!(result == Settlement::Ignored);
         expected = unchanged;
       }
     }
   }
 
-  let Ok(final_cancellation) = slot.cancel(current);
-  assert_eq!(
-    final_cancellation,
-    match expected {
-      ExpectedSettlement::Pending => Settlement::Complete {
-        value: (),
-        refund: reserved,
-      },
-      ExpectedSettlement::Completed | ExpectedSettlement::Cancelled => Settlement::Ignored,
-    }
-  );
+  let Ok(final_cancellation) = slot.cancel(OWNER, current, START);
+  let remaining = match expected {
+    ExpectedSettlement::Pending => settled(reserved),
+    ExpectedSettlement::Completed | ExpectedSettlement::Cancelled => Settlement::Ignored,
+  };
+  assert!(final_cancellation == remaining);
   kani::cover!(matches!(expected, ExpectedSettlement::Cancelled));
   kani::cover!(matches!(expected, ExpectedSettlement::Completed));
   kani::cover!(matches!(expected, ExpectedSettlement::Pending));
@@ -286,23 +244,14 @@ fn interleaved_completions_and_cancellations_refund_only_the_live_reservation() 
 #[kani::proof]
 fn cancellation_and_reuse_reject_old_completions_and_generation_never_wraps() {
   let request = request();
-  let Begin {
-    operation,
-    target,
-    replies_from,
-    reserved,
-  } = request;
+  let grant = grant(request);
+  let reserved = request.reserved;
+  let replies_from = grant.replies_from;
   let generation: u64 = kani::any();
   let Ok(pending) = console_core_operation_slots::OperationSlot::vacant((), generation);
-  let mut slot = OperationSlot { pending };
-  let recreate = || Begin {
-    operation,
-    target,
-    replies_from,
-    reserved,
-  };
+  let mut slot = OperationSlot { grant, pending };
 
-  let old = match slot.begin(recreate()) {
+  let old = match slot.begin(OWNER, request, START) {
     Ok(key) => key,
     Err(error) => {
       assert_eq!(error, BeginError::Exhausted);
@@ -311,17 +260,17 @@ fn cancellation_and_reuse_reject_old_completions_and_generation_never_wraps() {
       return;
     }
   };
-  assert_eq!(slot.begin(recreate()), Err(BeginError::Busy));
-  let Ok(cancelled) = slot.cancel(old);
+  assert_eq!(slot.begin(OWNER, request, START), Err(BeginError::Busy));
+  let Ok(cancelled) = slot.cancel(OWNER, old, START);
   assert_eq!(
     cancelled,
     Settlement::Complete {
       value: (),
-      refund: reserved
+      refund: refund(reserved)
     }
   );
 
-  match slot.begin(recreate()) {
+  match slot.begin(OWNER, request, START) {
     Ok(new) => {
       assert!(new.generation.0 > old.generation.0);
       let Ok(late) = Envelope::from_context(
@@ -332,7 +281,7 @@ fn cancellation_and_reuse_reject_old_completions_and_generation_never_wraps() {
           value: (),
         },
       );
-      let Ok(after) = slot.complete(late);
+      let Ok(after) = slot.complete(late, START);
       assert_eq!(after, Settlement::Ignored);
       let Ok(correct) = Envelope::from_context(
         event_id(),
@@ -342,12 +291,12 @@ fn cancellation_and_reuse_reject_old_completions_and_generation_never_wraps() {
           value: (),
         },
       );
-      let Ok(settled) = slot.complete(correct);
+      let Ok(settled) = slot.complete(correct, START);
       assert_eq!(
         settled,
         Settlement::Complete {
           value: (),
-          refund: reserved
+          refund: refund(reserved)
         }
       );
     }

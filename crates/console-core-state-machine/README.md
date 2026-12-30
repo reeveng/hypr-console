@@ -5,16 +5,19 @@ start work, what to keep while busy and which result still counts. Those
 decisions have different lifetimes. Give each one a field in the parent and
 send it only the requests it needs.
 
-Before migration the survey counted 94 `SingleEffectMachine` and 50 `Machine` implementations
-across 78 other crates. This is a snapshot of single-line declarations in
-`crates/*/src`, including inline tests. The table groups recurring decisions
-by what each owner must remember between requests.
+Before migration the survey counted 94 `SingleEffectMachine` and 50
+`MultiEffectMachine` implementations across 78 other crates. This is a
+snapshot of single-line declarations in `crates/*/src`, including inline
+tests. The table groups recurring decisions by what each owner must
+remember between requests.
 
 | Decision | Owner | State retained |
 | --- | --- | --- |
 | Did this observation change? | [`Distinct`](src/distinct.rs) | One key or an unknown baseline |
 | Which changes can share a wakeup? | [`Batch`](src/batch.rs) | One merged value until flush |
 | Can we ignore this request while busy? | [`SingleFlight`](src/single_flight.rs) | Active ID only |
+| Who owns a provisional resource if handoff fails? | [`scope::provision`](src/scope.rs) | The synchronous scope owns the resource until commit succeeds or rollback runs once |
+| How should we stop a process? | [`Process`](src/process.rs) | Pending stop level during launch, then process identity and stop phase |
 | Have both branches of this operation answered? | [`Join`](src/join.rs) | Operation ID and at most one result |
 | When can this work run? | [`Deadline`](src/deadline.rs) | One absolute deadline and its work |
 | Which job runs after this one? | [`Latest`](src/latest.rs) | Active ID and at most one waiting job |
@@ -91,8 +94,79 @@ the entire slider state. The deadline used 24 bytes, the worker used 16
 and the confirmation used 8. This example uses a `u64` time, `u32` identity
 and one-byte level. Layout depends on the target, compiler and payloads.
 
+## Choosing the effect count
+
+Count the maximum number of effects **one** initialization or request can issue.
+Include helper calls, loops, failure paths and work from children.
+
+| Trait | Effects per turn | How the driver receives them |
+| --- | --- | --- |
+| [`SingleEffectMachine`](src/single.rs) | Zero or one | `SingleTransition` holds the next state and an optional effect. |
+| [`MultiEffectMachine`](src/lib.rs) | Zero or more | The handler returns the next state and offers effects in order to the caller's `EffectCollector`. |
+
+[Boot recording](../console-manifest-engine/src/boots.rs) waits for the
+first write to succeed before issuing the second. Each reply starts another
+turn, so the whole workflow fits `SingleEffectMachine`. A
+[playback checkpoint](../console-music-service/src/bin/music-player/checkpoints.rs)
+can issue `Save` and `Moved` on the same tick. A collector can be a closure or,
+with `alloc`, a `Queue`. The driver decides when to run the effects.
+
+### Reviewing existing machines
+
+- **One action per request.** [Settings navigation](../console-application-settings-navigation/src/choosing.rs)
+  emits at most one action per event. The [launcher path index](../console-launcher/src/search/paths.rs)
+  can apply many edits in one batch. A patch touching an indexed folder
+  requests a rescan before applying any edits. Other batches produce at
+  most one refresh. Both machines enforce the limit with `SingleEffectMachine`
+  and use `Actor<Queued<M>>` at the boundary.
+- **Two actions in order.** [Apply](../console-manifest-engine/src/going/apply.rs)
+  can emit `Present` for the terminal and `Notify` for the desktop in the
+  same turn. Each declares its own service. The [driver](../console-manifest-engine/src/going.rs)
+  commits the updated bar, then drains a reusable queue in order. A repeated
+  report can redraw the terminal without sending another notification.
+- **Keep the dependency explicit.** The [mount watcher](../console-application-files/src/mount_watch.rs)
+  waits only after publication succeeds. Splitting `PublishAndWait` into
+  two unconditional effects would lose that condition. If the machine needs
+  to decide how to recover, feed the publication result back as a request.
+
+### Composing a process lifecycle
+
+[Panel tasks](../console-panel-user-interface/src/tasks.rs) give each launch
+its own [`Process<ProcessIdentity>`](src/process.rs). This child implements
+`SingleEffectMachine`. It can remember a Stop before the driver knows which
+process to signal.
+
+| Request | State after the request | Work for the driver |
+| --- | --- | --- |
+| Start | Launching | Run the command |
+| Stop before launch completes | Launching with a pending stop | None |
+| Process identity arrives | Stopping | Interrupt that identity with `Ask` |
+| Stop again | Escalating | Force termination with `Insist` |
+| Exited | Finished | None |
+
+If both presses arrive before the identity, the first signal is already
+`Insist`. Only the first `Started` supplies the identity. Report `Exited`
+even when launch fails. A [finished child](tests/the_process.rs) ignores all
+later requests. Create a fresh child for each retry.
+
+`Tasks` implements `MultiEffectMachine`. It checks for duplicate commands,
+routes a Stop to every process matching the command or row, and collects
+their interrupts in launch order. The worker reports its identity before it
+reports completion, and the command stays reserved until completion. The
+parent removes the finished child and offers any notification. The driver
+owns process handles, signaling and cleanup.
+
 ## Keeping composition inexpensive
 
+- Use `Queued<M>` when a host requires `MultiEffectMachine` and the child emits at
+  most one effect. The adapter forwards it to the host's collector. The
+  [camera inbox](../console-operating-system-linux-camera/src/lib.rs)
+  uses this to return one frame or one error per read through an actor.
+- When work needs approval before committing the new state, pass the
+  proposed turn to `SingleTransition::authorize`. The
+  [Downloads search driver](../console-application-downloads/src/searches.rs)
+  checks each effect against the requested search ID and the resulting job
+  state. A silent turn skips the check.
 - Use `SingleEffectMachine::apply_to` on an owned field, or `observe` for a
   small copyable machine such as a deadline with a lightweight effect.
   Both commit the state before returning work. Only the addressed child runs.
@@ -138,6 +212,76 @@ commands can outlive an observation, so each command carries a fresh job ID.
 | [Night light](../console-night-light-service/src/bin/display/transforms.rs) · `Transforms` | `Confirmed` keyed by temperature. Invalidate on output changes. | Resolve the clock and configuration, remember the desired temperature for reapplication, and honor blocked outputs. |
 | [Wallpaper scenes](../console-wallpaper/src/keeping/scenes.rs) · `Scenes::finished` | `Confirmed` for the applied scene, using `Uncertain` after a failed command | Keep the latest desired scene during the call. Recompute start, restart or stop against the actual outcome before issuing another command. |
 
+## Following a wallpaper change through two parents
+
+The [wallpaper controller](../console-wallpaper/src/keeping.rs) owns a session
+with two children. [Forecast](../console-wallpaper/src/keeping/forecast.rs)
+admits one weather fetch at a time and schedules retries.
+[Scenes](../console-wallpaper/src/keeping/scenes.rs) uses `Confirmed` to
+reconcile the latest selection after the scene service answers. Both children
+can have job number one outstanding. The parent routes by event kind before
+the child checks identity. The [daemon tests](../console-wallpaper/tests/the_daemon.rs)
+interleave two scene acknowledgments with a weather job reply and its parsed
+result. They check all six orders that preserve each source's sequence.
+Shutdown drops both children and retains the last picture and weather.
+
+The [renderer](../console-paper-service/src/play.rs) has a different split.
+[Loads](../console-paper-service/src/play/loads.rs) holds the client and ticket
+for a pending decode. [Playback](../console-paper-service/src/play/playback.rs)
+keeps the previous picture moving until installation changes it. A failed
+load leaves its deadline intact. Clearing the wallpaper first cancels the
+load and replies to the displaced client, then clears and presents the
+display before acknowledging the clear. Both children contribute to one
+ordered effect queue.
+
+## Handling input within one frame
+
+The [Overview input machine](../console-overview/src/bin/console-overview/input.rs)
+routes pointer events to `EdgeSwipe` while the panel is hidden and to
+`Gesture` while it is open. The latter borrows the current layout for each
+event. A pointer leaving the surface commits a window drop but cancels a
+divider resize. The parent handles keyboard selection against the same
+layout. The driver queues commands in arrival order and uses `Batch<()>`
+to request one redraw when no command already paints the final state.
+
+[Control Center](../console-control-center/src/bin/console-control-center/input.rs)
+shares [`EdgeSwipe`](../console-core-pointer/src/edge.rs) with Overview.
+The parent supplies the direction. Crossing the threshold consumes the
+press so the release cannot activate a button on the newly opened sheet.
+The `Selection` child owns the drag or keyboard corner picker. A repeated
+screenshot shortcut leaves an existing screenshot selection intact.
+
+In [Notes](../console-application-notes/src/bin/notes/navigation.rs),
+`Navigation` routes movement to `ListPosition`, which keeps the selected
+row visible. Keyboard movement can reach New Note at row zero. Scrolling
+stays among saved notes. A delete prompt replaces a pending press and
+holds its target until the user confirms, cancels or taps a row.
+
+The [camera preview](../console-application-camera/src/bin/console-camera/preview.rs)
+owns the stream while waiting for the first frame and while displaying
+frames. Switching sources hands the old stream to the driver for release
+and clears the photo notice with its frame. The independent
+[press machine](../console-application-camera/src/bin/console-camera/press.rs)
+tracks the original action until release or cancellation.
+
+## Sharing a progress bar between two workflows
+
+The [terminal bar](../console-terminal-progress/src/bar.rs) owns the item
+count, caption and percentage. Each transition tells its parent whether
+to redraw the current line, print a finished line or leave the output alone.
+The driver uses the committed bar to render that line.
+
+The [apply machine](../console-manifest-engine/src/going/apply.rs) tracks
+the start and weight of the active stage. Partial reports can advance the
+overall estimate. Completing the stage adds its weight to the original
+starting value exactly once.
+
+The [device check monitor](../console-test-stages/src/watching/monitor.rs)
+combines the same bar with a `Distinct` child for the current check.
+Timer ticks update only the bar. Device ticks also advance `Distinct`,
+so a local redraw leaves the next device update available. Ending the
+run releases the estimate and makes subsequent requests silent.
+
 ## Where another owner already fits
 
 - [Mount monitoring](../console-application-files/src/mount_watch/monitor.rs)
@@ -159,6 +303,12 @@ commands can outlive an observation, so each command carries a fresh job ID.
   uses [`LatestOperation`](../console-core-operation-slots/src/lib.rs) for
   immediate replacement. That policy allows overlapping work. `Latest`
   waits for the active job to finish.
+- [Software Store search](../console-application-software-store/src/search.rs)
+  and [inventory reads](../console-application-software-store/src/maintenance.rs)
+  use [`SerialOperation`](../console-core-operation-slots/src/lib.rs) to
+  revoke an answer while waiting for the worker to finish. The parent decides
+  whether and when to issue another request. A disabled source may have no
+  replacement at all.
 - [Package sizes](../console-application-software-store/src/footprint.rs)
   use separate operation slots for estimates and installed sizes. A single
   worker would make one wait for the other. The selection can also change

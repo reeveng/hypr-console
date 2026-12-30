@@ -1,6 +1,5 @@
-//! Workspace switches and panel visibility use independent compositor workers.
-//! A newer workspace tap or panel refresh supersedes an older reply.
-//! Each worker handles one request at a time and coalesces bursts into one follow-up.
+//! The desktop feed owns workspace and layer visibility. The command worker
+//! handles switches and one-shot recovery. Only the settings tab comes from disk.
 
 use std::fs::File;
 use std::io;
@@ -9,15 +8,13 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_cha
 
 use console_compositor::{Action, Carrying, DispatchResult, Layer, Workspace, WorkspaceTarget};
 use console_concurrency::Latest;
-use console_core_atomic_writes::Reader;
 use console_core_effect::{Cause, Exit, Fiber, ScopeStatus};
-use console_core_places::Locations;
 use console_core_state_machine::identity::Tagged;
 use console_core_state_machine::latest::{self, State};
 pub(super) use console_core_state_machine::refresh::Publish;
 use console_core_state_machine::refresh::{self, Refresh};
 use console_core_state_machine::{
-  EffectDependencies, Machine, Never, Queue, Service, SingleEffectMachine,
+  EffectDependencies, MultiEffectMachine, Never, Queue, Service, SingleEffectMachine,
 };
 use console_events_client::ipc::Watch;
 use console_operating_system::{Effect, latch};
@@ -31,19 +28,17 @@ use super::{
 
 enum Reply {
   Focus(Option<Workspace>),
-  Workspaces(Option<Vec<Workspace>>),
+  Workspaces(Listing),
 }
 
 #[derive(Default)]
 pub(super) struct Observations {
   pub(super) front: FocusUpdate,
   pub(super) workspaces: Option<Vec<Workspace>>,
+  pub(super) layers: Option<Vec<Layer>>,
 }
 
-pub(super) struct PanelSnapshot {
-  pub(super) layers: Vec<Layer>,
-  pub(super) tab: Result<Option<String>, console_onscreen::Error>,
-}
+pub(super) type Tab = Result<Option<String>, console_onscreen::Error>;
 
 pub(super) struct Observer<T> {
   state: refresh::State,
@@ -53,15 +48,13 @@ pub(super) struct Observer<T> {
   wake: Option<OwnedFd>,
 }
 
-pub(super) fn panels(services: &mut impl Services) -> io::Result<Observer<PanelSnapshot>> {
-  let Ok(mut compositor) = services.compositor_reader();
+pub(super) fn settings_tab(services: &mut impl Services) -> io::Result<Observer<Tab>> {
   let Ok(mut files) = services.panel_files();
-
   Observer::start(
-    "bar panel visibility",
-    &[Service::Compositor, Service::FileSystem],
+    "bar settings tab",
+    &[Service::FileSystem],
     Publish::Latest,
-    move || panel_snapshot(&mut compositor, &mut files),
+    move || Ok(Some(console_onscreen::tab().run(&mut files))),
     services,
   )
 }
@@ -176,25 +169,11 @@ impl<T: Send + 'static> Observer<T> {
   }
 }
 
-fn panel_snapshot(
-  compositor: &mut impl console_compositor::socket::Connection,
-  files: &mut (impl Locations, impl Reader),
-) -> Result<Option<PanelSnapshot>, Never> {
-  let Ok(observed) = reading(console_compositor::Layers, compositor);
-
-  match observed {
-    Some(layers) => Ok(Some(PanelSnapshot {
-      layers,
-      tab: console_onscreen::tab().run(files),
-    })),
-    None => Ok(None),
-  }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Work {
   Read,
   Switch(i64),
+  SwitchOnly(i64),
 }
 
 impl EffectDependencies for Work {
@@ -205,7 +184,7 @@ impl EffectDependencies for Work {
 
 type Job = Tagged<u64, Work>;
 type Response = Tagged<u64, Reply>;
-type Listing = Option<Vec<Workspace>>;
+type Listing = Option<(Vec<Workspace>, Vec<Layer>)>;
 type Jobs = latest::Latest<u64, Work, Listing>;
 
 #[derive(Default)]
@@ -224,7 +203,7 @@ impl Requests {
         },
       ) => return Ok(None),
       (Work::Read, State::Idle | State::Running { pending: None, .. } | State::Stopped)
-      | (Work::Switch(_), _) => {}
+      | (Work::Switch(_) | Work::SwitchOnly(_), _) => {}
     }
 
     self.issued = self.issued.wrapping_add(1);
@@ -343,7 +322,10 @@ impl Direct {
       asking,
       answers,
       waking,
-      source: WorkspaceSource::Direct,
+      source: match workspace {
+        Some(_) => WorkspaceSource::Snapshot,
+        None => WorkspaceSource::Direct,
+      },
     };
     let Ok(()) = worker.refresh();
 
@@ -380,7 +362,10 @@ impl Worker {
   }
 
   pub(super) fn switch(&mut self, id: i64) -> Result<(), Never> {
-    self.request(Work::Switch(id))
+    self.request(match self.source {
+      WorkspaceSource::Direct => Work::Switch(id),
+      WorkspaceSource::Snapshot => Work::SwitchOnly(id),
+    })
   }
 
   pub(super) fn wake<'a>(&self, waiting: &'a OwnedFd) -> Result<Option<BorrowedFd<'a>>, Never> {
@@ -438,25 +423,26 @@ impl Worker {
     observed: &mut Observations,
   ) -> Result<(), Never> {
     let update = feed.and_then(|watch| {
-      let Ok(update) = watch.take();
+      let Ok(update) = watch.take_desktop();
 
       update
     });
 
     match (update, self.source) {
-      (Some(console_events_client::ipc::Workspace::Fresh { snapshot, .. }), _) => {
+      (Some(console_events_client::ipc::DesktopUpdate::Fresh(observation)), _) => {
         self.source = WorkspaceSource::Snapshot;
-        observed.front = match snapshot.front {
+        observed.front = match observation.state.focus.workspace {
           Some(workspace) => FocusUpdate::Workspace(workspace),
           None => FocusUpdate::NoWorkspace,
         };
-        observed.workspaces = Some(snapshot.workspaces);
+        observed.workspaces = Some(observation.state.workspaces);
+        observed.layers = Some(observation.state.layers);
       }
-      (Some(console_events_client::ipc::Workspace::Stale), WorkspaceSource::Snapshot) => {
+      (Some(console_events_client::ipc::DesktopUpdate::Stale), WorkspaceSource::Snapshot) => {
         self.source = WorkspaceSource::Direct;
         let Ok(()) = self.refresh();
       }
-      (Some(console_events_client::ipc::Workspace::Stale), WorkspaceSource::Direct)
+      (Some(console_events_client::ipc::DesktopUpdate::Stale), WorkspaceSource::Direct)
       | (None, _) => {}
     }
 
@@ -493,7 +479,10 @@ impl Worker {
     match (effect, self.source) {
       (Some(latest::Effect::Start(job)), _) => return self.send(job),
       (Some(latest::Effect::Ready(reply)), WorkspaceSource::Direct) => {
-        observed.workspaces = reply.value
+        if let Some((workspaces, layers)) = reply.value {
+          observed.workspaces = Some(workspaces);
+          observed.layers = Some(layers);
+        }
       }
       (Some(latest::Effect::Ready(_)), WorkspaceSource::Snapshot) | (None, _) => {}
     }
@@ -602,10 +591,19 @@ fn observe(
 
   let Ok(()) = apply_switch(job.value, compositor);
   check_stop(stopped)?;
-  let Ok(native) = compositor.native_control();
-  let workspaces = match native {
-    Some(at) => native_listing(&at, stopped, &reply)?,
-    None => direct_listing(compositor, stopped, &reply)?,
+  if matches!(job.value, Work::SwitchOnly(_)) {
+    return reply(Reply::Workspaces(None));
+  }
+  let workspaces = match console_events_client::ipc::recover_desktop().run(compositor) {
+    Ok(snapshot) => {
+      check_stop(stopped)?;
+      reply(Reply::Focus(snapshot.focus.workspace))?;
+      Some((snapshot.workspaces, snapshot.layers))
+    }
+    Err(fault) => {
+      console_core_logging::warn!("console-bar: {fault}");
+      None
+    }
   };
 
   reply(Reply::Workspaces(workspaces))
@@ -617,7 +615,7 @@ fn apply_switch(
 ) -> Result<(), Never> {
   match work {
     Work::Read => {}
-    Work::Switch(id) => {
+    Work::Switch(id) | Work::SwitchOnly(id) => {
       let Ok(result) = Action::MoveWorkspace {
         target: WorkspaceTarget::Number(id),
         carrying: Carrying::None,
@@ -637,48 +635,6 @@ fn apply_switch(
   Ok(())
 }
 
-fn native_listing(
-  at: &std::path::Path,
-  stopped: &Receiver<()>,
-  reply: &impl Fn(Reply) -> Result<(), Cause<io::Error>>,
-) -> Result<Listing, Cause<io::Error>> {
-  let observed = match console_compositor::native::LocalDatagrams::run(
-    console_compositor::native::workspace_state(at),
-  ) {
-    Ok(state) => {
-      reply(Reply::Focus(state.active))?;
-      Some(state.numbered)
-    }
-    Err(fault) => {
-      console_core_logging::warn!("console-bar: {fault}");
-      None
-    }
-  };
-
-  check_stop(stopped)?;
-  Ok(observed)
-}
-
-fn direct_listing(
-  compositor: &mut impl console_compositor::socket::Connection,
-  stopped: &Receiver<()>,
-  reply: &impl Fn(Reply) -> Result<(), Cause<io::Error>>,
-) -> Result<Listing, Cause<io::Error>> {
-  let Ok(front) = reading(console_compositor::ActiveWorkspace, compositor);
-
-  match front {
-    Some(answer) => {
-      reply(Reply::Focus(answer))?;
-    }
-    None => {}
-  }
-
-  check_stop(stopped)?;
-  let Ok(workspaces) = reading(console_compositor::Workspaces, compositor);
-
-  Ok(workspaces)
-}
-
 fn deliver<T>(observation: T, replies: &SyncSender<T>, waking: &File) -> io::Result<()> {
   replies.try_send(observation).map_err(|fault| match fault {
     TrySendError::Full(_) => io::Error::from(io::ErrorKind::WouldBlock),
@@ -687,20 +643,6 @@ fn deliver<T>(observation: T, replies: &SyncSender<T>, waking: &File) -> io::Res
   waking::pulse(waking)?;
 
   Ok(())
-}
-
-fn reading<Q: console_compositor::Question>(
-  question: Q,
-  compositor: &mut impl console_compositor::socket::Connection,
-) -> Result<Option<Q::Reply>, Never> {
-  Ok(match console_compositor::ask(question).run(compositor) {
-    Ok(answer) => Some(answer),
-    Err(fault) => {
-      console_core_logging::warn!("console-bar: {fault}");
-
-      None
-    }
-  })
 }
 
 #[cfg(test)]
@@ -761,7 +703,7 @@ mod tests {
           &socket,
           feed.saying,
           console_events_client::ipc::Trace::Disabled,
-          Runtime::with_test_clock(clock),
+          Runtime::from(clock),
         ))
         .map(Some)
       },
@@ -771,45 +713,55 @@ mod tests {
           direct.saying,
           workspace.as_ref(),
           &mut LocalThreads::default(),
-          move |_, _, wake, stopped| {
-            waking::pulse(wake)
-              .map_err(io::Error::from)
-              .map_err(Cause::Fail)?;
-            assert_eq!(
-              stopped.recv_timeout(Duration::from_secs(5)),
-              Err(RecvTimeoutError::Disconnected)
-            );
-            let flags = wake_flags(&feed_during_close, &console_core_time::Duration::default())
-              .map_err(Cause::Fail)?;
-            assert!(
-              flags & Conditions::CLOSED != Conditions::CLOSED,
-              "the feed must still be alive while the dependent worker stops"
-            );
-
-            Err(Cause::Fail(io::Error::other("compositor cleanup failed")))
-          },
+          move |_, _, wake, stopped| fail_cleanup(wake, stopped, &feed_during_close),
         )
       },
       |acquisitions, context| {
-        let Ok((workspace, _worker)) = context.into_services();
+        let Ok((workspace, worker)) = context.into_services();
+        let Ok(()) = worker.switch(1);
         assert_eq!(*acquisitions, 1);
         assert!(workspace.is_some());
-        let feed_ready = wake_flags(&feed.waiting, &STARTUP_DEADLINE).map_err(Cannot::Pipe)?;
-        let direct_ready =
-          wake_flags(&direct.waiting, &STARTUP_DEADLINE).map_err(Cannot::Pipe)?;
-        assert!(feed_ready & Conditions::READABLE == Conditions::READABLE);
-        assert!(direct_ready & Conditions::READABLE == Conditions::READABLE);
-        assert!(direct_ready & Conditions::CLOSED != Conditions::CLOSED);
-
-        Err(Cannot::Screenless)
+        fail_startup(&feed.waiting, &direct.waiting)
       },
     );
 
     assert_eq!(opened, 1);
 
     let Ok(()) = assert_both_startup_and_cleanup_failures(ended);
-    let direct_closed = wake_flags(&direct.waiting, &console_core_time::Duration::default())?;
-    let feed_closed = wake_flags(&feed.waiting, &console_core_time::Duration::default())?;
+    assert_closed(&direct.waiting, &feed.waiting)?;
+    Ok(())
+  }
+
+  fn fail_cleanup(
+    wake: &File,
+    stopped: &Receiver<()>,
+    feed: &OwnedFd,
+  ) -> Result<(), Cause<io::Error>> {
+    waking::pulse(wake).map_err(Cause::Fail)?;
+    assert_eq!(
+      stopped.recv_timeout(Duration::from_secs(5)),
+      Err(RecvTimeoutError::Disconnected)
+    );
+    let flags = wake_flags(feed, &Duration::default()).map_err(Cause::Fail)?;
+    assert!(
+      flags & Conditions::CLOSED != Conditions::CLOSED,
+      "the feed must still be alive while the dependent worker stops"
+    );
+    Err(Cause::Fail(io::Error::other("compositor cleanup failed")))
+  }
+
+  fn fail_startup(feed: &OwnedFd, direct: &OwnedFd) -> Result<(), Cannot> {
+    let feed_ready = wake_flags(feed, &STARTUP_DEADLINE).map_err(Cannot::Pipe)?;
+    let direct_ready = wake_flags(direct, &STARTUP_DEADLINE).map_err(Cannot::Pipe)?;
+    assert!(feed_ready & Conditions::READABLE == Conditions::READABLE);
+    assert!(direct_ready & Conditions::READABLE == Conditions::READABLE);
+    assert!(direct_ready & Conditions::CLOSED != Conditions::CLOSED);
+    Err(Cannot::Screenless)
+  }
+
+  fn assert_closed(direct: &OwnedFd, feed: &OwnedFd) -> io::Result<()> {
+    let direct_closed = wake_flags(direct, &Duration::default())?;
+    let feed_closed = wake_flags(feed, &Duration::default())?;
     assert!(direct_closed & Conditions::CLOSED == Conditions::CLOSED);
     assert!(feed_closed & Conditions::CLOSED == Conditions::CLOSED);
 
@@ -854,22 +806,7 @@ mod tests {
     let calendar_layer =
       r#"{"eDP-1":{"levels":{"3":[{"namespace":"calendar-panel","w":640,"h":480}]}}}"#;
     let layers = console_compositor::read(console_compositor::Layers, calendar_layer)?;
-    let reopened_layers = console_compositor::read(console_compositor::Layers, calendar_layer)?;
-    let mut replies = [
-      Some(PanelSnapshot {
-        layers,
-        tab: Ok(None),
-      }),
-      Some(PanelSnapshot {
-        layers: Vec::new(),
-        tab: Ok(None),
-      }),
-      Some(PanelSnapshot {
-        layers: reopened_layers,
-        tab: Ok(None),
-      }),
-    ]
-    .into_iter();
+    let mut replies = [Some(layers.clone()), Some(Vec::new()), Some(layers)].into_iter();
     let mut worker = Observer::start(
       "test bar panel observation",
       &[Service::Compositor, Service::FileSystem],
@@ -888,13 +825,11 @@ mod tests {
   }
 
   #[cfg(test)]
-  fn check_worker(
-    worker: &mut Observer<PanelSnapshot>,
-  ) -> Result<(), Box<dyn std::error::Error>> {
+  fn check_worker(worker: &mut Observer<Vec<Layer>>) -> Result<(), Box<dyn std::error::Error>> {
     wait_for_layers(worker)?;
     let Ok(fresh) = worker.observed(&mut latch::LocalWakeups);
     let closed = fresh.ok_or("missing coalesced panel observation")?;
-    let Ok(up) = panels::on_screen(&closed.layers, None);
+    let Ok(up) = panels::on_screen(&closed, None);
     let Ok(clocked) = Panels::handle(Panels::default(), PanelEvent::Shown(up));
     assert_eq!(clocked.state.lit(Panel::Calendar), Ok(Lit::No));
 
@@ -902,14 +837,14 @@ mod tests {
     wait_for_layers(worker)?;
     let Ok(reopened) = worker.observed(&mut latch::LocalWakeups);
     let opened = reopened.ok_or("missing reopened calendar")?;
-    let Ok(visible) = panels::on_screen(&opened.layers, None);
+    let Ok(visible) = panels::on_screen(&opened, None);
     let Ok(lit) = Panels::handle(clocked.state, PanelEvent::Shown(visible));
     assert_eq!(lit.state.lit(Panel::Calendar), Ok(Lit::Yes));
 
     Ok(())
   }
 
-  fn wait_for_layers(worker: &Observer<PanelSnapshot>) -> Result<(), Box<dyn std::error::Error>> {
+  fn wait_for_layers(worker: &Observer<Vec<Layer>>) -> Result<(), Box<dyn std::error::Error>> {
     let Ok(wake) = worker.wake();
     let fd = wake.ok_or("the panel worker stopped")?;
     crate::wait_for_worker(fd, "panel observation did not wake the bar")
@@ -937,7 +872,7 @@ mod tests {
       }))
     ));
     assert_eq!(requests.focus(1, None), Ok(FocusUpdate::Unchanged));
-    let Ok(stale) = requests.complete(1, Some(Vec::new()));
+    let Ok(stale) = requests.complete(1, Some((Vec::new(), Vec::new())));
     assert!(stale.is_none());
     let Ok(settled) = requests.complete(2, None);
     assert!(matches!(settled, Some(latest::Effect::Ready(_))));
@@ -960,7 +895,7 @@ mod tests {
     deliver(
       Tagged {
         id,
-        value: Reply::Workspaces(Some(Vec::new())),
+        value: Reply::Workspaces(Some((Vec::new(), Vec::new()))),
       },
       replies,
       wake,

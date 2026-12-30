@@ -1,0 +1,27 @@
+warning: this conversion produces a machine-sized `usize`
+  --> $DIR/positions.rs:9:13
+   |
+LL |     let _ = Position::try_from(9_u64);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_number_conversion::checked_index` and keep the same conversion error handling
+   = note: `#[warn(explicit141_checked_positions)]` on by default
+
+warning: this conversion produces a machine-sized `isize`
+  --> $DIR/positions.rs:10:31
+   |
+LL |     let _: Result<isize, _> = (-3_i64).try_into();
+   |                               ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_number_conversion::checked_offset` and keep the same conversion error handling
+
+warning: this conversion produces a machine-sized `usize`
+  --> $DIR/positions.rs:11:13
+   |
+LL |     let _ = <usize as TryFrom<i32>>::try_from(7);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_number_conversion::checked_index` and keep the same conversion error handling
+
+warning: 3 warnings emitted
+

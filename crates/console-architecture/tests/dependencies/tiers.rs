@@ -158,6 +158,7 @@ fn named_tier(name: &str) -> Result<Named, Never> {
     | "console-operating-system-signals"
     | "console-operating-system-unix"
     | "console-operating-system"
+    | "console-operating-system-hosted"
     | "console-wayland"
     | "console-core-external-programs"
     | "console-boot-entries" => Ok(Named::Privileged),

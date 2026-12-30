@@ -17,13 +17,16 @@
 
 use console_core_internal_programs::InternalProgram;
 
+use crate::Unmapped;
 use console_core_arguments::{Flag, Presence, Takes};
-use console_core_bytes::Bytes;
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
-use console_input_bindings::moved::Tasks;
+use console_core_schema::Codec;
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, Transition,
+};
+use console_input_bindings::{Shortcuts, Tasks};
 use console_input_controller::actions::special_workspace_job;
-use console_program_contract::{Command, Effect, Event, FilePath, FileWrite, Notification};
+use console_program_contract::{Command, Effect, Event, FilePath, Notification};
 
 use crate::rows::{Part, question};
 
@@ -53,9 +56,11 @@ impl Empty {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Setting {
+  Stopped,
   Nowhere,
   Initial { at: FilePath, empty: Empty },
   Set { at: FilePath },
+  ConfirmingRestore { at: FilePath },
   NamingSpecialWorkspace { at: FilePath },
 }
 
@@ -64,6 +69,7 @@ pub enum MappingEvent {
   Requested(Part),
   Restore,
   Sure,
+  Cancel,
   AddSpecialWorkspace,
   SpecialWorkspaceNamed(String),
 }
@@ -71,14 +77,46 @@ pub enum MappingEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MappingEffect {
   Notify(String),
+  Defaults(Defaults),
   Sure,
   AskForWorkspaceName,
   RegisterSpecialWorkspace(Command),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Defaults {
+  Initialize(FilePath),
+  Restore(FilePath),
+}
+
+#[doc = "First run may create a missing table. A confirmed reset may replace it."]
+#[doc = "Both operations must publish atomically and leave existing data intact on refusal."]
+pub trait ShortcutStorage {
+  fn initialize(&mut self, at: &FilePath, contents: &str) -> Result<(), Unmapped>;
+
+  fn restore(&mut self, at: &FilePath, contents: &str) -> Result<(), Unmapped>;
+}
+
+impl Defaults {
+  #[must_use = "run with the shortcut storage authorized for this editor"]
+  pub fn save<S: ShortcutStorage>(&self) -> impl console_core_schema::Effect<(), Unmapped, S> {
+    move |storage: &mut S| {
+      let contents = Shortcuts
+        .encode(&Tasks::default())
+        .map_err(Unmapped::Defaults)?;
+
+      match self {
+        Self::Initialize(at) => storage.initialize(at, &contents),
+        Self::Restore(at) => storage.restore(at, &contents),
+      }
+    }
+  }
+}
+
 impl EffectDependencies for MappingEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
+      Self::Defaults(_) => &[Service::FileSystem],
       Self::Notify(_) => &[Service::Notifications],
       Self::Sure | Self::AskForWorkspaceName => &[Service::Panels],
       Self::RegisterSpecialWorkspace(_) => &[Service::Process],
@@ -88,7 +126,23 @@ impl EffectDependencies for MappingEffect {
 
 pub struct Setup;
 
-impl Machine for Setup {
+#[doc = "Owner = the mapping editor owns its selected file and pending dialog"]
+#[doc = "Lifetime = 1 turn per editor event"]
+#[doc = "Cost = 1 file write per confirmed change"]
+#[doc = "Failure = notify the user when storage is unavailable"]
+#[doc = "Recovery = ask for confirmation before replacing mappings"]
+#[doc = "Late events = consume a reply only in the matching dialog state"]
+#[doc = "Authorize Initialize by runtime -> none"]
+#[doc = "Authorize Chosen by runtime -> none"]
+#[doc = "Authorize Custom by editor controls -> Custom, Run, Notify"]
+#[doc = "Authorize Modified by runtime -> none"]
+#[doc = "Authorize Opened by editor driver -> Custom"]
+#[doc = "Authorize Replied by runtime -> none"]
+#[doc = "Authorize Stopping by runtime -> none"]
+#[doc = "Authorize Tick by runtime -> none"]
+#[doc = "Authorize Written by runtime -> none"]
+#[doc = "Forbid Fork, Interrupt, Print, Prompt, Spawn, Stop, Stream, Subscribe, Unsubscribe, Write"]
+impl MultiEffectMachine for Setup {
   type Input = Setting;
   type State = Setting;
   type Request = Event<MappingEvent>;
@@ -97,7 +151,7 @@ impl Machine for Setup {
   fn initialize(
     setting: &Setting,
     _previous: Option<Setting>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Setting, Never> {
     let Ok(opening) = Transition::without_effects(setting.clone());
 
@@ -107,7 +161,7 @@ impl Machine for Setup {
   fn handle(
     state: Setting,
     event: Event<MappingEvent>,
-    effects: &mut Effects,
+    effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Setting, Never> {
     let Ok(decided) = decide(&state, &event);
 
@@ -115,16 +169,38 @@ impl Machine for Setup {
   }
 }
 
-type Effects = Queue<Effect<MappingEffect>>;
-
 type Decision = Transition<Setting, Effect<MappingEffect>>;
 
 fn decide(state: &Setting, event: &Event<MappingEvent>) -> Result<Decision, Never> {
+  match event {
+    Event::Stopping => Transition::without_effects(Setting::Stopped),
+    Event::Opened => match state {
+      Setting::Initial { at, empty } => opened_initial(at, empty),
+      Setting::Set { .. }
+      | Setting::ConfirmingRestore { .. }
+      | Setting::NamingSpecialWorkspace { .. }
+      | Setting::Nowhere
+      | Setting::Stopped => unchanged(state),
+    },
+    Event::Custom(heard) => editor_event(state, heard),
+    Event::Modified(_)
+    | Event::Tick(_, _)
+    | Event::Replied(_)
+    | Event::Written(_)
+    | Event::Chosen(_) => unchanged(state),
+  }
+}
+
+fn editor_event(state: &Setting, heard: &MappingEvent) -> Result<Decision, Never> {
   match state {
-    Setting::Initial { at, empty } => decide_initial(at, empty, state, event),
-    Setting::Set { at } => decide_set(at, state, event),
-    Setting::NamingSpecialWorkspace { at } => decide_naming(at, state, event),
-    Setting::Nowhere => decide_nowhere(state, event),
+    Setting::Initial { .. } | Setting::Stopped => unchanged(state),
+    Setting::Set { at } => decide_set_custom(at, state, heard),
+    Setting::ConfirmingRestore { at } => confirming(at, state, heard),
+    Setting::NamingSpecialWorkspace { at } => named_event(at, state, heard),
+    Setting::Nowhere => {
+      let Ok(notice) = Notification::of(NOWHERE);
+      Transition::new(Setting::Nowhere, vec![Effect::Notify(notice)])
+    }
   }
 }
 
@@ -132,50 +208,15 @@ fn unchanged(state: &Setting) -> Result<Decision, Never> {
   Transition::without_effects(state.clone())
 }
 
-fn decide_initial(
-  at: &FilePath,
-  empty: &Empty,
-  state: &Setting,
-  event: &Event<MappingEvent>,
-) -> Result<Decision, Never> {
-  match event {
-    Event::Opened => opened_initial(at, empty),
-    Event::Modified(_)
-    | Event::Tick(_, _)
-    | Event::Replied(_)
-    | Event::Written(_)
-    | Event::Chosen(_)
-    | Event::Stopping
-    | Event::Custom(_) => unchanged(state),
-  }
-}
-
 fn opened_initial(at: &FilePath, empty: &Empty) -> Result<Decision, Never> {
-  let Ok(nothing) = emptied(at);
-
   let effects = match empty {
-    Empty::Write => vec![Effect::Write(nothing)],
+    Empty::Write => vec![Effect::Custom(MappingEffect::Defaults(
+      Defaults::Initialize(at.clone()),
+    ))],
     Empty::Leave => Vec::new(),
   };
 
   Transition::new(Setting::Set { at: at.clone() }, effects)
-}
-
-fn decide_set(
-  at: &FilePath,
-  state: &Setting,
-  event: &Event<MappingEvent>,
-) -> Result<Decision, Never> {
-  match event {
-    Event::Custom(heard) => decide_set_custom(at, state, heard),
-    Event::Opened
-    | Event::Modified(_)
-    | Event::Tick(_, _)
-    | Event::Replied(_)
-    | Event::Written(_)
-    | Event::Chosen(_)
-    | Event::Stopping => unchanged(state),
-  }
 }
 
 fn decide_set_custom(
@@ -185,10 +226,11 @@ fn decide_set_custom(
 ) -> Result<Decision, Never> {
   match heard {
     MappingEvent::Requested(part) => requested(state, part),
-    MappingEvent::Restore => {
-      Transition::new(state.clone(), vec![Effect::Custom(MappingEffect::Sure)])
-    }
-    MappingEvent::Sure => sure_write(at, state),
+    MappingEvent::Restore => Transition::new(
+      Setting::ConfirmingRestore { at: at.clone() },
+      vec![Effect::Custom(MappingEffect::Sure)],
+    ),
+    MappingEvent::Sure | MappingEvent::Cancel => unchanged(state),
     MappingEvent::AddSpecialWorkspace => Transition::new(
       Setting::NamingSpecialWorkspace { at: at.clone() },
       vec![Effect::Custom(MappingEffect::AskForWorkspaceName)],
@@ -211,32 +253,26 @@ fn requested(state: &Setting, part: &Part) -> Result<Decision, Never> {
   )
 }
 
-fn sure_write(at: &FilePath, state: &Setting) -> Result<Decision, Never> {
-  let Ok(nothing) = emptied(at);
-
-  Transition::new(state.clone(), vec![Effect::Write(nothing)])
-}
-
-fn decide_naming(
-  at: &FilePath,
-  state: &Setting,
-  event: &Event<MappingEvent>,
-) -> Result<Decision, Never> {
-  match event {
-    Event::Custom(heard) => named_event(at, state, heard),
-    Event::Opened
-    | Event::Modified(_)
-    | Event::Tick(_, _)
-    | Event::Replied(_)
-    | Event::Written(_)
-    | Event::Chosen(_)
-    | Event::Stopping => unchanged(state),
+fn confirming(at: &FilePath, state: &Setting, heard: &MappingEvent) -> Result<Decision, Never> {
+  match heard {
+    MappingEvent::Sure => Transition::new(
+      Setting::Set { at: at.clone() },
+      vec![Effect::Custom(MappingEffect::Defaults(Defaults::Restore(
+        at.clone(),
+      )))],
+    ),
+    MappingEvent::Cancel => Transition::without_effects(Setting::Set { at: at.clone() }),
+    MappingEvent::Requested(_)
+    | MappingEvent::Restore
+    | MappingEvent::AddSpecialWorkspace
+    | MappingEvent::SpecialWorkspaceNamed(_) => unchanged(state),
   }
 }
 
 fn named_event(at: &FilePath, state: &Setting, heard: &MappingEvent) -> Result<Decision, Never> {
   match heard {
     MappingEvent::SpecialWorkspaceNamed(name) => named_workspace(at, name),
+    MappingEvent::Cancel => Transition::without_effects(Setting::Set { at: at.clone() }),
     MappingEvent::Requested(_)
     | MappingEvent::Restore
     | MappingEvent::Sure
@@ -268,38 +304,52 @@ fn named_workspace(at: &FilePath, name: &str) -> Result<Decision, Never> {
   )
 }
 
-fn decide_nowhere(state: &Setting, event: &Event<MappingEvent>) -> Result<Decision, Never> {
-  match event {
-    Event::Custom(_) => {
-      let Ok(notice) = Notification::of(NOWHERE);
-
-      Transition::new(state.clone(), vec![Effect::Notify(notice)])
-    }
-    Event::Opened
-    | Event::Modified(_)
-    | Event::Tick(_, _)
-    | Event::Replied(_)
-    | Event::Written(_)
-    | Event::Chosen(_)
-    | Event::Stopping => unchanged(state),
-  }
-}
-
-fn emptied(at: &FilePath) -> Result<FileWrite, Never> {
-  let Ok(none) = Tasks::none();
-  let Ok(contents) = none.serialize();
-
-  Ok(FileWrite {
-    path: at.clone(),
-    contents: Bytes::from(contents),
-  })
-}
-
 #[cfg(test)]
 mod tests {
   use console_core_state_machine::run;
 
   use super::*;
+
+  #[derive(Default)]
+  struct FirstRunOnly {
+    saved: Option<(FilePath, Tasks)>,
+  }
+
+  impl ShortcutStorage for FirstRunOnly {
+    fn initialize(&mut self, at: &FilePath, contents: &str) -> Result<(), Unmapped> {
+      let tasks = Shortcuts.decode(contents).map_err(Unmapped::Defaults)?;
+      self.saved.get_or_insert_with(|| (at.clone(), tasks));
+      Ok(())
+    }
+
+    fn restore(&mut self, _at: &FilePath, _contents: &str) -> Result<(), Unmapped> {
+      Err(Unmapped::NoOnes)
+    }
+  }
+
+  #[test]
+  fn an_alternate_store_can_refuse_replacement_without_losing_the_existing_table()
+  -> Result<(), Box<dyn std::error::Error>> {
+    use console_core_schema::Effect;
+
+    let at = FilePath::from("/settings");
+    let mut store = FirstRunOnly::default();
+    let first = Defaults::Initialize(at.clone());
+    let pending = first.save();
+    assert_eq!(store.saved, None);
+    pending.run(&mut store)?;
+    assert_eq!(store.saved, Some((at.clone(), Tasks::default())));
+    let original = Shortcuts.decode("[jobs]\nmenu = 'a'")?;
+    store.saved = Some((at.clone(), original.clone()));
+    first.save().run(&mut store)?;
+    let reset = Defaults::Restore(at.clone());
+    assert!(matches!(
+      reset.save().run(&mut store),
+      Err(Unmapped::NoOnes)
+    ));
+    assert_eq!(store.saved, Some((at, original)));
+    Ok(())
+  }
 
   fn table(at: &str, empty: Empty) -> Result<Setting, Never> {
     Ok(Setting::Initial {
@@ -336,14 +386,8 @@ mod tests {
       does: "Open the menu".to_string(),
       on: console_input_bindings::bound::Input::Pad,
       plays: Vec::new(),
-      moved: false,
+      compared_to_defaults: console_core_schema::Equivalence::Equal,
     })
-  }
-
-  fn nothing_written() -> Result<String, Never> {
-    let Ok(none) = Tasks::none();
-
-    none.serialize()
   }
 
   #[test]
@@ -378,24 +422,12 @@ mod tests {
   fn a_first_run_with_nothing_written_writes_the_empty_table() {
     let Ok(first) = table("/home/someone/.config/console/buttons.toml", Empty::Write);
     let Ok(said) = opened(&first);
-    let Ok(contents) = nothing_written();
-
     assert_eq!(
       said,
-      vec![Effect::Write(FileWrite {
-        path: console_program_contract::FilePath::from(
-          "/home/someone/.config/console/buttons.toml"
-        ),
-        contents: Bytes::from(contents),
-      })]
+      vec![Effect::Custom(MappingEffect::Defaults(
+        Defaults::Initialize(FilePath::from("/home/someone/.config/console/buttons.toml"),)
+      ))]
     );
-  }
-
-  #[test]
-  fn a_first_run_over_a_table_someone_answered_writes_nothing() {
-    let Ok(answered) = table("/somewhere", Empty::Leave);
-
-    assert_eq!(opened(&answered), Ok(Vec::new()));
   }
 
   #[test]
@@ -413,14 +445,59 @@ mod tests {
     assert_eq!(asked, vec![Effect::Custom(MappingEffect::Sure)]);
 
     let Ok(answered) = pressing(&somewhere, &[MappingEvent::Restore, MappingEvent::Sure]);
-    let Ok(contents) = nothing_written();
-
     assert_eq!(
       answered.last(),
-      Some(&Effect::Write(FileWrite {
-        path: console_program_contract::FilePath::from("/somewhere"),
-        contents: Bytes::from(contents)
-      }))
+      Some(&Effect::Custom(MappingEffect::Defaults(Defaults::Restore(
+        FilePath::from("/somewhere")
+      ))))
+    );
+  }
+
+  #[test]
+  fn confirmation_is_bound_to_one_pending_restore() {
+    let Ok(setting) = table("/original", Empty::Leave);
+    let Ok(heard) = pressing(
+      &setting,
+      &[
+        MappingEvent::Sure,
+        MappingEvent::Restore,
+        MappingEvent::Cancel,
+        MappingEvent::Sure,
+        MappingEvent::Restore,
+        MappingEvent::Sure,
+        MappingEvent::Sure,
+      ],
+    );
+    assert_eq!(
+      heard,
+      [
+        Effect::Custom(MappingEffect::Sure),
+        Effect::Custom(MappingEffect::Sure),
+        Effect::Custom(MappingEffect::Defaults(Defaults::Restore(FilePath::from(
+          "/original"
+        )))),
+      ]
+    );
+  }
+
+  #[test]
+  fn stopping_revokes_pending_confirmation() {
+    let Ok(setting) = table("/original", Empty::Leave);
+    let Ok(result) = run::<Setup>(
+      &setting,
+      &[
+        Event::Opened,
+        Event::Custom(MappingEvent::Restore),
+        Event::Stopping,
+        Event::Custom(MappingEvent::Sure),
+        Event::Opened,
+        Event::Custom(MappingEvent::Restore),
+        Event::Custom(MappingEvent::Sure),
+      ],
+    );
+    assert_eq!(
+      result.effects(),
+      Ok(vec![Effect::Custom(MappingEffect::Sure)])
     );
   }
 

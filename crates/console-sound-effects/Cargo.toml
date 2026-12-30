@@ -17,6 +17,7 @@ name = "console-sound-effect"
 path = "src/bin/console-sound-effect.rs"
 
 [dependencies]
+console-core-schema.workspace = true
 console-core-arithmetic.workspace = true
 console-core-time.workspace = true
 console-operating-system.workspace = true

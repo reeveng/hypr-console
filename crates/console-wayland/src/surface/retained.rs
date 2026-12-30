@@ -549,9 +549,43 @@ enum Request {
 
 #[derive(Clone, Copy)]
 pub(super) struct Commit {
-  repair: Change,
-  damage: Change,
-  revision: BufferRevision,
+  pub(super) repair: Change,
+  pub(super) damage: Change,
+  pub(super) revision: BufferRevision,
+}
+
+#[doc = "Opaque buffers belong to an external scene. Keep their revisions separate"]
+#[doc = "from the surface's retained ARGB pixels, which have a different lifetime."]
+#[derive(Default)]
+pub(super) struct OpaqueHistory(History);
+
+impl OpaqueHistory {
+  pub(super) fn plan(
+    &mut self,
+    size: Size<u32>,
+    rows: std::ops::Range<u32>,
+    buffer: BufferRevision,
+    shown: BufferRevision,
+  ) -> io::Result<Commit> {
+    let change = match (
+      shown.0,
+      rows.start.cmp(&rows.end),
+      rows.end.cmp(&size.height),
+      rows.start,
+    ) {
+      (Some(_), Ordering::Less, Ordering::Less, _)
+      | (Some(_), Ordering::Less, Ordering::Equal, 1..) => Change::Partial(Area {
+        left: 0,
+        right: size.width,
+        top: rows.start,
+        bottom: rows.end,
+      }),
+      _ => Change::Full,
+    };
+    let Ok(_) = History::apply_to(&mut self.0, Request::Invalidate(change));
+    let Ok(commit) = History::apply_to(&mut self.0, Request::Commit { buffer, shown });
+    commit.ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+  }
 }
 
 impl EffectDependencies for Commit {
@@ -560,6 +594,15 @@ impl EffectDependencies for Commit {
   }
 }
 
+#[doc = "Authorize Initialize by the retained scene -> none"]
+#[doc = "Authorize Invalidate by the owner of the painted pixels -> none"]
+#[doc = "Authorize Commit by the surface with its buffer and displayed revisions -> Commit"]
+#[doc = "Owner = Each retained scene owns a separate revision history."]
+#[doc = "Lifetime = 8 most recent invalidations for that scene."]
+#[doc = "Cost = 2 bounded history scans per commit for buffer repair and display damage."]
+#[doc = "Failure = Missing revisions require a full redraw."]
+#[doc = "Recovery = A successful upload can record the current revision for reuse."]
+#[doc = "Late events = Revisions older than the retained window require full repair."]
 impl SingleEffectMachine for History {
   type Input = ();
   type State = Self;
@@ -663,16 +706,26 @@ pub(super) enum BufferEvent {
   Submit(BufferRevision),
 }
 
+#[doc = "Authorize Initialize by the buffer pool -> none"]
+#[doc = "Authorize Inherit by the retained scene -> none"]
+#[doc = "Authorize Submit by the surface attaching the buffer -> none"]
+#[doc = "Authorize Release by the compositor for this buffer -> none"]
+#[doc = "Owner = The buffer pool tracks the revision of each individual Wayland buffer."]
+#[doc = "Lifetime = 1 outstanding attachment until release."]
+#[doc = "Cost = 1 revision and one ownership state per buffer."]
+#[doc = "Failure = Repeated submission leaves the acquired buffer unchanged."]
+#[doc = "Recovery = Release permits a new attachment using the recorded revision."]
+#[doc = "Late events = Duplicate release preserves the existing revision."]
 impl SingleEffectMachine for Ownership {
   type Input = ();
   type State = Self;
   type Request = BufferEvent;
-  type Effect = Commit;
+  type Effect = Never;
 
   fn initialize(
     _input: &(),
     previous: Option<Self>,
-  ) -> Result<SingleTransition<Self, Commit>, Never> {
+  ) -> Result<SingleTransition<Self, Never>, Never> {
     let state = match previous {
       Some(ownership) => ownership,
       None => Self::default(),
@@ -684,7 +737,7 @@ impl SingleEffectMachine for Ownership {
     })
   }
 
-  fn handle(state: Self, request: BufferEvent) -> Result<SingleTransition<Self, Commit>, Never> {
+  fn handle(state: Self, request: BufferEvent) -> Result<SingleTransition<Self, Never>, Never> {
     let next = match (state, request) {
       (Self::Submitted(revision) | Self::Released(revision), BufferEvent::Release) => {
         Self::Released(revision)
@@ -893,52 +946,64 @@ impl Retained {
       None => return invalid_pixels(),
     };
 
-    match commit.repair {
-      Change::Clean => {}
-      Change::Full => crate::memory::LocalSharedMemory::run(buffer.write_pixels(&self.pixels))?,
-      Change::Partial(area) => {
-        let rows = area.rows(self.size)?;
-        let Ok(coalesce) = Self::prepare_partial(&rows);
-
-        match coalesce {
-          PartialUpload::ContiguousBand => {
-            let start = u64::from(rows.top).within_limits_multiply(rows.stride);
-            let length = u64::from(rows.height).within_limits_multiply(rows.stride);
-            let Ok(from) = index(start);
-            let Ok(to) = index(start.within_limits_add(length));
-            let band = match self.pixels.get(from..to) {
-              Some(band) => band,
-              None => return invalid_pixels(),
-            };
-            crate::memory::LocalSharedMemory::run(buffer.write_pixels_at(band, start))?;
-          }
-          PartialUpload::PerRow => {
-            let Ok(stride) = index(rows.stride);
-            let Ok(top) = index(rows.top);
-            let Ok(height) = index(rows.height);
-            let sources = self
-              .pixels
-              .chunks_exact(stride.max(1))
-              .enumerate()
-              .skip(top)
-              .take(height);
-
-            for (row, source) in sources {
-              let pixels = rows.span(source)?;
-              let Ok(row_index) = fixed_index(row);
-              let offset = row_index
-                .within_limits_multiply(rows.stride)
-                .within_limits_add(rows.left);
-              crate::memory::LocalSharedMemory::run(buffer.write_pixels_at(pixels, offset))?;
-            }
-          }
-        }
-      }
-    }
-
+    self.repair(buffer, commit.repair)?;
     *revision = commit.revision;
 
     Ok(commit.damage)
+  }
+
+  fn repair(&self, buffer: &Shared, change: Change) -> io::Result<()> {
+    match change {
+      Change::Clean => Ok(()),
+      Change::Full => crate::memory::LocalSharedMemory::run(buffer.write_pixels(&self.pixels)),
+      Change::Partial(area) => self.write_partial(buffer, area),
+    }
+  }
+
+  fn write_partial(&self, buffer: &Shared, area: Area) -> io::Result<()> {
+    let rows = area.rows(self.size)?;
+    let Ok(coalesce) = Self::prepare_partial(&rows);
+
+    match coalesce {
+      PartialUpload::ContiguousBand => self.write_band(buffer, rows),
+      PartialUpload::PerRow => self.write_rows(buffer, rows),
+    }
+  }
+
+  fn write_band(&self, buffer: &Shared, rows: Rows) -> io::Result<()> {
+    let start = u64::from(rows.top).within_limits_multiply(rows.stride);
+    let length = u64::from(rows.height).within_limits_multiply(rows.stride);
+    let Ok(from) = index(start);
+    let Ok(to) = index(start.within_limits_add(length));
+    let band = match self.pixels.get(from..to) {
+      Some(band) => band,
+      None => return invalid_pixels(),
+    };
+    crate::memory::LocalSharedMemory::run(buffer.write_pixels_at(band, start))?;
+    Ok(())
+  }
+
+  fn write_rows(&self, buffer: &Shared, rows: Rows) -> io::Result<()> {
+    let Ok(stride) = index(rows.stride);
+    let Ok(top) = index(rows.top);
+    let Ok(height) = index(rows.height);
+    let sources = self
+      .pixels
+      .chunks_exact(stride.max(1))
+      .enumerate()
+      .skip(top)
+      .take(height);
+
+    for (row, source) in sources {
+      let pixels = rows.span(source)?;
+      let Ok(row_index) = fixed_index(row);
+      let offset = row_index
+        .within_limits_multiply(rows.stride)
+        .within_limits_add(rows.left);
+      crate::memory::LocalSharedMemory::run(buffer.write_pixels_at(pixels, offset))?;
+    }
+
+    Ok(())
   }
 
   fn prepare_partial(rows: &Rows) -> core::result::Result<PartialUpload, Never> {
@@ -969,6 +1034,81 @@ impl Retained {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn an_opaque_spare_repairs_missed_rows_but_only_damages_the_new_change() -> io::Result<()> {
+    let mut scene = OpaqueHistory::default();
+    let size = Size {
+      width: 1280,
+      height: 800,
+    };
+    let empty = BufferRevision::default();
+    let first = scene.plan(size, 30..40, empty, empty)?;
+    assert_eq!(first.repair, Change::Full);
+    assert_eq!(first.damage, Change::Full);
+    let second = scene.plan(size, 20..24, empty, first.revision)?;
+    let rows = |top, bottom| {
+      Change::Partial(Area {
+        left: 0,
+        right: 1280,
+        top,
+        bottom,
+      })
+    };
+    assert_eq!(second.repair, Change::Full);
+    assert_eq!(second.damage, rows(20, 24));
+    let third = scene.plan(size, 27..28, first.revision, second.revision)?;
+    assert_eq!(third.repair, rows(20, 28));
+    assert_eq!(third.damage, rows(27, 28));
+    let covered = scene.plan(size, 0..800, second.revision, third.revision)?;
+    assert_eq!(covered.repair, Change::Full);
+    let recovery = scene.plan(size, 4..5, third.revision, covered.revision)?;
+    assert_eq!(recovery.repair, Change::Full);
+    Ok(())
+  }
+
+  #[test]
+  fn invalid_rows_require_complete_repairs() -> io::Result<()> {
+    let mut scene = OpaqueHistory::default();
+    let size = Size {
+      width: 1280,
+      height: 800,
+    };
+    let empty = BufferRevision::default();
+    let first = scene.plan(size, 0..800, empty, empty)?;
+    let mut shown = first.revision;
+
+    for band in [0..0, 799..801, 800..u32::MAX] {
+      let next = scene.plan(size, band, shown, shown)?;
+      assert_eq!(next.repair, Change::Full);
+      assert_eq!(next.damage, Change::Full);
+      shown = next.revision;
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn expired_opaque_history_requires_a_full_repair() -> io::Result<()> {
+    let mut scene = OpaqueHistory::default();
+    let size = Size {
+      width: 1280,
+      height: 800,
+    };
+    let empty = BufferRevision::default();
+    let first = scene.plan(size, 0..800, empty, empty)?;
+    let old = first.revision;
+    let mut shown = old;
+
+    for _ in 0..HISTORY {
+      let commit = scene.plan(size, 2..3, shown, shown)?;
+      shown = commit.revision;
+    }
+
+    let next = scene.plan(size, 4..5, old, shown)?;
+    assert_eq!(next.repair, Change::Full);
+    Ok(())
+  }
 
   #[test]
   fn a_patch_rejects_a_truncated_frame_before_writing() -> io::Result<()> {
@@ -1133,13 +1273,21 @@ mod tests {
       prepare_second_patch(size, &mut retained, &mut shown, second, &first_patch)?;
 
     let damage = retained.prepare(&destination, &mut older, shown)?;
+    assert_eq!(damage, Change::Partial(second));
+    verify_patches(size, destination, [first_patch, second_patch])
+  }
+
+  fn verify_patches(
+    size: Size<u32>,
+    destination: Shared,
+    [first_patch, second_patch]: [Patch; 2],
+  ) -> io::Result<()> {
     let mut actual = [0; 32];
     crate::memory::LocalSharedMemory::run(destination.read_pixels_at(&mut actual, 0))?;
     let mut expected = [0; 32];
     first_patch.apply(size, &mut expected)?;
     second_patch.apply(size, &mut expected)?;
 
-    assert_eq!(damage, Change::Partial(second));
     assert_eq!(actual, expected);
 
     Ok(())

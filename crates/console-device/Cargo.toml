@@ -58,6 +58,7 @@ console-panel-user-interface.workspace = true
 console-repository.workspace = true
 console-session.workspace = true
 console-core-state-machine.workspace = true
+console-core-synchronization.workspace = true
 console-core-time.workspace = true
 console-waiting.workspace = true
 serde = { version = "1", features = ["derive"] }

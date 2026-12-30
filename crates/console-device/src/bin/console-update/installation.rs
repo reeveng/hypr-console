@@ -43,6 +43,15 @@ impl EffectDependencies for Effect {
 pub(super) struct Installation;
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = the installer owns the downloaded release"]
+#[doc = "Lifetime = 1 turn per installation result"]
+#[doc = "Cost = 1 operation per turn"]
+#[doc = "Failure = finish on the first failure"]
+#[doc = "Recovery = restart at download with a fresh installation"]
+#[doc = "Late events = process results in order on the synchronous driver"]
+#[doc = "Authorize Initialize by installer -> Download"]
+#[doc = "Authorize Err by installation driver -> none"]
+#[doc = "Authorize Ok by installation driver -> Verify, Install"]
 impl SingleEffectMachine for Installation {
   type Input = ();
   type State = State;

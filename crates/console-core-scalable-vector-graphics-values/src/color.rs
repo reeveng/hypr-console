@@ -201,7 +201,8 @@ impl Stream<'_> {
     match unit {
       ChannelUnit::Percentage => self.percentage_channels(crate::Number(red)),
       ChannelUnit::Number => {
-        let [green, blue] = self.parse_numbers()?;
+        let green = self.parse_list_number()?;
+        let blue = self.parse_number()?;
         Ok([red, green, blue])
       }
     }
@@ -222,7 +223,7 @@ impl Stream<'_> {
     crate::Number(red): crate::Number,
   ) -> Result<[f64; 3], Error> {
     let green = self.parse_list_number_or_percent()?;
-    let blue = self.parse_list_number_or_percent()?;
+    let blue = self.parse_number_or_percent()?;
     Ok([(red / 100.0) * 255.0, green * 255.0, blue * 255.0])
   }
 
@@ -230,15 +231,16 @@ impl Stream<'_> {
     use console_core_number_conversion::nearest_f32_from_f64;
 
     self.consume_byte(b'(')?;
-    let degrees = self.parse_list_number()?;
-    let rotation = ((degrees % 360.0) + 360.0) % 360.0;
+    let angle = self.parse_angle()?;
+    let Ok(hue) = Hue::from_angle(angle);
+    let Ok(()) = self.skip_spaces();
+    let Ok(()) = self.parse_list_separator();
     let saturation = self.parse_list_number_or_percent()?;
-    let lightness = self.parse_list_number_or_percent()?;
-    let Ok(hue) = nearest_f32_from_f64(rotation);
+    let lightness = self.parse_number_or_percent()?;
     let Ok(chroma) = nearest_f32_from_f64(saturation.clamp(0.0, 1.0));
     let Ok(level) = nearest_f32_from_f64(lightness.clamp(0.0, 1.0));
     let Ok(mut color) = hsl_to_rgb(Hsl {
-      hue: Hue(hue / 60.0),
+      hue,
       saturation: Ratio(chroma),
       lightness: Ratio(level),
     });
@@ -254,7 +256,7 @@ impl Stream<'_> {
     let alpha = match close {
       crate::IsCurrByteEqAnswer::Yes => 255,
       crate::IsCurrByteEqAnswer::No => {
-        let opacity = self.parse_list_number()?;
+        let opacity = self.parse_opacity()?;
         let Ok(alpha) = console_core_number_conversion::toward_zero_u8((opacity * 255.0).round());
 
         alpha
@@ -264,6 +266,21 @@ impl Stream<'_> {
     self.consume_byte(b')')?;
 
     Ok(alpha)
+  }
+
+  fn parse_opacity(&mut self) -> Result<f64, Error> {
+    let Ok(slash) = self.is_curr_byte_eq(b'/');
+
+    match slash {
+      crate::IsCurrByteEqAnswer::Yes => {
+        let Ok(()) = self.advance(1);
+        self.parse_number_or_percent()
+      }
+      crate::IsCurrByteEqAnswer::No => {
+        let Ok(()) = self.parse_list_separator();
+        self.parse_list_number()
+      }
+    }
   }
 }
 
@@ -428,6 +445,20 @@ fn hsl_to_rgb(hsl: Hsl) -> Result<Color, console_core_never::Never> {
 }
 
 impl Hue {
+  fn from_angle(angle: crate::Angle) -> Result<Self, console_core_never::Never> {
+    let period = match angle.unit {
+      crate::AngleUnit::Degrees => 360.0,
+      crate::AngleUnit::Gradians => 400.0,
+      crate::AngleUnit::Radians => core::f64::consts::TAU,
+      crate::AngleUnit::Turns => 1.0,
+    };
+    let wrapped = ((angle.number % period) + period) % period;
+    let Ok(degrees) =
+      console_core_number_conversion::nearest_f32_from_f64(wrapped / period * 360.0);
+
+    Ok(Self(degrees / 60.0))
+  }
+
   fn wrapped(self) -> Result<Self, console_core_never::Never> {
     let positive = match self.0 {
       ..0.0 => self.0 + 6.0,
@@ -458,6 +489,34 @@ mod tests {
   use crate::Color;
   use alloc::string::ToString;
   use core::str::FromStr;
+
+  #[test]
+  fn angle_units_and_slash_alpha_match_legacy_channels() {
+    let expected = Color::from_str("rgba(0,255,255,0.5)");
+
+    for css in [
+      "hsl(-180deg 100% 50% / 50%)",
+      "hsla(200grad 100% 50% / .5)",
+      "hsl(3.141592653589793rad 100% 50% / 50%)",
+      "hsl(-1.5turn 100% 50% / .5)",
+      "rgb(0 255 255 / 50%)",
+      "rgb(0% 100% 100% / .5)",
+    ] {
+      assert_eq!(Color::from_str(css), expected, "{css}");
+    }
+
+    assert_eq!(
+      Color::from_str("hsl(1e308turn 100% 50%)"),
+      Color::from_str("red")
+    );
+
+    for css in ["hsl(120px 50% 50%)", "rgb(1 2 3, / .5)"] {
+      assert!(
+        matches!(Color::from_str(css), Err(crate::Error::InvalidNumber(_))),
+        "{css}"
+      );
+    }
+  }
 
   #[test]
   fn hue_sectors_meet_at_the_primary_and_secondary_colors() {

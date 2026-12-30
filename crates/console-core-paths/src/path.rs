@@ -18,6 +18,28 @@ pub enum PathVerb {
   Close,
 }
 
+impl PathVerb {
+  pub(crate) fn read_segment(
+    self,
+    points: &mut impl Iterator<Item = Point>,
+  ) -> Result<Option<PathSegment>, Never> {
+    Ok(match self {
+      Self::Move => points.next().map(PathSegment::MoveTo),
+      Self::Line => points.next().map(PathSegment::LineTo),
+      Self::Quad => points
+        .next()
+        .zip(points.next())
+        .map(|(control, end)| PathSegment::QuadTo(control, end)),
+      Self::Cubic => points
+        .next()
+        .zip(points.next())
+        .zip(points.next())
+        .map(|((first, second), end)| PathSegment::CubicTo(first, second, end)),
+      Self::Close => Some(PathSegment::Close),
+    })
+  }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Path {
   pub(crate) verbs: Vec<PathVerb>,
@@ -57,36 +79,17 @@ impl Path {
       Some(first) => first,
       None => return Ok(None),
     };
+    let Ok(zero) = Point::zero();
     let mut bounds = TightBounds {
       min: first,
       max: first,
+      last: zero,
+      start: zero,
     };
     let Ok(segments) = self.segments();
-    let Ok(zero) = Point::zero();
-    let mut last = zero;
-    let mut start = zero;
 
     for segment in segments {
-      match segment {
-        PathSegment::MoveTo(point) => {
-          let Ok(()) = bounds.include(point);
-          start = point;
-          last = point;
-        }
-        PathSegment::LineTo(point) => {
-          let Ok(()) = bounds.include(point);
-          last = point;
-        }
-        PathSegment::QuadTo(control, end) => {
-          let Ok(()) = bounds.include_quad([last, control, end]);
-          last = end;
-        }
-        PathSegment::CubicTo(first_2, second, end) => {
-          let Ok(()) = bounds.include_cubic([last, first_2, second, end]);
-          last = end;
-        }
-        PathSegment::Close => last = start,
-      }
+      let Ok(()) = bounds.trace(segment);
     }
 
     FloatRectangle::from_ltrb(bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y)
@@ -149,24 +152,11 @@ impl Path {
 
 impl core::fmt::Debug for Path {
   fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-    use core::fmt::Write;
-
     let mut s = alloc::string::String::new();
     let Ok(segments) = self.segments();
 
     for segment in segments {
-      match segment {
-        PathSegment::MoveTo(p) => s.write_fmt(format_args!("M {} {} ", p.x, p.y))?,
-        PathSegment::LineTo(p) => s.write_fmt(format_args!("L {} {} ", p.x, p.y))?,
-        PathSegment::QuadTo(p0, p1) => {
-          s.write_fmt(format_args!("Q {} {} {} {} ", p0.x, p0.y, p1.x, p1.y))?
-        }
-        PathSegment::CubicTo(p0, p1, p2) => s.write_fmt(format_args!(
-          "C {} {} {} {} {} {} ",
-          p0.x, p0.y, p1.x, p1.y, p2.x, p2.y
-        ))?,
-        PathSegment::Close => s.write_fmt(format_args!("Z "))?,
-      }
+      segment.write_to(&mut s)?;
     }
 
     s.pop();
@@ -181,9 +171,36 @@ impl core::fmt::Debug for Path {
 struct TightBounds {
   min: Point,
   max: Point,
+  last: Point,
+  start: Point,
 }
 
 impl TightBounds {
+  fn trace(&mut self, segment: PathSegment) -> Result<(), Never> {
+    self.last = match segment {
+      PathSegment::MoveTo(point) => {
+        let Ok(()) = self.include(point);
+        self.start = point;
+        point
+      }
+      PathSegment::LineTo(point) => {
+        let Ok(()) = self.include(point);
+        point
+      }
+      PathSegment::QuadTo(control, end) => {
+        let Ok(()) = self.include_quad([self.last, control, end]);
+        end
+      }
+      PathSegment::CubicTo(first, second, end) => {
+        let Ok(()) = self.include_cubic([self.last, first, second, end]);
+        end
+      }
+      PathSegment::Close => self.start,
+    };
+
+    Ok(())
+  }
+
   fn include(&mut self, point: Point) -> Result<(), Never> {
     self.min.x = self.min.x.min(point.x);
     self.min.y = self.min.y.min(point.y);
@@ -248,6 +265,32 @@ pub enum PathSegment {
   Close,
 }
 
+impl PathSegment {
+  fn write_to(self, s: &mut impl core::fmt::Write) -> core::fmt::Result {
+    match self {
+      Self::MoveTo(p) => s.write_fmt(format_args!("M {} {} ", p.x, p.y)),
+      Self::LineTo(p) => s.write_fmt(format_args!("L {} {} ", p.x, p.y)),
+      Self::QuadTo(p0, p1) => s.write_fmt(format_args!("Q {} {} {} {} ", p0.x, p0.y, p1.x, p1.y)),
+      Self::CubicTo(p0, p1, p2) => s.write_fmt(format_args!(
+        "C {} {} {} {} {} {} ",
+        p0.x, p0.y, p1.x, p1.y, p2.x, p2.y
+      )),
+      Self::Close => s.write_fmt(format_args!("Z ")),
+    }
+  }
+
+  fn tangent(self) -> Result<Option<crate::HasValidTangentAnswer>, Never> {
+    use crate::HasValidTangentAnswer::{No, Yes};
+
+    Ok(match self {
+      Self::MoveTo(_) | Self::Close => Some(No),
+      Self::LineTo(_) => None,
+      Self::QuadTo(control, end) => (control != end).then_some(Yes),
+      Self::CubicTo(first, second, end) => ((first, second) != (end, end)).then_some(Yes),
+    })
+  }
+}
+
 #[doc = "Whether a close verb emits a line back to the contour’s starting point."]
 #[derive(Debug, Clone, Copy)]
 pub enum ContourClosure {
@@ -280,23 +323,16 @@ impl PathSegmentsIter<'_> {
   }
 
   pub(crate) fn has_valid_tangent(&self) -> Result<crate::HasValidTangentAnswer, Never> {
-    use crate::HasValidTangentAnswer::{No, Yes};
-
     for segment in self.clone() {
-      let usable = match segment {
-        PathSegment::MoveTo(_) | PathSegment::Close => return Ok(No),
-        PathSegment::LineTo(_) => continue,
-        PathSegment::QuadTo(control, end) => control != end,
-        PathSegment::CubicTo(first, second, end) => (&first, &second) != (&end, &end),
-      };
+      let Ok(answer) = segment.tangent();
 
-      match crate::HasValidTangentAnswer::from(usable) {
-        Yes => return Ok(Yes),
-        No => {}
+      match answer {
+        Some(decision) => return Ok(decision),
+        None => {}
       }
     }
 
-    Ok(No)
+    Ok(crate::HasValidTangentAnswer::No)
   }
 
   pub(crate) fn remaining_verbs(&self) -> Result<u64, Never> {
@@ -310,6 +346,32 @@ impl PathSegmentsIter<'_> {
 
   pub fn curr_verb(&self) -> Result<Option<PathVerb>, Never> {
     Ok(self.current)
+  }
+
+  fn record(&mut self, verb: PathVerb, segment: PathSegment) -> Result<PathSegment, Never> {
+    self.last_point = match segment {
+      PathSegment::MoveTo(point) => {
+        self.last_move_to = point;
+        point
+      }
+      PathSegment::LineTo(end)
+      | PathSegment::QuadTo(_, end)
+      | PathSegment::CubicTo(_, _, end) => end,
+      PathSegment::Close => {
+        let begin = self.last_move_to;
+
+        match (self.closure, begin == self.last_point) {
+          (ContourClosure::AddClosingLine, false) => {
+            self.last_point = begin;
+            self.closing = Closing::NeedCloseVerb;
+            return Ok(PathSegment::LineTo(begin));
+          }
+          (ContourClosure::AddClosingLine, true) | (ContourClosure::AsRecorded, _) => begin,
+        }
+      }
+    };
+    self.current = Some(verb);
+    Ok(segment)
   }
 
   pub fn next_verb(&self) -> Result<Option<PathVerb>, Never> {
@@ -332,52 +394,11 @@ impl Iterator for PathSegmentsIter<'_> {
       }
       Closing::Recorded => self.verbs.next().copied()?,
     };
-    let (contour, end) = match verb {
-      PathVerb::Move => {
-        let point = self.points.next().copied()?;
-        self.last_move_to = point;
+    let Ok(segment) = verb.read_segment(&mut self.points.by_ref().copied());
+    let decoded = segment?;
+    let Ok(recorded) = self.record(verb, decoded);
 
-        (PathSegment::MoveTo(point), point)
-      }
-      PathVerb::Line => {
-        let point = self.points.next().copied()?;
-
-        (PathSegment::LineTo(point), point)
-      }
-      PathVerb::Quad => {
-        let control = self.points.next().copied()?;
-        let point = self.points.next().copied()?;
-
-        (PathSegment::QuadTo(control, point), point)
-      }
-      PathVerb::Cubic => {
-        let first = self.points.next().copied()?;
-        let second = self.points.next().copied()?;
-        let point = self.points.next().copied()?;
-
-        (PathSegment::CubicTo(first, second, point), point)
-      }
-      PathVerb::Close => {
-        let begin = self.last_move_to;
-        let end = self.last_point;
-        self.last_point = begin;
-
-        match (self.closure, begin == end) {
-          (ContourClosure::AddClosingLine, false) => {
-            self.closing = Closing::NeedCloseVerb;
-
-            return Some(PathSegment::LineTo(begin));
-          }
-          (ContourClosure::AddClosingLine, true) | (ContourClosure::AsRecorded, _) => {
-            (PathSegment::Close, begin)
-          }
-        }
-      }
-    };
-    self.current = Some(verb);
-    self.last_point = end;
-
-    Some(contour)
+    Some(recorded)
   }
 }
 

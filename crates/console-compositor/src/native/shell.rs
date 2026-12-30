@@ -134,7 +134,10 @@ impl Shell {
     let selected = self
       .outputs
       .iter()
-      .find(|output| matches!(output.focused, Some(Selection::Active)))
+      .find_map(|output| match output.focused {
+        Some(Selection::Active) => Some(output),
+        Some(Selection::Inactive) | None => None,
+      })
       .and_then(|output| output.identifier);
     let output = match selected {
       Some(id) => id,
@@ -151,16 +154,13 @@ impl Shell {
   }
 
   pub(crate) fn active_workspace(&self) -> Result<Option<Workspace>, Error> {
-    Ok(
-      self
-        .workspaces
-        .iter()
-        .find(|entry| matches!(entry.active, Selection::Active))
-        .map(|entry| {
-          let Ok(workspace) = entry.workspace();
-          workspace
-        }),
-    )
+    Ok(self.workspaces.iter().find_map(|entry| match entry.active {
+      Selection::Active => {
+        let Ok(workspace) = entry.workspace();
+        Some(workspace)
+      }
+      Selection::Inactive => None,
+    }))
   }
 
   pub(crate) fn workspaces(&self) -> Result<Vec<Workspace>, Error> {
@@ -356,7 +356,14 @@ impl Shell {
     let workspaces = self.workspaces()?;
     let clients = self.clients()?;
     let monitors = self.outputs()?;
+    let focused = self
+      .windows
+      .iter()
+      .find(|window| Some(window.id) == self.focused)
+      .map(|window| window.identifier.clone());
     Ok(crate::workspace_snapshot::Snapshot {
+      layers: self.layers()?,
+      focused,
       front,
       workspaces,
       clients,
@@ -365,24 +372,18 @@ impl Shell {
   }
 }
 
-#[derive(Default)]
-pub struct Changes {
-  previous: Option<Shell>,
-}
-
-impl Changes {
-  pub fn refresh(&mut self, at: &Path) -> Result<Vec<String>, Error> {
-    let (fresh, _) = snapshot(at)?;
-    let changes = match &self.previous {
-      None => vec!["workspacev2>>".to_owned(), "activewindowv2>>".to_owned()],
-      Some(previous) => previous.changes(&fresh)?,
-    };
-    self.previous = Some(fresh);
-    Ok(changes)
-  }
-}
-
 impl Shell {
+  /// Only legacy listeners need Hyprland spellings. Both inputs are accepted captures.
+  pub fn compatibility(&self, previous: Option<&Self>) -> Result<Vec<String>, Error> {
+    match previous {
+      None => Ok(vec![
+        "workspacev2>>".to_owned(),
+        "activewindowv2>>".to_owned(),
+      ]),
+      Some(previous) => previous.changes(self),
+    }
+  }
+
   fn changes(&self, next: &Self) -> Result<Vec<String>, Error> {
     let mut changes = Vec::new();
     window_list_changes(self, next, &mut changes)?;

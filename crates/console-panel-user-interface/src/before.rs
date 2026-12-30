@@ -152,7 +152,14 @@ fn read_note(note: &str, observations: &mut impl ObservationServices) -> Result<
     None => return Ok(Vec::new()),
   };
 
-  let said = match filesystem::read(path).run(observations.storage().files()) {
+  read_saved(&path, observations.storage().files())
+}
+
+fn read_saved(
+  path: &std::path::Path,
+  files: &mut impl filesystem::FileSystem,
+) -> Result<Vec<u8>, Never> {
+  let said = match filesystem::read(path).run(files) {
     Ok(said) => said,
     Err(_unreadable) => return Ok(Vec::new()),
   };
@@ -227,13 +234,6 @@ fn write_note(
   said: &[u8],
   observations: &mut impl ObservationServices,
 ) -> Result<(), Never> {
-  let Ok(kept) = kept(note).run(observations);
-
-  match kept.as_slice().cmp(said) {
-    std::cmp::Ordering::Equal => return Ok(()),
-    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
-  }
-
   let Ok(beside) = beside(note, observations);
 
   let path = match beside {
@@ -241,26 +241,22 @@ fn write_note(
     None => return Ok(()),
   };
 
-  let holding = match path.parent() {
-    Some(holding) => holding,
-    None => return Ok(()),
-  };
-
   let files = observations.storage().files();
 
-  match filesystem::create_folders(holding).run(files) {
-    Ok(()) => {}
-    Err(fault) => {
-      console_core_logging::warn!(
-        "console: {}: keeping what a tab last said: {fault}",
-        holding.display()
-      );
+  let Ok(previous) = read_saved(&path, files);
 
-      return Ok(());
-    }
+  match previous.as_slice().cmp(said) {
+    std::cmp::Ordering::Equal => Ok(()),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => save_note(&path, said, files),
   }
+}
 
-  match console_core_atomic_writes::whole(&path, said).run(files) {
+fn save_note(
+  path: &std::path::Path,
+  said: &[u8],
+  files: &mut impl console_core_atomic_writes::Writer,
+) -> Result<(), Never> {
+  match console_core_atomic_writes::whole_with_folders(path, said).run(files) {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!(
       "console: {}: keeping what a tab last said: {fault}",

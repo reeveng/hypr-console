@@ -66,11 +66,7 @@ pub fn battery_rows(
   guard: impl Fn(console_battery::Step) -> Result<Level, Never>,
 ) -> Result<Vec<Row>, Never> {
   let Ok(mut rows) = power_rows();
-  let selected = running.and_then(|name| {
-    Profile::ALL
-      .into_iter()
-      .find(|profile| profile.written() == Ok(name))
-  });
+  let Ok(selected) = running.map_or(Ok(None), Profile::known);
   let Ok(speeds) = power_modes::<console_application_settings_controls::Linux>(selected);
   rows.extend(speeds);
 
@@ -86,7 +82,7 @@ pub(crate) fn power_modes<P: crate::PowerSettings>(
   let Ok(how_fast_the_machine_runs) = LocalLocale::run(text(&Word::PowerMode));
   one_of(
     &how_fast_the_machine_runs,
-    (&Profile::ALL, running),
+    (Profile::VARIANTS, running),
     |profile| {
       let Ok(said) = profile.label();
       let Ok(runs) = P::set_profile(profile);
@@ -210,39 +206,6 @@ struct DelayTarget {
   profile: idle::Profile,
 }
 
-struct DelayLabels {
-  preset: &'static str,
-  custom: &'static str,
-  prompt: &'static str,
-}
-
-impl DelayTarget {
-  fn labels(self) -> Result<DelayLabels, Never> {
-    Ok(match self.action {
-      idle::Action::Dim => DelayLabels {
-        preset: "Dim Displays After Inactivity",
-        custom: "Custom Dim Delay…",
-        prompt: "Dim delay (e.g. 90s, 15m, 2h)",
-      },
-      idle::Action::Blank => DelayLabels {
-        preset: "Turn Displays Off After Inactivity",
-        custom: "Custom Display Off Delay…",
-        prompt: "Display off delay (e.g. 90s, 15m, 2h)",
-      },
-      idle::Action::Lock => DelayLabels {
-        preset: "Lock After Inactivity",
-        custom: "Custom Lock Delay…",
-        prompt: "Lock delay (e.g. 90s, 15m, 2h)",
-      },
-      idle::Action::Suspend => DelayLabels {
-        preset: "Suspend After Inactivity",
-        custom: "Custom Suspend Delay…",
-        prompt: "Suspend delay (e.g. 90s, 15m, 2h)",
-      },
-    })
-  }
-}
-
 fn idle_delay_rows<P: crate::PowerSettings>(
   target: DelayTarget,
   delay: Delay,
@@ -261,13 +224,14 @@ fn idle_delay_rows<P: crate::PowerSettings>(
       };
     }
   });
-  let Ok(names) = target.labels();
-  let Ok(picker) = Row::picking(names.preset, control);
+  let Ok(preset) = target.action.preset();
+  let Ok(picker) = Row::picking(preset, control);
   let Ok(edit) = Handler::and_stay(move |showing| {
     let Ok(explicit_value) = ask_idle_delay::<P>(showing, target, delay);
     explicit_value
   });
-  let Ok(custom_2) = Row::new(names.custom, Aside(""), edit);
+  let Ok(custom) = target.action.custom();
+  let Ok(custom_2) = Row::new(custom, Aside(""), edit);
   Ok(vec![picker, custom_2])
 }
 
@@ -294,8 +258,8 @@ fn ask_idle_delay<P: crate::PowerSettings>(
         );
       }
     });
-    let Ok(labels) = target.labels();
-    showing.ask_aloud(labels.prompt, Initial(&initial), respond);
+    let Ok(prompt) = target.action.prompt();
+    showing.ask_aloud(prompt, Initial(&initial), respond);
   };
 
   Ok(())
@@ -307,7 +271,8 @@ fn save_idle_delay<P: crate::PowerSettings>(
   delay: Delay,
 ) -> core::result::Result<(), console_core_never::Never> {
   {
-    let Ok(before) = P::delay(target.action, target.profile);
+    let Ok(snapshot) = P::timing();
+    let Ok(before) = target.action.resolve(target.profile, &snapshot);
     let Ok(()) = P::set_delay(target.action, target.profile, delay);
 
     let Ok(previous) = before.seconds();
@@ -333,20 +298,21 @@ pub fn inactivity_rows(power: console_battery::PowerSource) -> Result<Vec<Row>, 
 pub fn inactivity_rows_with<P: crate::PowerSettings>(
   power: console_battery::PowerSource,
 ) -> Result<Vec<Row>, Never> {
-  let profiles: &[(idle::Profile, &str)] = match power {
-    console_battery::PowerSource::WithoutBattery => &[(idle::Profile::General, "Inactivity")],
-    console_battery::PowerSource::OnBattery | console_battery::PowerSource::PluggedIn => &[
-      (idle::Profile::OnBattery, "On Battery"),
-      (idle::Profile::PluggedIn, "Plugged In"),
-    ],
+  let profiles: &[idle::Profile] = match power {
+    console_battery::PowerSource::WithoutBattery => &[idle::Profile::General],
+    console_battery::PowerSource::OnBattery | console_battery::PowerSource::PluggedIn => {
+      &[idle::Profile::OnBattery, idle::Profile::PluggedIn]
+    }
   };
-  let Ok(on_suspend) = P::on_suspend();
+  let Ok(snapshot) = P::timing();
+  let Ok(on_suspend) = idle::SUSPEND_LOCK.resolve(&snapshot);
   let Ok(suspend_lock) = lock_switch_with::<P>("Lock Before Suspend", on_suspend, P::set_suspend);
   let mut rows = vec![suspend_lock];
 
-  for &(profile, title) in profiles {
+  for &profile in profiles {
+    let Ok(title) = profile.title();
     let Ok(heading) = Row::naming(title, Aside(""));
-    let Ok(controls) = inactivity_profile_rows::<P>(profile);
+    let Ok(controls) = inactivity_profile_rows::<P>(profile, &snapshot);
     rows.push(heading);
     rows.extend(controls);
   }
@@ -356,11 +322,12 @@ pub fn inactivity_rows_with<P: crate::PowerSettings>(
 
 fn inactivity_profile_rows<P: crate::PowerSettings>(
   profile: idle::Profile,
+  snapshot: &console_defaults::Profile,
 ) -> Result<Vec<Row>, Never> {
   let mut rows = Vec::new();
 
-  for action in idle::Action::ALL {
-    let Ok(delay) = P::delay(action, profile);
+  for &action in idle::Action::VARIANTS {
+    let Ok(delay) = action.resolve(profile, snapshot);
     let Ok(controls) = idle_delay_rows::<P>(DelayTarget { action, profile }, delay);
     rows.extend(controls);
   }

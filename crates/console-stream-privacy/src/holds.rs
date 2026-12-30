@@ -1,5 +1,5 @@
 use std::io;
-use std::time::Instant;
+use console_waiting::clock::Instant;
 
 use console_bus::connection::{BUS, BUS_PATH, Bus, Connector, Effect};
 use console_bus::messages::{Kind, Message, Value, Whom};
@@ -94,31 +94,45 @@ fn acquire(
   clock: &impl MonotonicClock<Instant = Instant>,
   request: impl FnOnce(&str) -> Result<(Message, &'static str), Never>,
 ) -> io::Result<()> {
-  let (mut bus, previous) = match held.take() {
+  let (mut bus, previous) = connection(held.take(), session)?;
+  let owner = owner(&mut bus, service, clock)?;
+
+  match Equality::from(previous.as_deref() == Some(&owner)) {
+    Equality::Unequal => {
+      let Ok((message, shape)) = request(&owner);
+      request_hold(&mut bus, &message, shape, clock)?;
+    }
+    Equality::Equal => {}
+  }
+
+  *held = Some(Hold { bus, owner });
+  Ok(())
+}
+
+fn request_hold(
+  bus: &mut Bus,
+  message: &Message,
+  shape: &str,
+  clock: &impl MonotonicClock<Instant = Instant>,
+) -> io::Result<()> {
+  let reply = call(bus, message, clock)?;
+  (reply.shape == shape)
+    .then_some(())
+    .ok_or_else(|| io::Error::other("invalid reply to the hold request"))
+}
+
+fn connection(
+  previous: Option<Hold>,
+  session: &mut impl Connector,
+) -> io::Result<(Bus, Option<String>)> {
+  Ok(match previous {
     Some(Hold { bus, owner }) => (bus, Some(owner)),
     None => {
       let bus = Bus::session().run(session).map_err(io::Error::other)?;
 
       (bus, None)
     }
-  };
-  let owner = owner(&mut bus, service, clock)?;
-
-  match Equality::from(previous.as_deref() == Some(&owner)) {
-    Equality::Unequal => {
-      let Ok((request_2, shape)) = request(&owner);
-      let reply = call(&mut bus, &request_2, clock)?;
-
-      (reply.shape == shape)
-        .then_some(())
-        .ok_or_else(|| io::Error::other("invalid reply to the hold request"))?;
-    }
-    Equality::Equal => {}
-  }
-
-  *held = Some(Hold { bus, owner });
-
-  Ok(())
+  })
 }
 
 fn owner(

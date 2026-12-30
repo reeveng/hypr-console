@@ -292,7 +292,7 @@ pub fn read_with<S: Subcommand, W: AsRef<str>>(
     .try_fold(start, |read, word| reading.word(read, word.as_ref()));
   let outcome = walk.and_then(|read| match read.expecting {
     Expecting::ValueOf(spelling) => Err(Reason::MissingValue(spelling)),
-    Expecting::Anything | Expecting::OnlyOperands => reading.complete(read.line),
+    Expecting::Anything | Expecting::OnlyOperands => reading.check_required_operands(read.line),
   });
 
   outcome.map_err(|reason| ValidationError {
@@ -388,16 +388,16 @@ impl<S: Subcommand> Reading<'_, S> {
     }
   }
 
-  fn complete(&self, line: CommandLine<S>) -> Result<CommandLine<S>, Reason> {
+  fn check_required_operands(&self, line: CommandLine<S>) -> Result<CommandLine<S>, Reason> {
     match (self.subcommands.is_empty(), line.subcommand) {
       (false, None) => return Ok(line),
       (true, _) | (false, Some(_)) => {}
     }
 
-    self.complete_operands(line)
+    self.validate_operands(line)
   }
 
-  fn complete_operands(&self, line: CommandLine<S>) -> Result<CommandLine<S>, Reason> {
+  fn validate_operands(&self, line: CommandLine<S>) -> Result<CommandLine<S>, Reason> {
     match self.command.operands {
       Operands::Named(names) => {
         let missing: Vec<&'static str> =

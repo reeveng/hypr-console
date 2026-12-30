@@ -31,8 +31,8 @@ console-core-never.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-internal-programs.workspace = true
 console-manifest-migrations.workspace = true
-console-core-walking.workspace = true
 console-core-places.workspace = true
+console-core-state-machine.workspace = true
 console-core-time.workspace = true
 console-core-words.workspace = true
 console-waiting.workspace = true

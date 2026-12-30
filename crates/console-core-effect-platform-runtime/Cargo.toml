@@ -1,0 +1,13 @@
+[package]
+name = "console-core-effect-platform-runtime"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-effect-platform-logger = { path = "../console-core-effect-platform-logger" }
+console-core-effect-runtime = { path = "../console-core-effect-runtime" }
+
+[lints]
+workspace = true

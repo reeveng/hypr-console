@@ -70,14 +70,19 @@ impl Rule {
 
   pub fn matching(&self, identity: &Identity) -> Result<Option<&Placement>, Never> {
     Ok(
-      (self
-        .app_id
-        .as_ref()
-        .is_none_or(|app| app == &identity.app_id)
-        && self
-          .title
-          .as_ref()
-          .is_none_or(|title| title == &identity.title))
+      (matches!(
+        (
+          self
+            .app_id
+            .as_ref()
+            .is_none_or(|app| app == &identity.app_id),
+          self
+            .title
+            .as_ref()
+            .is_none_or(|title| title == &identity.title)
+        ),
+        (true, true)
+      ))
       .then_some(&self.apply),
     )
   }

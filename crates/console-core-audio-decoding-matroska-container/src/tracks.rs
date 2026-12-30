@@ -19,6 +19,34 @@ use crate::segment::{AudioElement, InfoElement, TrackElement};
 
 const NANOSECONDS: u32 = 1_000_000_000;
 
+pub struct AudioDescription<'a> {
+  pub codec_id: &'a str,
+  pub private: &'a [u8],
+  pub rate_hz: u32,
+  pub channels: u64,
+  pub bit_depth: Option<u64>,
+}
+
+/// Use the same codec, channel layout and private header rules for a film
+/// index and for a streaming audio source.
+pub fn matroska_parameters(
+  description: AudioDescription<'_>,
+) -> console_core_audio_decoding_interfaces::errors::Result<CodecParameters> {
+  let audio = AudioElement {
+    sample_rate_hz: description.rate_hz,
+    channels: description.channels,
+    bit_depth: description.bit_depth,
+  };
+  let Ok(codec) = codec_id_to_type(description.codec_id, description.bit_depth);
+  let Ok(mut parameters) = CodecParameters::new();
+  let private = match description.private {
+    [] => None,
+    bytes => Some(bytes),
+  };
+  describe_audio(&mut parameters, private, &audio, codec)?;
+  Ok(parameters)
+}
+
 pub(crate) fn time_base(info: &InfoElement) -> Result<TimeBase, DecodeError> {
   let scale = u32::try_from(info.timestamp_scale)
     .map_err(|_too_wide| DecodeError::Invalid(Invalid::TimestampScale))?;
@@ -73,11 +101,17 @@ fn build_track(
   time_base: TimeBase,
 ) -> Result<Track, DecodeError> {
   let id = track_id(&element)?;
-  let Ok(codec) = codec_id_to_type(&element);
+  let depth = element.audio.as_ref().and_then(|audio| audio.bit_depth);
+  let Ok(codec) = codec_id_to_type(&element.codec_id, depth);
   let Ok(mut parameters) = build_parameters(info, time_base);
 
   match &element.audio {
-    Some(audio) => describe_audio(&mut parameters, &element, audio, codec)?,
+    Some(audio) => describe_audio(
+      &mut parameters,
+      element.codec_private.as_deref(),
+      audio,
+      codec,
+    )?,
     None => {}
   }
 
@@ -127,7 +161,7 @@ fn sample_format(bit_depth: Option<u64>) -> Result<Option<SampleFormat>, Never> 
 
 fn describe_audio(
   parameters: &mut CodecParameters,
-  element: &TrackElement,
+  private: Option<&[u8]>,
   audio: &AudioElement,
   codec: Option<CodecType>,
 ) -> Result<(), DecodeError> {
@@ -152,12 +186,12 @@ fn describe_audio(
     None => {}
   }
 
-  describe_audio_with_channel_layout(parameters, element, codec, channel_layout)
+  describe_audio_with_channel_layout(parameters, private, codec, channel_layout)
 }
 
 fn describe_audio_with_channel_layout(
   parameters: &mut CodecParameters,
-  element: &TrackElement,
+  private: Option<&[u8]>,
   codec: Option<CodecType>,
   channel_layout: Option<Layout>,
 ) -> Result<(), DecodeError> {
@@ -169,19 +203,19 @@ fn describe_audio_with_channel_layout(
   }
 
   match codec {
-    Some(codec_2) => describe_codec(parameters, element, codec_2),
+    Some(codec_2) => describe_codec(parameters, private, codec_2),
     None => Ok(()),
   }
 }
 
 fn describe_codec(
   parameters: &mut CodecParameters,
-  element: &TrackElement,
+  private: Option<&[u8]>,
   codec: CodecType,
 ) -> Result<(), DecodeError> {
   let Ok(_configured_for_codec) = parameters.for_codec(codec);
 
-  match &element.codec_private {
+  match private {
     Some(private) => describe_codec_for_private(parameters, codec, private),
     None => Ok(()),
   }
@@ -190,12 +224,12 @@ fn describe_codec(
 fn describe_codec_for_private(
   parameters: &mut CodecParameters,
   codec: CodecType,
-  private: &std::boxed::Box<[u8]>,
+  private: &[u8],
 ) -> Result<(), DecodeError> {
   let extra = match codec {
     CODEC_TYPE_VORBIS => vorbis_extra_data(private)?,
     CODEC_TYPE_FLAC => flac_extra_data(private)?,
-    _ => private.clone(),
+    _ => Box::from(private),
   };
 
   let Ok(_configured_with_extra_data) = parameters.with_extra_data(extra);

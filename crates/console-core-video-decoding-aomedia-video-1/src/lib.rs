@@ -45,7 +45,7 @@ use crate::src::thread_task::rav1d_worker_task;
 use crate::src::thread_task::{
   DrainScan, FRAME_ERROR, advance_completed_frame, wait_for_frame_slot,
 };
-use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::{WithinLimits, WithinLimitsSubtract};
 #[cfg(feature = "unchecked")]
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_parallel_execution::{Worker, Workers};
@@ -106,13 +106,13 @@ fn get_num_threads(
   s: &Rav1dSettings,
   workers: &impl Workers,
 ) -> core::result::Result<NumThreads, console_core_never::Never> {
+  let Ok(available) = workers.parallelism();
+  // Packet parsing can overlap the task pool. A single task context runs
+  // inline, so two slots still leave no room for an independent pool.
+  let capacity = available.get().within_limits_subtract(1).max(1);
   let n_tc = match s.n_threads.cast_unsigned() {
-    0 => {
-      let Ok(available) = workers.parallelism();
-
-      available.get().min(256)
-    }
-    requested => requested,
+    0 => capacity.min(256),
+    requested => requested.min(capacity),
   };
 
   #[cfg(feature = "unchecked")]

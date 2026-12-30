@@ -33,6 +33,7 @@ fn moment(reading: Reading, busy: &[(&str, f64)]) -> Result<Moment, Never> {
     gpu: Some(3.0),
     percent: Some(80),
     power: console_resource_usage::Power::default(),
+    hardware: None,
     busy: busy
       .iter()
       .map(|(named, seconds)| ((*named).to_string(), *seconds))

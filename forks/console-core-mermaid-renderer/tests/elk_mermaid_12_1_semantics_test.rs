@@ -7,7 +7,6 @@
 //! 1fb7869866dd619168d840291c9c54b4f129758b.
 
 use console_core_iteration::reject::*;
-use base64::Engine as _;
 use merman_core::{MermaidEngine, ParseOptions};
 use merman_render::LayoutOptions;
 use merman_render::environment::RenderEnvironment;
@@ -144,8 +143,9 @@ fn render_with_environment(
         .descendants()
         .reject(|node| !node.has_tag_name("path") || node.attribute("data-edge") != Some("true"))
         .map(|node| {
-            let decoded = base64::engine::general_purpose::STANDARD
-                .decode(node.attribute("data-points").expect("paint path points"))
+            let decoded = console_core_bytes::base64::decode_canonical(
+                node.attribute("data-points").expect("paint path points").as_bytes(),
+            )
                 .expect("base64 points");
             let points: Vec<Value> = serde_json::from_slice(&decoded).expect("point JSON");
             Edge {

@@ -27,6 +27,15 @@ pub(super) enum Task {
   Clean,
 }
 
+impl Task {
+  fn delivery(words: String) -> Result<Self, Never> {
+    Ok(match words.len() {
+      0 => Self::Silence,
+      1.. => Self::Type(words),
+    })
+  }
+}
+
 effect_services! {
   Task {
     Self::Prepare => [FileSystem, Process, Network, Notifications, Console],
@@ -38,6 +47,18 @@ effect_services! {
 }
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = dictation driver"]
+#[doc = "Lifetime = 1 recording through cleanup"]
+#[doc = "Cost = 1 task per stage"]
+#[doc = "Failure = Clean temporary data after preparation or transcription failure"]
+#[doc = "Recovery = Prepare a fresh recording"]
+#[doc = "Late events = Only the pending stage accepts a response"]
+#[doc = "Authorize Initialize by dictation caller -> Prepare"]
+#[doc = "Authorize Cleaned by cleanup driver -> none"]
+#[doc = "Authorize Delivered by input driver -> Clean"]
+#[doc = "Authorize Failed by task driver -> Clean"]
+#[doc = "Authorize Ready by preparation driver -> Transcribe"]
+#[doc = "Authorize Text by transcriber -> Silence, Type"]
 impl SingleEffectMachine for Transcript {
   type Input = ();
   type State = Self;
@@ -55,10 +76,7 @@ impl SingleEffectMachine for Transcript {
     let (next, effect) = match (state, reply) {
       (Self::Preparing, Reply::Ready) => (Self::Transcribing, Some(Task::Transcribe)),
       (Self::Transcribing, Reply::Text(words)) => {
-        let deliver = match words.len() {
-          0 => Task::Silence,
-          1.. => Task::Type(words),
-        };
+        let Ok(deliver) = Task::delivery(words);
         (Self::Delivering, Some(deliver))
       }
       (Self::Preparing | Self::Transcribing, Reply::Failed)

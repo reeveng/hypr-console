@@ -1,6 +1,9 @@
 //! Run with `cargo kani -p console-kernel --lib --harness scheduling`.
 
 use super::*;
+use crate::events::{Backpressure, EffectCredits, Transitions};
+use continuation::{Core, Handoff, Phase, Wake};
+use dispatcher::{Dispatcher, Initial, Request};
 
 fn slot() -> RunSlot {
   let index: u32 = kani::any();
@@ -80,5 +83,65 @@ fn no_slot_runs_twice_before_a_waiting_slot_in_the_same_round() {
     if distance(start, previously_passed) > before {
       assert!(distance(scheduler.cursor, previously_passed) > after);
     }
+  }
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn a_two_task_switch_is_all_or_nothing() {
+  type Pair = Dispatcher<2>;
+  type Turns = Transitions<Pair, Handoff, 2>;
+  let initial = Initial {
+    cursor: RunSlot(0),
+    ready: RunnableSlots(3),
+  };
+  let core = Core(0);
+  let mut credits = EffectCredits(3);
+  let mut turns = Turns::initialize_multi::<Pair>(&initial, None, &mut credits).unwrap();
+  let Ok(_) = turns.next_effect();
+  let Ok(_) = turns.next_effect();
+  turns
+    .dispatch_multi::<Pair>(Request::Dispatch(core), &mut credits)
+    .unwrap();
+  let Ok(Some(Handoff::Start(owner))) = turns.next_effect() else {
+    panic!()
+  };
+
+  let Ok(&before) = turns.state();
+  let (request, release, phase) = if kani::any() {
+    (Request::Park(owner), Handoff::Leave(owner), Phase::Parked)
+  } else {
+    (Request::Yield(owner), Handoff::Requeue(owner), Phase::Ready)
+  };
+  let available: u32 = kani::any();
+  credits = EffectCredits(available);
+  let result = turns.dispatch_multi::<Pair>(request, &mut credits);
+  let Ok(&after) = turns.state();
+  let Ok(first) = turns.next_effect();
+  let Ok(second) = turns.next_effect();
+
+  if available < 2 {
+    assert!(matches!(result, Err(Backpressure::Credits)));
+    assert!(before == after);
+    assert!(first.is_none() && second.is_none());
+    assert_eq!(credits.0, available);
+  } else {
+    assert!(result.is_ok());
+    assert!(first == Some(release));
+    let Some(Handoff::Start(next)) = second else {
+      panic!()
+    };
+    let Ok(chosen) = next.slot();
+    let Ok(assigned) = next.core();
+    assert!(chosen == RunSlot(1) && assigned == core);
+    assert!(after.phase(RunSlot(0)).unwrap() == phase);
+    assert!(
+      after.phase(chosen).unwrap()
+        == Phase::Running {
+          core,
+          wake: Wake::Clear
+        }
+    );
+    assert_eq!(credits.0, available - 2);
   }
 }

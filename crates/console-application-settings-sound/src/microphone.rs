@@ -44,6 +44,15 @@ impl EffectDependencies for Work {
 
 struct Microphone<E>(core::marker::PhantomData<E>);
 
+#[doc = "Owner = Microphone control"]
+#[doc = "Lifetime = 1 microphone edit"]
+#[doc = "Cost = 1 level read and one write at most"]
+#[doc = "Failure = Provider errors finish the edit."]
+#[doc = "Recovery = A new adjustment reads the current level again."]
+#[doc = "Late events = Out-of-phase replies leave the edit unchanged."]
+#[doc = "Authorize Initialize by sound settings -> ReadLevel, Write"]
+#[doc = "Authorize Level by audio provider -> Write"]
+#[doc = "Authorize Written by audio provider -> none"]
 impl<E> SingleEffectMachine for Microphone<E> {
   type Input = Edit;
   type State = State<E>;

@@ -6,7 +6,7 @@
 //! and never a path, so no machine can name a file outside the directory it was
 //! handed.
 //!
-//! It is here rather than beside `Machine` because a machine is arithmetic and
+//! It is here rather than beside `MultiEffectMachine` because a machine is arithmetic and
 //! this is the disk; the actor is what saves, so the actor is what holds it.
 //!
 //! Absent and unreadable are two answers. A key nobody has set is `None`, which
@@ -87,12 +87,13 @@ impl KeyValueStore {
     move |files: &mut Files| {
       let at = self.at(key)?;
 
-      match filesystem::read(&at).run(files) {
+      match filesystem::read(&at)
+        .run(files)
+        .map_err(|fault| fault.kind())
+      {
         Ok(bytes) => Ok(Some(Bytes::from(bytes))),
-        Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
-          Ordering::Equal => Ok(None),
-          Ordering::Less | Ordering::Greater => Err(PlatformError::Get(at, fault.kind())),
-        },
+        Err(ErrorKind::NotFound) => Ok(None),
+        Err(kind) => Err(PlatformError::Get(at, kind)),
       }
     }
   }

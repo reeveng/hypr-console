@@ -9,10 +9,14 @@ use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp::Ordering;
 
+use console_core_computer_concepts::{BitMask, Membership};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 
 use crate::events::KeyEdge;
+
+mod reports;
+pub use reports::{KeyChange, KeyQueue};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Endpoint {
@@ -138,22 +142,7 @@ pub enum Shift {
   Clear,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Presence {
-  Present,
-  Clear,
-}
-
-impl From<bool> for Presence {
-  fn from(present: bool) -> Self {
-    match present {
-      true => Self::Present,
-      false => Self::Clear,
-    }
-  }
-}
-
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BootReport {
   modifiers: u8,
   keys: [u8; 6],
@@ -172,9 +161,14 @@ impl BootReport {
   ) -> Result<Option<Self>, Never> {
     let keys = [one, two, three, four, five, six];
 
-    let rollover = keys.iter().any(|key| (1..=3).contains(key));
+    for usage in keys {
+      match usage {
+        1..=3 => return Ok(None),
+        _ => {}
+      }
+    }
 
-    Ok((!rollover).then_some(Self { modifiers, keys }))
+    Ok(Some(Self { modifiers, keys }))
   }
 
   pub fn shifted(self) -> Result<Shift, Never> {
@@ -184,20 +178,19 @@ impl BootReport {
     })
   }
 
-  fn presence(self, usage: u8) -> Result<Presence, Never> {
-    let held = match usage {
-      0 => false,
+  fn presence(self, usage: u8) -> Result<Membership, Never> {
+    match usage {
+      0 => Ok(Membership::Excluded),
       0xe0..=0xe7 => {
-        self.modifiers & 1_u8.wrapping_shl(u32::from(usage.within_limits_subtract(0xe0))) != 0
+        let shift = u32::from(usage.within_limits_subtract(0xe0));
+        BitMask(self.modifiers).contains(BitMask(1_u8.wrapping_shl(shift)))
       }
-      _ => self.keys.contains(&usage),
-    };
-
-    Ok(Presence::from(held))
+      _ => Ok(Membership::from(self.keys.contains(&usage))),
+    }
   }
 
   pub fn edges(self, next: Self) -> Result<impl Iterator<Item = (u8, KeyEdge)>, Never> {
-    let mut earlier = [false; 256];
+    let mut earlier = [Membership::Excluded; 256];
     Ok(
       self
         .keys
@@ -208,9 +201,9 @@ impl BootReport {
           let Ok(position) = index(usage);
           let seen = earlier.get_mut(position)?;
 
-          match Presence::from(core::mem::replace(seen, true)) {
-            Presence::Present => return None,
-            Presence::Clear => {}
+          match core::mem::replace(seen, Membership::Included) {
+            Membership::Included => return None,
+            Membership::Excluded => {}
           }
 
           let Ok(edge) = self.change(next, usage);
@@ -224,9 +217,10 @@ impl BootReport {
     let Ok(after) = next.presence(usage);
 
     Ok(match (before, after) {
-      (Presence::Clear, Presence::Present) => Some((usage, KeyEdge::Press)),
-      (Presence::Present, Presence::Clear) => Some((usage, KeyEdge::Release)),
-      (Presence::Clear, Presence::Clear) | (Presence::Present, Presence::Present) => None,
+      (Membership::Excluded, Membership::Included) => Some((usage, KeyEdge::Press)),
+      (Membership::Included, Membership::Excluded) => Some((usage, KeyEdge::Release)),
+      (Membership::Excluded, Membership::Excluded)
+      | (Membership::Included, Membership::Included) => None,
     })
   }
 }

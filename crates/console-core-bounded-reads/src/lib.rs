@@ -23,6 +23,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
 
 const MAX_READ_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_PROBE_BYTES: u64 = MAX_READ_BYTES + 1;
 
 pub use console_core_state_machine::portable::Effect;
 
@@ -76,15 +77,28 @@ impl Line {
   ) -> Result<LinePart, ReadError> {
     let available = input.fill_buf().map_err(ReadError::Io)?;
 
-    match (available.is_empty(), self.bytes.is_empty(), self.ending) {
-      (true, true, _) => return Ok(LinePart::End),
-      (true, false, LineEnding::OptionalAtEof) => return Ok(LinePart::Complete),
-      (true, false, LineEnding::Required) => {
-        return Err(ReadError::Io(io::Error::from(io::ErrorKind::UnexpectedEof)));
+    match available {
+      [] => self.at_eof(),
+      [_, ..] => {
+        let (consumed, part) = self.append_fragment(available)?;
+        let Ok(stop) = index(consumed);
+        input.consume(stop);
+        Ok(part)
       }
-      (false, _, _) => {}
     }
+  }
 
+  fn at_eof(&self) -> Result<LinePart, ReadError> {
+    match (self.bytes.as_slice(), self.ending) {
+      ([], _) => Ok(LinePart::End),
+      ([_, ..], LineEnding::OptionalAtEof) => Ok(LinePart::Complete),
+      ([_, ..], LineEnding::Required) => {
+        Err(ReadError::Io(io::Error::from(io::ErrorKind::UnexpectedEof)))
+      }
+    }
+  }
+
+  fn append_fragment(&mut self, available: &[u8]) -> Result<(u64, LinePart), ReadError> {
     let Ok((incoming, part)) = Self::read_incoming(available);
     let Ok(total) = fixed_index(self.bytes.len());
     let too_long = ReadError::TooLong { limit: self.limit };
@@ -101,12 +115,12 @@ impl Line {
     let data = available.get(..stop).ok_or(too_long)?;
     self.bytes.extend_from_slice(data);
 
-    match part {
-      LinePart::Complete => input.consume(stop.within_limits_add(1)),
-      LinePart::Partial | LinePart::End => input.consume(stop),
-    }
+    let consumed = match part {
+      LinePart::Complete => incoming.within_limits_add(1),
+      LinePart::Partial | LinePart::End => incoming,
+    };
 
-    Ok(part)
+    Ok((consumed, part))
   }
 
   fn read_incoming(available: &[u8]) -> core::result::Result<(u64, LinePart), Never> {
@@ -289,17 +303,19 @@ pub fn payload<Reader: Read + ?Sized>(limit: u32) -> impl Effect<Bytes, ReadErro
 fn read_payload(reader: impl Read, limit: u32) -> Result<Bytes, ReadError> {
   let budget = u64::from(limit).min(MAX_READ_BYTES);
   let Ok(allowed) = fitted::<_, u32>(budget);
-  let mut bounded = reader.take(budget.within_limits_add(1));
+  let probe = u64::from(limit)
+    .checked_add(1)
+    .ok_or(ReadError::TooLong { limit: allowed })?;
+  let mut bounded = reader.take(probe.min(MAX_PROBE_BYTES));
   let mut buffer = Vec::new();
 
   bounded.read_to_end(&mut buffer).map_err(ReadError::Io)?;
 
-  match u32::try_from(buffer.len()) {
-    Ok(length) => match InputLength::from(length <= allowed) {
-      InputLength::WithinLimit => Ok(Bytes::from(buffer)),
-      InputLength::TooLong => Err(ReadError::TooLong { limit: allowed }),
-    },
-    Err(_too_wide) => Err(ReadError::TooLong { limit: allowed }),
+  let Ok(length) = fixed_index(buffer.len());
+
+  match InputLength::from(length <= budget) {
+    InputLength::WithinLimit => Ok(Bytes::from(buffer)),
+    InputLength::TooLong => Err(ReadError::TooLong { limit: allowed }),
   }
 }
 
@@ -413,7 +429,11 @@ mod tests {
   struct Failing;
 
   impl Read for Failing {
-    fn read(&mut self, _into: &mut [u8]) -> io::Result<console_core_application_programming_interface_compatibility::NativeSize> {
+    fn read(
+      &mut self,
+      _into: &mut [u8],
+    ) -> io::Result<console_core_application_programming_interface_compatibility::NativeSize>
+    {
       Err(io::Error::from(io::ErrorKind::PermissionDenied))
     }
   }

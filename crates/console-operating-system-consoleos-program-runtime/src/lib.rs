@@ -6,35 +6,19 @@
 extern crate alloc;
 
 use alloc::{string::String, vec::Vec};
-use console_core_checksums::sha256::Sha256;
-use console_core_never::Never;
-use console_core_state_machine::identity::{Context, Generation, Program};
-use console_kernel::files::{ContentHash, Digest, FileId, Files, Operation, Path};
-use console_kernel::programs::{Candidate, Fault, Session};
-use console_kernel::software::{Kind, Name, Object, Store, StorePath};
-use console_operating_system_consoleos_process_supervision::execute;
+use console_core_state_machine::{
+  identity::{Context, Generation, Program},
+  portable::Effect,
+};
+use console_operating_system_consoleos_file_versions::{FileId, Files, Operation, Path};
+use console_operating_system_consoleos_process_supervision::supervise;
+use console_operating_system_consoleos_programs::{Candidate, Execution, Fault, Session};
+use console_operating_system_consoleos_software::{Kind, Name, Object, Store, StorePath};
 
-#[derive(Clone)]
-pub struct Content;
-
-impl Digest for Content {
-  fn digest_parts<'a>(
-    &self,
-    parts: impl IntoIterator<Item = &'a [u8]>,
-  ) -> Result<ContentHash, Never> {
-    let mut hash = Sha256::default();
-
-    for part in parts {
-      let Ok(()) = hash.update(part);
-    }
-
-    let Ok(bytes) = hash.finalize();
-    Ok(ContentHash(bytes))
-  }
-}
+pub use console_operating_system_consoleos_file_versions::Content;
 
 pub struct Application {
-  session: Session<Content>,
+  session: Session<Content, Execution>,
   path: StorePath,
   program: Program,
 }
@@ -67,7 +51,7 @@ impl Application {
     let files = empty.apply(&[Operation::Create {
       file: settings,
       at: Path(String::from("settings")),
-      bytes: Vec::new(),
+      bytes: &[],
     }])?;
     let Ok(mut session) = Session::open(software, files);
     let generation = Generation(1);
@@ -79,36 +63,83 @@ impl Application {
       settings,
       kinds: &[],
     })?;
+    let Ok(execution) = session.into_execution();
     Ok(Self {
-      session,
+      session: execution,
       path,
       program,
     })
+  }
+
+  #[doc = "Defer launch until the admitted application is supplied by the caller."]
+  #[must_use = "run this effect against the admitted application to invoke it"]
+  pub fn invocation<Value, Failure>(
+    invoke: impl FnOnce(Context, &[u8]) -> Result<Value, Failure>,
+  ) -> impl Effect<Result<Value, Failure>, Fault, Self> {
+    move |app: &mut Self| supervise(app.program, &app.path, invoke).run(&mut app.session)
   }
 
   pub fn run<Value, Failure>(
     &mut self,
     invoke: impl FnOnce(Context, &[u8]) -> Result<Value, Failure>,
   ) -> Result<Result<Value, Failure>, Fault> {
-    execute(&mut self.session, self.program, &self.path, invoke)
+    Self::invocation(invoke).run(self)
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_never::Never;
+
+  #[test]
+  fn cancelled_and_refused_launches_consume_no_context() -> Result<(), Fault> {
+    assert!(matches!(
+      Application::admit(Program(1), "calc", Vec::new(), FileId([1; 16])),
+      Err(Fault::NotAProgram)
+    ));
+    let mut app = Application::admit(Program(1), "calc", alloc::vec![42], FileId([1; 16]))?;
+    let invoke = |context, _: &[u8]| Ok::<_, Never>(context);
+    drop(Application::invocation(invoke));
+    let refused = supervise(Program(2), &app.path, invoke).run(&mut app.session);
+    assert_eq!(refused, Err(Fault::UnknownProgram));
+    assert_eq!(
+      Application::invocation(invoke).run(&mut app),
+      Ok(Ok(Context(1)))
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn denied_executable_is_reaped_without_dispatch() -> Result<(), Fault> {
+    let mut app = Application::admit(Program(1), "calc", alloc::vec![42], FileId([1; 16]))?;
+    let mut denied = app.path.clone();
+    let other = Name::new(String::from("other"))?;
+    denied.name = other;
+    let result =
+      supervise(app.program, &denied, |context, _| Ok::<_, Never>(context)).run(&mut app.session);
+    assert_eq!(result, Err(Fault::Denied));
+    assert_eq!(app.session.join(Context(1)), Err(Fault::NotRunning));
+    assert_eq!(
+      app.run(|context, _| Ok::<_, Never>(context)),
+      Ok(Ok(Context(2)))
+    );
+    Ok(())
+  }
 
   #[test]
   fn a_failed_invocation_is_reaped_before_the_next_one() -> Result<(), Fault> {
     let mut app = Application::admit(Program(1), "calc", alloc::vec![42], FileId([1; 16]))?;
     let first = app.run(|context, _| Err::<(), _>(context))?;
+    assert_eq!(first, Err(Context(1)));
+    assert_eq!(app.session.join(Context(1)), Err(Fault::NotRunning));
     let second = app.run(|context, image| {
       assert_eq!(image, &[42]);
       Ok::<_, Never>(context)
     })?;
     let Ok(live) = second;
     assert_ne!(first, Err(live));
-    assert_eq!(app.session.generation_of(live), Err(Fault::NotRunning));
+    assert_eq!(app.session.join(live), Err(Fault::NotRunning));
     Ok(())
   }
 }

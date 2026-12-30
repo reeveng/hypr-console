@@ -381,15 +381,17 @@ impl crate::Tree {
 pub fn decompress_svgz(data: &[u8]) -> Result<Vec<u8>, Error> {
   const SVG_BYTES: u32 = 64 * 1024 * 1024;
 
-  let decoder = flate2::read::GzDecoder::new(data);
+  use console_core_deflate::{DeflateError, gzip};
 
-  console_core_bounded_reads::run(decoder, console_core_bounded_reads::bytes(SVG_BYTES)).map_err(
-    |fault| match fault {
-      console_core_bounded_reads::ReadError::TooLong { .. } => Error::SvgzLimitReached,
-      console_core_bounded_reads::ReadError::Io(_)
-      | console_core_bounded_reads::ReadError::NotUtf8(_) => Error::MalformedGZip,
-    },
-  )
+  gzip::decode_first(data, SVG_BYTES).map_err(|fault| match fault {
+    DeflateError::OutputLimitExceeded => Error::SvgzLimitReached,
+    DeflateError::Corrupt
+    | DeflateError::Truncated
+    | DeflateError::TooLarge
+    | DeflateError::Uncoded
+    | DeflateError::UnsupportedDictionary
+    | DeflateError::ChecksumMismatch => Error::MalformedGZip,
+  })
 }
 
 #[cfg_attr(

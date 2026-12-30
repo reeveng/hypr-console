@@ -184,23 +184,30 @@ fn place_notice<'a>(
       .find(|group| group.application == Some(app)),
     None => None,
   };
-  let Ok(limit) = index(MOST);
 
   match group {
     Some(existing) => existing.add(notice, placement),
-    None => {
-      match groups.len().cmp(&limit) {
-        std::cmp::Ordering::Less => groups.push(Group {
-          application: name,
-          count: 1,
-          active: VecDeque::from([notice]),
-        }),
-        std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
-      }
-
-      Ok(())
-    }
+    None => start_group(groups, name, notice),
   }
+}
+
+fn start_group<'a>(
+  groups: &mut Vec<Group<'a>>,
+  name: Option<&'a str>,
+  notice: &'a crate::serving::ActiveNotification,
+) -> Result<(), Never> {
+  let Ok(limit) = index(MOST);
+
+  match groups.len().cmp(&limit) {
+    std::cmp::Ordering::Less => groups.push(Group {
+      application: name,
+      count: 1,
+      active: VecDeque::from([notice]),
+    }),
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
+  }
+
+  Ok(())
 }
 
 impl<'a> Group<'a> {
@@ -944,18 +951,21 @@ mod tests {
       })
     );
 
-    use console_draw_surface::{KeyboardFocus, Keysym, layer_focus::Selection};
+    use console_draw_surface::{
+      KeyboardFocus,
+      layer_focus::{Command, Selection},
+    };
     let actions: Vec<_> = stack.touching.iter().map(|region| region.target).collect();
     let mut selected = Selection::Idle;
     let Ok(now) =
       console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let Ok(()) = selected.enter(&actions, now);
     let Ok(()) = selected.observe(KeyboardFocus::Here, now);
-    assert_eq!(selected.pressed(Keysym::Down, &actions), Ok(None));
-    assert_eq!(selected.pressed(Keysym::Return, &actions), Ok(found));
+    assert_eq!(selected.pressed(Command::Next, &actions), Ok(None));
+    assert_eq!(selected.pressed(Command::Activate, &actions), Ok(found));
     let Ok(()) = selected.keep(&[first_target]);
     assert_eq!(
-      selected.pressed(Keysym::Return, &[first_target]),
+      selected.pressed(Command::Activate, &[first_target]),
       Ok(Some(first_target))
     );
 

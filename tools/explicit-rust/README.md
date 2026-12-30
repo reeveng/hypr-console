@@ -57,8 +57,8 @@ checks both method calls and qualified references to the standard adapters.
    in fields or bindings (EXPLICIT110). Use exhaustive `match` on named
    variants for branching and put it in the initializer when a binding needs
    to handle separate cases.
-   For a foreign non-exhaustive enum, query the specific case you need, such
-   as `error.kind() == ErrorKind::NotFound`. Bind an infallible
+   For a foreign non-exhaustive enum, preserve the original value or use the
+   service's typed classification at the boundary. Bind an infallible
    `Result<T, Never>` with `let Ok(value) = compute();`. Put error propagation
    on its own statement, as in `let value = read()?;` (EXPLICIT001–008,
    016–017, 019, 023, 033, 038).
@@ -85,6 +85,59 @@ checks both method calls and qualified references to the standard adapters.
 5. Keep imported names consistent with their definitions. Qualify paths when
    names collide. If a collision requires an alias, use a local allow that
    names the conflict ([EXPLICIT106](#import-names)).
+
+### Translating between models
+
+Give each decision a name on the type that owns it. Separate three cases.
+
+1. **Several names for one kind.** Derive `Words` on a fieldless enum.
+   Use `#[schema(spoken, profile)]` to check both columns for duplicate
+   spellings at compile time. Decode the input once. Match the kind inside
+   a named operation such as
+   [KeyboardCommand::for_button](../../crates/console-input-keyboard-service/src/gamepad.rs).
+   Include the variants with no command. A new kind then requires an
+   explicit decision. [Button](../../crates/console-input-gamepad/src/vocabulary.rs)
+   owns both vocabularies and the order in which to try them.
+2. **Rows supplied at runtime.** Use
+   [first_by_key](../../crates/console-core-schema/src/selection.rs) when
+   declaration order decides precedence. Use `unique_by_key` when only one
+   match is valid. For work that needs a provider, `select_first` runs each
+   row's effect until it returns `Selection::Take(value)` or fails.
+   `Selection::Skip` continues. The caller receives the value or absence.
+3. **Decisions that depend on history.** Give the state machine the current
+   state and request. The keyboard maps a button to a command without
+   memory. Key repeat needs to remember which element started the repeat.
+
+Use the [schema guide](../../crates/console-core-schema/README.md#translating-between-representations)
+for checked translations, equality and ordering. Reserve ordering for a
+domain with meaningful order. Avoid deriving order just to find a key.
+
+### Text representations
+
+Keep the decoded value when passing data between operations. For example,
+keep a file selection as a `PathBuf`. Converting it with
+`path.to_str().map(str::to_owned)` makes a selected non-UTF-8 path look
+like an empty selection. Use a reversible encoding when storing a path as
+text, or return an explicit error if the format requires UTF-8.
+
+For a structured text format, give one [schema](../../crates/console-core-schema/README.md)
+the encoded form (`Encoded`) and the domain type (`Value`). Implement
+`read`, `check` and `write` with the format's parser and encoder. Test
+round trips with delimiters in field values and test malformed input.
+When both sides can carry a collection, pass the collection directly.
+
+[EXPLICIT142](explicit142_text_representation/src/lib.rs) warns about three
+patterns outside methods implementing `console_core_schema::Schema`.
+
+- Copying the result of `Path::to_str` or `OsStr::to_str` with `Option::map`.
+- Collecting `str::split` into a vector of strings or string slices, directly
+  or through one `map`, with a constant comma, semicolon, pipe or tab separator.
+- Matching two or more unguarded string literals to unit variants, directly
+  or inside `Some` or `Ok`. Use a checked vocabulary as described above.
+
+The rule checks local expressions. It cannot infer a format from arbitrary
+text or follow a conversion through helpers. For intentional text processing
+that matches a pattern, explain the grammar in a local `expect`.
 
 ### State machines and effects
 
@@ -124,8 +177,8 @@ method can suffice for a synchronous update (EXPLICIT048, 076).
   borrows its inputs or runs on a freestanding target. Supply the services
   when running the effect. The provider reports the outcome when called,
   and pure calculations can continue to return `Result` directly.
-- Use `run` or `Machine::transition` to assert the resulting state and effects
-  without real I/O. The [guide test](../../crates/console-core-state-machine/tests/the_guide.rs)
+- Use `run` or `MultiEffectMachine::transition` to assert the resulting state
+  and effects without real I/O. The [guide test](../../crates/console-core-state-machine/tests/the_guide.rs)
   exercises a request sequence with `run`. The
   [download refresh tests](../../crates/console-application-browser/src/download_refresh.rs)
   cover coalesced requests and a reply received after a queue failure.
@@ -278,9 +331,10 @@ mod cache;
 Each function must respect its own limit and every enclosing module limit.
 A trait method's limit also applies to every implementation checked by the
 lint, including implementations in other crates. A method cannot widen
-the trait's limit. The decision methods on `Machine` and `SingleEffectMachine`
-and the `EffectDependencies::services` declaration use no services. A handler
-may return a read action. The driver owns the call to the file provider.
+the trait's limit. The decision methods on `MultiEffectMachine` and
+`SingleEffectMachine` and the `EffectDependencies::services` declaration
+use no services. A handler may return a read action. The driver owns the
+call to the file provider.
 On a function, the line also exports the complete set of services callers
 must declare. Rust carries it in crate metadata even when the caller cannot
 inspect the body. See [LocalFiles::run](../../crates/console-operating-system-atomic-writes/src/lib.rs)
@@ -288,7 +342,7 @@ and [frames::tell](../../crates/console-panel-user-interface/src/frames.rs).
 To require explicit evidence for every call the lint visits, add this line
 to the function, trait method, implementation or module. For example, the
 [refresh machine](../../crates/console-core-state-machine/src/refresh.rs)
-inherits its empty service limit from `Machine`.
+inherits its empty service limit from `MultiEffectMachine`.
 
 ```rust
 #[doc = "Uses no services."]
@@ -415,9 +469,13 @@ same rules, so existing calls can be reported separately from newly added ones.
 
 `just unsafe-rust` checks the repository’s Rust sources with the compiler lexer.
 It covers source gated by features or target architecture as well as standalone
-packages, build scripts, benchmarks, and lint fixtures. The kernel crates
-`console-kernel` and `console-operating-system-unified-extensible-firmware-interface` are outside the inventory. CI checks the
-exception list against the base revision and rejects additions. After removing
+packages, build scripts, benchmarks, and lint fixtures. The kernel, UEFI
+provider and device and kernel lint fixtures have their own inventory in
+`tools/unsafe-rust-kernel-baseline.txt`. It includes inline assembly and
+volatile access, and records the contents of multiline unsafe blocks.
+Inspect it with `just unsafe-rust --inventory-kernel`. The initial snapshot
+records existing source. It does not certify that a human reviewed it.
+CI checks the exception lists against the base revision and rejects additions. After removing
 an exception, refresh the list with
 `just unsafe-rust --inventory > tools/unsafe-rust-baseline.txt`.
 The Linux Vulkan adapter has a separate inventory for its driver calls, memory
@@ -441,7 +499,7 @@ process, and login boundaries.
     EXPLICIT004  unwrap / expect / panic / todo / unimplemented / unreachable, plus assertions in fallible production functions
     EXPLICIT005  fallible values must be handled or propagated
     EXPLICIT006  Option is for `may not exist`, not for errors
-    EXPLICIT007  name boolean function results with enums, including inside Option and Result
+    EXPLICIT007  return named outcomes from functions and closures
     EXPLICIT008  no bool parameters
     EXPLICIT009  discarded #[must_use] values must be `let _ = …`
     EXPLICIT010  no implicit numeric coercion
@@ -453,7 +511,7 @@ process, and login boundaries.
     EXPLICIT016  no wildcard arm on a match over an enum, foreign ones included
     EXPLICIT017  `?` stands alone: the whole of a statement, never buried
     EXPLICIT018  an `allow` carries its reason, in the attribute
-    EXPLICIT019  no `if`, `&&`, `||`, match guards, boolean matches, or presence-only `Option` matches
+    EXPLICIT019  match current states exhaustively, without boolean queries, comparisons or guards
     EXPLICIT020  no comments; a `//!` head and a `// SAFETY:` are the two that stay
     EXPLICIT021  no waiting on the clock; ask for the thing, and keep asking
     EXPLICIT022  no settling on a number of seconds on the handheld; ask it
@@ -544,11 +602,39 @@ process, and login boundaries.
     EXPLICIT107  filesystem archive extraction needs a confined destination and expanded-output budgets
     EXPLICIT108  host operations go through the packages that own them
     EXPLICIT109  use the duration owned by console-core-time
-    EXPLICIT110  store operation outcomes as named states or typed results
+    EXPLICIT110  store named states and their data instead of boolean flags
     EXPLICIT111  a service missing from an effect declaration or outside a declared limit
     EXPLICIT112  a blocking destructor, a wait under a guard, or an unordered lock acquisition
     EXPLICIT113  cyclomatic complexity past six or parameters past five, including the receiver
     EXPLICIT114  use reject for exclusions and flat_map for optional results
+    EXPLICIT115  reject lossy arithmetic in accounting and generation changes
+    EXPLICIT116  carry operation identity into completions
+    EXPLICIT117  require authority at privileged boundaries
+    EXPLICIT118  keep raw device access in owning modules
+    EXPLICIT119  bound decoded output independently of compressed input
+    EXPLICIT120  record review of kernel unsafe operations
+    EXPLICIT121  declare and check machine transition contracts
+    EXPLICIT122  identify candidates for explicit state machines
+    EXPLICIT123  name monotonic instants through their clock
+    EXPLICIT124  use iterate for open-ended steps driven by repeated unit
+    EXPLICIT125  use workspace worker budgets, supervised scoped joins and lock recovery
+    EXPLICIT126  use workspace saturation and elapsed-time operations
+    EXPLICIT127  resolve user directories through console-core-places
+    EXPLICIT128  distinguish a complete bounded read from a prefix
+    EXPLICIT129  parse finite f64 input through FiniteF64
+    EXPLICIT130  preserve grapheme clusters when shortening text
+    EXPLICIT131  decode hexadecimal bytes through console-core-bytes
+    EXPLICIT132  encode paths before formatting file URLs
+    EXPLICIT133  prefer workspace implementations of external library capabilities
+    EXPLICIT134  resolve the current executable through the program provider
+    EXPLICIT135  use shared URL decoders and POSIX word quoting
+    EXPLICIT136  derive enum spellings from the variants
+    EXPLICIT137  use Ring for circular list navigation
+    EXPLICIT138  use the shared percent and text decoders
+    EXPLICIT139  use Query for case-insensitive substring searches
+    EXPLICIT140  use fitted when clamping to an integer maximum
+    EXPLICIT141  name checked index and offset conversions
+    EXPLICIT142  keep structured text conversions in their schema
 
 EXPLICIT113 holds a function to Orbit's blocking scores: cyclomatic
 complexity at six, and five parameters with the receiver among them.
@@ -558,11 +644,10 @@ keep their own scores, and a closure counts toward the function that wrote
 it. EXPLICIT075 still holds nesting and eight parameters, and EXPLICIT050
 still holds a body to a screen.
 
-EXPLICIT110 checks boolean fields and bindings named for operation outcomes,
-including atomic flags. It also checks bindings, assignments, and struct
-initializers that store the result of `Result::is_ok`, `Result::is_err`, or
-`ExitStatus::success`. Branch on the outcome directly or keep it in a result
-or state that carries its data. EXPLICIT007 covers boolean function returns.
+EXPLICIT110 checks the types of fields, bindings and constants regardless
+of their names. It includes atomic flags, tuples, arrays and common containers.
+Keep the current state and its data together. EXPLICIT007 checks function
+and closure results, including nested boolean payloads.
 
 ### Host operation ownership
 
@@ -596,12 +681,203 @@ Run the ownership check for one package with the existing merge audit.
 just explicit-gate --package PACKAGE --rules explicit108_owned_host_operations --selected-rules-only
 ```
 
+Preview provider substitutions with the batch fixer. Add `--apply` to run
+the checked migration.
+
+```sh
+just explicit-batch fix --package PACKAGE --rules explicit108_owned_host_operations
+```
+
+The rule resolves aliases before matching calls. For `Instant::now()` it
+looks for a borrowed `MonotonicClock` parameter with the same instant type
+and runs `monotonic_time()` against that clock. The observation changes
+while the type of the stored instant stays the same. Executables with
+`console-waiting` can also use `SystemMonotonicClock` for direct reads and
+elapsed time. Wall-clock reads need a separate decision.
+
+Metadata, link, canonicalization and read-only open calls can use a mutable
+`FileSystem` parameter or the executable's `LocalFiles` provider. Path
+methods borrow the original path. On an open file, `metadata()`, `sync_all()`,
+`set_len()`, `set_modified()` and `set_permissions()` use `run_shared` with that
+file. Setter arguments must be simple values so evaluation order is preserved.
+Directory iteration requires review
+because the provider returns its own directory entry type.
+Ambiguous or possibly shadowed parameters, missing providers and operations
+that need a new policy such as a byte limit still require review.
+
 ### Duration ownership
 
 EXPLICIT109 rejects imports, re-exports, and paths that name the standard
 library's duration. Store and exchange spans as `console_core_time::Duration`.
 The alias works directly with standard-library and foreign APIs. State,
 requests, and effects carry durations, and drivers supply clock observations.
+
+The batch fixer can replace direct paths such as `std::time::Duration` and
+`core::time::Duration` when the crate already has access to the workspace
+alias. It preserves visibility, local names and conditional attributes on
+simple grouped imports such as `use std::time::{Duration, Instant};`.
+Nested groups, comments inside a group and wildcard imports require review.
+To preview both time rules together, run
+
+```sh
+just explicit-batch fix --package PACKAGE --rules explicit108_owned_host_operations,explicit109_owned_duration
+```
+
+### Choosing workspace implementations
+
+EXPLICIT123–135 start at `Warn`. The merge audit includes their findings.
+The API checks use resolved Rust definitions so an import alias keeps the
+same policy and an unrelated method with the same name stays usable.
+
+| Rule | What it checks | What to use |
+| --- | --- | --- |
+| [EXPLICIT123](explicit123_owned_instant/src/lib.rs) | Imports, re-exports and paths naming `std::time::Instant` | `C::Instant` where `C: console_core_time::MonotonicClock`. Hosted drivers can use `console_waiting::clock::Instant` with the `std` feature. EXPLICIT108 checks the clock read itself. |
+| [EXPLICIT124](explicit124_owned_iteration/src/lib.rs) | A `for`, fold, search, scan or for-each driven directly by `repeat(())` or `repeat_with` yielding unit | Use `console_core_iteration::iterate` with `Step::Again` and `Step::Halt`. Carry the deadline, budget or shutdown condition in the state. For deferred steps use `console_core_effect_iteration::iterate_effect`. Bounded iterators such as `repeat_n` and `take` stay usable. |
+| [EXPLICIT125](explicit125_owned_concurrency/src/lib.rs) | `thread::available_parallelism` and `ScopedJoinHandle::join` | Request `console_operating_system_processor_budget::worker_limit` or use the supplied executor's `Workers::parallelism`. Pass the limit through `Cores::limited` to `console_concurrency::map`. Use `console_program_lifetime::threads::join_scoped` for supervised joins. |
+| EXPLICIT125 | `PoisonError::into_inner` | Only when protected state remains valid after an interrupted update, pass the lock result to `console_core_synchronization::nonpoison::unpoison` or `try_guard`. Keep failure handling explicit when recovery requires validation or repair. |
+| [EXPLICIT126](explicit126_owned_arithmetic/src/lib.rs) | Standard integer and duration saturation with a matching workspace operation, and `Instant::duration_since` or `saturating_duration_since` | Use the [workspace arithmetic traits](#writing-explicit-rust) and `ElapsedTime::time_since_or_zero`. Use checked operations when overflow or reversed observations indicate failure. The rule leaves checked time differences and fallible `SystemTime` comparisons alone. |
+
+The batch fixer replaces direct `std::time::Instant` paths and simple grouped
+imports when the hosted alias is available. It keeps aliases and visibility.
+Nested imports and the choice of a generic clock require review. Preview
+all three time and host operation rules together with
+
+```sh
+just explicit-batch fix --package PACKAGE --rules explicit108_owned_host_operations,explicit109_owned_duration,explicit123_owned_instant --selected-rules-only
+```
+
+### Recognizing a shared implementation
+
+[EXPLICIT133](explicit133_prefer_workspace_crates/src/lib.rs) maps external
+crate names to the workspace APIs that cover their common uses. It checks
+imports, re-exports, paths starting at an external crate and macro calls.
+The implementing crate can use its own backend. The check covers Rust code
+and does not inspect unused Cargo dependencies.
+
+The mapping covers byte encodings, checksums, compression, archives, XML,
+CSS, images, vector paths, QR codes, fonts, text shaping, audio, Unicode,
+logging, tracing, identifiers, fixed-capacity vectors, perfect hashes,
+command-line parsing, shell quoting, configuration files, temporary directories,
+directory traversal, user locations, hardware addresses, URL decoding and
+parallel work.
+
+For a new entry, check the workspace API's supported formats, features and
+error behavior. Where a caller needs a capability the owner lacks, explain that
+requirement at the use site. A warning identifies an overlap and leaves
+the decision to change behavior to the caller.
+
+The other rules catch code that implements a similar operation directly.
+
+| Rule | What to review | Workspace API |
+| --- | --- | --- |
+| [EXPLICIT127](explicit127_owned_locations/src/lib.rs) | Joining or pushing a known XDG location onto a variable or field named for the home directory, such as `home.join(".config/app")` | Use `console_core_places::Base` or `Folder`. Choose `user()` for the configured location or `under(home)` for a supplied home. |
+| [EXPLICIT128](explicit128_owned_bounded_reads/src/lib.rs) | Reading a `std::io::Take` to EOF can silently return a prefix. EXPLICIT087 already covers unbounded reads. | Run `console_core_bounded_reads::bytes` or `text` on the original reader when excess input must produce `ReadError::TooLong`. Keep intentional prefix and frame reads bounded. |
+| [EXPLICIT129](explicit129_finite_float_input/src/lib.rs) | Parsing an `f64` can accept NaN or infinity, even from a decimal exponent | Parse `console_core_finite_numbers::FiniteF64` and handle `ParseError`. |
+| [EXPLICIT130](explicit130_grapheme_truncation/src/lib.rs) | Collecting `chars().take(n)` or `chars().skip(n)` into a string can split a visible character | Use `console_core_text_boundaries::UnicodeSegmentation` with `ClusterKind::Extended` for display text. A protocol may specify a scalar count instead. |
+| [EXPLICIT131](explicit131_owned_hex_bytes/src/lib.rs) | `u8::from_str_radix(text, 16)` accepts variable-width numbers | For byte pairs use `console_core_bytes::hex::decode_pair`. For a sequence use `hex::decode` with the `alloc` feature. |
+| [EXPLICIT132](explicit132_file_url_format/src/lib.rs) | A format placeholder immediately after `file://` or `file:///` | Pass the path to `console_core_file_uniform_resource_locators::url` before interpolating the full URL. |
+| [EXPLICIT134](explicit134_owned_program_lookup/src/lib.rs) | `std::env::current_exe` calls, references and public aliases | Use `console_core_internal_programs::current_command`, `beside_this_program` or the supplied `InternalPrograms::current_executable`. |
+| [EXPLICIT135](explicit135_owned_escaping/src/lib.rs) | Removing a file or data URL scheme by hand, or replacing apostrophes with a POSIX quote escape | Use `console_core_file_uniform_resource_locators::path` after validating the authority, `console_core_uniform_resource_locators::DataUrl::process` or `console_core_shells::quote_word` as appropriate. |
+| [EXPLICIT136](explicit136_derive_words/src/lib.rs) | An inherent method matches each unit variant of `self` to a string literal and returns `Result<&'static str, Never>` | Derive `console_core_words::Words` and put each spelling on its variant, such as `#[words(name = "open")]`. Check visibility and existing names such as `from_name` and `VARIANTS`. |
+| [EXPLICIT137](explicit137_owned_walking/src/lib.rs) | Stepping around a slice or vector, or selecting from it by taking a remainder against its length | For positions and lengths that fit `u32`, handle the empty case at `console_core_walking::Ring::of` and use `step` or `at`. |
+| [EXPLICIT138](explicit138_owned_decoding/src/lib.rs) | Replacing a percent escape with its ASCII equivalent, or collecting copied bytes into a string via `char::from` | Use `console_core_percent_decoding::decoded` for one complete pass or `escaped_byte` for selective decoding. For unlabelled text use `console_core_text_encodings::decode` or `decode_file`. Keep strict Latin-1 where required. |
+| [EXPLICIT139](explicit139_owned_search/src/lib.rs) | Searching a freshly lowercased string with `contains` and a string pattern | Prepare `console_core_search::Query` once. Use `matches_text` for each incoming name or `matches` with cached `Term` values. Both sides are lowercased. |
+| [EXPLICIT140](explicit140_fitted_conversion/src/lib.rs) | Matching an unsigned integer conversion to return its value on success and the fixed-width target's maximum on failure | Use `console_core_number_conversion::fitted`. A negative input would clamp at the lower end, so the rule skips signed inputs. |
+| [EXPLICIT141](explicit141_checked_positions/src/lib.rs) | Converting primitive integers to `usize` or `isize` using `TryFrom` or `TryInto` | Use `console_core_number_conversion::checked_index` or `checked_offset`. These preserve the conversion error for the caller. |
+| [EXPLICIT142](explicit142_text_representation/src/lib.rs) | Copying paths into optional text, splitting lists of text fields or decoding enum spellings | Keep the typed value and use [a schema at the boundary](#text-representations). |
+
+## Security across transitions
+
+Give each operation one owner. Before committing a transition, validate the
+initiator and operation identity, check every charge, and decide which effects
+the new state permits. Move a reservation out of the pending state on settlement.
+Only the transition that acquired it may refund it. Cancel and restart retire
+the identity even when the underlying work continues. Carry a deadline when
+waiting for an external event. Limit the work and output of each attempt and
+include retries in the total budget.
+
+EXPLICIT121 reads documentation on implementations of
+`SingleEffectMachine` and `MultiEffectMachine`. Give the guarantees shared by
+every transition once, then list each initiator and its allowed effects.
+The [connection machine](../../crates/console-network-service/src/admission/connection.rs)
+and [storage channel](../../crates/console-operating-system-consoleos-interprocess-communication/src/storage.rs)
+are working examples. For a machine with two requests, a contract could read
+
+```rust,ignore
+/// Owner = one session owns the slot and the reserved buffer
+/// Lifetime = 2 seconds including retries, enforced by the driver
+/// Cost = 4096 bytes of decoded output per operation
+/// Failure = revoke the ticket and release the buffer
+/// Recovery = start empty with a fresh session identity
+/// Late events = discard a reply if its ticket cannot take the slot
+/// Authorize Initialize by supervisor -> none
+/// Authorize Begin by session holder -> Start
+/// Authorize Completed by matching worker -> Publish, Release
+impl SingleEffectMachine for Decode { /* ... */ }
+```
+
+Lifetime and cost start with a positive integer and unit. State whether a bound
+applies to the synchronous turn or to the whole job. A bounded turn alone
+cannot enforce a deadline on a worker. For enum types, every request and
+effect variant must be covered. Use the type name for a struct, or `Request`
+and `Effect` for generic associated types. Use `none` for an empty effect
+set. When sharing an effect enum, list variants the machine must never
+emit in a separate line such as `/// Forbid Stop, Restart`. A forbidden
+effect cannot also appear in an authorization. The check compares direct
+effect constructors in initialization and
+simple request match arms with these declarations. Helpers, forwarded effects
+and data-dependent authorization require tests. EXPLICIT111 checks service use.
+
+EXPLICIT118 defaults to deny. The other new checks warn during migration.
+The merge audit can compare findings with a base revision. These checks cover
+specific Rust patterns and cannot prove that the declared policies hold.
+
+| Rule | What the compiler checks |
+| --- | --- |
+| 115 | Saturating, wrapping, atomic add/subtract and workspace clamping calls in named accounting or generation contexts. Use checked arithmetic and reject excess before mutation. Modular ring indices remain valid outside accounting. |
+| 116 | Named completion events and handlers need an identity field, typed payload or used identity parameter. Use `Tagged` and take the matching slot once. A field name alone does not establish that the comparison ran. |
+| 117 | Resolved privilege-changing APIs, privileged entry points and functions marked `/// Requires authority.` need an opaque authority parameter. For raw system calls put the grant on the containing adapter. Public aliases are checked too. Keep issuance private and validate caller, service instance and scope at use. |
+| 118 | Resolved volatile operations, device controls, kernel frame mapping, block queue operations and x86 port instructions must stay in the designated adapters. Public re-exports of raw operations are rejected. |
+| 119 | DEFLATE, zlib, gzip, ZIP and LZW budgets must have a finite constant ceiling. Integer maxima, uncapped decoder reads and known whole-input decompression APIs are flagged. Limit the decoded stream before collecting it. |
+| 120 | Kernel and firmware unsafe blocks, declarations and global assembly need a contiguous review comment above the site. Keep the separate EXPLICIT012 safety explanation. |
+| 122 | Optional worker handles and combinations of lifecycle fields suggest a conversion. Structs used as machine state are skipped. Review each finding, including whether a unique reply channel already scopes one attempt. |
+
+For EXPLICIT120, record the actual invariant in each field. For example
+
+```rust,ignore
+// SAFETY REVIEW: owner=display | bounds=one pixel | lifetime=mapped frame | synchronization=exclusive writer
+// SAFETY: the live frame lends one aligned pixel until the store returns.
+unsafe { pixel.write_volatile(color) }
+```
+
+Use the [supervised route tests](../../crates/console-kernel/tests/the_supervised_route.rs)
+to exercise service loss with equal request numbers on independent routes.
+Test cancellation, double delivery, overflow and failed cleanup separately.
+Process and device isolation still require separate address spaces, restricted
+handles, and device mappings that the supervisor can revoke. A lint cannot
+contain a decoder crash or stop a device from writing to memory.
+
+To find migration candidates in one package, run
+
+```sh
+just explicit-gate --package PACKAGE --rules explicit122_implicit_state_machine --selected-rules-only
+```
+
+### Where to start converting lifecycles
+
+These are source review candidates. A single optional worker can also be a
+valid way to implement a consuming join in `Drop`. Check the transitions
+before deciding whether a separate machine would add a guarantee.
+
+| Candidate | Decision to bring under one owner | Test to keep |
+| --- | --- | --- |
+| [Media viewer film](../../crates/console-application-media-viewer/src/film.rs) | `Film` stores the cancellation sender, picture worker, sound and observed end separately. Model failed startup, playback, worker loss and stopping. Give the running state the handles it must release. | A failed picture worker start stops audio. A worker disconnect followed by stop joins and releases resources once. |
+| [Browser session writer](../../crates/console-application-browser/src/session_writer.rs) | `SessionWriter` and `Offered` represent no checkpoint, pending write and published checkpoint with nested options. Give retry and shutdown explicit outcomes. Preserve the fresh reply channel per write. | Supersede a failed write, then close. Only the newest accepted checkpoint can become current. |
+| [Spare panel connection](../../crates/console-panel-service/src/connection.rs) | `Spare` manages a queued preparation, a reply receiver and a connection separately. Make empty, preparing, ready and disconnected outcomes explicit. | A full queue preserves the accepted reply channel. Disconnection retires it without publishing stale frames. |
+
+The [overview workspace refresh](../../crates/console-overview/src/bin/console-overview/workspaces.rs)
+already cancels publication by dropping the previous receiver. Its late-reply
+test is a reason to preserve that ownership model when reviewing a finding.
 
 ## Security checks from CVE patterns
 
@@ -890,35 +1166,29 @@ Check for an existing machine first. For example, `refresh::Refresh` owns
 coalescing and outstanding reads. A polling policy can use its activity
 without keeping another flag for whether a worker is busy.
 
-If a boolean API is the only source of a domain decision, convert it once at
-that boundary and expose the named outcome to callers.
+Ask the owner for its current state. A query like `is_ready()` loses the
+difference between waiting and failure. Adding a new state should require
+each caller to decide what to do with it.
 
 ```rust
-enum Access {
-  Granted,
-  Denied,
+enum Download {
+  Pending,
+  Ready(Vec<u8>),
+  Failed(std::io::Error),
 }
 
-impl From<bool> for Access {
-  fn from(allowed: bool) -> Self {
-    match allowed {
-      true => Self::Granted,
-      false => Self::Denied,
-    }
-  }
-}
-
-let label = match Access::from(policy.allows(request)) {
-  Access::Granted => "allowed",
-  Access::Denied => "forbidden",
+let label = match download.state() {
+  Download::Pending => "downloading",
+  Download::Ready(_) => "open",
+  Download::Failed(_) => "retry",
 };
 ```
 
 Match an `Option` directly to extract or inspect its payload. If a caller
 only needs a default or an error, use the operation on `Option` that supplies
 it. For a presence decision with domain meaning, return that outcome from
-the owner. EXPLICIT019 flags a private boolean conversion used once in a
-match that only renames the two outcomes as variants of another enum.
+the owner. EXPLICIT019 rejects boolean matches even inside `From<bool>`.
+Wrapping a predicate in an enum cannot recover the states it discarded.
 
 ### Applying automatic fixes
 
@@ -932,12 +1202,9 @@ EXPLICIT019 rewrites. The recipe accepts Cargo flags, including
 Supported `if let` patterns match `Option`, `Result`, and local enum variants
 directly. The fixer can name the remaining cases in nested variants and tuples.
 Slice emptiness can match `[]` and `[_, ..]`. Supported integer and character
-comparisons can match a literal directly, including in const functions, or
-use `Ordering` at runtime.
-Use a domain enum for a decision that comes from a boolean API. A standard
-`From<bool>` implementation can map `true` and `false` directly to two
-distinct unit variants. Match the resulting enum in the caller.
-Opaque predicates require a domain enum. Guards and branches with uncertain
+comparisons can match a literal directly, including in const functions.
+Other comparisons need a human to name the decision.
+Return a domain enum where the facts are available. Guards and branches with uncertain
 drop scopes or conditional types can require manual edits.
 
 Run `just explicit-rust fix-all` to apply Dylint's machine-applicable
@@ -948,9 +1215,10 @@ available fixes. The final report includes findings that still need review.
 The command succeeds when the automatic queue is empty.
 The recipe uses the reviewed domain enum mappings for Type 1 token
 classification, AV1 rectangular transform scaling, superblock size, ADST row
-order, and the DC shortcut. A fix that converts a boolean to a configured
-enum requires an existing `From<bool>` implementation with the configured
-mapping. Set `DYLINT_TOML` or supply a root `dylint.toml` to choose a different
+order, and the DC shortcut. EXPLICIT007 can replace literal match results
+and the matching patterns at all direct callers. EXPLICIT008 can propagate
+variants through a reviewed family. Both leave computed flags for manual
+review. Set `DYLINT_TOML` or supply a root `dylint.toml` to choose a different
 configuration.
 Use `--package PACKAGE` to focus the edits or `--exclude PACKAGE` when a
 package's native prerequisites are unavailable.
@@ -1446,10 +1714,33 @@ used to be a comment above the attribute is now
 excuses. `expect` is held to the same sentence; `warn` and `deny` hide
 nothing and have nothing to explain.
 
-**019** denies `if`, `if let`, match guards and both short-circuit operators.
+**019** requires an exhaustive `match` on named outcomes. When a decision
+depends on past requests, make it in the
+[state machine that owns the lifecycle](#state-machines-and-effects).
+
+The rule denies `if`, `if let`, match guards and both short-circuit operators.
+It also denies comparison operators, boolean-returning calls and direct
+`matches!` queries. In a match on a tuple of enums, name the variants of
+each state and event. A wildcard would decide how to handle future events.
 In `a && b`, a false `a` skips `b`. In `a || b`, a true `a` skips `b`.
-The rule covers pure predicates too, including expressions passed to macros.
-Operators generated by macros are exempt.
+It checks boolean patterns inside tuples and enum payloads, local macro
+bodies and guards written in macro arguments such as `matches!(x, P if c)`.
+Compiler desugarings and branches supplied by external macros are exempt.
+
+The rule also denies `bool::then`, `bool::then_some`, `bool::ok_or` and
+`bool::ok_or_else`, including qualified references. Turning a predicate into
+an `Option` or `Result` still leaves the decision unnamed. A two-arm match
+on `Ordering` has the same problem. EXPLICIT019 also checks for repeated
+arm bodies in a three-arm match, including two arms that both return
+`None`. Keep three-way matches when the three orderings each have a meaning.
+For key lookup and vocabulary conversion, see
+[Translating between models](#translating-between-models).
+
+For example, the [folder view](../../crates/console-operating-system-consoleos/src/filesystem/folders.rs)
+requires separate roots. An edit through a shared root would change both
+listings. The [Distinct machine](../../crates/console-core-state-machine/src/distinct.rs)
+starts with the home root and supplies a second root only when the work
+identity changes. The view uses that second root or rejects the layout.
 
 Use a range or a pattern when the data already describes the cases. For
 independent facts, match on a tuple of named variants. When one outcome
@@ -1457,8 +1748,6 @@ authorizes work, keep that work in its arm. For example, in
 `inside_root && walked.insert(path)`, only the `BeneathRoot` arm should
 record the visit. Keep `OutsideRoot` distinct from an already visited path.
 Replacing the operators with `&` or `|` would evaluate both operands.
-When the decision depends on earlier requests, use the
-[state machine that owns the lifecycle](#state-machines-and-effects).
 
 For boolean and presence-only `Option` matches, see
 [Converting booleans to named outcomes](#converting-booleans-to-named-outcomes).
@@ -1551,7 +1840,7 @@ Every allow in the tree is one of these, and each carries its reason:
     else, because the rule is the only one in the suite whose exception is a
     whole category rather than an accident. Each is a site where a duration is
     what was asked for: `console_waiting::between`, which is the gap a poll is
-    built out of; `console-core-reconnect` and the retries that share its
+    built out of; `console-core-effect-reconnect` and the retries that share its
     shape; the press, the tap and the hold, where a compositor is being told
     how long a person's finger was down; the coalescing windows, where the
     thing being waited for is a burst of events stopping; the cadences a
@@ -1971,11 +2260,9 @@ nothing to hold. `console_program_lifetime::threads::let_go` is that second case
 said out loud: it takes the handle, takes only a thread that answers nothing,
 and drops it. The same drop, with a word on it.
 
-One site keeps the rule allowed and is the reason the allow test reads the way
-it does. `console_core_reconnect::keep` *is* the thread -- the crate is a
-subscription made again for as long as someone wants one -- so the harm the
-rule names, that nothing says how long this runs, is absent at the one site
-where the function's own name says it.
+The portable `console_core_effect::reconnect::reconnect` effect runs on the
+caller's worker. The subscriber owns the worker and supplies its stop signal
+to both the attempt and the wait.
 
 **036 is `architecture008`, and it turns a scan into a question.** A program
 this desktop runs and did not write has been a variant of

@@ -11,13 +11,14 @@
 //! next deadline, and `poll` reports a hold while the pointer is still down.
 //! Releasing at or after the deadline reports a hold that has yet to be
 //! reported.
+//! Leaving the radius and reporting a hold both rule out another tap or hold.
 
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
 use core::cmp::Ordering;
 
 use super::PointerEvent;
-use console_core_state_machine::Never;
+use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Swipe {
@@ -47,23 +48,37 @@ pub fn swipe(
     Some(Ordering::Greater) => (across, [Swipe::Left, Swipe::Right]),
     Some(Ordering::Equal) | None => return Ok(None),
   };
-  let [negative, positive] = direction;
-  let minimum = match threshold {
-    SwipeThreshold::AtLeast(minimum) | SwipeThreshold::MoreThan(minimum) => minimum,
-  };
 
-  Ok(match (distance.abs().partial_cmp(&minimum), threshold) {
-    (Some(Ordering::Greater), _) | (Some(Ordering::Equal), SwipeThreshold::AtLeast(_)) => {
-      match distance.partial_cmp(&0.0) {
-        Some(Ordering::Less) => Some(negative),
-        Some(Ordering::Greater) => Some(positive),
-        Some(Ordering::Equal) | None => None,
-      }
-    }
-    (Some(Ordering::Equal), SwipeThreshold::MoreThan(_)) | (Some(Ordering::Less) | None, _) => {
-      None
-    }
-  })
+  threshold.direction(LogicalPixels(distance), direction)
+}
+
+struct LogicalPixels<Number = f64>(Number);
+
+impl SwipeThreshold {
+  fn direction(
+    self,
+    LogicalPixels(distance): LogicalPixels,
+    [negative, positive]: [Swipe; 2],
+  ) -> Result<Option<Swipe>, Never> {
+    let direction = match distance.partial_cmp(&0.0) {
+      Some(Ordering::Less) => negative,
+      Some(Ordering::Greater) => positive,
+      Some(Ordering::Equal) | None => return Ok(None),
+    };
+
+    let minimum = match self {
+      Self::AtLeast(value) | Self::MoreThan(value) => value,
+    };
+
+    Ok(match distance.abs().partial_cmp(&minimum) {
+      Some(Ordering::Greater) => Some(direction),
+      Some(Ordering::Equal) => match self {
+        Self::AtLeast(_) => Some(direction),
+        Self::MoreThan(_) => None,
+      },
+      Some(Ordering::Less) | None => None,
+    })
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,24 +105,29 @@ pub fn travel(
   let down = (at.1 - from.1).abs();
 
   let scale = across.max(down).max(radius);
-  Ok(match scale.partial_cmp(&0.0) {
+
+  let comparison = match scale.partial_cmp(&0.0) {
     Some(Ordering::Greater) => {
       let x = across / scale;
       let y = down / scale;
       let limit = radius / scale;
-
-      match (x * x + y * y).partial_cmp(&(limit * limit)) {
-        Some(Ordering::Less | Ordering::Equal) => Travel::Within,
-        Some(Ordering::Greater) => Travel::Outside,
-        None => Travel::Unknown,
-      }
+      (x * x + y * y).partial_cmp(&(limit * limit))
     }
-    Some(Ordering::Equal) => match (across + down).partial_cmp(&radius) {
-      Some(Ordering::Equal) => Travel::Within,
-      Some(Ordering::Less | Ordering::Greater) | None => Travel::Unknown,
-    },
-    Some(Ordering::Less) | None => Travel::Unknown,
-  })
+    Some(Ordering::Equal) => (across + down).partial_cmp(&0.0),
+    Some(Ordering::Less) | None => None,
+  };
+
+  Travel::from_radius_comparison(comparison)
+}
+
+impl Travel {
+  fn from_radius_comparison(comparison: Option<Ordering>) -> Result<Self, Never> {
+    Ok(match comparison {
+      Some(Ordering::Less | Ordering::Equal) => Self::Within,
+      Some(Ordering::Greater) => Self::Outside,
+      None => Self::Unknown,
+    })
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -124,87 +144,171 @@ pub enum Gesture {
   Cancelled,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Press {
-  Pending { since: Duration },
-  Moved,
-  Prolonged,
+effect_services! {
+  Gesture {
+    Self::Tap { .. } | Self::Hold { .. } | Self::Released { .. } | Self::Cancelled => []
+  }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 struct Contact {
   from: (f64, f64),
   at: (f64, f64),
-  press: Press,
 }
 
-impl Contact {
-  fn moved(&mut self, at: (f64, f64), radius: LogicalPixelRadius<f64>) -> Result<(), Never> {
-    self.at = at;
+#[derive(Clone, Copy)]
+enum Press {
+  Idle,
+  Pending { contact: Contact, since: Duration },
+  Tracking(Contact),
+}
 
-    match self.press {
-      Press::Pending { .. } => {
-        let Ok(travelled) = travel(self.from, at, radius);
+enum Request {
+  Pointer(PointerEvent, Duration),
+  Poll(Duration),
+  Reset,
+}
 
-        match travelled {
-          Travel::Within => {}
-          Travel::Outside | Travel::Unknown => self.press = Press::Moved,
+type Turn = SingleTransition<Press, Gesture>;
+
+#[doc = "Owner = Press recognizer"]
+#[doc = "Lifetime = 1 press from contact to release, reset or cancellation"]
+#[doc = "Cost = 1 gesture at most per pointer event or hold poll"]
+#[doc = "Failure = Cancellation ends the contact without a tap."]
+#[doc = "Recovery = A new down starts fresh tracking."]
+#[doc = "Late events = Idle polls and releases produce no gesture."]
+#[doc = "Authorize Initialize by recognizer -> none"]
+#[doc = "Authorize Request by pointer and hold timer -> Cancelled, Hold, Released, Tap"]
+impl SingleEffectMachine for Press {
+  type Input = ();
+  type State = Self;
+  type Request = (Request, PressThresholds);
+  type Effect = Gesture;
+
+  fn initialize(_: &(), _: Option<Self>) -> Result<Turn, Never> {
+    Self::Idle.emit(None)
+  }
+
+  fn handle(state: Self, (request, thresholds): Self::Request) -> Result<Turn, Never> {
+    match request {
+      Request::Pointer(event, now) => state.pointer(event, now, thresholds),
+      Request::Poll(now) => state.poll(now, thresholds.hold_after),
+      Request::Reset => Self::Idle.emit(None),
+    }
+  }
+}
+
+impl Press {
+  fn emit(self, effect: Option<Gesture>) -> Result<Turn, Never> {
+    Ok(Turn {
+      state: self,
+      effect,
+    })
+  }
+
+  fn pointer(
+    self,
+    event: PointerEvent,
+    now: Duration,
+    thresholds: PressThresholds,
+  ) -> Result<Turn, Never> {
+    match event {
+      PointerEvent::Down { at } => Self::Pending {
+        contact: Contact { from: at, at },
+        since: now,
+      }
+      .emit(None),
+      PointerEvent::Moved { at } => self.moved(at, thresholds.tap_radius),
+      PointerEvent::Up => self.released(now, thresholds.hold_after),
+      PointerEvent::Cancelled | PointerEvent::Left | PointerEvent::Pinched { .. } => {
+        self.cancelled()
+      }
+      PointerEvent::Scrolled { .. } => self.emit(None),
+    }
+  }
+
+  fn moved(self, at: (f64, f64), radius: LogicalPixelRadius) -> Result<Turn, Never> {
+    match self {
+      Self::Idle => self.emit(None),
+      Self::Tracking(contact) => Self::Tracking(Contact { at, ..contact }).emit(None),
+      Self::Pending {
+        contact: prior,
+        since,
+      } => {
+        let contact = Contact { at, ..prior };
+        let Ok(distance) = travel(contact.from, at, radius);
+
+        match distance {
+          Travel::Within => Self::Pending { contact, since }.emit(None),
+          Travel::Outside | Travel::Unknown => Self::Tracking(contact).emit(None),
         }
       }
-      Press::Moved | Press::Prolonged => {}
     }
+  }
 
-    Ok(())
+  fn hold_in(self, now: Duration, after: Duration) -> Result<Option<Duration>, Never> {
+    Ok(match self {
+      Self::Pending { since, .. } => {
+        Some(after.within_limits_subtract(now.within_limits_subtract(since)))
+      }
+      Self::Idle | Self::Tracking(_) => None,
+    })
+  }
+
+  fn poll(self, now: Duration, after: Duration) -> Result<Turn, Never> {
+    let Ok(left) = self.hold_in(now, after);
+
+    match (self, left) {
+      (Self::Pending { contact, .. }, Some(Duration::ZERO)) => {
+        Self::Tracking(contact).emit(Some(Gesture::Hold { at: contact.from }))
+      }
+      (Self::Pending { .. }, Some(_) | None)
+      | (Self::Idle | Self::Tracking(_), Some(_) | None) => self.emit(None),
+    }
+  }
+
+  fn released(self, now: Duration, after: Duration) -> Result<Turn, Never> {
+    let Ok(due) = self.poll(now, after);
+    let gesture = due.effect.or_else(|| match self {
+      Self::Pending { contact, .. } => Some(Gesture::Tap { at: contact.from }),
+      Self::Tracking(Contact { from, at }) => Some(Gesture::Released { from, at }),
+      Self::Idle => None,
+    });
+    Self::Idle.emit(gesture)
+  }
+
+  fn cancelled(self) -> Result<Turn, Never> {
+    match self {
+      Self::Idle => self.emit(None),
+      Self::Pending { .. } | Self::Tracking(_) => Self::Idle.emit(Some(Gesture::Cancelled)),
+    }
   }
 }
 
 pub struct PressRecognizer {
   thresholds: PressThresholds,
-  contact: Option<Contact>,
+  press: Press,
 }
 
 impl PressRecognizer {
   pub const fn new(thresholds: PressThresholds) -> Result<Self, Never> {
     Ok(Self {
       thresholds,
-      contact: None,
+      press: Press::Idle,
     })
   }
 
   pub fn reset(&mut self) -> Result<(), Never> {
-    self.contact = None;
+    let Ok(_) = self.press.observe((Request::Reset, self.thresholds));
     Ok(())
   }
 
   pub fn hold_in(&self, now: Duration) -> Result<Option<Duration>, Never> {
-    let remaining = match self.contact {
-      Some(Contact {
-        press: Press::Pending { since },
-        ..
-      }) => self
-        .thresholds
-        .hold_after
-        .within_limits_subtract(now.within_limits_subtract(since)),
-      Some(Contact {
-        press: Press::Moved | Press::Prolonged,
-        ..
-      })
-      | None => return Ok(None),
-    };
-
-    Ok(Some(remaining))
+    self.press.hold_in(now, self.thresholds.hold_after)
   }
 
   pub fn poll(&mut self, now: Duration) -> Result<Option<Gesture>, Never> {
-    let Ok(remaining) = self.hold_in(now);
-
-    Ok(match (remaining, &mut self.contact) {
-      (Some(Duration::ZERO), Some(contact)) => {
-        contact.press = Press::Prolonged;
-        Some(Gesture::Hold { at: contact.from })
-      }
-      (Some(_) | None, _) => None,
-    })
+    self.press.observe((Request::Poll(now), self.thresholds))
   }
 
   pub fn observe(
@@ -212,58 +316,9 @@ impl PressRecognizer {
     event: PointerEvent,
     now: Duration,
   ) -> Result<Option<Gesture>, Never> {
-    Ok(match event {
-      PointerEvent::Down { at } => {
-        self.contact = Some(Contact {
-          from: at,
-          at,
-          press: Press::Pending { since: now },
-        });
-        None
-      }
-      PointerEvent::Moved { at } => {
-        let Ok(()) = self.observe_for_moved(at);
-
-        None
-      }
-      PointerEvent::Up => {
-        let Ok(hold) = self.poll(now);
-
-        {
-          let Ok(selected) = self.observe_for_up(hold);
-          selected
-        }
-      }
-      PointerEvent::Cancelled | PointerEvent::Left | PointerEvent::Pinched { .. } => {
-        self.contact.take().map(|_| Gesture::Cancelled)
-      }
-      PointerEvent::Scrolled { .. } => None,
-    })
-  }
-
-  fn observe_for_up(&mut self, hold: Option<Gesture>) -> Result<Option<Gesture>, Never> {
-    Ok(match (self.contact.take(), hold) {
-      (Some(contact), None) => Some(match contact.press {
-        Press::Pending { .. } => Gesture::Tap { at: contact.from },
-        Press::Moved | Press::Prolonged => Gesture::Released {
-          from: contact.from,
-          at: contact.at,
-        },
-      }),
-      (_, Some(gesture)) => Some(gesture),
-      (None, None) => None,
-    })
-  }
-
-  fn observe_for_moved(&mut self, at: (f64, f64)) -> Result<(), Never> {
-    match self.contact.as_mut() {
-      Some(contact) => {
-        let Ok(()) = contact.moved(at, self.thresholds.tap_radius);
-      }
-      None => {}
-    }
-
-    Ok(())
+    self
+      .press
+      .observe((Request::Pointer(event, now), self.thresholds))
   }
 }
 
@@ -279,6 +334,18 @@ mod tests {
   };
   const START: (f64, f64) = (100.0, 100.0);
   const DOWN: PointerEvent = PointerEvent::Down { at: START };
+
+  #[test]
+  fn zero_radius_distinguishes_stationary_motion_from_unknown_coordinates() {
+    let origin = (0.0, 0.0);
+    let zero = LogicalPixelRadius(0.0);
+    assert_eq!(travel(origin, origin, zero), Ok(Travel::Within));
+    assert_eq!(travel(origin, (f64::NAN, 0.0), zero), Ok(Travel::Unknown));
+    assert_eq!(
+      travel(origin, (0.0, f64::MIN_POSITIVE), zero),
+      Ok(Travel::Outside)
+    );
+  }
 
   #[test]
   fn swipes_use_the_dominant_axis_and_the_callers_threshold() {
@@ -364,6 +431,29 @@ mod tests {
         at: START
       }))
     );
+  }
+
+  #[test]
+  fn releasing_at_the_deadline_delivers_an_unpolled_hold_once() {
+    let Ok(mut recognizer) = PressRecognizer::new(THRESHOLDS);
+    assert_eq!(recognizer.observe(DOWN, Duration::ZERO), Ok(None));
+    assert_eq!(
+      recognizer.observe(PointerEvent::Up, HOLD),
+      Ok(Some(Gesture::Hold { at: START }))
+    );
+    assert_eq!(recognizer.poll(HOLD), Ok(None));
+    assert_eq!(recognizer.observe(PointerEvent::Up, HOLD), Ok(None));
+  }
+
+  #[test]
+  fn replacing_and_resetting_a_press_retire_its_deadline() {
+    let Ok(mut recognizer) = PressRecognizer::new(THRESHOLDS);
+    assert_eq!(recognizer.observe(DOWN, Duration::ZERO), Ok(None));
+    assert_eq!(recognizer.observe(DOWN, HOLD), Ok(None));
+    assert_eq!(recognizer.hold_in(HOLD), Ok(Some(HOLD)));
+    assert_eq!(recognizer.reset(), Ok(()));
+    assert_eq!(recognizer.poll(Duration::from_secs(2)), Ok(None));
+    assert_eq!(recognizer.observe(PointerEvent::Up, HOLD), Ok(None));
   }
 
   #[test]

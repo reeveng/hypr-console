@@ -9,7 +9,7 @@ pub const MAX_THEME_ENCODED_BYTES_HARD_CAP: usize = 64 * MIB;
 pub const MAX_THEME_BASE64_BYTES_HARD_CAP: usize = 64 * MIB;
 pub const MAX_FONT_ASSET_COMPRESSED_BYTES_HARD_CAP: usize = 16 * MIB;
 pub const MAX_FONT_ASSET_DECODED_BYTES_HARD_CAP: usize = 64 * MIB;
-pub const MAX_FONT_CATALOG_DECODED_BYTES_HARD_CAP: usize = 128 * MIB;
+pub const MAX_FONT_CATALOGUE_DECODED_BYTES_HARD_CAP: usize = 128 * MIB;
 pub const MAX_FONT_ASSETS_HARD_CAP: usize = 64;
 pub const MAX_FONT_FACES_HARD_CAP: usize = 256;
 pub const MAX_FONT_TABLES_HARD_CAP: usize = 8_192;
@@ -29,7 +29,7 @@ pub const MAX_EFFECT_TURBULENCE_OCTAVES_HARD_CAP: usize = 8;
 pub enum ThemeResourceLimitPhase {
     ThemeInput,
     FontDecode,
-    FontCatalog,
+    FontCatalogue,
     EffectCompile,
     EffectMaterialize,
 }
@@ -38,7 +38,7 @@ impl ThemeResourceLimitPhase {
     pub const ALL: &'static [Self] = &[
         Self::ThemeInput,
         Self::FontDecode,
-        Self::FontCatalog,
+        Self::FontCatalogue,
         Self::EffectCompile,
         Self::EffectMaterialize,
     ];
@@ -48,7 +48,7 @@ impl ThemeResourceLimitPhase {
         match self {
             Self::ThemeInput => "theme_input",
             Self::FontDecode => "font_decode",
-            Self::FontCatalog => "font_catalog",
+            Self::FontCatalogue => "font_catalog",
             Self::EffectCompile => "effect_compile",
             Self::EffectMaterialize => "effect_materialize",
         }
@@ -69,7 +69,7 @@ pub enum ThemeResourceLimitId {
     MaxThemeBase64Bytes,
     MaxFontAssetCompressedBytes,
     MaxFontAssetDecodedBytes,
-    MaxFontCatalogDecodedBytes,
+    MaxFontCatalogueDecodedBytes,
     MaxFontAssets,
     MaxFontFaces,
     MaxFontTables,
@@ -79,7 +79,7 @@ pub enum ThemeResourceLimitId {
     ThemeBase64BytesHardCap,
     FontAssetCompressedBytesHardCap,
     FontAssetDecodedBytesHardCap,
-    FontCatalogDecodedBytesHardCap,
+    FontCatalogueDecodedBytesHardCap,
     FontAssetsHardCap,
     FontFacesHardCap,
     FontTablesHardCap,
@@ -109,7 +109,7 @@ impl ThemeResourceLimitId {
         Self::MaxThemeBase64Bytes,
         Self::MaxFontAssetCompressedBytes,
         Self::MaxFontAssetDecodedBytes,
-        Self::MaxFontCatalogDecodedBytes,
+        Self::MaxFontCatalogueDecodedBytes,
         Self::MaxFontAssets,
         Self::MaxFontFaces,
         Self::MaxFontTables,
@@ -119,7 +119,7 @@ impl ThemeResourceLimitId {
         Self::ThemeBase64BytesHardCap,
         Self::FontAssetCompressedBytesHardCap,
         Self::FontAssetDecodedBytesHardCap,
-        Self::FontCatalogDecodedBytesHardCap,
+        Self::FontCatalogueDecodedBytesHardCap,
         Self::FontAssetsHardCap,
         Self::FontFacesHardCap,
         Self::FontTablesHardCap,
@@ -218,10 +218,10 @@ pub static THEME_RESOURCE_LIMIT_DESCRIPTORS: [ThemeResourceLimitDescriptor;
         minimum_value: 0,
     },
     ThemeResourceLimitDescriptor {
-        id: ThemeResourceLimitId::MaxFontCatalogDecodedBytes,
+        id: ThemeResourceLimitId::MaxFontCatalogueDecodedBytes,
         stable_id: "max_font_catalog_decoded_bytes",
-        phase: ThemeResourceLimitPhase::FontCatalog,
-        description: "Maximum aggregate canonical SFNT bytes retained by one font catalog",
+        phase: ThemeResourceLimitPhase::FontCatalogue,
+        description: "Maximum aggregate canonical SFNT bytes retained by one font catalogue",
         overridable: true,
         hard_cap: false,
         minimum_value: 0,
@@ -229,8 +229,8 @@ pub static THEME_RESOURCE_LIMIT_DESCRIPTORS: [ThemeResourceLimitDescriptor;
     ThemeResourceLimitDescriptor {
         id: ThemeResourceLimitId::MaxFontAssets,
         stable_id: "max_font_assets",
-        phase: ThemeResourceLimitPhase::FontCatalog,
-        description: "Maximum font assets retained by one font catalog",
+        phase: ThemeResourceLimitPhase::FontCatalogue,
+        description: "Maximum font assets retained by one font catalogue",
         overridable: true,
         hard_cap: false,
         minimum_value: 0,
@@ -238,8 +238,8 @@ pub static THEME_RESOURCE_LIMIT_DESCRIPTORS: [ThemeResourceLimitDescriptor;
     ThemeResourceLimitDescriptor {
         id: ThemeResourceLimitId::MaxFontFaces,
         stable_id: "max_font_faces",
-        phase: ThemeResourceLimitPhase::FontCatalog,
-        description: "Maximum faces retained by one font catalog",
+        phase: ThemeResourceLimitPhase::FontCatalogue,
+        description: "Maximum faces retained by one font catalogue",
         overridable: true,
         hard_cap: false,
         minimum_value: 0,
@@ -247,8 +247,8 @@ pub static THEME_RESOURCE_LIMIT_DESCRIPTORS: [ThemeResourceLimitDescriptor;
     ThemeResourceLimitDescriptor {
         id: ThemeResourceLimitId::MaxFontTables,
         stable_id: "max_font_tables",
-        phase: ThemeResourceLimitPhase::FontCatalog,
-        description: "Maximum aggregate SFNT table records retained by one font catalog",
+        phase: ThemeResourceLimitPhase::FontCatalogue,
+        description: "Maximum aggregate SFNT table records retained by one font catalogue",
         overridable: true,
         hard_cap: false,
         minimum_value: 0,
@@ -256,8 +256,8 @@ pub static THEME_RESOURCE_LIMIT_DESCRIPTORS: [ThemeResourceLimitDescriptor;
     ThemeResourceLimitDescriptor {
         id: ThemeResourceLimitId::MaxFontAliases,
         stable_id: "max_font_aliases",
-        phase: ThemeResourceLimitPhase::FontCatalog,
-        description: "Maximum family aliases and generic-family mappings in one font catalog",
+        phase: ThemeResourceLimitPhase::FontCatalogue,
+        description: "Maximum family aliases and generic-family mappings in one font catalogue",
         overridable: true,
         hard_cap: false,
         minimum_value: 0,
@@ -308,10 +308,10 @@ pub static THEME_RESOURCE_LIMIT_DESCRIPTORS: [ThemeResourceLimitDescriptor;
         minimum_value: 1,
     },
     ThemeResourceLimitDescriptor {
-        id: ThemeResourceLimitId::FontCatalogDecodedBytesHardCap,
+        id: ThemeResourceLimitId::FontCatalogueDecodedBytesHardCap,
         stable_id: "font_catalog_decoded_bytes_hard_cap",
-        phase: ThemeResourceLimitPhase::FontCatalog,
-        description: "Non-overridable implementation cap for retained catalog font bytes",
+        phase: ThemeResourceLimitPhase::FontCatalogue,
+        description: "Non-overridable implementation cap for retained catalogue font bytes",
         overridable: false,
         hard_cap: true,
         minimum_value: 1,
@@ -319,8 +319,8 @@ pub static THEME_RESOURCE_LIMIT_DESCRIPTORS: [ThemeResourceLimitDescriptor;
     ThemeResourceLimitDescriptor {
         id: ThemeResourceLimitId::FontAssetsHardCap,
         stable_id: "font_assets_hard_cap",
-        phase: ThemeResourceLimitPhase::FontCatalog,
-        description: "Non-overridable implementation cap for catalog asset count",
+        phase: ThemeResourceLimitPhase::FontCatalogue,
+        description: "Non-overridable implementation cap for catalogue asset count",
         overridable: false,
         hard_cap: true,
         minimum_value: 1,
@@ -328,8 +328,8 @@ pub static THEME_RESOURCE_LIMIT_DESCRIPTORS: [ThemeResourceLimitDescriptor;
     ThemeResourceLimitDescriptor {
         id: ThemeResourceLimitId::FontFacesHardCap,
         stable_id: "font_faces_hard_cap",
-        phase: ThemeResourceLimitPhase::FontCatalog,
-        description: "Non-overridable implementation cap for catalog face count",
+        phase: ThemeResourceLimitPhase::FontCatalogue,
+        description: "Non-overridable implementation cap for catalogue face count",
         overridable: false,
         hard_cap: true,
         minimum_value: 1,
@@ -337,8 +337,8 @@ pub static THEME_RESOURCE_LIMIT_DESCRIPTORS: [ThemeResourceLimitDescriptor;
     ThemeResourceLimitDescriptor {
         id: ThemeResourceLimitId::FontTablesHardCap,
         stable_id: "font_tables_hard_cap",
-        phase: ThemeResourceLimitPhase::FontCatalog,
-        description: "Non-overridable implementation cap for catalog table records",
+        phase: ThemeResourceLimitPhase::FontCatalogue,
+        description: "Non-overridable implementation cap for catalogue table records",
         overridable: false,
         hard_cap: true,
         minimum_value: 1,
@@ -346,7 +346,7 @@ pub static THEME_RESOURCE_LIMIT_DESCRIPTORS: [ThemeResourceLimitDescriptor;
     ThemeResourceLimitDescriptor {
         id: ThemeResourceLimitId::FontAliasesHardCap,
         stable_id: "font_aliases_hard_cap",
-        phase: ThemeResourceLimitPhase::FontCatalog,
+        phase: ThemeResourceLimitPhase::FontCatalogue,
         description: "Non-overridable implementation cap for aliases and generic mappings",
         overridable: false,
         hard_cap: true,
@@ -522,7 +522,7 @@ const INTERACTIVE_VALUES: [Option<usize>; THEME_RESOURCE_LIMIT_COUNT] = [
     Some(MAX_THEME_BASE64_BYTES_HARD_CAP),
     Some(MAX_FONT_ASSET_COMPRESSED_BYTES_HARD_CAP),
     Some(MAX_FONT_ASSET_DECODED_BYTES_HARD_CAP),
-    Some(MAX_FONT_CATALOG_DECODED_BYTES_HARD_CAP),
+    Some(MAX_FONT_CATALOGUE_DECODED_BYTES_HARD_CAP),
     Some(MAX_FONT_ASSETS_HARD_CAP),
     Some(MAX_FONT_FACES_HARD_CAP),
     Some(MAX_FONT_TABLES_HARD_CAP),
@@ -561,7 +561,7 @@ const CONSTRAINED_VALUES: [Option<usize>; THEME_RESOURCE_LIMIT_COUNT] = [
     Some(MAX_THEME_BASE64_BYTES_HARD_CAP),
     Some(MAX_FONT_ASSET_COMPRESSED_BYTES_HARD_CAP),
     Some(MAX_FONT_ASSET_DECODED_BYTES_HARD_CAP),
-    Some(MAX_FONT_CATALOG_DECODED_BYTES_HARD_CAP),
+    Some(MAX_FONT_CATALOGUE_DECODED_BYTES_HARD_CAP),
     Some(MAX_FONT_ASSETS_HARD_CAP),
     Some(MAX_FONT_FACES_HARD_CAP),
     Some(MAX_FONT_TABLES_HARD_CAP),
@@ -600,7 +600,7 @@ const TRUSTED_NATIVE_VALUES: [Option<usize>; THEME_RESOURCE_LIMIT_COUNT] = [
     Some(MAX_THEME_BASE64_BYTES_HARD_CAP),
     Some(MAX_FONT_ASSET_COMPRESSED_BYTES_HARD_CAP),
     Some(MAX_FONT_ASSET_DECODED_BYTES_HARD_CAP),
-    Some(MAX_FONT_CATALOG_DECODED_BYTES_HARD_CAP),
+    Some(MAX_FONT_CATALOGUE_DECODED_BYTES_HARD_CAP),
     Some(MAX_FONT_ASSETS_HARD_CAP),
     Some(MAX_FONT_FACES_HARD_CAP),
     Some(MAX_FONT_TABLES_HARD_CAP),
@@ -639,7 +639,7 @@ const UNBOUNDED_VALUES: [Option<usize>; THEME_RESOURCE_LIMIT_COUNT] = [
     Some(MAX_THEME_BASE64_BYTES_HARD_CAP),
     Some(MAX_FONT_ASSET_COMPRESSED_BYTES_HARD_CAP),
     Some(MAX_FONT_ASSET_DECODED_BYTES_HARD_CAP),
-    Some(MAX_FONT_CATALOG_DECODED_BYTES_HARD_CAP),
+    Some(MAX_FONT_CATALOGUE_DECODED_BYTES_HARD_CAP),
     Some(MAX_FONT_ASSETS_HARD_CAP),
     Some(MAX_FONT_FACES_HARD_CAP),
     Some(MAX_FONT_TABLES_HARD_CAP),
@@ -1017,13 +1017,13 @@ impl ThemeResourcePolicy {
         )
     }
 
-    pub(crate) fn check_font_catalog_decoded_bytes(
+    pub(crate) fn check_font_catalogue_decoded_bytes(
         &self,
         actual: usize,
     ) -> Result<(), ThemeResourceLimitExceeded> {
         self.check_limit_with_hard_cap(
-            ThemeResourceLimitId::MaxFontCatalogDecodedBytes,
-            ThemeResourceLimitId::FontCatalogDecodedBytesHardCap,
+            ThemeResourceLimitId::MaxFontCatalogueDecodedBytes,
+            ThemeResourceLimitId::FontCatalogueDecodedBytesHardCap,
             actual,
         )
     }
@@ -1232,7 +1232,7 @@ mod tests {
                 [Some(16 * MIB), Some(4 * MIB), Some(32 * MIB), None],
             ),
             (
-                ThemeResourceLimitId::MaxFontCatalogDecodedBytes,
+                ThemeResourceLimitId::MaxFontCatalogueDecodedBytes,
                 [Some(32 * MIB), Some(8 * MIB), Some(64 * MIB), None],
             ),
             (
@@ -1406,7 +1406,7 @@ mod tests {
                 .check_font_asset_decoded_bytes(MAX_FONT_ASSET_DECODED_BYTES_HARD_CAP + 1)
                 .unwrap_err(),
             policy
-                .check_font_catalog_decoded_bytes(MAX_FONT_CATALOG_DECODED_BYTES_HARD_CAP + 1)
+                .check_font_catalogue_decoded_bytes(MAX_FONT_CATALOGUE_DECODED_BYTES_HARD_CAP + 1)
                 .unwrap_err(),
             policy
                 .check_font_asset_count(MAX_FONT_ASSETS_HARD_CAP + 1)
@@ -1493,18 +1493,18 @@ mod tests {
         let policy = ThemeResourcePolicy::interactive()
             .with_limit(ThemeResourceLimitId::MaxFontAssets, 0)
             .unwrap()
-            .with_limit(ThemeResourceLimitId::MaxFontCatalogDecodedBytes, 0)
+            .with_limit(ThemeResourceLimitId::MaxFontCatalogueDecodedBytes, 0)
             .unwrap();
 
         policy.check_font_asset_count(0).unwrap();
-        policy.check_font_catalog_decoded_bytes(0).unwrap();
+        policy.check_font_catalogue_decoded_bytes(0).unwrap();
         assert_eq!(
             policy.check_font_asset_count(1).unwrap_err().limit,
             "max_font_assets"
         );
         assert_eq!(
             policy
-                .check_font_catalog_decoded_bytes(1)
+                .check_font_catalogue_decoded_bytes(1)
                 .unwrap_err()
                 .limit,
             "max_font_catalog_decoded_bytes"

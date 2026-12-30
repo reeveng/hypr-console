@@ -1,9 +1,126 @@
 # Console releases
 
-Console desktops on x86-64 Arch Linux and compatible distributions can install
-prebuilt releases from `reeveng/hypr-console`. A release includes the programs
-named by `desktop.conf` and all machine profiles in `machines.conf`. The apply
-engine selects the profile that matches the host.
+The current release of `reeveng/hypr-console` targets Linux only.
+Each tag can carry several operating systems.
+The [Build operating systems step](../.github/workflows/console-release.yml)
+lists the requested builds in `OPERATING_SYSTEMS`. Publishing uses the
+generated inventory, so an old archive left in the directory is excluded.
+
+| Supported build | Rust target | Archive |
+| --- | --- | --- |
+| Linux on Arch and compatible distributions | `x86_64-unknown-linux-gnu` | `console-x86_64.tar.gz` |
+| ConsoleOS for the native UEFI VM | `x86_64-unknown-uefi` | `consoleos-x86_64.img.gz` |
+
+## Build operating systems
+
+Run these commands at the workspace root on x86-64 Linux. Each command
+accepts one or more systems. The equivalent Cargo command starts with
+`cargo os` in place of `just`.
+
+```sh
+just doctor linux
+just verify linux
+just package linux
+(cd target/console-release && sha256sum --check checksums.sha256)
+```
+
+Commit the intended source before packaging. The Linux archive records
+`git rev-parse HEAD`, while Cargo compiles the working tree. Check that
+`git status --short` is empty so the two agree. Linux packaging trims
+compiler paths and uses numeric archive ownership. For publication, let
+the release workflow rebuild from the exported tag. The updater checks
+that the archive's revision matches the public tag, which points to a
+different commit from the local source.
+
+To include ConsoleOS in a local build, select it explicitly.
+
+```sh
+just doctor linux consoleos
+just build linux
+just verify consoleos
+just package linux consoleos
+```
+
+Cargo first builds the host task runner. Before building any selected
+system, the runner checks the requested tools, target libraries and locked
+Cargo build plans. It rejects missing or ambiguous binary owners and
+providers from the wrong OS. Use the release workflow's
+`nightly-2026-05-28` toolchain for Cargo's unit graph. For ConsoleOS install
+the target with `rustup target add x86_64-unknown-uefi` on that toolchain.
+The native Calculator also uses the Linux target to emit a freestanding
+object for GNU ld. Verification uses `timeout` and `llvm-objdump` from LLVM.
+Building and auditing an image needs no running VM.
+
+Linux selects the packages owning the binaries in `desktop.conf` and all
+the build sections in `machines.conf`. ConsoleOS selects the firmware
+package with the `consoleos` feature and builds its embedded programs.
+Cargo resolves transitive dependencies from the workspace lockfile.
+The host can reuse downloads and compatible build tools. Linux executables
+go in `target/x86_64-unknown-linux-gnu/release`. ConsoleOS uses
+`target/consoleos/host` for its tools and target-specific firmware builds
+and writes the blank template to `target/consoleos/consoleos.img`.
+
+Linux verification runs `console --help` and imports preferences twice
+with `session-start --migrate-defaults` in a temporary home. It checks that
+the second import leaves the same settings and preserves the old file.
+
+`package` verifies the builds and writes the selected archives,
+`release.json` and `checksums.sha256` to `target/console-release`.
+The inventory describes that invocation. Publish only after it succeeds.
+The Linux filename stays compatible with installed updaters.
+
+## Devices and sessions
+
+The same build serves a laptop, a handheld or a machine connected to a TV.
+Connecting a controller changes the available inputs and needs no new
+download. The apply engine handles hardware-specific files on the host.
+Use `console doctor` on an installed Linux system for runtime checks.
+
+Game Mode is a session choice. The existing
+[CachyOS integration](../crates/console-session-cachyos/src/lib.rs) switches
+between a desktop and Steam with Gamescope on configured machines.
+A controller alone cannot supply Steam, Gamescope or the login integration.
+A future gaming environment could provide another session backend with its
+own game storage and update policy. Only an independently bootable system
+would need an additional OS image.
+
+## Upgrading an existing Linux installation
+
+The updater in Console 0.1.47 reads GitHub's latest stable release and
+selects the uploaded `console-x86_64.tar.gz` by name. It ignores
+`release.json` and `checksums.sha256`. Keep that filename, publish a newer
+immutable `console-vX.Y.Z` release and mark it latest for automatic discovery.
+A staged release with `--no-latest` requires selecting the tag explicitly.
+
+Sign out and back in after installing. Session startup imports missing
+desktop preferences into `~/.config/console/defaults` and leaves the old
+files in place. The managed `factory-defaults` file supplies fallback
+values. See [preference migration](../crates/console-defaults/README.md#migrating-an-existing-installation)
+for the keys, precedence and retry behavior. Rolling back restores the
+previous software. Older versions can still read the old preference files
+and may not see edits made in `defaults` after the upgrade.
+
+LibreWolf now selects its usual profile. If bookmarks or tabs appear
+missing, check `about:profiles` for the previous profile before creating
+another one. The installer leaves an existing `profiles.ini` in place.
+The new NetworkManager Wi-Fi defaults request a random MAC address per
+connection. Check networks that rely on a registered MAC address before
+reconnecting. Existing settings in the same drop-in file are preserved.
+
+## Update a ConsoleOS VM
+
+With the single-user VM stopped, run `just consoleos-update-release` to
+install or update it from the latest stable, immutable GitHub release.
+The host uses curl to fetch the exact image and checks the published size
+and SHA-256 digest before bounded decompression. It checks the blank
+template, firmware and entry instructions before registering the image.
+The offline disk switch preserves private records and a previous generation.
+Use `just consoleos-rollback` to restore it. The separate accounts VM keeps
+its own update and rollback commands.
+
+`just consoleos-update` still builds from the local checkout. Only a fresh
+distribution template belongs in a release. Never upload `session.img`,
+`previous.img`, account keys or the local build registry.
 
 ## Publish a release
 
@@ -58,7 +175,7 @@ Console compositor fails before it starts the desktop, the login returns to
 Hyprland. The standard Console login starts with Hyprland each time.
 On NixOS, enable `services.consoleDesktop.rustCompositor.enable` to use the switch.
 
-## Set up update checks
+## Set up Linux update checks
 
 Console starts the update timer at boot. It checks hourly and shows a
 popup for each new stable tag when the Console desktop is running. The popup

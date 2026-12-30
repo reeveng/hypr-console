@@ -13,7 +13,7 @@ fn support_query_preserves_unknown_ids_for_forward_compatible_discovery() {
             "subject": {"kind": "rule", "target": "future-target", "facet": "future-facet"}
         }"#,
     )
-    .expect("unknown catalog ids remain valid discovery input");
+    .expect("unknown catalogue ids remain valid discovery input");
 
     assert_eq!(query.schema_version(), 1);
     assert_eq!(query.family_id(), "future-family");
@@ -43,7 +43,7 @@ fn support_query_preserves_unknown_ids_for_forward_compatible_discovery() {
 }
 
 #[test]
-fn known_support_ids_round_trip_through_their_single_catalog_authority() {
+fn known_support_ids_round_trip_through_their_single_catalogue_authority() {
     for facet in ThemeRuleFacetV1::ALL {
         assert_eq!(ThemeRuleFacetV1::from_id(facet.id()), Some(*facet));
     }
@@ -340,7 +340,7 @@ fn support_subjects_reject_duplicate_fields_before_projection() {
 }
 
 #[test]
-fn support_base_typography_property_catalog_round_trips() {
+fn support_base_typography_property_catalogue_round_trips() {
     for property in ThemeSupportBaseTypographyPropertyV1::ALL {
         assert_eq!(
             ThemeSupportBaseTypographyPropertyV1::from_id(property.id()),

@@ -6,7 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [package.metadata.console]
-host-services = ["System"]
+host-services = ["Process", "System"]
+
+[dependencies]
+console-core-never.workspace = true
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 getrandom = { version = "=0.4.3", features = ["std"] }

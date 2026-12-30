@@ -26,6 +26,7 @@
 
 use console_core_atomic_writes::{Effect, filesystem::FileSystem};
 use console_core_never::Never;
+use console_core_schema::{Identity, Schema, first_by_key};
 use console_core_words::Words;
 use console_input_keymaps::{Context, DEFAULT_INCLUDE_DIR, Diagnostic, DiagnosticKind, Group};
 use std::path::Path;
@@ -73,6 +74,12 @@ impl Layer {
 pub struct Keymap {
   pub layer: Layer,
   pub bytes: String,
+}
+
+impl Keymap {
+  pub fn for_layer(available: &[Self], layer: Layer) -> Result<Option<&Self>, Never> {
+    first_by_key(available, &layer, |keymap| &keymap.layer).run(&mut ())
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,32 +177,18 @@ fn compiled(
   let Ok(keymap) = context
     .keymap_from_names(&mut diagnostics, rules, &[group])
     .run(files);
-  let unknown = diagnostics.iter().any(|diagnostic| {
-    let Ok(kind) = diagnostic.kind();
+  let Ok(missing) = Identity::<DiagnosticKind>::SCHEMA
+    .first_by_key(&diagnostics, &DiagnosticKind::FileNotFound, |diagnostic| {
+      let Ok(kind) = diagnostic.kind();
+      kind
+    })
+    .run(&mut ());
 
-    kind == DiagnosticKind::FileNotFound
-  });
-
-  match LayoutResolution::from(unknown) {
-    LayoutResolution::MissingSymbols => return Ok(None),
-    LayoutResolution::Resolved => {}
-  }
-
-  let Ok(text) = keymap.format();
-
-  Ok(Some(text.to_string()))
-}
-
-enum LayoutResolution {
-  Resolved,
-  MissingSymbols,
-}
-
-impl From<bool> for LayoutResolution {
-  fn from(missing_symbols: bool) -> Self {
-    match missing_symbols {
-      true => Self::MissingSymbols,
-      false => Self::Resolved,
+  match missing {
+    Some(_) => Ok(None),
+    None => {
+      let Ok(text) = keymap.format();
+      Ok(Some(text.to_string()))
     }
   }
 }
@@ -258,10 +251,8 @@ mod tests {
     }
 
     let keymaps = LocalFiles::run(available("evdev", &root))?;
-    let latin = keymaps
-      .iter()
-      .find(|keymap| keymap.layer == Layer::Latin)
-      .ok_or(Error::UnknownLayout(Layer::Latin))?;
+    let Ok(found) = Keymap::for_layer(&keymaps, Layer::Latin);
+    let latin = found.ok_or(Error::UnknownLayout(Layer::Latin))?;
 
     assert!(
       latin.bytes.starts_with("xkb_keymap {"),
@@ -289,11 +280,11 @@ mod tests {
         &file,
       )
     })
-    .map(|metadata| metadata.is_file());
+    .map(|metadata| metadata.is_file().then_some(metadata));
 
     match thai_symbols {
-      Ok(true) => {}
-      Ok(false) => {
+      Ok(Some(_)) => {}
+      Ok(None) => {
         eprintln!("skipped: no thai symbols under {}", root.display());
 
         return Ok(());

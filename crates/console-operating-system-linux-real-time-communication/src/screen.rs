@@ -93,15 +93,12 @@ impl Reader {
       match LocalPipes::run(self.source.read_some(room, Duration::ZERO)) {
         Ok(0) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
         Ok(count) => self.filled = self.filled.within_limits_add(count),
-        Err(error)
-          if matches!(
-            error.kind(),
-            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-          ) =>
-        {
-          return Ok(None);
+        Err(error) => {
+          return crate::sound::PIPE_BUSY
+            .contains(&error.kind())
+            .then_some(None)
+            .ok_or(error);
         }
-        Err(error) => return Err(error),
       }
 
       match self.filled.cmp(&total) {
@@ -291,9 +288,12 @@ impl Viewer {
     let length = u32::try_from(size).map_err(io::Error::other)?;
     let Ok(backlog) = fixed_index(self.queued.len());
 
-    (length <= MAX_FRAME && backlog <= u64::from(MAX_FRAME))
-      .then_some(())
-      .ok_or(io::ErrorKind::InvalidData)?;
+    (matches!(
+      (length <= MAX_FRAME, backlog <= u64::from(MAX_FRAME)),
+      (true, true)
+    ))
+    .then_some(())
+    .ok_or(io::ErrorKind::InvalidData)?;
     Ok(length)
   }
 
@@ -331,15 +331,12 @@ impl Viewer {
       match LocalPipes::run(self.writer.write_some(bytes, Duration::ZERO)) {
         Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
         Ok(count) => self.sent = self.sent.within_limits_add(count),
-        Err(error)
-          if matches!(
-            error.kind(),
-            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-          ) =>
-        {
-          break;
+        Err(error) => {
+          return crate::sound::PIPE_BUSY
+            .contains(&error.kind())
+            .then_some(())
+            .ok_or(error);
         }
-        Err(error) => return Err(error),
       }
     }
 

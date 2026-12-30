@@ -27,10 +27,11 @@
 
 use crate::drawing::{LogicalPixels, Rectangle};
 use crate::keymap::Layer;
-use console_core_geometry::{Point, Size};
-use console_core_iteration::reject::*;
+use console_core_geometry::{Containment, Point, Size};
+
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted};
+use console_core_schema::{Effect, Equivalence, Identity, Schema, first_by_key};
 
 pub mod key {
   pub const ESC: u32 = 1;
@@ -165,26 +166,45 @@ pub struct Layout {
   pub keys: &'static [Key],
   pub alphabet: Layer,
   pub name: &'static str,
-  pub primary: bool,
+  pub role: LayoutRole,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutRole {
   Alphabet,
   Overlay,
 }
 
-impl From<bool> for LayoutRole {
-  fn from(primary: bool) -> Self {
-    match primary {
-      true => Self::Alphabet,
-      false => Self::Overlay,
-    }
+impl Layout {
+  pub fn input_alphabet(
+    &self,
+  ) -> Result<Option<&'static console_input_alphabets::Alphabet>, Never> {
+    use console_core_schema::{Selection, select_first};
+
+    select_first(&console_input_alphabets::EVERY, |alphabet| {
+      move |_: &mut ()| {
+        let names = [alphabet.width, alphabet.upright];
+        let Ok(found) = first_by_key(&names, self.name, |name| *name).run(&mut ());
+
+        Ok(match found {
+          Some(_) => Selection::Take(alphabet),
+          None => Selection::Skip,
+        })
+      }
+    })
+    .run(&mut ())
   }
 }
 
-impl Layout {
-  pub fn role(&self) -> Result<LayoutRole, Never> {
-    Ok(LayoutRole::from(self.primary))
+impl LayoutKind {
+  pub fn with_role(self, role: LayoutRole) -> Result<Option<Self>, Never> {
+    let Ok(layout) = of(self);
+    let Ok(relation) = Identity::<LayoutRole>::SCHEMA.equivalent(&layout.role, &role);
+
+    Ok(match relation {
+      Equivalence::Equal => Some(self),
+      Equivalence::Different => None,
+    })
   }
 }
 
@@ -336,19 +356,14 @@ fn flush_row(
 }
 
 pub fn under(placed: &[Placed], at: Point<f64>) -> Result<Option<Placed>, Never> {
-  Ok(
-    placed
-      .iter()
-      .find(|key| {
-        let Rectangle { origin, size } = key.bounds;
+  Ok(placed.iter().find_map(|key| {
+    let Ok(position) = key.bounds.contains(at);
 
-        at.x >= origin.x
-          && at.x < origin.x + size.width
-          && at.y >= origin.y
-          && at.y < origin.y + size.height
-      })
-      .copied(),
-  )
+    match position {
+      Containment::Inside => Some(*key),
+      Containment::Outside => None,
+    }
+  }))
 }
 
 fn gap(
@@ -370,7 +385,10 @@ pub fn toward(
   from: Option<u32>,
   step: Point<i32>,
 ) -> Result<Option<u32>, Never> {
-  let selected = match from.and_then(|at| keys.iter().find(|key| key.at == at).copied()) {
+  let selected = match from.and_then(|at| {
+    let Ok(placed) = first_by_key(keys, &at, |key| &key.at).run(&mut ());
+    placed.copied()
+  }) {
     Some(selected) => selected,
     None => return Ok(keys.first().map(|key| key.at)),
   };
@@ -409,20 +427,28 @@ fn best_on_side(
   step: Point<i32>,
   side: SearchSide,
 ) -> Result<Option<u32>, Never> {
-  Ok(
-    keys
-      .iter()
-      .reject(|key| key.at == selected.at)
-      .map(|key| {
-        let Ok(score) = scored(key, selected, middle, step);
+  let candidates = keys.iter().flat_map(|key| {
+    let Ok(relation) = Identity::<u32>::SCHEMA.equivalent(&key.at, &selected.at);
 
-        (key.at, score)
-      })
-      .reject(|(_, (along, _))| !match side {
-        SearchSide::Ahead => *along >= 0.0,
-        SearchSide::Behind => *along < 0.0,
-      })
-      .min_by(|one, other| one.1.1.total_cmp(&other.1.1))
+    match relation {
+      Equivalence::Equal => return None,
+      Equivalence::Different => {}
+    }
+
+    let Ok((along, score)) = scored(key, selected, middle, step);
+
+    match (side, along.partial_cmp(&0.0)) {
+      (SearchSide::Ahead, Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater))
+      | (SearchSide::Behind, Some(std::cmp::Ordering::Less)) => Some((key.at, score)),
+      (SearchSide::Ahead, Some(std::cmp::Ordering::Less))
+      | (SearchSide::Behind, Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater))
+      | (_, None) => None,
+    }
+  });
+
+  Ok(
+    candidates
+      .min_by(|one, other| one.1.total_cmp(&other.1))
       .map(|(at, _)| at),
   )
 }
@@ -492,11 +518,13 @@ fn across(
 }
 
 pub fn find_layout(name: &str) -> Result<Option<LayoutKind>, Never> {
-  Ok(LayoutKind::ALL.iter().copied().find(|which| {
-    let Ok(of) = of(*which);
+  let Ok(found) = first_by_key(&LayoutKind::ALL, name, |which| {
+    let Ok(layout) = of(*which);
+    layout.name
+  })
+  .run(&mut ());
 
-    of.name == name
-  }))
+  Ok(found.copied())
 }
 
 pub fn of(which: LayoutKind) -> Result<&'static Layout, Never> {
@@ -509,7 +537,6 @@ pub use tables::LayoutKind;
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use std::collections::BTreeMap;
 
   use super::*;
@@ -574,25 +601,18 @@ mod tests {
       .max_by(|one, other| one.bounds.origin.y.total_cmp(&other.bounds.origin.y))
       .ok_or("a bottom row")?;
     let bottom = lowest.bounds.origin.y;
-    let mut heights: Vec<f64> = keys.iter().map(|key| key.bounds.origin.y).collect();
-
-    heights.sort_by(f64::total_cmp);
-    heights.dedup_by(|one, other| {
-      <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(one, other)
-        == ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-    });
-
-    let above = heights
+    let above = keys
       .iter()
-      .rev()
-      .find(|y| **y < bottom)
+      .map(|key| key.bounds.origin.y)
+      .flat_map(|height| (height < bottom).then_some(height))
+      .max_by(f64::total_cmp)
       .ok_or("a row above the bottom one")?;
 
-    for key in keys.iter().reject(|key| {
-      key.bounds.origin.y.partial_cmp(&bottom)
-        != ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-    }) {
-      check_up(&keys, &row_of, *key, LogicalPixels(*above))?;
+    for key in &keys {
+      match key.bounds.origin.y.partial_cmp(&bottom) {
+        Some(std::cmp::Ordering::Equal) => check_up(&keys, &row_of, *key, LogicalPixels(above))?,
+        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater) | None => {}
+      }
     }
 
     Ok(())
@@ -627,7 +647,8 @@ mod tests {
       .ok_or("a top row")?;
     let Ok(up) = toward(&keys, Some(highest.at), Point { x: 0, y: -1 });
     let wrapped = up.ok_or("wrapped round")?;
-    let landed = keys.iter().find(|key| key.at == wrapped).ok_or("placed")?;
+    let Ok(placement) = first_by_key(&keys, &wrapped, |key| &key.at).run(&mut ());
+    let landed = placement.ok_or("placed")?;
 
     assert!(
       landed.bounds.origin.y > first.bounds.origin.y,
@@ -677,7 +698,31 @@ mod tests {
 
       assert!(!layout.keys.is_empty(), "{} has no keys", layout.name);
       assert!(!layout.name.is_empty(), "a layout with no name");
+      assert_eq!(find_layout(layout.name), Ok(Some(which)));
     }
+  }
+
+  #[test]
+  fn both_orientations_remember_the_same_alphabet_and_overlays_do_not_replace_it()
+  -> Result<(), Failure> {
+    for alphabet in &console_input_alphabets::EVERY {
+      for name in [alphabet.upright, alphabet.width] {
+        let layout = named(name)?;
+        assert_eq!(layout.role, LayoutRole::Alphabet);
+        assert_eq!(layout.input_alphabet(), Ok(Some(alphabet)));
+      }
+    }
+
+    for which in LayoutKind::ALL {
+      let Ok(layout) = of(which);
+
+      match layout.role {
+        LayoutRole::Alphabet => {}
+        LayoutRole::Overlay => assert_eq!(layout.input_alphabet(), Ok(None), "{}", layout.name),
+      }
+    }
+
+    Ok(())
   }
 
   #[test]
@@ -751,7 +796,7 @@ mod tests {
     let space = layout
       .keys
       .iter()
-      .find(|key| {
+      .find_map(|key| {
         matches!(
           key.kind,
           Kind::Code {
@@ -759,6 +804,7 @@ mod tests {
             ..
           }
         )
+        .then_some(key)
       })
       .ok_or("a space bar")?;
 
@@ -770,18 +816,21 @@ mod tests {
   #[test]
   fn thai_holds_a_second_letter_where_latin_holds_a_capital() -> Result<(), Failure> {
     let thai = named("thai")?;
-    let doubled: Vec<&Key> = thai
-      .keys
-      .iter()
-      .reject(|key| !matches!(key.kind, Kind::Code { .. }))
-      .reject(|key| key.shift.is_empty())
-      .reject(|key| key.shift == key.label)
-      .collect();
+    let second_letters = thai.keys.iter().flat_map(|key| {
+      let Ok(spelling) = Identity::<&str>::SCHEMA.equivalent(&key.shift, &key.label);
+
+      match (key.kind, key.shift, spelling) {
+        (Kind::Code { .. }, "", _) => None,
+        (Kind::Code { .. }, _, Equivalence::Different) => Some(key),
+        _ => None,
+      }
+    });
+    let Ok(doubled) = console_core_number_conversion::fixed_index(second_letters.count());
 
     assert!(
-      doubled.len() > 20,
+      doubled > 20,
       "only {} Thai keys carry a second letter",
-      doubled.len()
+      doubled
     );
 
     Ok(())
@@ -791,14 +840,13 @@ mod tests {
   fn thai_carries_no_digit_of_its_own() -> Result<(), Failure> {
     let thai = named("thai")?;
 
-    assert!(
-      thai.keys.iter().all(|key| key
-        .label
-        .as_bytes()
-        .first()
-        .is_none_or(|_| !key.label.chars().all(|one| one.is_ascii_digit()))),
-      "Thai draws a digit, so it does not need the rule below"
-    );
+    for key in thai.keys {
+      assert!(
+        key.label.is_empty() || !key.label.as_bytes().iter().all(u8::is_ascii_digit),
+        "unexpected digit label {:?}",
+        key.label
+      );
+    }
 
     Ok(())
   }
@@ -819,7 +867,7 @@ mod tests {
       .iter()
       .zip(0_u32..)
       .flat_map(|(row, line)| row.iter().map(move |(_, key)| (line, *key)))
-      .find(|(_, key)| key.kind == Kind::Language);
+      .find_map(|(line, key)| matches!(key.kind, Kind::Language).then_some((line, key)));
     let (line, language) = match found {
       Some(found_2) => found_2,
       None => return Ok(()),
@@ -853,7 +901,10 @@ mod tests {
       Kind::Layout(shelf) => {
         let Ok(layout) = of(shelf);
 
-        (!layout.primary).then_some(key)
+        match layout.role {
+          LayoutRole::Alphabet => None,
+          LayoutRole::Overlay => Some(key),
+        }
       }
       Kind::Pad
       | Kind::Code { .. }

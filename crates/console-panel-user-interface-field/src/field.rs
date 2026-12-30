@@ -10,7 +10,9 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_shapes::{Clip, Edge, Panel, Round, Shape, Text, Weight};
 use console_draw_painting::{Run, measure_text};
-use console_draw_surface::{Composition, KeyPress, KeyPressKind, Keysym, Part};
+use console_draw_surface::{
+  Composition, InputContent, KeyPress, Part, Surrounding, TextInputState,
+};
 pub use console_input_text::{InputDeletion, Row, TextArea, TextField, Typed, Way};
 
 use console_panel_user_interface_canvas::canvas::{Area, AreaLayout};
@@ -28,12 +30,9 @@ pub enum FocusShortcut {
 
 impl FocusShortcut {
   pub fn slash(press: KeyPress) -> Result<Option<()>, Never> {
-    const COMMANDS: u32 = KeyPress::CONTROL | (1 << 3) | (1 << 6);
-
-    Ok(match (press.key, press.kind, press.modifiers & COMMANDS) {
-      (Keysym::slash, KeyPressKind::Initial, 0) => Some(()),
-      _ => None,
-    })
+    use console_panel_user_interface_strip::keys::panel;
+    let Ok(command) = panel::search(press);
+    Ok((command == panel::Search::Start).then_some(()))
   }
 
   fn badge(self) -> Result<(&'static str, i32), Never> {
@@ -80,15 +79,27 @@ impl Editor<'_> {
     use gesture::Selection;
 
     match (self, selection) {
+      (Self::Password(field), Selection::Word) => field.moved_to(position),
       (Self::Field(field) | Self::Password(field), Selection::Place) => field.moved_to(position),
-      (Self::Area(area), Selection::Place) => area.placed(position),
       (Self::Field(field) | Self::Password(field), Selection::Extend) => {
         field.extended_to(position)
       }
-      (Self::Area(area), Selection::Extend) => area.extended_to(position),
       (Self::Field(field), Selection::Word) => field.select_word(position),
-      (Self::Area(area), Selection::Word) => area.select_word(position),
-      (Self::Password(field), Selection::Word) => field.moved_to(position),
+      (Self::Area(area), mode) => Self::select_area(area, position, mode),
+    }
+  }
+
+  fn select_area(
+    area: &mut TextArea,
+    position: u32,
+    selection: gesture::Selection,
+  ) -> Result<Typed, Never> {
+    use gesture::Selection;
+
+    match selection {
+      Selection::Place => area.placed(position),
+      Selection::Extend => area.extended_to(position),
+      Selection::Word => area.select_word(position),
     }
   }
 
@@ -188,9 +199,40 @@ impl Editor<'_> {
   }
 }
 
+#[derive(Clone, Copy)]
 pub struct TextParts<'a> {
   pub before: &'a str,
   pub after: &'a str,
+}
+
+impl<'a> TextParts<'a> {
+  pub fn from_field(field: &'a TextField) -> Result<Self, Never> {
+    let Ok(text) = field.text();
+    let Ok(before) = field.before_caret();
+    let after = match text.get(before.len()..) {
+      Some(after) => after,
+      None => "",
+    };
+    Ok(Self { before, after })
+  }
+
+  #[doc = "Share committed plain text with the input method. Password fields must send only InputContent::Password."]
+  pub fn plain_content(self) -> Result<InputContent, Never> {
+    let Ok(cursor) = fitted(self.before.len());
+    Ok(InputContent::Plain(Some(Surrounding {
+      text: format!("{}{}", self.before, self.after),
+      cursor,
+    })))
+  }
+
+  pub fn plain_input(self, cursor: Option<Part>, identity: u64) -> Result<TextInputState, Never> {
+    let Ok(content) = self.plain_content();
+    Ok(TextInputState {
+      content,
+      cursor,
+      identity,
+    })
+  }
 }
 
 pub struct Draft {
@@ -201,12 +243,8 @@ pub struct Draft {
 impl Draft {
   pub fn from_field(field: &TextField, preedit: Option<&Composition>) -> Result<Self, Never> {
     let Ok(text) = field.text();
-    let Ok(before) = field.before_caret();
-    let after = match text.get(before.len()..) {
-      Some(after) => after,
-      None => "",
-    };
-    let Ok(mut draft) = Self::new(TextParts { before, after }, preedit);
+    let Ok(parts) = TextParts::from_field(field);
+    let Ok(mut draft) = Self::new(parts, preedit);
     let Ok(selection) = field.selection();
 
     match (preedit, selection, draft.editing) {
@@ -611,8 +649,24 @@ impl Field<'_> {
 }
 
 #[cfg(test)]
-mod copy_tests {
+mod tests {
   use super::*;
+
+  #[test]
+  fn surrounding_text_uses_the_byte_offset_of_the_grapheme_caret() {
+    let Ok(mut field) = TextField::holding("a👋b");
+    let Ok(_) = field.moved_to(2);
+    let Ok(parts) = TextParts::from_field(&field);
+    let Ok(input) = parts.plain_input(None, 42);
+    assert_eq!(input.identity, 42);
+    assert_eq!(
+      input.content,
+      InputContent::Plain(Some(Surrounding {
+        text: "a👋b".to_owned(),
+        cursor: 5,
+      }))
+    );
+  }
 
   #[test]
   fn copy_all_preserves_the_selection_and_excludes_passwords() {

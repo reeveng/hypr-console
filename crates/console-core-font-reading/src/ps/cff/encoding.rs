@@ -11,6 +11,7 @@ use crate::{
   ps::{encoding::PredefinedEncoding, string::Sid},
 };
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_schema::{Effect, Identity, Schema, first_by_key};
 
 pub type Range1 = super::v1::EncodingRange1;
 pub type Supplement = super::v1::EncodingSupplement;
@@ -127,7 +128,8 @@ impl<'a> CustomEncoding<'a> {
   )]
   pub fn map(&self, charset: &Charset, code: u8) -> Option<GlyphId> {
     let read_sup = |sup: &[Supplement]| {
-      sup.iter().find(|s| s.code == code).and_then(|s| {
+      let Ok(found) = first_by_key(sup, &code, |s| &s.code).run(&mut ());
+      found.and_then(|s| {
         let Ok(value_2) = s.glyph.get();
 
         charset
@@ -138,7 +140,10 @@ impl<'a> CustomEncoding<'a> {
 
     match self {
       Self::Format0(codes, sup) => read_sup(sup).or_else(|| {
-        codes.iter().position(|c| *c == code).map(|gid| {
+        let Ok(position) = Identity::<u8>::SCHEMA
+          .position_by_key(codes, &code, |c| c)
+          .run(&mut ());
+        position.map(|gid| {
           let Ok(value_5) = GlyphId::new(::core::primitive::u32::wrapping_add(
             {
               let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(gid);

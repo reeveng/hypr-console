@@ -36,9 +36,14 @@ enum Element {
   Block,
   Heading,
   Hidden,
+  Inline(Inline),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Inline {
   Break,
   Picture,
-  Inline,
+  Text,
 }
 
 fn element(name: &str) -> Result<Element, Never> {
@@ -48,9 +53,18 @@ fn element(name: &str) -> Result<Element, Never> {
     | "figure" | "figcaption" | "td" | "th" | "aside" | "header" | "footer" | "hr" | "table"
     | "ul" | "ol" | "body" => Element::Block,
     "head" | "script" | "style" | "title" => Element::Hidden,
-    "br" => Element::Break,
-    "img" | "image" => Element::Picture,
-    _ => Element::Inline,
+    _ => {
+      let Ok(content) = inline(name);
+      Element::Inline(content)
+    }
+  })
+}
+
+fn inline(name: &str) -> Result<Inline, Never> {
+  Ok(match name {
+    "br" => Inline::Break,
+    "img" | "image" => Inline::Picture,
+    _ => Inline::Text,
   })
 }
 
@@ -129,16 +143,22 @@ impl BlockBuilder {
         let Ok(()) = self.end_block();
       }
       Element::Hidden => self.hidden = self.hidden.within_limits_add(1),
-      Element::Break => {
-        let Ok(()) = self.line_break();
-      }
-      Element::Picture => {
-        let Ok(()) = self.start_tag_for_picture(attributes);
-      }
-      Element::Inline => {}
+      Element::Inline(content) => return self.start_inline(content, attributes),
     }
 
     Ok(())
+  }
+
+  fn start_inline(
+    &mut self,
+    content: Inline,
+    attributes: &[(String, String)],
+  ) -> Result<(), Never> {
+    match content {
+      Inline::Break => self.line_break(),
+      Inline::Picture => self.start_tag_for_picture(attributes),
+      Inline::Text => Ok(()),
+    }
   }
 
   fn start_tag_for_picture(&mut self, attributes: &[(String, String)]) -> Result<(), Never> {
@@ -170,7 +190,7 @@ impl BlockBuilder {
         let Ok(()) = self.end_block();
       }
       Element::Hidden => self.hidden = self.hidden.within_limits_subtract(1),
-      Element::Break | Element::Picture | Element::Inline => {}
+      Element::Inline(_) => {}
     }
 
     Ok(())

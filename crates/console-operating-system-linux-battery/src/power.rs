@@ -386,16 +386,25 @@ mod tests {
 
   #[cfg(test)]
   fn check_adapter(root: PathBuf, battery: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(
+      crate::mains_at(&root, &mut LocalFiles),
+      Ok(crate::Mains::NothingToAsk)
+    );
     let adapter = root.join("ac");
     LocalFiles::run(filesystem::create_directory(&adapter))?;
     LocalFiles::run(console_core_atomic_writes::whole(
       &adapter.join("type"),
       b"Mains\n",
     ))?;
-    LocalFiles::run(console_core_atomic_writes::whole(
-      &adapter.join("online"),
-      b"1\n",
-    ))?;
+
+    for (reading, expected) in [(b"0\n", crate::Mains::Off), (b"1\n", crate::Mains::On)] {
+      LocalFiles::run(console_core_atomic_writes::whole(
+        &adapter.join("online"),
+        reading,
+      ))?;
+      assert_eq!(crate::mains_at(&root, &mut LocalFiles), Ok(expected));
+    }
+
     LocalFiles::run(console_core_atomic_writes::whole(
       &battery.join("status"),
       b"Not charging\n",

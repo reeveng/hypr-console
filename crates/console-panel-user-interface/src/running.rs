@@ -241,6 +241,21 @@ impl Threads for LocalThreads {
   }
 }
 
+impl Exit {
+  fn completed(
+    status: console_program_contract::ExitStatus,
+    diagnostics: &str,
+  ) -> Result<Self, Never> {
+    Ok(match status {
+      console_program_contract::ExitStatus::Success => Self::Success,
+      console_program_contract::ExitStatus::Failure(_)
+      | console_program_contract::ExitStatus::Interrupt => Self::Failure {
+        said: diagnostics.trim().to_owned(),
+      },
+    })
+  }
+}
+
 #[must_use = "this effect does nothing until it is run"]
 pub fn on_exit<ThreadService: Threads>(
   arguments: Vec<String>,
@@ -250,26 +265,19 @@ pub fn on_exit<ThreadService: Threads>(
     threads.launch(move |platform| {
       let Ok(invocation) =
         console_operating_system::program_runtime::commands::invocation(&arguments);
-      let invocation_3 = match invocation {
-        Some(invocation_2) => invocation_2,
+      let command = match invocation {
+        Some(resolved) => resolved,
         None => return,
       };
-      let exit =
-        match commands::run_invocation(&invocation_3, Streams::COLLECT, None).run(platform) {
-          Ok(completion) => match completion.status {
-            console_program_contract::ExitStatus::Success => Exit::Success,
-            console_program_contract::ExitStatus::Failure(_)
-            | console_program_contract::ExitStatus::Interrupt => Exit::Failure {
-              said: completion.error_output.trim().to_string(),
-            },
-          },
-          Err(fault) => Exit::Failure {
-            said: format!(
-              "{} would not start: {fault}",
-              invocation_3.program.display()
-            ),
-          },
-        };
+      let exit = match commands::run_invocation(&command, Streams::COLLECT, None).run(platform) {
+        Ok(completion) => {
+          let Ok(outcome) = Exit::completed(completion.status, &completion.error_output);
+          outcome
+        }
+        Err(fault) => Exit::Failure {
+          said: format!("{} would not start: {fault}", command.program.display()),
+        },
+      };
 
       then(exit);
     })

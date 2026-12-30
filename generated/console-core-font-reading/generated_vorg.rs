@@ -101,7 +101,7 @@ impl<'a> Vorg<'a> {
     }
 }
 
-const _: () = assert!(({ let Ok(held) = FontData::default_data_long_enough(Vorg::MIN_SIZE); held }));
+const _: u64 = FontData::DEFAULT_TABLE_CAPACITY - Vorg::MIN_SIZE;
 
 impl Default for Vorg<'_> {
     fn default() -> Self {
@@ -153,10 +153,10 @@ pub struct VertOriginYMetrics {
 }
 
 const _: () = {
-  assert!(core::mem::size_of::<VertOriginYMetrics>() == 4);
-  assert!(core::mem::align_of::<VertOriginYMetrics>() == 1);
-  assert!(core::mem::offset_of!(VertOriginYMetrics, glyph_index) == 0);
-  assert!(core::mem::offset_of!(VertOriginYMetrics, vert_origin_y) == 2);
+  let _: [(); 4] = [(); core::mem::size_of::<VertOriginYMetrics>()];
+  let _: [(); 1] = [(); core::mem::align_of::<VertOriginYMetrics>()];
+  let _: [(); 0] = [(); core::mem::offset_of!(VertOriginYMetrics, glyph_index)];
+  let _: [(); 2] = [(); core::mem::offset_of!(VertOriginYMetrics, vert_origin_y)];
 };
 
 impl VertOriginYMetrics {

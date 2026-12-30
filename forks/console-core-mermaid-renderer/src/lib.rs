@@ -2302,11 +2302,9 @@ expr = sequence(nonterminal("term"), optional(special("guard")), zeroOrMore(term
 
     #[cfg(feature = "layout-elk")]
     fn edge_data_points(path: &str) -> Vec<(f64, f64)> {
-        use base64::Engine as _;
 
         let b64 = edge_attr_value(path, "data-points");
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(b64.as_bytes())
+        let bytes = console_core_bytes::base64::decode_canonical(b64.as_bytes())
             .expect("data-points base64");
         let json: serde_json::Value =
             serde_json::from_slice(&bytes).expect("data-points JSON payload");

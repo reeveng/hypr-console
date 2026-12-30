@@ -132,9 +132,12 @@ impl Subscriber {
       .as_bytes()
       .first()
       .is_some_and(|_| !relative.contains('\0'))
-      && path
-        .components()
-        .all(|part| matches!(part, Component::Normal(_)));
+      .then_some(path)
+      .is_some_and(|relative_path| {
+        relative_path
+          .components()
+          .all(|part| matches!(part, Component::Normal(_)))
+      });
     let checked = is_relative
       .then_some(FixturePath(path))
       .ok_or_else(|| Failure::from(format!("invalid relative fixture path {relative:?}")))?;

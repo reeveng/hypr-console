@@ -61,7 +61,11 @@ struct Threshold(PathBuf);
 fn threshold(battery: &Path, files: &mut impl FileSystem) -> Result<Option<Threshold>, Never> {
   let path = battery.join(END);
   let candidate = match filesystem::metadata(&path).run(files) {
-    Ok(file) => (file.is_file() && !file.permissions().readonly()).then_some(Threshold(path)),
+    Ok(file) => (matches!(
+      (file.is_file(), file.permissions().readonly()),
+      (true, false)
+    ))
+    .then_some(Threshold(path)),
     Err(_attribute_unavailable) => None,
   };
   let attribute = match candidate {

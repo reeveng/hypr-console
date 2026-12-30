@@ -58,6 +58,16 @@ pub(super) enum Report {
 pub(super) struct Notice;
 
 #[doc = "Reject unknown services."]
+#[doc = "Owner = the notice job owns the delivery record"]
+#[doc = "Lifetime = 1 turn per delivery report"]
+#[doc = "Cost = 1 post per inspection"]
+#[doc = "Failure = leave a deferred or failed notice unrecorded"]
+#[doc = "Recovery = inspect eligibility again on a later run"]
+#[doc = "Late events = record only a successful post in the posting phase"]
+#[doc = "Authorize Initialize by notice scheduler -> Inspect"]
+#[doc = "Authorize Inspected by eligibility reader -> Post"]
+#[doc = "Authorize Posted by notification driver -> Remember"]
+#[doc = "Authorize Remembered by record writer -> none"]
 impl SingleEffectMachine for Notice {
   type Input = ();
   type State = State;

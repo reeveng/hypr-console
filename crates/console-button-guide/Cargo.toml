@@ -20,11 +20,11 @@ path = "src/bin/console-buttons.rs"
 console-core-time.workspace = true
 console-core-arguments.workspace = true
 console-compositor.workspace = true
-console-core-external-programs.workspace = true
 console-input-event-devices.workspace = true
 console-input-controller.workspace = true
 console-application-files.workspace = true
 console-input-bindings.workspace = true
+console-input-configuration = { workspace = true, features = ["bindings"] }
 console-input-gamepad.workspace = true
 console-input-focus.workspace = true
 console-core-atomic-writes.workspace = true

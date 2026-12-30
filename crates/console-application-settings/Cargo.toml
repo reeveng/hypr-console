@@ -85,6 +85,10 @@ name = "console-security"
 path = "src/bin/console-security.rs"
 
 [dependencies]
+console-core-schema.workspace = true
+console-defaults.workspace = true
+console-core-search.workspace = true
+console-launcher-search.workspace = true
 console-core-failures.workspace = true
 console-operating-system.workspace = true
 console-core-arithmetic.workspace = true
@@ -107,7 +111,6 @@ console-application-settings-wallpaper = { path = "../console-application-settin
 console-battery.workspace = true
 console-battery-alert-settings.workspace = true
 console-operating-system-palette.workspace = true
-console-palette.workspace = true
 console-bus.workspace = true
 console-compositor.workspace = true
 console-core-arguments.workspace = true

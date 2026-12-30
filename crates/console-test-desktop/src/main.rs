@@ -1336,6 +1336,8 @@ fn print_questions(inside: &Inside) -> Result<(), Never> {
 }
 
 fn print_question(inside: &Inside, question: console_compositor::Query) -> Result<(), Never> {
+  use console_core_text_boundaries::{ClusterKind, UnicodeSegmentation};
+
   let Ok(words) = question.words();
   let heading = match words.first() {
     Some(heading) => heading,
@@ -1343,7 +1345,8 @@ fn print_question(inside: &Inside, question: console_compositor::Query) -> Resul
   };
   println!("== {heading}");
   let Ok(said) = inside.query_text(question);
-  println!("{}", said.chars().take(1200).collect::<String>());
+  let Ok(characters) = said.graphemes(ClusterKind::Extended);
+  println!("{}", characters.take(1200).collect::<String>());
 
   Ok(())
 }
@@ -1735,16 +1738,22 @@ fn read_excerpt(voice: &ChildStderr) -> Result<String, Never> {
       Some(bytes) => process_text(bytes, "child stderr"),
       None => Ok(String::from("invalid stderr length")),
     },
-    Err(fault)
-      if matches!(
-        fault.kind(),
-        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-      ) =>
-    {
-      Ok(String::new())
-    }
-    Err(cause) => Ok(format!("could not read stderr: {cause}")),
+    Err(fault) => stderr_read_failure(fault),
   }
+}
+
+fn stderr_read_failure(fault: std::io::Error) -> Result<String, Never> {
+  let transient = [
+    std::io::ErrorKind::WouldBlock,
+    std::io::ErrorKind::Interrupted,
+  ];
+
+  Ok(
+    match Some(fault).reject(|error| transient.contains(&error.kind())) {
+      Some(cause) => format!("could not read stderr: {cause}"),
+      None => String::new(),
+    },
+  )
 }
 
 fn live(monitors: &str, go: &console_screen::Screen) -> Result<Size<u32>, Never> {

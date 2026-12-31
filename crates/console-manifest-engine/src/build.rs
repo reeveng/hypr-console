@@ -97,17 +97,23 @@ pub fn state<Dependency: filesystem::FileSystem>(
 }
 
 pub fn how<'a>(names: impl IntoIterator<Item = BuildName<'a>>) -> Result<Vec<String>, Never> {
-  Ok(
-    ["build", "--release", "--locked"]
-      .iter()
-      .map(|word| word.to_string())
-      .chain(names.into_iter().flat_map(|name| {
-        let Ok(text) = name.as_str();
-
-        ["--bin".to_string(), text.to_string()]
-      }))
-      .collect(),
-  )
+  let Ok(compositor) = console_core_internal_programs::InternalProgram::CompositorService.name();
+  let mut arguments = vec![
+    "build".to_owned(),
+    "--release".to_owned(),
+    "--locked".to_owned(),
+  ];
+  for name in names {
+    let Ok(text) = name.as_str();
+    if text == compositor {
+      arguments.extend([
+        "--features".to_owned(),
+        "console-compositor-wayland-service/vulkan".to_owned(),
+      ]);
+    }
+    arguments.extend(["--bin".to_owned(), text.to_owned()]);
+  }
+  Ok(arguments)
 }
 
 #[cfg(test)]
@@ -124,6 +130,26 @@ mod tests {
       Ok("/usr/local/bin/console-panel".to_string())
     );
 
+    Ok(())
+  }
+
+  #[test]
+  fn the_desktop_compositor_build_includes_the_gpu_renderer()
+  -> Result<(), crate::unapplied::Unapplied> {
+    let compositor = BuildName::parse("console-compositor-service")?;
+    let Ok(arguments) = how([compositor]);
+    assert_eq!(
+      arguments,
+      [
+        "build",
+        "--release",
+        "--locked",
+        "--features",
+        "console-compositor-wayland-service/vulkan",
+        "--bin",
+        "console-compositor-service"
+      ]
+    );
     Ok(())
   }
 

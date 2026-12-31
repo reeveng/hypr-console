@@ -49,7 +49,7 @@ jobs:
               targets=()
               for os in "${systems[@]}"; do
                 case "$os" in
-                  linux) packages+=(libxcrypt pam seatd wayland) ;;
+                  linux) packages+=(libxcrypt pam seatd wayland vulkan-icd-loader) ;;
                   consoleos)
                     packages+=(llvm)
                     targets+=(--target x86_64-unknown-uefi)

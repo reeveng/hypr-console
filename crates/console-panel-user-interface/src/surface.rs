@@ -7016,7 +7016,7 @@ pub struct Configuring(Surface);
 
 impl Connected {
   pub fn request(mut self, who: &str) -> Result<Configuring, console_draw_surface::SurfaceError> {
-    let Ok(wanted) = covering(who.to_owned());
+    let Ok(wanted) = covering(who.to_owned(), Keyboard::OnDemand);
     let Ok(()) = self.0.accept_context_presses();
     self.0.perform(Surface::request_layer(&wanted))?;
     Ok(Configuring(self.0))
@@ -7310,7 +7310,19 @@ fn card_on(surface: &Size<i32>, opened: Opened, framing: Framing) -> Result<Card
   })
 }
 
-fn covering(whose: String) -> Result<Wanted, Never> {
+fn covering(whose: String, requested: Keyboard) -> Result<Wanted, Never> {
+  use console_core_schema::{Equivalence, Identity, Schema};
+
+  let Ok(settings) = console_core_internal_programs::InternalProgram::SettingsPanel.name();
+  let Ok(owner) = Identity::SCHEMA.equivalent(&whose.as_str(), &settings);
+  let keyboard = match (requested, owner) {
+    (Keyboard::OnDemand, Equivalence::Equal) => Keyboard::Takes,
+    (Keyboard::OnDemand, Equivalence::Different)
+    | (Keyboard::Takes | Keyboard::Declines, Equivalence::Equal | Equivalence::Different) => {
+      requested
+    }
+  };
+
   Ok(Wanted {
     namespace: whose,
     anchor: Anchor::Whole,
@@ -7321,7 +7333,7 @@ fn covering(whose: String) -> Result<Wanted, Never> {
       bottom: 0,
       left: 0,
     },
-    keyboard: Keyboard::OnDemand,
+    keyboard,
     room: Room::Around,
     under: Under::None,
   })
@@ -8806,8 +8818,7 @@ fn new_surface(
   match framing {
     Framing::Card | Framing::Compact => {
       let Ok(whose) = crate::whose::name();
-      let Ok(mut wanted) = covering(whose);
-      wanted.keyboard = keyboard;
+      let Ok(wanted) = covering(whose, keyboard);
       surface.perform(Surface::request_layer(&wanted))?;
     }
     Framing::Window => {
@@ -13989,6 +14000,35 @@ mod tests {
       keyboard: super::KeyboardFocus::Here,
       told_keyboard: super::KeyboardFocus::Here,
     })
+  }
+
+  #[test]
+  fn settings_accepts_keyboard_navigation_before_the_first_click() {
+    use super::Keyboard;
+    use console_core_internal_programs::InternalProgram;
+
+    for (owner, requested, expected) in [
+      (
+        InternalProgram::SettingsPanel,
+        Keyboard::OnDemand,
+        Keyboard::Takes,
+      ),
+      (
+        InternalProgram::SettingsPanel,
+        Keyboard::Declines,
+        Keyboard::Declines,
+      ),
+      (
+        InternalProgram::Launcher,
+        Keyboard::OnDemand,
+        Keyboard::OnDemand,
+      ),
+      (InternalProgram::Launcher, Keyboard::Takes, Keyboard::Takes),
+    ] {
+      let Ok(name) = owner.name();
+      let Ok(layer) = super::covering(name.to_owned(), requested);
+      assert_eq!(layer.keyboard, expected);
+    }
   }
 
   #[test]

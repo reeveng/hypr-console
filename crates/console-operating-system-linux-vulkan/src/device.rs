@@ -28,6 +28,7 @@ impl Drop for Instance {
 }
 
 pub(super) struct Device {
+  pub(super) render_node: Option<u64>,
   pub(super) raw: ash::Device,
   pub(super) queue: vk::Queue,
   pub(super) family: u32,
@@ -114,6 +115,7 @@ impl Device {
       handle,
       family,
       limits,
+      render_node,
       memory,
       ..
     } in suitable
@@ -121,6 +123,7 @@ impl Device {
       match Self::create(&instance, handle, family) {
         Ok(created) => {
           return Ok(Self {
+            render_node,
             raw: created.raw,
             queue: created.queue,
             family,
@@ -283,6 +286,7 @@ fn select_memory(
 }
 
 struct Physical {
+  render_node: Option<u64>,
   rank: u8,
   handle: vk::PhysicalDevice,
   family: u32,
@@ -311,9 +315,10 @@ impl Physical {
       Ordering::Equal | Ordering::Greater => {}
     }
 
+    let nodes = drm_nodes(instance, handle)?;
     match selection {
       DeviceSelection::Display { major, minor } => {
-        let display = uses_display(instance, handle, (major, minor))?;
+        let Ok(display) = nodes.uses_display((major, minor));
 
         match display {
           DisplayMatch::Same => {}
@@ -358,6 +363,7 @@ impl Physical {
       rank,
       handle,
       family,
+      render_node: nodes.render,
       limits: properties.limits,
       memory,
     }))
@@ -400,6 +406,22 @@ enum DisplayMatch {
   Different,
 }
 
+#[derive(Default)]
+struct DrmNodes {
+  primary: Option<(i64, i64)>,
+  render: Option<u64>,
+}
+
+impl DrmNodes {
+  fn uses_display(&self, (major, minor): (u32, u32)) -> Result<DisplayMatch, Never> {
+    let requested = (i64::from(major), i64::from(minor));
+    Ok(match self.primary.cmp(&Some(requested)) {
+      Ordering::Equal => DisplayMatch::Same,
+      Ordering::Less | Ordering::Greater => DisplayMatch::Different,
+    })
+  }
+}
+
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
@@ -407,11 +429,7 @@ enum DisplayMatch {
     reason = "the selector verifies Vulkan advertises DRM properties before querying the device node identified by the Linux display owner"
   )
 )]
-fn uses_display(
-  instance: &Instance,
-  physical: vk::PhysicalDevice,
-  (major, minor): (u32, u32),
-) -> io::Result<DisplayMatch> {
+fn drm_nodes(instance: &Instance, physical: vk::PhysicalDevice) -> io::Result<DrmNodes> {
   let extensions =
     // SAFETY: The physical device was enumerated from this live instance.
     unsafe { instance.0.enumerate_device_extension_properties(physical) }.map_err(fault)?;
@@ -419,7 +437,7 @@ fn uses_display(
 
   match drm {
     Extension::Available => {}
-    Extension::Absent => return Ok(DisplayMatch::Different),
+    Extension::Absent => return Ok(DrmNodes::default()),
   }
 
   let mut display = vk::PhysicalDeviceDrmPropertiesEXT::default();
@@ -432,13 +450,19 @@ fn uses_display(
       .get_physical_device_properties2(physical, &mut properties)
   };
 
-  let primary = (display.primary_major, display.primary_minor);
-  let requested = (i64::from(major), i64::from(minor));
-
-  Ok(match (display.has_primary, primary.cmp(&requested)) {
-    (1.., Ordering::Equal) => DisplayMatch::Same,
-    (0, _) | (_, Ordering::Less | Ordering::Greater) => DisplayMatch::Different,
-  })
+  let primary = match display.has_primary {
+    0 => None,
+    _ => Some((display.primary_major, display.primary_minor)),
+  };
+  let render = match (
+    display.has_render,
+    u32::try_from(display.render_major),
+    u32::try_from(display.render_minor),
+  ) {
+    (1.., Ok(major), Ok(minor)) => Some(rustix::fs::makedev(major, minor)),
+    _ => None,
+  };
+  Ok(DrmNodes { primary, render })
 }
 
 impl Drop for Device {

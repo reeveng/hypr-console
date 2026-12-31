@@ -14,6 +14,7 @@ mod clipboard;
 mod configuration;
 mod control;
 mod control_events;
+mod cursor_theme;
 mod desktop;
 mod graphics_buffers;
 mod host;
@@ -464,6 +465,14 @@ fn make_desktop(
   services: &mut impl Services,
 ) -> io::Result<Desktop> {
   let Ok(mut desktop) = Desktop::new(mode);
+  match output {
+    Output::Headless | Output::Nested(_) => {}
+    _ => {
+      let Ok(mut files) = services.files();
+      let Ok(arrow) = cursor_theme::Arrow::load(&mut files);
+      desktop.arrow = arrow;
+    }
+  }
 
   match output {
     Output::Nested(host) => {

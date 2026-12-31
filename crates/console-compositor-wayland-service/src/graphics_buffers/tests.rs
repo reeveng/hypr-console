@@ -19,6 +19,7 @@ use console_operating_system::wayland::client::{
 };
 use console_operating_system::wayland::protocols::wp::linux_dmabuf::zv1::client::{
   zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
+  zwp_linux_dmabuf_feedback_v1::{self, ZwpLinuxDmabufFeedbackV1},
   zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
 };
 use console_operating_system::wayland::protocols::xdg::shell::client::{
@@ -45,6 +46,10 @@ struct FilePixels {
 }
 
 impl Importer for Import {
+  fn render_node(&self) -> Result<Option<u64>, console_core_never::Never> {
+    Ok(Some(0xe080))
+  }
+
   fn formats(&self) -> &[Format] {
     &[Format::RedGreenBlueAlpha]
   }
@@ -87,6 +92,7 @@ impl Pixels for FilePixels {
 struct Events {
   globals: BTreeMap<String, u32>,
   modifiers: Vec<(u32, u32, u32)>,
+  feedback: Vec<zwp_linux_dmabuf_feedback_v1::Event>,
   imported: Option<wl_buffer::WlBuffer>,
   failed: u32,
   released: Vec<wl_buffer::WlBuffer>,
@@ -414,7 +420,7 @@ fn check_map_buffer(
   buffer: console_operating_system::wayland::client::protocol::wl_buffer::WlBuffer,
 ) -> TestResult<()> {
   let surface = map_buffer(wire, &buffer)?;
-  assert!(wire.desktop.graphics_buffer_parameters.0.is_empty());
+  assert!(wire.desktop.graphics_buffer_parameters.pending.is_empty());
   let Ok(()) = wire.desktop.arranged();
   let Ok(scene) = wire.desktop.pictures_on(OutputId::PRIMARY);
   let picture = match &*scene {
@@ -591,4 +597,63 @@ fn nested_windows_keep_only_the_latest_graphics_buffer_until_draw() -> TestResul
   assert_eq!(wire.events.released.last(), Some(&discarded));
 
   Ok(())
+}
+
+delegate_dispatch!(Events: [ZwpLinuxDmabufFeedbackV1: ()] => QueueEvents);
+
+impl HandleEvent<ZwpLinuxDmabufFeedbackV1, ()> for Events {
+  fn event(
+    state: &mut Self,
+    _: &ZwpLinuxDmabufFeedbackV1,
+    event: zwp_linux_dmabuf_feedback_v1::Event,
+    _: &(),
+    _: &QueueHandle<Self>,
+  ) -> EventResult {
+    state.feedback.push(event);
+    Ok(())
+  }
+}
+
+#[test]
+fn the_device_and_linear_formats_reach_both_kinds_of_feedback() -> TestResult<()> {
+  use zwp_linux_dmabuf_feedback_v1::Event;
+  let mut wire = TestConnection::open(Some(Box::new(Import)))?;
+  let manager = wire.bind::<ZwpLinuxDmabufV1>(4)?;
+  let compositor = wire.bind::<wl_compositor::WlCompositor>(4)?;
+  let queue = wire.queue.handle();
+  let surface = compositor.create_surface(&queue, ());
+  let default = manager.get_default_feedback(&queue, ());
+  let local = manager.get_surface_feedback(&surface, &queue, ());
+  wire.exchange()?;
+  assert!(wire.events.modifiers.is_empty());
+  assert_eq!(wire.events.feedback.len(), 14);
+  for events in wire.events.feedback.chunks_exact(7) {
+    let [
+      Event::FormatTable { fd, size: 16 },
+      Event::MainDevice { device },
+      Event::TrancheTargetDevice { device: target },
+      Event::TrancheFlags { .. },
+      Event::TrancheFormats { indices },
+      Event::TrancheDone,
+      Event::Done,
+    ] = events
+    else {
+      return Err("incomplete DMA buffer feedback".into());
+    };
+    assert_eq!(device, &0xe080_u64.to_ne_bytes());
+    assert_eq!(target, device);
+    assert_eq!(indices, &0_u16.to_ne_bytes());
+    let file = File::from(fd.try_clone()?);
+    let mut entry = [0; 16];
+    file.read_exact_at(&mut entry, 0)?;
+    let mut expected = [0; 16];
+    expected[..4].copy_from_slice(&u32::from_le_bytes(*b"AB24").to_ne_bytes());
+    assert_eq!(entry, expected);
+    assert!(file.write_at(&[1], 0).is_err());
+  }
+  default.destroy();
+  local.destroy();
+  surface.destroy();
+  manager.destroy();
+  wire.exchange()
 }

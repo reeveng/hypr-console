@@ -152,6 +152,7 @@ pub(super) fn cursor_area(
   match cursor {
     CursorImage::Hidden => Ok(None),
     CursorImage::Surface(picture) => geometry.pixel_region(picture.area),
+    CursorImage::Themed(area, _) => geometry.pixel_region(area),
     CursorImage::Default(position) => {
       let extent = geometry.pixels;
       let Ok(origin) = default_cursor_position(geometry.logical, extent, position);

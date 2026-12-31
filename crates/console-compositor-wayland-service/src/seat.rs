@@ -1042,7 +1042,7 @@ impl Seat {
     let Ok(target) = self.pointer_focus.target();
     let target_3 = match (target, scroll) {
       (None, _) | (_, Scroll::Steps(Point { x: 0, y: 0 })) => return Ok(()),
-      (Some(target_2), Scroll::Steps(_) | Scroll::Distance { .. }) => target_2,
+      (Some(target_2), _) => target_2,
     };
     let Ok(pointers) = client_resources(&self.pointers, &target_3.surface);
 
@@ -1052,11 +1052,28 @@ impl Seat {
           let Ok(()) = wheel_steps(pointer, delta, time);
         }
         Scroll::Distance { axis, distance } => {
-          let axis_2 = match axis {
-            Axis::Horizontal => wl_pointer::Axis::HorizontalScroll,
-            Axis::Vertical => wl_pointer::Axis::VerticalScroll,
-          };
-          pointer.axis(time, axis_2, distance);
+          let Ok(axis) = wire_axis(axis);
+          pointer.axis(time, axis, distance);
+        }
+        Scroll::Finger { axis, distance } => {
+          let Ok(axis) = wire_axis(axis);
+          match pointer.version() {
+            wl_pointer::EVT_AXIS_SOURCE_SINCE.. => {
+              pointer.axis_source(wl_pointer::AxisSource::Finger)
+            }
+            _older => {}
+          }
+          pointer.axis(time, axis, distance);
+        }
+        Scroll::FingerStop(axis) => {
+          let Ok(axis) = wire_axis(axis);
+          match pointer.version() {
+            wl_pointer::EVT_AXIS_STOP_SINCE.. => {
+              pointer.axis_source(wl_pointer::AxisSource::Finger);
+              pointer.axis_stop(time, axis);
+            }
+            _older => {}
+          }
         }
       }
 
@@ -1212,6 +1229,13 @@ fn client_resources<'list, Wire: Resource>(
       .iter()
       .reject(move |resource| !resource.id().same_client_as(&surface_2)),
   )
+}
+
+fn wire_axis(axis: Axis) -> Result<wl_pointer::Axis, Never> {
+  Ok(match axis {
+    Axis::Horizontal => wl_pointer::Axis::HorizontalScroll,
+    Axis::Vertical => wl_pointer::Axis::VerticalScroll,
+  })
 }
 
 fn wheel_steps(

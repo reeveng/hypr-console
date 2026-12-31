@@ -461,7 +461,9 @@ impl Desktop {
 
     match cursor {
       CursorImage::Hidden => {}
-      CursorImage::Default(_) | CursorImage::Surface(_) => return Ok(None),
+      CursorImage::Default(_) | CursorImage::Themed(..) | CursorImage::Surface(_) => {
+        return Ok(None);
+      }
     }
 
     let Ok(scene) = self.pictures_on(display.id);
@@ -548,6 +550,18 @@ impl Desktop {
     let Ok(cursor) = self.cursor_image_on(display);
 
     match (self.lock_status(), cursor, display.transform, self.gains) {
+      (
+        Ok(LockStatus::Unlocked),
+        CursorImage::Themed(area, _),
+        console_core_screen_orientation::Transform::Normal,
+        [256, 256, 256],
+      ) if display.geometry.logical == display.geometry.pixels => {
+        crate::presentation::default_cursor_position(
+          display.geometry.logical,
+          display.geometry.pixels,
+          area.origin,
+        )
+      }
       (
         Ok(LockStatus::Unlocked),
         CursorImage::Default(at),

@@ -325,8 +325,7 @@ impl super::Connected {
     tasks: crate::tasks::InProgress,
     cards: &[FixedCard],
   ) -> Result<Vec<(&'static str, PreparedCard)>, SurfaceError> {
-    let Ok(mut wanted) = super::covering(String::from("console-panels"));
-    wanted.keyboard = super::Keyboard::Declines;
+    let Ok(wanted) = super::covering(String::from("console-panels"), super::Keyboard::Declines);
     let available = self.0.perform(Surface::layer_geometry(&wanted))?;
     let geometry = match available {
       Some(measured) => measured,

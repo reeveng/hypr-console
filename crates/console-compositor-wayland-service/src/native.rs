@@ -430,7 +430,9 @@ impl Inputs {
             | touch
             | match capabilities {
               Some(Capabilities::Keyboard) => wl_seat::Capability::Keyboard,
-              Some(Capabilities::Pointer) => wl_seat::Capability::Pointer,
+              Some(Capabilities::Pointer | Capabilities::Touchpad) => {
+                wl_seat::Capability::Pointer
+              }
               Some(Capabilities::KeyboardAndPointer) => {
                 wl_seat::Capability::Keyboard | wl_seat::Capability::Pointer
               }

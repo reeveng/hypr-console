@@ -2045,6 +2045,7 @@ dependencies = [
  "console-core-pixel-buffers",
  "console-core-places",
  "console-core-randomness",
+ "console-core-schema",
  "console-core-screen-orientation",
  "console-core-shapes",
  "console-core-state-machine",

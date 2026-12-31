@@ -148,7 +148,13 @@ impl BarState {
     front: FocusUpdate,
   ) -> Result<(), Never> {
     match workspaces {
-      Some(observed) => self.workspaces = observed,
+      Some(mut observed) => {
+        // Focus updates use binary search. Snapshots can arrive in compositor
+        // order, including special workspaces after numbered workspaces.
+        observed.sort_by_key(|one| one.id);
+        observed.dedup_by_key(|one| one.id);
+        self.workspaces = observed;
+      }
       None => {}
     }
 
@@ -668,6 +674,38 @@ mod tests {
     assert_eq!(next(&[-98, 1]), 2);
     assert_eq!(next(&[-98]), 1);
     assert_eq!(next(&[]), 1);
+  }
+
+  #[test]
+  fn focusing_the_last_number_in_an_unsorted_snapshot_keeps_one_button() {
+    let Ok(mut state) = sample_state();
+    let workspace = |id, name: &str| Workspace {
+      id,
+      named: name.to_owned(),
+      windows: Some(1),
+    };
+    let last = workspace(4, "4");
+    let list = vec![
+      workspace(1, "1"),
+      last.clone(),
+      workspace(2, "2"),
+      workspace(-99, "special:quick"),
+    ];
+    let Ok(()) = state.observed_workspaces(Some(list), FocusUpdate::Workspace(last.clone()));
+    let Ok(()) = state.observed_workspaces(None, FocusUpdate::Workspace(last));
+    let Ok(layout) = state.layout(Filling::None);
+    let buttons: Vec<_> = layout
+      .left
+      .iter()
+      .filter_map(|slot| match slot.action {
+        Some(BarAction::Workspace(id)) => Some((id, slot.lit)),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(
+      buttons,
+      [(1, Lit::No), (2, Lit::No), (4, Lit::Yes), (5, Lit::No)]
+    );
   }
 
   #[test]

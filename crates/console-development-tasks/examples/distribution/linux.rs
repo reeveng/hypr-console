@@ -54,6 +54,7 @@ pub(super) fn prerequisites(action: Action) -> Result<()> {
     "libseat",
     "wayland-client",
     "wayland-server",
+    "vulkan",
   ]))?;
 
   match action {
@@ -124,6 +125,10 @@ impl Selection {
 
     for package in &self.packages {
       build.args(["-p", package]);
+    }
+
+    if self.packages.contains("console-compositor-wayland-service") {
+      build.args(["--features", "console-compositor-wayland-service/vulkan"]);
     }
 
     for name in &self.programs {

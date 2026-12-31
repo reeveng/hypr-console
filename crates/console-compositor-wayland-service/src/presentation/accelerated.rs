@@ -143,6 +143,13 @@ struct ImportedPixels {
 }
 
 impl Importer for GraphicsImporter {
+  fn render_node(&self) -> Result<Option<u64>, Never> {
+    match self.0.try_lock() {
+      Ok(device) => device.render_node(),
+      Err(_) => Ok(None),
+    }
+  }
+
   fn formats(&self) -> &[Format] {
     &[
       Format::Xrgb2101010,

@@ -16,6 +16,7 @@ use console_operating_system::wayland::server::protocol::{wl_pointer, wl_surface
 pub enum CursorImage<'desktop> {
   Hidden,
   Default(Point<i32>),
+  Themed(Rectangle<i32>, &'desktop crate::buffers::Frame),
   Surface(Picture<'desktop>),
 }
 
@@ -31,6 +32,7 @@ impl CursorImage<'_> {
     Ok(match self {
       Self::Hidden => CursorRevision::Hidden,
       Self::Default(at) => CursorRevision::Default(at),
+      Self::Themed(area, _) => CursorRevision::Default(area.origin),
       Self::Surface(picture) => CursorRevision::Surface(PictureRevision {
         surface: picture.surface.id(),
         revision: picture.revision,
@@ -182,12 +184,26 @@ impl Desktop {
 
         match Presence::from(at_lock) {
           Presence::Present => {}
-          Presence::Absent => return Ok(CursorImage::Default(at_2)),
+          Presence::Absent => return self.arrow_at(at_2),
         }
       }
     }
 
     self.cursor_image(at_2)
+  }
+
+  fn arrow_at(&self, at: Point<i32>) -> Result<CursorImage<'_>, Never> {
+    let Some(arrow) = &self.arrow else {
+      return Ok(CursorImage::Default(at));
+    };
+    let Ok(origin) = super::subtract(at, arrow.hotspot);
+    let Ok(width) = console_core_number_conversion::fitted(arrow.frame.size.width);
+    let Ok(height) = console_core_number_conversion::fitted(arrow.frame.size.height);
+    let area = Rectangle {
+      origin,
+      size: console_core_geometry::Size { width, height },
+    };
+    Ok(CursorImage::Themed(area, &arrow.frame))
   }
 
   pub(super) fn cursor_image(&self, at: Point<i32>) -> Result<CursorImage<'_>, Never> {
@@ -206,7 +222,7 @@ impl Desktop {
     let id = match selection {
       Some(CursorSelection::Surface(id)) => id,
       Some(CursorSelection::Hidden) => return Ok(CursorImage::Hidden),
-      Some(CursorSelection::Default) | None => return Ok(CursorImage::Default(at)),
+      Some(CursorSelection::Default) | None => return self.arrow_at(at),
     };
     self.cursor_image_surface_ref(at, id)
   }
@@ -222,7 +238,7 @@ impl Desktop {
         (Role::Cursor(hotspot), Some(frame)) => (slot, *hotspot, frame),
         _ => return Ok(CursorImage::Hidden),
       },
-      None => return Ok(CursorImage::Default(at)),
+      None => return self.arrow_at(at),
     };
     let Ok(origin) = super::subtract(at, hotspot);
     let Ok(size) = slot.view.size(frame);

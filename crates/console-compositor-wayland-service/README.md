@@ -359,8 +359,21 @@ session_dir=$(mktemp -d "${XDG_RUNTIME_DIR}/console-compositor.XXXXXX")
 cargo run --locked -p console-compositor-wayland-service -- --native /dev/fb0 "$session_dir/wayland"
 ```
 
-The Wayland seat handles keyboards, relative mice, and direct touchscreens. Click a window to focus
-its keyboard. The physical keyboard starts with the user's saved layout.
+The native Wayland seat handles keyboards, relative mice, indirect touchpads,
+and direct touchscreens. On a laptop touchpad, slide one finger to move the
+pointer, tap to click, or hold the physical button to drag. Slide two fingers
+vertically or horizontally to scroll. Lift both before starting a new stroke.
+Button transitions and large position discontinuities reset the motion baseline.
+The KMS session opens the touchpad through the same seat lease as a
+mouse. The Legion controller's thumb pad still uses `controller-desktop`.
+
+At startup the native compositor reads the GTK 3 cursor theme and size.
+It uses the closest static left pointer in the system icon theme, up to 64×64
+pixels, and falls back to the built-in arrow. Apps can supply their own cursors.
+
+Click a window to focus its keyboard. Settings takes keyboard focus when
+it opens. Page Up and Page Down switch tabs without a click.
+The physical keyboard starts with the user's saved layout.
 Without a saved choice it uses `XKB_DEFAULT_LAYOUT`, falling back to US.
 `XKB_DEFAULT_VARIANT` applies only when the system layout is selected.
 If the selected layout's XKB data is missing at startup, the seat tries US.
@@ -412,7 +425,8 @@ The user service manager must have `console-rust.target` and its desktop units.
 The supervisor also accepts `--headless` for a test login without a physical
 display.
 
-The `vulkan` feature includes KMS and links to the system Vulkan loader.
+The Linux desktop manifest and release bundle enable the `vulkan` feature.
+It includes KMS and links to the system Vulkan loader.
 Both native builds use libseat and need an active local session accessible
 through logind or seatd. Pass the primary DRM card for the intended display.
 Use `--features kms` for a software-only build.
@@ -439,8 +453,10 @@ other work.
 The Vulkan renderer selects the device corresponding to the display card and
 composites damaged regions on the GPU. It stages the result into the existing
 KMS buffers. Cursor-only updates reuse the composited scene. Linux DMA buffer
-negotiation is enabled when the selected device supports importing them. It
-advertises single-plane linear buffers in the supported 32-bit RGB formats
+negotiation is enabled when the selected device supports importing them.
+Version 4 feedback gives clients the selected GPU's render node and an
+immutable format table. Without a render node or table, version 3 remains
+available. The compositor advertises single-plane linear buffers in the supported 32-bit RGB formats
 and copies client pixels through staging after their producer fence completes.
 Software composition handles displays without a suitable Vulkan device and
 frames whose Vulkan submission fails.

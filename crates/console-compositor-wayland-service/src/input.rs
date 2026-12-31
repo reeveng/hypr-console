@@ -2,7 +2,7 @@
 
 use crate::desktop::Desktop;
 use console_compositor_core::input::{Input, KeyUse, Press, RelativeMotion, Scroll};
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -18,6 +18,7 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::path::Path;
 
 mod touch;
+mod touchpad;
 
 pub struct EventNode {
   device: Device,
@@ -126,7 +127,7 @@ impl EventNode {
         Some(reports) => reports,
         None => continue,
       };
-      let Ok(advance) = reports.advance(event);
+      let Ok(advance) = reports.advance(event, elapsed);
 
       match advance {
         Some(report) => {
@@ -192,6 +193,7 @@ impl AsFd for EventNode {
 pub enum Capabilities {
   Keyboard,
   Pointer,
+  Touchpad,
   KeyboardAndPointer,
 }
 
@@ -210,7 +212,9 @@ impl Capabilities {
       (true, false) => Some(Self::Keyboard),
       (false, true) => Some(Self::Pointer),
       (true, true) => Some(Self::KeyboardAndPointer),
-      (false, false) => None,
+      (false, false) => {
+        return touchpad::recognize(&device.properties, &device.keys, &device.absolute_axes);
+      }
     })
   }
 }
@@ -229,7 +233,9 @@ pub struct Change {
 
 pub struct Report {
   motion: Point<i32>,
+  gain: i32,
   scroll: Point<i32>,
+  finger: Option<Scroll>,
   changes: Vec<Change>,
 }
 
@@ -237,9 +243,20 @@ impl Default for Report {
   fn default() -> Self {
     Self {
       motion: Point { x: 0, y: 0 },
+      gain: 1,
+      finger: None,
       scroll: Point { x: 0, y: 0 },
       changes: Vec::new(),
     }
+  }
+}
+
+impl Report {
+  fn pointer_motion(&self) -> Result<Point<i32>, Never> {
+    Ok(Point {
+      x: self.motion.x.within_limits_multiply(self.gain),
+      y: self.motion.y.within_limits_multiply(self.gain),
+    })
   }
 }
 
@@ -250,6 +267,7 @@ enum Phase {
 
 pub struct Reports {
   capabilities: Capabilities,
+  pad: Option<touchpad::Touchpad>,
   phase: Phase,
   held: BTreeSet<Control>,
 }
@@ -259,8 +277,13 @@ impl Reports {
   pub fn new(
     capabilities: Capabilities,
   ) -> core::result::Result<Self, console_core_never::Never> {
+    let pad = match capabilities {
+      Capabilities::Touchpad => Some(touchpad::Touchpad::default()),
+      Capabilities::Keyboard | Capabilities::Pointer | Capabilities::KeyboardAndPointer => None,
+    };
     Ok(Self {
       capabilities,
+      pad,
       phase: Phase::Reading(Report::default()),
       held: BTreeSet::new(),
     })
@@ -269,49 +292,81 @@ impl Reports {
   pub fn advance(
     &mut self,
     event: InputEvent,
+    elapsed: Duration,
   ) -> core::result::Result<Option<Report>, console_core_never::Never> {
     match (event.kind, SynchronizationCode(event.code)) {
       (EventType::SYNCHRONIZATION, SynchronizationCode::SYN_DROPPED) => {
         self.phase = Phase::Discarding;
 
         let Ok(release) = self.release();
-        return Ok(Some(release));
+        Ok(Some(release))
       }
-      (EventType::SYNCHRONIZATION, SynchronizationCode::SYN_REPORT) => {
-        return Ok(
-          match std::mem::replace(&mut self.phase, Phase::Reading(Report::default())) {
-            Phase::Reading(mut report) => {
-              let held = &mut self.held;
-              report.changes.retain(move |change| match change.press {
-                Press::Down => held.insert(change.control),
-                Press::Up => held.remove(&change.control),
-              });
-
-              Some(report)
-            }
-            Phase::Discarding => None,
-          },
-        );
+      (EventType::SYNCHRONIZATION, SynchronizationCode::SYN_REPORT) => self.finish(elapsed),
+      _ => {
+        let Ok(()) = self.sample(event);
+        Ok(None)
       }
-      _ => {}
     }
+  }
 
-    let report = match &mut self.phase {
-      Phase::Reading(matched_report) => matched_report,
-      crate::input::Phase::Discarding => return Ok(None),
+  fn finish(&mut self, elapsed: Duration) -> Result<Option<Report>, Never> {
+    let mut report = match std::mem::replace(&mut self.phase, Phase::Reading(Report::default())) {
+      Phase::Reading(report) => report,
+      Phase::Discarding => return Ok(None),
     };
 
-    match (event.kind, self.capabilities) {
+    match self.pad.as_mut() {
+      Some(pad) => {
+        let Ok(()) = pad.finish(elapsed, &self.held, &mut report);
+      }
+      None => {}
+    }
+
+    let Ok(()) = Self::track_changes(&mut self.held, &mut report);
+    Ok(Some(report))
+  }
+
+  fn track_changes(held: &mut BTreeSet<Control>, report: &mut Report) -> Result<(), Never> {
+    report.changes.retain(move |change| match change.press {
+      Press::Down => held.insert(change.control),
+      Press::Up => held.remove(&change.control),
+    });
+
+    Ok(())
+  }
+
+  fn sample(&mut self, event: InputEvent) -> Result<(), Never> {
+    let report = match &mut self.phase {
+      Phase::Reading(matched_report) => matched_report,
+      Phase::Discarding => return Ok(()),
+    };
+
+    match self.pad.as_mut() {
+      Some(pad) => {
+        let Ok(()) = pad.observe(event);
+      }
+      None => {}
+    }
+
+    Self::decode(event, report, self.capabilities)
+  }
+
+  fn decode(
+    event: InputEvent,
+    report: &mut Report,
+    capabilities: Capabilities,
+  ) -> Result<(), Never> {
+    match (event.kind, capabilities) {
       (EventType::RELATIVE, Capabilities::Pointer | Capabilities::KeyboardAndPointer) => {
         let Ok(()) = Self::advance_for_relative(event, report);
       }
-      (EventType::KEY, capabilities) => {
+      (EventType::KEY, _) => {
         let Ok(()) = Self::advance_for_capabilities(event, report, capabilities);
       }
       _ => {}
     }
 
-    Ok(None)
+    Ok(())
   }
 
   fn advance_for_relative(
@@ -348,7 +403,7 @@ impl Reports {
         | KeyCode::BTN_FORWARD
         | KeyCode::BTN_BACK
         | KeyCode::BTN_TASK,
-        Capabilities::Pointer | Capabilities::KeyboardAndPointer,
+        Capabilities::Pointer | Capabilities::Touchpad | Capabilities::KeyboardAndPointer,
       ) => Some(Control::Button(event.code)),
       (
         KeyCode(0..=0xff | 0x160..=0x1ff),
@@ -369,7 +424,17 @@ impl Reports {
   }
 
   pub fn release(&mut self) -> core::result::Result<Report, console_core_never::Never> {
+    let finger = match self.pad.take() {
+      Some(pad) => {
+        self.pad = Some(touchpad::Touchpad::default());
+        let Ok(stop) = pad.stop();
+        stop
+      }
+      None => None,
+    };
+
     Ok(Report {
+      finger,
       changes: std::mem::take(&mut self.held)
         .into_iter()
         .map(|control| Change {
@@ -396,7 +461,9 @@ impl PhysicalSeat {
   ) -> Result<(), Never> {
     let Ok(time) = crate::time(elapsed);
 
-    match report.motion {
+    let Ok(movement) = report.pointer_motion();
+
+    match movement {
       Point { x: 0, y: 0 } => {}
       relative => {
         let Ok(()) = desktop.input(Input::PointerBy(relative), time);
@@ -408,10 +475,17 @@ impl PhysicalSeat {
         let motion = RelativeMotion {
           microseconds,
           delta,
-          unaccelerated: delta,
+          unaccelerated: Point {
+            x: f64::from(report.motion.x),
+            y: f64::from(report.motion.y),
+          },
         };
         let Ok(()) = desktop.input(Input::RelativeMotion(motion), time);
       }
+    }
+
+    if let Some(scroll) = report.finger {
+      let Ok(()) = desktop.input(Input::Scroll(scroll), time);
     }
 
     for change in report.changes {
@@ -501,7 +575,7 @@ mod tests {
       (press, None),
       (boundary, Some(Press::Down)),
     ] {
-      let Ok(observed) = reports.advance(event);
+      let Ok(observed) = reports.advance(event, Duration::ZERO);
       let changes = expected.map(|state| {
         vec![Change {
           control: Control::Key(KeyCode::KEY_A.0),

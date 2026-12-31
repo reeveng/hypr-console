@@ -600,11 +600,9 @@ impl NativeKms {
         .devices
         .get_mut(&connector.card)
         .ok_or_else(|| io::Error::other("missing scheduled card"))?;
-      let plane = device.place_pointer(
-        connector.local,
-        origin,
-        crate::presentation::paint_pointer_plane,
-      )?;
+      let plane = device.place_pointer(connector.local, origin, |bytes, extent, pitch| {
+        crate::presentation::paint_pointer_plane(desktop.arrow.as_ref(), bytes, extent, pitch)
+      })?;
       let primary_cursor = match plane {
         Some(()) => crate::presentation::Cursor::Hidden,
         None => crate::presentation::Cursor::Visible,

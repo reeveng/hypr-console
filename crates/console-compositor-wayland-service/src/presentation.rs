@@ -346,7 +346,9 @@ pub fn capture_source(
 
       match image {
         CursorImage::Hidden => {}
-        CursorImage::Default(_) | CursorImage::Surface(_) => return Ok(None),
+        CursorImage::Default(_) | CursorImage::Themed(..) | CursorImage::Surface(_) => {
+          return Ok(None);
+        }
       }
     }
   }
@@ -828,6 +830,16 @@ fn paint_projected_cursor(
   let at = match image {
     CursorImage::Hidden => return Ok(()),
     CursorImage::Default(at) => at,
+    CursorImage::Themed(area, frame) => {
+      return paint_window(
+        output,
+        projection,
+        area,
+        frame,
+        PictureTransform::NORMAL,
+        None,
+      );
+    }
     CursorImage::Surface(picture) => {
       return paint_window(
         output,
@@ -891,10 +903,25 @@ const DEFAULT_CURSOR_SIZE: Size<u32> = Size {
 };
 
 pub(crate) fn paint_pointer_plane(
+  arrow: Option<&crate::cursor_theme::Arrow>,
   output: &mut [u8],
   extent: Size<u32>,
   pitch: u32,
 ) -> Result<(), Never> {
+  output.fill(0);
+  if let Some(arrow) = arrow {
+    let Ok(stride) = index(pitch);
+    let Ok(row) = index(arrow.frame.size.width.within_limits_multiply(PIXEL_BYTES));
+    for (target, pixels) in output
+      .chunks_exact_mut(stride.max(1))
+      .zip(arrow.frame.pixels.chunks_exact(row.max(1)))
+    {
+      if let Some(dest) = target.get_mut(..row) {
+        dest.copy_from_slice(pixels);
+      }
+    }
+    return Ok(());
+  }
   let origin = Point { x: 0, y: 0 };
   cursor(output, FrameLayout { extent, pitch }, origin, origin)
 }

@@ -4,14 +4,18 @@ use crate::buffers::{Frame, MAX_SIDE, PIXEL_BYTES, PixelFormat};
 use crate::desktop::Desktop;
 use crate::protocol::{HandleRequest, RequestContext, unsupported_request};
 use console_core_arithmetic::WithinLimitsMultiply;
+use console_core_atomic_writes::Effect;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
+use console_core_interprocess_communication::shared_memory::sealed_bytes;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_pixel_buffers::RowLayout;
+use console_operating_system::shared_memory::LocalMemory;
 use console_operating_system::wayland::protocols::wp::linux_dmabuf::zv1::server::{
   zwp_linux_buffer_params_v1::{self, Error, Flags, ZwpLinuxBufferParamsV1},
+  zwp_linux_dmabuf_feedback_v1::{self, TrancheFlags, ZwpLinuxDmabufFeedbackV1},
   zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
 };
 use console_operating_system::wayland::server::backend::{ClientId, ObjectId};
@@ -19,7 +23,7 @@ use console_operating_system::wayland::server::protocol::wl_buffer::WlBuffer;
 use console_operating_system::wayland::server::{
   Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::{
   cmp::Ordering,
   collections::{HashMap, HashSet},
@@ -85,6 +89,10 @@ pub struct Layout {
 }
 
 pub trait Importer {
+  fn render_node(&self) -> Result<Option<u64>, Never> {
+    Ok(None)
+  }
+
   fn formats(&self) -> &[Format];
 
   #[doc = "Validate the descriptor and check that all addressed rows can be read before accepting the buffer."]
@@ -126,7 +134,14 @@ pub fn register(
       match formats.as_slice() {
         [] => {}
         [_, ..] => {
-          let _global = display.create_global::<Desktop, ZwpLinuxDmabufV1, _>(3, formats);
+          let Ok(node) = adapter.render_node();
+          let Ok(feedback) = Feedback::prepare(node, &formats);
+          let version = match feedback {
+            Some(_) => 4,
+            None => 3,
+          };
+          desktop.graphics_buffer_parameters.feedback = feedback;
+          let _global = display.create_global::<Desktop, ZwpLinuxDmabufV1, _>(version, formats);
           desktop.graphics_buffer_importer = Some(adapter);
         }
       }
@@ -314,7 +329,78 @@ enum Collection {
 }
 
 #[derive(Default)]
-pub(crate) struct Parameters(HashMap<ObjectId, Collection>);
+pub(crate) struct Parameters {
+  pending: HashMap<ObjectId, Collection>,
+  feedback: Option<Feedback>,
+}
+
+// The importer is fixed for the display lifetime. All surfaces share one sealed
+// table and one preference tranche. No direct scanout guarantee is implied.
+struct Feedback {
+  node: u64,
+  table: std::fs::File,
+  size: u32,
+  indices: Vec<u8>,
+}
+
+impl Feedback {
+  fn prepare(node: Option<u64>, formats: &[Format]) -> Result<Option<Self>, Never> {
+    let Some(node) = node else { return Ok(None) };
+    match Self::new(node, formats) {
+      Ok(feedback) => Ok(Some(feedback)),
+      Err(fault) => {
+        console_core_logging::warn!("compositor: DMA buffer feedback unavailable: {fault}");
+        Ok(None)
+      }
+    }
+  }
+
+  fn new(node: u64, formats: &[Format]) -> io::Result<Self> {
+    let mut bytes = Vec::new();
+    let mut indices = Vec::new();
+    for (slot, &format) in (0u16..).zip(formats) {
+      let Ok(code) = format.code();
+      bytes.extend_from_slice(&code.to_ne_bytes());
+      bytes.extend_from_slice(&[0; 4]);
+      bytes.extend_from_slice(&LINEAR_MODIFIER.to_ne_bytes());
+      indices.extend_from_slice(&slot.to_ne_bytes());
+    }
+    let table = sealed_bytes("console-dmabuf-formats", &[&bytes]).run(&mut LocalMemory)?;
+    let size = u32::try_from(table.length).map_err(io::Error::other)?;
+    Ok(Self {
+      node,
+      table: table.file,
+      size,
+      indices,
+    })
+  }
+
+  fn send(&self, wire: &ZwpLinuxDmabufFeedbackV1) -> Result<(), Never> {
+    wire.format_table(self.table.as_fd(), self.size);
+    wire.main_device(self.node.to_ne_bytes().to_vec());
+    wire.tranche_target_device(self.node.to_ne_bytes().to_vec());
+    wire.tranche_flags(TrancheFlags::empty());
+    wire.tranche_formats(self.indices.clone());
+    wire.tranche_done();
+    wire.done();
+    Ok(())
+  }
+}
+
+impl HandleRequest<ZwpLinuxDmabufFeedbackV1, ()> for Desktop {
+  fn request(
+    _: &mut Self,
+    wire: &ZwpLinuxDmabufFeedbackV1,
+    request: zwp_linux_dmabuf_feedback_v1::Request,
+    _: &(),
+    _: RequestContext<'_, '_>,
+  ) -> Result<(), Never> {
+    match request {
+      zwp_linux_dmabuf_feedback_v1::Request::Destroy => Ok(()),
+      _ => unsupported_request(wire, request.opcode()),
+    }
+  }
+}
 
 enum CreationFault {
   Protocol(Error, &'static str),
@@ -323,7 +409,7 @@ enum CreationFault {
 
 impl Parameters {
   fn begin(&mut self, wire: &ZwpLinuxBufferParamsV1) -> Result<(), Never> {
-    let _previous = self.0.insert(
+    let _previous = self.pending.insert(
       wire.id(),
       Collection::Collecting([const { PlaneSlot::Empty }; 4]),
     );
@@ -332,7 +418,7 @@ impl Parameters {
   }
 
   fn forget(&mut self, wire: &ZwpLinuxBufferParamsV1) -> Result<(), Never> {
-    let _removed = self.0.remove(&wire.id());
+    let _removed = self.pending.remove(&wire.id());
 
     Ok(())
   }
@@ -341,10 +427,13 @@ impl Parameters {
     &mut self,
     wire: &ZwpLinuxBufferParamsV1,
   ) -> Result<&mut Collection, CreationFault> {
-    self.0.get_mut(&wire.id()).ok_or(CreationFault::Protocol(
-      Error::AlreadyUsed,
-      "buffer parameters are no longer available",
-    ))
+    self
+      .pending
+      .get_mut(&wire.id())
+      .ok_or(CreationFault::Protocol(
+        Error::AlreadyUsed,
+        "buffer parameters are no longer available",
+      ))
   }
 }
 
@@ -480,8 +569,8 @@ impl GlobalDispatch<ZwpLinuxDmabufV1, Vec<Format>> for Desktop {
     let wire = data.init(resource, ());
 
     match wire.version() {
-      0..=2 => {}
-      3.. => {
+      0..=2 | 4.. => {}
+      3 => {
         for &format in formats {
           let Ok(code) = format.code();
           wire.modifier(code, 0, 0);
@@ -504,6 +593,12 @@ impl HandleRequest<ZwpLinuxDmabufV1, ()> for Desktop {
 
     match (wire.version(), request) {
       (REQ_DESTROY_SINCE.., Request::Destroy) => {}
+      (4.., Request::GetDefaultFeedback { id } | Request::GetSurfaceFeedback { id, .. }) => {
+        let feedback = data.init(id, ());
+        if let Some(description) = &desktop.graphics_buffer_parameters.feedback {
+          let Ok(()) = description.send(&feedback);
+        }
+      }
       (REQ_CREATE_PARAMS_SINCE.., Request::CreateParams { params_id }) => {
         let parameters = data.init(params_id, ());
         let Ok(()) = desktop.graphics_buffer_parameters.begin(&parameters);

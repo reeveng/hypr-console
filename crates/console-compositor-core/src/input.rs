@@ -97,6 +97,8 @@ pub enum Axis {
 pub enum Scroll {
   Steps(Point<i32>),
   Distance { axis: Axis, distance: f64 },
+  Finger { axis: Axis, distance: f64 },
+  FingerStop(Axis),
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

@@ -45,6 +45,7 @@ console-core-number-conversion.workspace = true
 console-core-picture-scaling = { path = "../console-core-picture-scaling", default-features = false }
 console-core-pixel-buffers.workspace = true
 console-core-places.workspace = true
+console-core-schema.workspace = true
 console-core-screen-orientation.workspace = true
 console-core-state-machine.workspace = true
 console-input-event-devices.workspace = true

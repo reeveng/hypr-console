@@ -1014,7 +1014,9 @@ impl Desktop {
           let Ok(region) = display.geometry.pixel_region(picture.area);
           region.map(|_| (picture.surface.id(), picture.surface.clone()))
         }
-        super::CursorImage::Hidden | super::CursorImage::Default(_) => None,
+        super::CursorImage::Hidden
+        | super::CursorImage::Default(_)
+        | super::CursorImage::Themed(..) => None,
       };
       let visible = pictures
         .iter()

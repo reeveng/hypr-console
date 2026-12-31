@@ -93,6 +93,16 @@ impl Vulkan {
     })
   }
 
+  /// Linux dev_t of the render node belonging to this queue's physical device.
+  pub fn render_node(&self) -> Result<Option<u64>, Never> {
+    Ok(
+      self
+        .resources
+        .as_ref()
+        .and_then(|resources| resources.device.render_node),
+    )
+  }
+
   pub fn graphics_buffer_support(&self) -> Result<GraphicsBufferSupport, Never> {
     let external = self
       .resources

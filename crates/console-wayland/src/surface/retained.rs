@@ -1,12 +1,14 @@
 //! Device pixels for the latest scene and the damage a released buffer missed.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_arithmetic::{
+  OutsideRange, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract, checked_in,
+};
 use console_core_computer_concepts::Equality;
 use std::io;
 use std::num::NonZeroU32;
 use std::{cmp::Ordering, collections::VecDeque};
 
-use console_core_geometry::{Point, Size};
+use console_core_geometry::{Bounds, PixelRegions, Point, Size};
 use console_core_number_conversion::{fitted, fixed_index, index};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
@@ -509,22 +511,148 @@ fn require_size(size: Size<u32>, pixels: &[u8]) -> io::Result<()> {
   }
 }
 
+#[doc = "A single repaint can move a marker between two independent device rectangles."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Areas {
+  One(Area),
+  Pair([Area; 2]),
+}
+
+impl From<Area> for Areas {
+  fn from(area: Area) -> Self {
+    Self::One(area)
+  }
+}
+
+impl Area {
+  fn pixel_count(self) -> Result<u64, Never> {
+    let Ok(width) = self.width();
+    let Ok(height) = self.height();
+    Ok(u64::from(width).within_limits_multiply(u64::from(height)))
+  }
+}
+
+impl From<Bounds<u32>> for Area {
+  fn from(bounds: Bounds<u32>) -> Self {
+    Self {
+      left: bounds.x0,
+      top: bounds.y0,
+      right: bounds.x1,
+      bottom: bounds.y1,
+    }
+  }
+}
+
+impl From<Area> for Bounds<u32> {
+  fn from(area: Area) -> Self {
+    Self {
+      x0: area.left,
+      y0: area.top,
+      x1: area.right,
+      y1: area.bottom,
+    }
+  }
+}
+
+impl From<PixelRegions> for Areas {
+  fn from(regions: PixelRegions) -> Self {
+    match regions {
+      PixelRegions::One(area) => Self::One(area.into()),
+      PixelRegions::Pair(pair) => Self::Pair(pair.map(Area::from)),
+    }
+  }
+}
+
+impl From<Areas> for PixelRegions {
+  fn from(areas: Areas) -> Self {
+    match areas {
+      Areas::One(area) => Self::One(area.into()),
+      Areas::Pair(pair) => Self::Pair(pair.map(Bounds::from)),
+    }
+  }
+}
+
+impl Areas {
+  fn parts(&self) -> Result<&[Area], Never> {
+    Ok(match self {
+      Self::One(area) => std::slice::from_ref(area),
+      Self::Pair(areas) => areas,
+    })
+  }
+
+  fn validate(self, size: Size<u32>) -> io::Result<Change> {
+    let Ok(parts) = self.parts();
+
+    for &part in parts {
+      let _rows = part.rows(size)?;
+    }
+
+    let Ok(areas) = match self {
+      Areas::One(_) => Ok(self),
+      Areas::Pair([first, second]) => Areas::pair(first, second),
+    };
+
+    let Ok(change) = areas.coverage(size);
+    Ok(change)
+  }
+
+  fn coverage(self, size: Size<u32>) -> Result<Change, Never> {
+    match self {
+      Areas::One(area) => {
+        let Ok(count) = area.pixel_count();
+        let full = u64::from(size.width).within_limits_multiply(u64::from(size.height));
+
+        Ok(match checked_in(count, full..) {
+          Ok(_) => Change::Full,
+          Err(OutsideRange(_)) => Change::Partial(self),
+        })
+      }
+      Areas::Pair(_) => Ok(Change::Partial(self)),
+    }
+  }
+
+  fn pair(first: Area, second: Area) -> Result<Self, Never> {
+    Self::One(first).include(second)
+  }
+
+  fn include(self, area: Area) -> Result<Self, Never> {
+    let Ok(combined) = PixelRegions::from(self).include(area.into());
+    Ok(combined.into())
+  }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Change {
   Clean,
-  Partial(Area),
+  Partial(Areas),
   Full,
 }
 
 impl Change {
+  pub(super) fn parts<'a>(&'a self, full: &'a Area) -> Result<&'a [Area], Never> {
+    match self {
+      Self::Clean => Ok(&[]),
+      Self::Partial(areas) => areas.parts(),
+      Self::Full => Ok(std::slice::from_ref(full)),
+    }
+  }
+
   #[must_use]
   fn union(self, other: Self) -> Result<Self, Never> {
     Ok(match (self, other) {
-      (Self::Full, _) | (_, Self::Full) => Self::Full,
-      (Self::Clean, remaining) | (remaining, Self::Clean) => remaining,
-      (Self::Partial(a), Self::Partial(b)) => {
-        let Ok(combined) = a.union(b);
-        Self::Partial(combined)
+      (Self::Full, Self::Full | Self::Partial(_) | Self::Clean)
+      | (Self::Clean | Self::Partial(_), Self::Full) => Self::Full,
+      (Self::Clean, remaining @ (Self::Clean | Self::Partial(_)))
+      | (remaining @ Self::Partial(_), Self::Clean) => remaining,
+      (Self::Partial(mut total), Self::Partial(added)) => {
+        let Ok(parts) = added.parts();
+
+        for &area in parts {
+          let Ok(combined) = total.include(area);
+          total = combined;
+        }
+
+        Self::Partial(total)
       }
     })
   }
@@ -574,12 +702,12 @@ impl OpaqueHistory {
       rows.start,
     ) {
       (Some(_), Ordering::Less, Ordering::Less, _)
-      | (Some(_), Ordering::Less, Ordering::Equal, 1..) => Change::Partial(Area {
+      | (Some(_), Ordering::Less, Ordering::Equal, 1..) => Change::Partial(Areas::One(Area {
         left: 0,
         right: size.width,
         top: rows.start,
         bottom: rows.end,
-      }),
+      })),
       _ => Change::Full,
     };
     let Ok(_) = History::apply_to(&mut self.0, Request::Invalidate(change));
@@ -830,25 +958,16 @@ impl Retained {
     self.paint_with(area, &mut (), |pixels, ()| paint(pixels))
   }
 
-  #[doc = "Repaint the supplied area with a mutable drawing dependency."]
+  #[doc = "Validate all supplied rectangles, then paint their pixels once in one revision."]
   pub fn paint_with<Dependency>(
     &mut self,
-    area: Area,
+    area: impl Into<Areas>,
     dependency: &mut Dependency,
     paint: impl FnOnce(&mut [u8], &mut Dependency) -> Result<(), Never>,
   ) -> io::Result<()> {
-    let _rows = area.rows(self.size)?;
+    let areas = Into::<Areas>::into(area);
+    let change = areas.validate(self.size)?;
     let Ok(()) = paint(&mut self.pixels, dependency);
-    let full = Area {
-      left: 0,
-      top: 0,
-      right: self.size.width,
-      bottom: self.size.height,
-    };
-    let change = match Equality::from(area == full) {
-      Equality::Equal => Change::Full,
-      Equality::Unequal => Change::Partial(area),
-    };
     let Ok(()) = self.invalidate(change);
 
     Ok(())
@@ -901,7 +1020,7 @@ impl Retained {
     let change = match Equality::from(size == self.size) {
       Equality::Equal => {
         let Ok(damage) = Area::between(size, &self.pixels, &pixels);
-        damage.map_or(Change::Clean, Change::Partial)
+        damage.map_or(Change::Clean, |area| Change::Partial(Areas::One(area)))
       }
       Equality::Unequal => Change::Full,
     };
@@ -915,7 +1034,7 @@ impl Retained {
 
   pub fn patch(&mut self, patch: &Patch) -> io::Result<()> {
     patch.apply(self.size, &mut self.pixels)?;
-    let Ok(()) = self.invalidate(Change::Partial(patch.area));
+    let Ok(()) = self.invalidate(Change::Partial(Areas::One(patch.area)));
 
     Ok(())
   }
@@ -956,7 +1075,15 @@ impl Retained {
     match change {
       Change::Clean => Ok(()),
       Change::Full => crate::memory::LocalSharedMemory::run(buffer.write_pixels(&self.pixels)),
-      Change::Partial(area) => self.write_partial(buffer, area),
+      Change::Partial(areas) => {
+        let Ok(parts) = areas.parts();
+
+        for &area in parts {
+          self.write_partial(buffer, area)?;
+        }
+
+        Ok(())
+      }
     }
   }
 
@@ -1035,6 +1162,101 @@ impl Retained {
 mod tests {
   use super::*;
 
+  fn mark_ends(pixels: &mut [u8], _: &mut ()) -> Result<(), Never> {
+    match pixels.first_chunk_mut::<4>() {
+      Some(start) => start.fill(1),
+      None => {}
+    }
+
+    match pixels.last_chunk_mut::<4>() {
+      Some(end) => end.fill(2),
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn moving_a_marker_leaves_the_gap_in_the_spare_untouched() -> io::Result<()> {
+    let size = Size {
+      width: 4,
+      height: 2,
+    };
+    let mut scene = Retained::default();
+    let mut spare = scene.inherit(size, vec![0; 32])?;
+    let shown = spare;
+    let destination = prepare_destination()?;
+    let first = Area {
+      left: 0,
+      top: 0,
+      right: 1,
+      bottom: 1,
+    };
+    let last = Area {
+      left: 3,
+      top: 1,
+      right: 4,
+      bottom: 2,
+    };
+    let pair = Areas::Pair([first, last]);
+
+    scene.paint_with(pair, &mut (), mark_ends)?;
+    let damage = scene.prepare(&destination, &mut spare, shown)?;
+    assert_eq!(damage, Change::Partial(pair));
+    assert_eq!(scene.damage_since(spare), Ok(Change::Clean));
+    let mut actual = [0; 32];
+    crate::memory::LocalSharedMemory::run(destination.read_pixels_at(&mut actual, 0))?;
+    assert_eq!(actual.get(..4), Some([1; 4].as_slice()));
+    assert_eq!(actual.get(4..28), Some([7; 24].as_slice()));
+    assert_eq!(actual.get(28..), Some([2; 4].as_slice()));
+    Ok(())
+  }
+
+  #[test]
+  fn invalid_second_rectangle_refuses_the_entire_paint() -> io::Result<()> {
+    let size = Size {
+      width: 4,
+      height: 2,
+    };
+    let mut scene = Retained::default();
+    let shown = scene.inherit(size, vec![7; 32])?;
+    let first = Area {
+      left: 0,
+      top: 0,
+      right: 1,
+      bottom: 1,
+    };
+    let invalid = Area { bottom: 0, ..first };
+    let result = scene.paint_with(Areas::Pair([first, invalid]), &mut (), |pixels, ()| {
+      pixels.fill(1);
+      Ok(())
+    });
+    assert_eq!(
+      result.map_err(|error| error.kind()),
+      Err(io::ErrorKind::InvalidInput)
+    );
+    assert_eq!(scene.damage_since(shown), Ok(Change::Clean));
+    assert_eq!(scene.pixels, [7; 32]);
+    Ok(())
+  }
+
+  #[test]
+  fn adjacent_rows_merge_and_a_third_separate_row_keeps_all_damage() {
+    let band = |top, bottom| Area {
+      left: 0,
+      top,
+      right: 800,
+      bottom,
+    };
+    let Ok(pair) = Areas::pair(band(0, 60), band(420, 480));
+    assert_eq!(
+      pair.include(band(60, 120)),
+      Ok(Areas::Pair([band(0, 120), band(420, 480)]))
+    );
+    assert_eq!(pair.include(band(60, 420)), Ok(Areas::One(band(0, 480))));
+    assert_eq!(pair.include(band(180, 240)), Ok(Areas::One(band(0, 480))));
+  }
+
   #[test]
   fn an_opaque_spare_repairs_missed_rows_but_only_damages_the_new_change() -> io::Result<()> {
     let mut scene = OpaqueHistory::default();
@@ -1047,19 +1269,20 @@ mod tests {
     assert_eq!(first.repair, Change::Full);
     assert_eq!(first.damage, Change::Full);
     let second = scene.plan(size, 20..24, empty, first.revision)?;
-    let rows = |top, bottom| {
-      Change::Partial(Area {
-        left: 0,
-        right: 1280,
-        top,
-        bottom,
-      })
+    let rows = |top, bottom| Area {
+      left: 0,
+      right: 1280,
+      top,
+      bottom,
     };
     assert_eq!(second.repair, Change::Full);
-    assert_eq!(second.damage, rows(20, 24));
+    assert_eq!(second.damage, Change::Partial(Areas::One(rows(20, 24))));
     let third = scene.plan(size, 27..28, first.revision, second.revision)?;
-    assert_eq!(third.repair, rows(20, 28));
-    assert_eq!(third.damage, rows(27, 28));
+    assert_eq!(
+      third.repair,
+      Change::Partial(Areas::Pair([rows(27, 28), rows(20, 24)]))
+    );
+    assert_eq!(third.damage, Change::Partial(Areas::One(rows(27, 28))));
     let covered = scene.plan(size, 0..800, second.revision, third.revision)?;
     assert_eq!(covered.repair, Change::Full);
     let recovery = scene.plan(size, 4..5, third.revision, covered.revision)?;
@@ -1176,7 +1399,7 @@ mod tests {
     let mut actual = [0; 32];
     crate::memory::LocalSharedMemory::run(destination.read_pixels_at(&mut actual, 0))?;
 
-    assert_eq!(damage, Change::Partial(cursor));
+    assert_eq!(damage, Change::Partial(Areas::One(cursor)));
     assert_eq!(
       actual,
       [
@@ -1273,7 +1496,7 @@ mod tests {
       prepare_second_patch(size, &mut retained, &mut shown, second, &first_patch)?;
 
     let damage = retained.prepare(&destination, &mut older, shown)?;
-    assert_eq!(damage, Change::Partial(second));
+    assert_eq!(damage, Change::Partial(Areas::One(second)));
     verify_patches(size, destination, [first_patch, second_patch])
   }
 

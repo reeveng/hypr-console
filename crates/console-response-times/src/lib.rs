@@ -83,6 +83,8 @@
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::ElapsedTime;
 pub mod frames;
+pub mod interaction;
+pub use interaction::InteractionBudget;
 pub mod line;
 pub mod measuring;
 pub mod summary;
@@ -162,7 +164,33 @@ pub struct Note<'a> {
   pub said: &'a str,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Launch {
+  pressed: Duration,
+  accepted: Duration,
+}
+
+impl Launch {
+  fn elapsed(self) -> Result<Duration, Never> {
+    Ok(self.accepted.within_limits_subtract(self.pressed))
+  }
+
+  pub(crate) fn annotate(self, notes: &mut Vec<(String, line::Value)>) -> Result<(), Never> {
+    let Ok(press) = fitted::<_, u64>(self.pressed.as_nanos());
+    let Ok(accepted) = fitted::<_, u64>(self.accepted.as_nanos());
+    notes.extend([
+      ("press_monotonic_ns".to_owned(), line::Value::Count(press)),
+      (
+        "accepted_monotonic_ns".to_owned(),
+        line::Value::Count(accepted),
+      ),
+    ]);
+    Ok(())
+  }
+}
+
 pub struct Waiting {
+  launch: Option<Launch>,
   who: String,
   what: String,
   started: Instant,
@@ -173,6 +201,31 @@ pub struct Waiting {
 }
 
 impl Waiting {
+  pub fn launch(&self) -> Result<Option<Launch>, Never> {
+    Ok(self.launch)
+  }
+
+  fn opening_from(
+    wait: Wait<'_>,
+    now: Instant,
+    exec: Duration,
+    launch: Option<Launch>,
+    from: Option<String>,
+  ) -> Result<Self, Never> {
+    let elapsed = launch.map(Launch::elapsed).transpose()?;
+    let Ok(mut waiting) = Self::opening(wait, now, exec, elapsed, from);
+    waiting.launch = launch;
+
+    match launch {
+      Some(stamp) => {
+        let Ok(()) = stamp.annotate(&mut waiting.notes);
+      }
+      None => {}
+    }
+
+    Ok(waiting)
+  }
+
   #[must_use = "this effect does nothing until it is run"]
   pub fn on<Dependency: TimingSources>(wait: Wait<'_>) -> impl Effect<Self, Never, Dependency> {
     move |services: &mut Dependency| Self::on_with(wait, services)
@@ -191,7 +244,7 @@ impl Waiting {
       None => Duration::ZERO,
     };
 
-    Self::opening(wait, now, exec, stamped, from)
+    Self::opening_from(wait, now, exec, stamped, from)
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -219,7 +272,7 @@ impl Waiting {
       1.. => Some(from.to_owned()),
     };
 
-    Self::opening(wait, now, exec, stamped, from_2)
+    Self::opening_from(wait, now, exec, stamped, from_2)
   }
 
   fn opening(
@@ -257,6 +310,7 @@ impl Waiting {
     Ok(Self {
       who: wait.who.to_owned(),
       what: wait.what.to_owned(),
+      launch: None,
       started: now,
       last: now,
       marks: Vec::new(),
@@ -290,27 +344,33 @@ impl Waiting {
     }
   }
 
+  fn insertion(&mut self, took: Duration) -> Result<u64, Never> {
+    Ok(
+      match self
+        .marks
+        .iter_mut()
+        .enumerate()
+        .find_map(|(at, (name, elapsed))| match name.as_str() {
+          "exec" => Some((at, elapsed)),
+          _ => None,
+        }) {
+        Some((at, was)) => {
+          *was = was.within_limits_subtract(took);
+          let Ok(place) = fitted::<_, u64>(at);
+
+          place.within_limits_add(1)
+        }
+        None => {
+          self.before = self.before.within_limits_add(took);
+
+          0
+        }
+      },
+    )
+  }
+
   pub fn taking(&mut self, doing: &str, took: Duration) -> Result<(), Never> {
-    let insertion = match self
-      .marks
-      .iter_mut()
-      .enumerate()
-      .find_map(|(at, (name, elapsed))| match name.as_str() {
-        "exec" => Some((at, elapsed)),
-        _ => None,
-      }) {
-      Some((at, was)) => {
-        *was = was.within_limits_subtract(took);
-        let Ok(place) = fitted::<_, u64>(at);
-
-        place.within_limits_add(1)
-      }
-      None => {
-        self.before = self.before.within_limits_add(took);
-
-        0
-      }
-    };
+    let Ok(insertion) = self.insertion(took);
     let Ok(at) = index(insertion);
     self.marks.push((doing.to_string(), took));
 
@@ -460,6 +520,10 @@ impl TimingSources for LocalTiming {
 }
 
 impl writing::Journal for LocalTiming {
+  fn frame(&mut self, frame: frames::FrameRecord) -> Result<writing::Delivery, Never> {
+    writing::queue_frame(frame)
+  }
+
   fn append(&mut self, said: &str) -> Result<(), Never> {
     LocalJournal::run(writing::line(said))
   }
@@ -480,6 +544,11 @@ fn record_with(
   kept: Record,
   services: &mut (impl TimingSources + writing::Journal),
 ) -> Result<(), Never> {
+  let Ok(said) = serialize_record(kept, services);
+  writing::line(&said).run(services)
+}
+
+fn serialize_record(kept: Record, services: &mut impl TimingSources) -> Result<String, Never> {
   let load = match load().run(services) {
     Ok(load) => load,
     Err(fault) => {
@@ -505,8 +574,7 @@ fn record_with(
     notes: kept.notes,
   };
 
-  let Ok(said) = line::serialize(&entry);
-  writing::line(&said).run(services)
+  line::serialize(&entry)
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -684,9 +752,9 @@ pub fn started_at(stat: &str) -> Result<Option<f64>, Never> {
 fn since_press(
   pressed: Option<&str>,
   services: &mut impl TimingSources,
-) -> Result<Option<Duration>, Never> {
+) -> Result<Option<Launch>, Never> {
   match pressed {
-    Some(raw) => waited_since(raw).run(services),
+    Some(raw) => valid_launch(raw, services),
     None => Ok(None),
   }
 }
@@ -719,13 +787,13 @@ pub fn from_said<Dependency: TimingSources>() -> impl Effect<String, Never, Depe
 pub fn waited_since<Dependency: TimingSources>(
   raw: &str,
 ) -> impl Effect<Option<Duration>, Never, Dependency> {
-  move |services: &mut Dependency| waited_since_with(raw, services)
+  move |services: &mut Dependency| {
+    let Ok(stamp) = valid_launch(raw, services);
+    stamp.map(Launch::elapsed).transpose()
+  }
 }
 
-fn waited_since_with(
-  raw: &str,
-  services: &mut impl TimingSources,
-) -> Result<Option<Duration>, Never> {
+fn valid_launch(raw: &str, services: &mut impl TimingSources) -> Result<Option<Launch>, Never> {
   let stamped: u64 = match raw.trim().parse() {
     Ok(stamped) => stamped,
     Err(_not_a_number) => return Ok(None),
@@ -733,12 +801,18 @@ fn waited_since_with(
 
   let Ok(clock) = services.monotonic();
 
-  let waited = match clock.and_then(|now| now.checked_sub(Duration::from_nanos(stamped))) {
+  let pressed = Duration::from_nanos(stamped);
+  let waited = match clock.and_then(|now| now.checked_sub(pressed)) {
     Some(waited) => waited,
     None => return Ok(None),
   };
 
-  fresh(waited)
+  let Ok(recent) = fresh(waited);
+  Ok(
+    recent
+      .and(clock)
+      .map(|accepted| Launch { pressed, accepted }),
+  )
 }
 
 pub fn fresh(waited: Duration) -> Result<Option<Duration>, Never> {
@@ -780,13 +854,16 @@ pub fn pressed<'timing, Dependency: TimingSources>(
   starting: &'timing mut Command,
   from: &'timing str,
 ) -> impl Effect<(), Never, Dependency> {
-  move |services: &mut Dependency| press_with(starting, from, services)
+  move |services: &mut Dependency| {
+    let Ok(received) = services.monotonic();
+    pressed_at(starting, from, received)
+  }
 }
 
-fn press_with(
+pub fn pressed_at(
   starting: &mut Command,
   from: &str,
-  services: &mut impl TimingSources,
+  received: Option<Duration>,
 ) -> Result<(), Never> {
   match from.len() {
     0 => {
@@ -797,11 +874,9 @@ fn press_with(
     }
   }
 
-  let Ok(stamp) = press_stamp().run(services);
-
-  match stamp {
-    Some((name, stamped)) => {
-      let _ = starting.env(name, stamped);
+  match received {
+    Some(stamp) => {
+      let _ = starting.env(PRESSED, stamp.as_nanos().to_string());
     }
     None => {
       let _ = starting.env_remove(PRESSED);

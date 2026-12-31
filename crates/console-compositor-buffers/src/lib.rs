@@ -8,7 +8,7 @@ use console_core_arithmetic::{
 };
 use console_core_atomic_writes::{filesystem, run_shared};
 use console_core_computer_concepts::Equality;
-use console_core_geometry::{Point, Rectangle, Size};
+use console_core_geometry::{Bounds, PixelRegions, Point, Rectangle, Size};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{index, indices};
@@ -494,11 +494,13 @@ impl Buffer {
     })
   }
 
+  /// A failed in-place read can leave a partial image. Drop that image so
+  /// neither presentation nor a later repair can reuse incomplete pixels.
   pub fn read_into(
     &self,
     slot: &mut Option<Frame>,
-    damage: Option<Rectangle<u32>>,
-  ) -> Result<Option<Rectangle<u32>>, io::Error> {
+    damage: Option<PixelRegions>,
+  ) -> Result<Option<PixelRegions>, io::Error> {
     let row_bytes = self.size.width.within_limits_multiply(PIXEL_BYTES);
     let expected = u64::from(row_bytes).within_limits_multiply(u64::from(self.size.height));
     let Ok(reusable) = self.read_reusable(slot, expected);
@@ -507,21 +509,21 @@ impl Buffer {
       Equality::Unequal => {
         let frame = self.read()?;
         *slot = Some(frame);
-
         Ok(None)
       }
       Equality::Equal => {
-        let target = match slot.as_mut() {
-          Some(existing) => existing,
-          None => return Err(io::Error::other(CAPTURE_BOUNDS)),
-        };
+        let mut target = slot
+          .take()
+          .ok_or_else(|| io::Error::other(CAPTURE_BOUNDS))?;
         let Ok(clipped) = damage
           .reject(|_| target.format != self.format)
-          .map(|rect| clip_damage(rect, self.size))
+          .map(|regions| clip_damage(regions, self.size))
           .transpose()
           .map(Option::flatten);
 
-        self.read_clipped(target, clipped)
+        self.read_clipped(&mut target, clipped)?;
+        *slot = Some(target);
+        Ok(clipped)
       }
     }
   }
@@ -540,24 +542,22 @@ impl Buffer {
     })
   }
 
-  fn read_clipped(
-    &self,
-    target: &mut Frame,
-    clipped: Option<Rectangle<u32>>,
-  ) -> Result<Option<Rectangle<u32>>, io::Error> {
+  fn read_clipped(&self, target: &mut Frame, clipped: Option<PixelRegions>) -> io::Result<()> {
     match clipped {
-      Some(rect) => {
-        self.read_region_into(&mut target.pixels, rect)?;
-
-        Ok(Some(rect))
+      Some(regions) => {
+        let Ok(parts) = regions.parts();
+        for bounds in parts {
+          let Ok(origin) = bounds.top_left();
+          let Ok(size) = bounds.size();
+          self.read_region_into(&mut target.pixels, Rectangle { origin, size })?;
+        }
       }
       None => {
         self.read_full_into(&mut target.pixels)?;
         target.format = self.format;
-
-        Ok(None)
       }
     }
+    Ok(())
   }
 
   fn read_full_into(&self, pixels: &mut [u8]) -> Result<(), io::Error> {
@@ -581,9 +581,9 @@ impl Buffer {
 
   fn read_region_into(&self, pixels: &mut [u8], rect: Rectangle<u32>) -> Result<(), io::Error> {
     let row_bytes = self.size.width.within_limits_multiply(PIXEL_BYTES);
-    let Ok((span_bytes, wide_contiguous)) = self.read_span_bytes(rect, row_bytes);
+    let span_bytes = rect.size.width.within_limits_multiply(PIXEL_BYTES);
 
-    match wide_contiguous {
+    match Equality::from((self.stride, span_bytes) == (row_bytes, row_bytes)) {
       Equality::Equal => self.read_row_bytes(pixels, rect, row_bytes),
       Equality::Unequal => {
         let x_bytes = u64::from(rect.origin.x).within_limits_multiply(u64::from(PIXEL_BYTES));
@@ -614,19 +614,6 @@ impl Buffer {
     }
   }
 
-  fn read_span_bytes(
-    &self,
-    rect: Rectangle<u32>,
-    row_bytes: u32,
-  ) -> core::result::Result<(u32, Equality), Never> {
-    let span_bytes = rect.size.width.within_limits_multiply(PIXEL_BYTES);
-    let wide_contiguous = match Equality::from(self.stride == row_bytes) {
-      Equality::Equal => Equality::from(span_bytes.within_limits_multiply(4) >= row_bytes),
-      Equality::Unequal => Equality::Unequal,
-    };
-    Ok((span_bytes, wide_contiguous))
-  }
-
   fn read_row_bytes(
     &self,
     pixels: &mut [u8],
@@ -648,29 +635,9 @@ impl Buffer {
   }
 }
 
-fn clip_damage(rect: Rectangle<u32>, size: Size<u32>) -> Result<Option<Rectangle<u32>>, Never> {
-  let left = rect.origin.x.min(size.width);
-  let top = rect.origin.y.min(size.height);
-  let right = rect
-    .origin
-    .x
-    .within_limits_add(rect.size.width)
-    .min(size.width);
-  let bottom = rect
-    .origin
-    .y
-    .within_limits_add(rect.size.height)
-    .min(size.height);
-  let width = right.within_limits_subtract(left);
-  let height = bottom.within_limits_subtract(top);
-
-  match Equality::from(matches!((width, height), (1.., 1..))) {
-    Equality::Equal => Ok(Some(Rectangle {
-      origin: Point { x: left, y: top },
-      size: Size { width, height },
-    })),
-    Equality::Unequal => Ok(None),
-  }
+fn clip_damage(damage: PixelRegions, size: Size<u32>) -> Result<Option<PixelRegions>, Never> {
+  let Ok(frame) = Bounds::new(0, 0, size.width, size.height);
+  damage.clipped(frame)
 }
 
 const CAPTURE_BOUNDS: &str = "capture exceeds the output bounds";
@@ -1003,6 +970,71 @@ mod tests {
   }
 
   #[test]
+  fn two_clipped_columns_leave_the_middle_pixels_intact() -> io::Result<()> {
+    let descriptor = console_operating_system_descriptors::memory::anonymous("console-columns")?;
+    let buffer = Buffer {
+      file: File::from(descriptor),
+      offset: 0,
+      stride: 16,
+      size: Size {
+        width: 4,
+        height: 2,
+      },
+      format: PixelFormat::Opaque,
+    };
+    buffer.file.write_all_at(&[9; 32], 0)?;
+    let mut slot = Some(Frame {
+      size: buffer.size,
+      pixels: vec![1; 32],
+      format: buffer.format,
+    });
+    let Ok(left) = Bounds::new(0, 0, 1, 2);
+    let Ok(right) = Bounds::new(3, 0, u32::MAX, u32::MAX);
+    let damage = PixelRegions::Pair([left, right]);
+    let applied = buffer.read_into(&mut slot, Some(damage))?;
+    let Ok(clipped) = Bounds::new(3, 0, 4, 2);
+    assert_eq!(applied, Some(PixelRegions::Pair([left, clipped])));
+    let frame = slot.ok_or_else(|| io::Error::other("missing updated frame"))?;
+    assert_eq!(
+      frame.pixels,
+      [[9; 4], [1; 4], [1; 4], [9; 4]].repeat(2).concat()
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn short_second_read_invalidates_the_partial_frame_until_full_recovery() -> io::Result<()> {
+    let descriptor =
+      console_operating_system_descriptors::memory::anonymous("console-short-read")?;
+    let buffer = Buffer {
+      file: File::from(descriptor),
+      offset: 0,
+      stride: 4,
+      size: Size {
+        width: 1,
+        height: 3,
+      },
+      format: PixelFormat::Opaque,
+    };
+    buffer.file.write_all_at(&[1; 12], 0)?;
+    let mut slot = Some(buffer.read()?);
+    buffer.file.set_len(4)?;
+    buffer.file.write_all_at(&[2; 4], 0)?;
+    let Ok(first) = Bounds::new(0, 0, 1, 1);
+    let Ok(last) = Bounds::new(0, 2, 1, 3);
+    let damage = Some(PixelRegions::Pair([first, last]));
+    assert!(buffer.read_into(&mut slot, damage).is_err());
+    assert!(slot.is_none());
+
+    buffer.file.write_all_at(&[3; 12], 0)?;
+    let applied = buffer.read_into(&mut slot, damage)?;
+    assert_eq!(applied, None);
+    let frame = slot.ok_or_else(|| io::Error::other("missing recovered frame"))?;
+    assert_eq!(frame.pixels, [3; 12]);
+    Ok(())
+  }
+
+  #[test]
   fn changing_pixel_format_refreshes_pixels_outside_partial_damage() -> io::Result<()> {
     let descriptor =
       console_operating_system_descriptors::memory::anonymous("console-format-change")?;
@@ -1031,7 +1063,8 @@ mod tests {
       },
     };
 
-    let refreshed_damage = buffer.read_into(&mut slot, Some(damage))?;
+    let Ok(bounds) = damage.bounds();
+    let refreshed_damage = buffer.read_into(&mut slot, Some(PixelRegions::One(bounds)))?;
     assert_eq!(refreshed_damage, None);
     let frame = slot.ok_or_else(|| io::Error::other("missing refreshed frame"))?;
     assert!(matches!(frame.format, PixelFormat::Premultiplied));

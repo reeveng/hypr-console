@@ -12,8 +12,8 @@
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-use console_core_computer_concepts::Equality;
 use console_core_iteration::reject::*;
+use console_core_schema::{Identity, Schema};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -58,6 +58,7 @@ struct TextSystem {
   ink_bounds: Recent<CacheKey, Option<InkBounds>>,
   raster_scales: Vec<Size<u32>>,
   layouts: Vec<Option<CachedLayout>>,
+  metrics: Vec<FaceMetrics>,
   #[cfg(test)]
   layout_builds: u32,
 }
@@ -427,6 +428,19 @@ pub fn measure_text(run: Run<'_>, font: &Font) -> Result<Size<u32>, Never> {
   })
 }
 
+#[doc = "Use the same glyph clusters and trailing whitespace rule as wrapped, copying only the first line."]
+pub fn first_line(run: Run<'_>, font: &Font) -> Result<Option<String>, Never> {
+  with_system(LayoutRequest { run, font }, |request, system| {
+    system.with_layout(request, (), |(), layout, _| {
+      let Ok(mut runs) = layout.0.layout_runs();
+      Ok(runs.next().map(|line| {
+        let Ok(text) = Layout::line_text(line);
+        text.to_owned()
+      }))
+    })
+  })
+}
+
 pub fn wrapped(run: Run<'_>, font: &Font) -> Result<Vec<String>, Never> {
   with_system(LayoutRequest { run, font }, |request, system| {
     system.with_layout(request, (), |(), layout, _| layout.wrapped())
@@ -470,6 +484,126 @@ fn with_system<Context, Value>(
   }))
 }
 
+struct FaceMetrics {
+  family: String,
+  height: u32,
+  weight: console_core_text_layout::Weight,
+  style: Style,
+  metrics: Metrics,
+}
+
+impl FaceMetrics {
+  fn lookup(
+    recent: &mut Vec<Self>,
+    fonts: &mut FontSystem,
+    name: &str,
+    height: u32,
+    (weight, style): (console_core_text_layout::Weight, Style),
+  ) -> Result<Metrics, Never> {
+    let key = (name, height, weight, style);
+    let Ok(found) = Identity::<_>::SCHEMA
+      .first_by_key(recent, &key, |entry| {
+        (
+          entry.family.as_str(),
+          entry.height,
+          entry.weight,
+          entry.style,
+        )
+      })
+      .run(&mut ());
+
+    match found {
+      Some(entry) => return Ok(entry.metrics),
+      None => {}
+    }
+
+    let Ok(metrics) = Self::measure(fonts, Family::Name(name), height, weight, style);
+
+    let Ok(()) = Self::remember(recent, name, height, (weight, style), metrics);
+    Ok(metrics)
+  }
+
+  fn remember(
+    recent: &mut Vec<Self>,
+    name: &str,
+    height: u32,
+    (weight, style): (console_core_text_layout::Weight, Style),
+    metrics: Metrics,
+  ) -> Result<(), Never> {
+    match name.len() {
+      0..=128 => {}
+      129.. => return Ok(()),
+    }
+
+    match recent.len() {
+      0..=7 => {}
+      8.. => {
+        recent.drain(..1);
+      }
+    }
+
+    recent.push(Self {
+      family: name.to_owned(),
+      height,
+      weight,
+      style,
+      metrics,
+    });
+
+    Ok(())
+  }
+
+  fn measure(
+    fonts: &mut FontSystem,
+    family: Family<'_>,
+    height: u32,
+    weight: console_core_text_layout::Weight,
+    style: Style,
+  ) -> Result<Metrics, Never> {
+    let Ok(logical) = fitted::<u32, u16>(height.max(1));
+    let pixels = f32::from(logical);
+    let Ok(database) = fonts.db();
+    let Ok(face) = database.query(&Query {
+      families: &[family],
+      weight,
+      style,
+      ..Query::default()
+    });
+    let selected = match face {
+      Some(id) => {
+        let Ok(found) = fonts.get_font(id, weight);
+        found
+      }
+      None => None,
+    };
+    let line_height = match selected {
+      Some(font) => {
+        let Ok(metrics) = font.metrics();
+
+        pixels * (metrics.ascent.0 - metrics.descent.0 + metrics.leading.0)
+          / f32::from(metrics.units_per_em.max(1))
+      }
+      None => pixels * 1.4,
+    };
+    Metrics::new(
+      pixels,
+      console_core_text_layout::LineHeight(line_height.max(pixels)),
+    )
+  }
+}
+
+fn logical_width(width: u32) -> Result<Option<f32>, Never> {
+  Ok(match width {
+    u32::MAX => None,
+    width_2 => {
+      let Ok(upper) = fitted::<u32, u16>(width_2.wrapping_shr(16));
+      let Ok(lower) = fitted::<u32, u16>(width_2 & 0xffff);
+
+      Some(f32::from(upper).mul_add(65536.0, f32::from(lower)))
+    }
+  })
+}
+
 fn build_layout(
   system: &mut TextSystem,
   crate::Run {
@@ -485,57 +619,23 @@ fn build_layout(
     system.layout_builds = system.layout_builds.within_limits_add(1);
   }
 
-  let Ok(height) = fitted::<u32, u16>(font.height.max(1));
-  let height_2 = f32::from(height);
-  let width_3 = match width {
-    u32::MAX => None,
-    width_2 => {
-      let Ok(upper) = fitted::<u32, u16>(width_2.wrapping_shr(16));
-      let Ok(lower) = fitted::<u32, u16>(width_2 & 0xffff);
-
-      Some(f32::from(upper).mul_add(65536.0, f32::from(lower)))
-    }
-  };
+  let Ok(width_3) = logical_width(width);
   let weight_2 = match weight {
     Weight::Plain => console_core_text_layout::Weight::NORMAL,
     Weight::Bold => console_core_text_layout::Weight::BOLD,
   };
 
-  let family = match Equality::from(font.family == ICONS) {
-    Equality::Equal => Family::Name(&system.icon_family),
-    Equality::Unequal => Family::Name(&font.family),
+  let name = match font.family.as_str() {
+    ICONS => system.icon_family.as_str(),
+    requested => requested,
   };
-  let Ok(database) = system.fonts.db();
-  let face = database.query(&Query {
-    families: &[family],
-    weight: weight_2,
-    style,
-    ..Query::default()
-  });
-  let face_2 = {
-    let Ok(explicit_value) = face;
-
-    match explicit_value {
-      Some(id) => {
-        let Ok(font_2) = system.fonts.get_font(id, weight_2);
-
-        font_2
-      }
-      None => None,
-    }
-  };
-  let line_height = match face_2 {
-    Some(face_3) => {
-      let Ok(metrics) = face_3.metrics();
-
-      height_2 * (metrics.ascent.0 - metrics.descent.0 + metrics.leading.0)
-        / f32::from(metrics.units_per_em.max(1))
-    }
-    None => height_2 * 1.4,
-  };
-  let Ok(metrics) = Metrics::new(
-    height_2,
-    console_core_text_layout::LineHeight(line_height.max(height_2)),
+  let family = Family::Name(name);
+  let Ok(metrics) = FaceMetrics::lookup(
+    &mut system.metrics,
+    &mut system.fonts,
+    name,
+    font.height,
+    (weight_2, style),
   );
   let Ok(mut buffer) = Buffer::new_empty(metrics);
   let Ok(attrs) = Attrs::new();
@@ -622,47 +722,33 @@ impl Layout {
     })
   }
 
+  fn line_text(run: LayoutRun<'_>) -> Result<&str, Never> {
+    let mut glyphs = run.glyphs.iter();
+    let first = match glyphs.next() {
+      Some(glyph) => glyph,
+      None => return Ok(""),
+    };
+    let (from, past) = glyphs.fold((first.start, first.end), |(start, end), glyph| {
+      (start.min(glyph.start), end.max(glyph.end))
+    });
+    let Ok(start) = index(from);
+    let Ok(end) = index(past);
+    Ok(match run.text.get(start..end) {
+      Some(said) => said.trim_end(),
+      None => "",
+    })
+  }
+
   pub fn wrapped(&self) -> Result<Vec<String>, Never> {
-    let mut lines = Vec::new();
-
     let Ok(runs) = self.0.layout_runs();
-
-    for run in runs {
-      let from = run
-        .glyphs
-        .iter()
-        .map(|glyph| {
-          let Ok(start) = fitted::<_, u64>(glyph.start);
-
-          start
+    Ok(
+      runs
+        .map(|run| {
+          let Ok(said) = Self::line_text(run);
+          said.to_owned()
         })
-        .min();
-      let past = run
-        .glyphs
-        .iter()
-        .map(|glyph| {
-          let Ok(end) = fitted::<_, u64>(glyph.end);
-
-          end
-        })
-        .max();
-      let said = match (from, past) {
-        (Some(from_2), Some(past_2)) => {
-          let Ok(start) = index(from_2);
-          let Ok(end) = index(past_2);
-
-          match run.text.get(start..end) {
-            Some(said) => said.trim_end(),
-            None => "",
-          }
-        }
-        (None, _) | (_, None) => "",
-      };
-
-      lines.push(said.to_string());
-    }
-
-    Ok(lines)
+        .collect(),
+    )
   }
 
   #[cfg_attr(
@@ -1325,7 +1411,8 @@ impl TextSystem {
     Self::with_fonts(fonts)
   }
 
-  fn with_fonts(fonts: FontSystem) -> Result<Self, Never> {
+  fn with_fonts(mut fonts: FontSystem) -> Result<Self, Never> {
+    let Ok(()) = fonts.reuse_shaped_words();
     let Ok(glyphs) = GlyphCache::new();
     let Ok(db) = fonts.db();
     let Ok(icon_family) = icon_family(db);
@@ -1341,6 +1428,7 @@ impl TextSystem {
       ink_bounds,
       raster_scales: Vec::new(),
       layouts,
+      metrics: Vec::new(),
       #[cfg(test)]
       layout_builds: 0,
     })
@@ -1576,6 +1664,62 @@ mod tests {
   }
 
   #[test]
+  fn first_line_matches_wrapping_at_cluster_and_paragraph_boundaries() {
+    let Ok(catalogue) = fixture_fonts();
+    let Ok(()) = catalogue.use_on_draw_thread();
+    let font = Font {
+      family: "Noto Sans".to_owned(),
+      height: 15,
+    };
+
+    for said in [
+      "",
+      "  ",
+      "office  file",
+      "áb    c",
+      "مرحبا 123",
+      "First\r\nSecond",
+      "\nNext",
+    ] {
+      for width in [1, 21, 60, u32::MAX] {
+        let run = Run {
+          said,
+          weight: Weight::Plain,
+          width,
+        };
+        let Ok(lines) = wrapped(run, &font);
+        let Ok(first) = first_line(run, &font);
+        assert_eq!(first, lines.into_iter().next(), "{said:?} at {width}");
+      }
+    }
+  }
+
+  #[test]
+  fn metrics_match_fresh_queries_across_fonts_sizes_styles_and_eviction() {
+    let Ok(catalogue) = fixture_fonts();
+    let mut fonts = catalogue.0;
+    let mut recent = Vec::new();
+
+    for name in ["Noto Sans", "Missing family"] {
+      for height in [0, 13, 22, 16, 13] {
+        for style in [Style::Normal, Style::Italic] {
+          for weight in [
+            console_core_text_layout::Weight::NORMAL,
+            console_core_text_layout::Weight::BOLD,
+          ] {
+            let Ok(reference) =
+              FaceMetrics::measure(&mut fonts, Family::Name(name), height, weight, style);
+            let Ok(current) =
+              FaceMetrics::lookup(&mut recent, &mut fonts, name, height, (weight, style));
+            assert_eq!(current, reference);
+            assert!(matches!(recent.len(), 1..=8));
+          }
+        }
+      }
+    }
+  }
+
+  #[test]
   fn measurement_and_paint_share_one_shape_until_the_catalogue_changes()
   -> Result<(), Box<dyn std::error::Error>> {
     let Ok(catalogue) = fixture_fonts();
@@ -1623,10 +1767,11 @@ mod tests {
 
     let Ok(replacement) = fixture_fonts();
     let Ok(()) = replacement.use_on_draw_thread();
-    let Ok(empty) = with_system((), |(), system| {
-      Ok(system.layouts.iter().all(Option::is_none))
+    let Ok(()) = with_system((), |(), system| {
+      assert_eq!(system.metrics.len(), 0);
+      assert_eq!(system.layouts.iter().flatten().count(), 0);
+      Ok(())
     });
-    assert!(empty);
     Ok(())
   }
 

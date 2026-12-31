@@ -8,7 +8,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_shapes::Shape;
 use console_draw_painting::{Cannot, Frame, onto_region, over_region};
-use console_draw_surface::retained::{Area, Geometry, Patch};
+use console_draw_surface::retained::{Area, Areas, Geometry, Patch};
 use console_draw_surface::{Part, Surface, SurfaceError, Visible};
 use std::io;
 
@@ -220,18 +220,15 @@ impl Background {
 
 struct Damage {
   place: Place,
-  area: Area,
+  area: Areas,
   next: Option<Area>,
 }
 
 impl Damage {
-  fn changed(old: Option<Area>, next: Option<Area>) -> Result<Option<Area>, Never> {
+  fn changed(old: Option<Area>, next: Option<Area>) -> Result<Option<Areas>, Never> {
     Ok(match (old, next) {
-      (Some(before), Some(after)) => {
-        let Ok(union) = before.union(after);
-        Some(union)
-      }
-      (Some(one), None) | (None, Some(one)) => Some(one),
+      (Some(before), Some(after)) => Some(Areas::Pair([before, after])),
+      (Some(one), None) | (None, Some(one)) => Some(Areas::One(one)),
       (None, None) => None,
     })
   }

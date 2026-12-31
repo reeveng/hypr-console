@@ -77,6 +77,16 @@ pub fn start(
   Ok(())
 }
 
+pub(crate) fn launch() -> Result<Option<console_response_times::Launch>, Never> {
+  let mut launch = None;
+  let Ok(()) = with(|waiting| {
+    let Ok(stamp) = waiting.launch();
+    launch = stamp;
+    Ok(())
+  });
+  Ok(launch)
+}
+
 pub fn mark(doing: &str) -> Result<(), Never> {
   with(|waiting| LocalTiming::run(waiting.mark(doing)))
 }

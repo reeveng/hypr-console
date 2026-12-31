@@ -81,7 +81,7 @@ impl Desktop {
     &mut self,
     surface: &wl_surface::WlSurface,
     pending: Attachment,
-    damage: Option<Rectangle<u32>>,
+    damage: Option<PixelRegions>,
   ) -> Result<(), Never> {
     let id = surface.id();
 
@@ -264,7 +264,7 @@ impl Desktop {
     id: &ObjectId,
     request: popup::Request,
     pending: &Attachment,
-    damage: Option<Rectangle<u32>>,
+    damage: Option<PixelRegions>,
   ) -> Result<Option<popup::Effect>, Never> {
     let popup = match self
       .popups

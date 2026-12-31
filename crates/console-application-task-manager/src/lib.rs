@@ -29,6 +29,7 @@ use console_panel_user_interface::page::{
 use console_program_contract::EventGroup;
 
 pub const WHO: &str = "console-task-manager";
+pub const OPENING: &str = "task manager loading";
 
 pub const COMMAND: Command = Command {
   name: env!("CARGO_PKG_NAME"),
@@ -656,7 +657,12 @@ pub fn card(_asked: &[String]) -> Result<Card, Never> {
       current
     });
     let Ok(page) = Page::new(TITLE, rows);
-    let Ok(watching) = page.with_subscription(EventGroup::Compositor, window_changed);
+    let Ok(fixed) = page.fixed_opening(OPENING);
+    let Ok(opening) = fixed.meanwhile(|| {
+      let Ok(rows) = placeholder("Loading windows…");
+      rows
+    });
+    let Ok(watching) = opening.with_subscription(EventGroup::Compositor, window_changed);
     let Ok(ready) = watching.on_back(move |showing| {
       let Ok(outcome) = back(&backing, showing);
 

@@ -36,6 +36,7 @@ console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-places.workspace = true
 console-repository.workspace = true
+console-core-interaction-measurements.workspace = true
 console-core-time.workspace = true
 console-signals = { path = "../console-signals" }
 console-waiting.workspace = true

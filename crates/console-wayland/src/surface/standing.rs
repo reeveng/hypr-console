@@ -185,8 +185,8 @@ use std::io;
 use std::os::fd::BorrowedFd;
 
 use super::retained::{
-  Area, BufferEvent, BufferRevision, Change, Commit, Geometry, OpaqueHistory, Ownership, Patch,
-  Retained,
+  Area, Areas, BufferEvent, BufferRevision, Change, Commit, Geometry, OpaqueHistory, Ownership,
+  Patch, Retained,
 };
 pub use crate::buffer::PreparedFrame;
 use crate::buffer::{PaintScratch, PaintStart, ShmBuffer};
@@ -786,7 +786,7 @@ enum Inheritance {
 
 enum RegionPixels<'a> {
   Paint(PaintStart),
-  Damage(Area),
+  Damage(Areas),
   Packed(&'a Patch),
   Prepare(&'a mut Option<PreparedFrame>),
 }
@@ -804,15 +804,6 @@ impl RegionFrame {
       frame,
       revision,
       damage: Change::Full,
-    })
-  }
-}
-
-impl Change {
-  fn repair_rows(self, height: u32) -> Result<std::ops::Range<u32>, Never> {
-    Ok(match self {
-      Change::Partial(area) => area.top..area.bottom,
-      Change::Full | Change::Clean => 0..height,
     })
   }
 }
@@ -900,21 +891,32 @@ impl Frame {
     let Ok(memory) = self.storage.retained_memory();
     let Ok(destination) = memory.descriptor();
     let stride = u64::from(self.size.width).within_limits_multiply(4);
-    let Ok(repair) = change.repair_rows(self.size.height);
-    let start = stride.within_limits_multiply(u64::from(repair.start));
-    let end = stride.within_limits_multiply(u64::from(repair.end));
-    let length = end.within_limits_subtract(start);
-    let limit = offset.checked_add(end).ok_or(io::ErrorKind::InvalidInput)?;
-    let transfer = console_core_atomic_writes::filesystem::copy_range_at(
-      offset.within_limits_add(start)..limit,
-      start,
-    );
-    let written = crate::Effect::run(transfer, &mut (source, destination))?;
+    let full = Area {
+      left: 0,
+      top: 0,
+      right: self.size.width,
+      bottom: self.size.height,
+    };
+    let Ok(parts) = change.parts(&full);
 
-    match Equality::from(written == length) {
-      Equality::Equal => destination.try_clone_to_owned().map(std::fs::File::from),
-      Equality::Unequal => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+    for area in parts {
+      let start = stride.within_limits_multiply(u64::from(area.top));
+      let end = stride.within_limits_multiply(u64::from(area.bottom));
+      let length = end.within_limits_subtract(start);
+      let limit = offset.checked_add(end).ok_or(io::ErrorKind::InvalidInput)?;
+      let transfer = console_core_atomic_writes::filesystem::copy_range_at(
+        offset.within_limits_add(start)..limit,
+        start,
+      );
+      let written = crate::Effect::run(transfer, &mut (source, destination))?;
+
+      match Equality::from(written == length) {
+        Equality::Equal => {}
+        Equality::Unequal => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+      }
     }
+
+    destination.try_clone_to_owned().map(std::fs::File::from)
   }
 
   fn new(
@@ -1048,20 +1050,23 @@ fn damage_buffer(
   size: Size<u32>,
   change: Change,
 ) -> Result<(), Never> {
-  let (left, top, width, height) = match change {
-    Change::Clean => return Ok(()),
-    Change::Partial(area) => {
-      let Ok(width) = area.width();
-      let Ok(height) = area.height();
-      (area.left, area.top, width, height)
-    }
-    Change::Full => (0, 0, size.width, size.height),
+  let full = Area {
+    left: 0,
+    top: 0,
+    right: size.width,
+    bottom: size.height,
   };
-  let Ok(x) = fitted::<_, i32>(left);
-  let Ok(y) = fitted::<_, i32>(top);
-  let Ok(wide) = fitted::<_, i32>(width);
-  let Ok(tall) = fitted::<_, i32>(height);
-  surface.damage_buffer(x, y, wide, tall);
+  let Ok(parts) = change.parts(&full);
+
+  for area in parts {
+    let Ok(width) = area.width();
+    let Ok(height) = area.height();
+    let Ok(x) = fitted::<_, i32>(area.left);
+    let Ok(y) = fitted::<_, i32>(area.top);
+    let Ok(wide) = fitted::<_, i32>(width);
+    let Ok(tall) = fitted::<_, i32>(height);
+    surface.damage_buffer(x, y, wide, tall);
+  }
 
   Ok(())
 }
@@ -1119,7 +1124,7 @@ impl RegionTarget<'_> {
 
   fn repair<State>(
     self,
-    area: Area,
+    area: Areas,
     state: &mut State,
     paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
   ) -> Result<Option<RegionFrame>, SurfaceError> {
@@ -1138,7 +1143,7 @@ impl RegionTarget<'_> {
 
   fn repair_shown<State>(
     self,
-    (shown_revision, area): (BufferRevision, Area),
+    (shown_revision, area): (BufferRevision, Areas),
     state: &mut State,
     paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
   ) -> Result<Option<RegionFrame>, SurfaceError> {
@@ -1458,6 +1463,7 @@ impl Bound {
       )
       | (Some(_), KeyboardFocus::Elsewhere) => {}
       (None, KeyboardFocus::Here | KeyboardFocus::Elsewhere) => {
+        let Ok(()) = stamp_input(&mut self.key_pressed);
         self.keyboard_events.push(PhysicalKeyPress {
           code,
           depressed_modifiers,
@@ -1527,6 +1533,8 @@ pub struct Bound {
   room: Room,
   scale: Scale,
   closed: Closure,
+  pointer_pressed: Option<Duration>,
+  key_pressed: Option<Duration>,
   pointer_events: Vec<PointerEvent>,
   seat_events: Option<Vec<SeatEvent>>,
   context_presses: Option<Vec<(f64, f64)>>,
@@ -1709,6 +1717,8 @@ impl Bound {
       room: Room::Over,
       scale: Scale::ONE,
       closed: Closure::Open,
+      pointer_pressed: None,
+      key_pressed: None,
       pointer_events: Vec::new(),
       seat_events: None,
       context_presses: None,
@@ -2258,6 +2268,7 @@ impl Surface {
     let Ok(()) = self.bound.keys.repeat.stop();
     self.bound.animation = None;
     self.bound.pointer_events.clear();
+    self.bound.pointer_pressed = None;
     self.bound.fingers = Fingers::default();
     let Ok(()) = self.bound.pointer_left();
 
@@ -2348,6 +2359,7 @@ impl Surface {
     };
     self.bound.focus = KeyboardFocus::Elsewhere;
     self.bound.keyboard_events.clear();
+    self.bound.key_pressed = None;
     self.bound.logical = None;
     self.bound.asked = None;
     Ok(self.bound.timing.take())
@@ -2504,7 +2516,7 @@ impl Surface {
     match changes.as_slice() {
       [] => {}
       [_, ..] => {
-        let Ok(()) = self.handled_input();
+        let Ok(()) = self.handled_input(None);
       }
     }
 
@@ -2523,7 +2535,8 @@ impl Surface {
     match presses.as_slice() {
       [] => {}
       [_, ..] => {
-        let Ok(()) = self.handled_input();
+        let received = self.bound.key_pressed.take();
+        let Ok(()) = self.handled_input(received);
       }
     }
 
@@ -2674,7 +2687,8 @@ impl Surface {
         | PointerEvent::Up
         | PointerEvent::Scrolled { .. }
         | PointerEvent::Pinched { .. } => {
-          let Ok(()) = self.handled_input();
+          let received = self.bound.pointer_pressed.take();
+          let Ok(()) = self.handled_input(received);
           break;
         }
         PointerEvent::Moved { .. } | PointerEvent::Cancelled | PointerEvent::Left => {}
@@ -2699,9 +2713,43 @@ impl Surface {
     )
   }
 
-  fn handled_input(&mut self) -> Result<(), Never> {
+  #[doc = "Begin a turn received over an application channel such as Home's controller socket."]
+  pub fn external_input(&mut self) -> Result<(), Never> {
+    self.handled_input(None)
+  }
+
+  #[doc = "Earliest input observed for the current uncommitted turn, on CLOCK_MONOTONIC."]
+  pub fn pending_input(&self) -> Result<Option<Duration>, Never> {
+    match self.bound.timing.as_ref() {
+      Some(timing) => timing.pending_input(),
+      None => Ok(None),
+    }
+  }
+
+  pub fn opening_from(&mut self, launch: console_response_times::Launch) -> Result<(), Never> {
+    match self.bound.timing.as_mut() {
+      Some(timing) => timing.opening(launch),
+      None => Ok(()),
+    }
+  }
+
+  pub fn targets_ready(&mut self) -> Result<(), Never> {
+    match self.bound.timing.as_mut() {
+      Some(timing) => LocalTiming::run(timing.targets_ready()),
+      None => Ok(()),
+    }
+  }
+
+  fn handled_input(&mut self, received: Option<Duration>) -> Result<(), Never> {
     match self.bound.timing.as_mut() {
       Some(timing) => {
+        match received {
+          Some(at) => {
+            let Ok(()) = timing.received_at(at);
+          }
+          None => {}
+        }
+
         let Ok(()) = LocalTiming::run(timing.handled_input());
       }
       ::core::option::Option::None => {}
@@ -3037,7 +3085,7 @@ impl Surface {
     move |presentation: &mut Self| {
       let drawn = presentation.draw_region_with(
         part,
-        RegionPixels::Damage(area),
+        RegionPixels::Damage(Areas::One(area)),
         &mut (),
         |(), pixels, _, _| paint(pixels),
       )?;
@@ -3050,14 +3098,15 @@ impl Surface {
   #[must_use = "this effect does nothing until it is run"]
   pub fn draw_layer_over_with<'surface, 'drawing, Dependency>(
     part: Part,
-    area: Area,
+    area: impl Into<Areas>,
     paint: impl FnOnce(&mut Dependency, &mut [u8]) -> Result<(), Never>,
   ) -> impl crate::Effect<Visible, SurfaceError, (&'surface mut Self, &'drawing mut Dependency)>
   {
+    let areas = Into::<Areas>::into(area);
     move |(presentation, dependency): &mut (&mut Self, &mut Dependency)| {
       let drawn = presentation.draw_region_with(
         part,
-        RegionPixels::Damage(area),
+        RegionPixels::Damage(areas),
         *dependency,
         |dependency_2, pixels, _, _| paint(dependency_2, pixels),
       )?;
@@ -4164,6 +4213,18 @@ fn drawing_feedback(
     }
     None => finish_drawing(&mut bound.drawing, id, Drawing::Unavailable),
   }
+}
+
+fn stamp_input(received: &mut Option<Duration>) -> Result<(), Never> {
+  match received {
+    Some(_) => {}
+    None => {
+      let Ok(now) = LocalTiming::run(console_response_times::monotonic_now());
+      *received = now;
+    }
+  }
+
+  Ok(())
 }
 
 fn record_frame(timing: Timing<'_>) -> Result<(), Never> {
@@ -5322,6 +5383,23 @@ impl Bound {
     }
 
     let Ok(input) = Self::pointer_button_press(state, &press, focus);
+    let Ok(()) = self.queue_button(input);
+
+    Ok(())
+  }
+
+  fn queue_button(&mut self, input: PointerEvent) -> Result<(), Never> {
+    match input {
+      PointerEvent::Down { .. } => {
+        let Ok(()) = stamp_input(&mut self.pointer_pressed);
+      }
+      PointerEvent::Moved { .. }
+      | PointerEvent::Up
+      | PointerEvent::Cancelled
+      | PointerEvent::Left
+      | PointerEvent::Scrolled { .. }
+      | PointerEvent::Pinched { .. } => {}
+    }
     self.pointer_events.push(input);
 
     Ok(())
@@ -5919,7 +5997,12 @@ impl Bound {
   fn gesture(bound: &mut Self, gesture: Touch) -> EventResult {
     let Ok(heard_2) = bound.fingers.handle_touch(gesture);
 
-    bound.pointer_events.extend(heard_2);
+    match heard_2 {
+      Some(event) => {
+        let Ok(()) = bound.queue_button(event);
+      }
+      None => {}
+    }
 
     Ok(())
   }

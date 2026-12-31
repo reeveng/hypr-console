@@ -4,6 +4,7 @@
 //!     console-response-times --last 50    the last fifty
 //!     console-response-times --all        every one the store holds
 //!     console-response-times --raw        the lines themselves, for something else to read
+//!     console-response-times --interactions   latency distributions and missed deadlines
 //!     console-response-times --searches   Files searches linked to their result frames as JSONL
 //!
 //! The store is a line per thing waited for and it is meant to be read by
@@ -63,10 +64,22 @@ const SEARCHES: Flag = Flag {
   about: "write Files searches and their matching presentation as JSONL",
 };
 
+const INTERACTIONS: Flag = Flag {
+  spelling: "--interactions",
+  takes: Takes::None,
+  about: "measured interaction and opening stages, percentiles and 1 ms misses",
+};
+
+const AGAINST: Flag = Flag {
+  spelling: "--against",
+  takes: Takes::Value("PATH"),
+  about: "compare interaction results with the same window of a baseline journal",
+};
+
 const COMMAND: Command = Command {
   name: "console-response-times",
   about: "what the machine has been like to wait for",
-  flags: &[LAST, ALL, RAW, FILE, SEARCHES],
+  flags: &[LAST, ALL, RAW, FILE, SEARCHES, INTERACTIONS, AGAINST],
   operands: Operands::None,
 };
 
@@ -116,11 +129,60 @@ fn report(line: &CommandLine<NoSubcommand>) -> Result<ExitCode, Never> {
       return Ok(ExitCode::FAILURE);
     }
   };
+  show_report(line, &at, window)
+}
+
+fn show_report(
+  line: &CommandLine<NoSubcommand>,
+  at: &std::path::Path,
+  window: Option<u32>,
+) -> Result<ExitCode, Never> {
+  let Ok(interactions) = line.presence(INTERACTIONS);
+  let Ok(against) = line.value(AGAINST);
+
+  match (interactions, against) {
+    (Presence::Present, Some(_) | None) | (Presence::Absent, Some(_)) => {
+      return interaction_report(at, against.map(std::path::Path::new), window);
+    }
+    (Presence::Absent, None) => {}
+  }
+
   let Ok(raw) = line.presence(RAW);
   let Ok(searches) = line.presence(SEARCHES);
   let Ok(mode) = Report::selected(raw, searches);
-  let Ok(()) = mode.show(&at, window);
+  let Ok(()) = mode.show(at, window);
   Ok(ExitCode::SUCCESS)
+}
+
+fn interaction_report(
+  at: &std::path::Path,
+  against: Option<&std::path::Path>,
+  window: Option<u32>,
+) -> Result<ExitCode, Never> {
+  let read = |path: &std::path::Path| {
+    let store = LocalFiles::run(filesystem::open_read_only(path))?;
+    let Ok((kept, _)) = read_lines(store, window);
+    let Ok(entries) = decoded(kept);
+    let Ok(summary) = console_response_times::interaction::summarize(&entries);
+    Ok::<_, std::io::Error>(summary)
+  };
+
+  match read(at).and_then(|snapshot| {
+    against
+      .map(read)
+      .transpose()
+      .map(|before| (snapshot, before))
+  }) {
+    Ok((snapshot, before)) => {
+      let Ok(table) = snapshot.report(before.as_ref());
+      print!("{table}");
+      Ok(ExitCode::SUCCESS)
+    }
+    Err(fault) => {
+      eprintln!("cannot read interaction journal: {fault}");
+      Ok(ExitCode::FAILURE)
+    }
+  }
 }
 
 impl Report {

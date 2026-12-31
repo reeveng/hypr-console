@@ -2034,6 +2034,7 @@ dependencies = [
  "console-core-external-programs",
  "console-core-finite-numbers",
  "console-core-geometry",
+ "console-core-interaction-measurements",
  "console-core-internal-programs",
  "console-core-interprocess-communication",
  "console-core-iteration",
@@ -2058,7 +2059,6 @@ dependencies = [
  "console-operating-system-file-watching",
  "console-palette",
  "console-program-lifetime",
- "console-response-times",
  "console-signals",
  "console-waiting",
  "criterion",
@@ -3940,6 +3940,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-interaction-measurements"
+version = "0.1.0"
+dependencies = [
+ "console-core-arithmetic",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-core-time",
+]
+
+[[package]]
 name = "console-core-internal-programs"
 version = "0.1.0"
 dependencies = [
@@ -4935,6 +4945,7 @@ dependencies = [
  "console-core-path-rasterizer",
  "console-core-picture-scaling",
  "console-core-portable-network-graphics-files",
+ "console-core-schema",
  "console-core-text-boundaries",
  "console-core-text-direction",
  "console-core-text-shaping",
@@ -5439,6 +5450,7 @@ dependencies = [
  "console-core-path-rasterizer",
  "console-core-paths",
  "console-core-picture-scaling",
+ "console-core-schema",
  "console-core-shapes",
  "console-core-single-instruction-multiple-data",
  "console-core-text-layout",
@@ -7983,13 +7995,16 @@ dependencies = [
  "console-core-effect",
  "console-core-external-programs",
  "console-core-geometry",
+ "console-core-interaction-measurements",
  "console-core-iteration",
  "console-core-networking",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-schema",
  "console-core-state-machine",
  "console-core-time",
  "console-kernel",
+ "console-kernel-scheduling",
  "console-network-service",
  "console-operating-system-consoleos",
  "console-operating-system-files-local",
@@ -7997,6 +8012,7 @@ dependencies = [
  "console-program-contract",
  "console-program-lifetime",
  "console-program-runtime",
+ "console-waiting",
 ]
 
 [[package]]
@@ -8741,6 +8757,7 @@ dependencies = [
  "console-core-computer-concepts",
  "console-core-external-programs",
  "console-core-finite-numbers",
+ "console-core-interaction-measurements",
  "console-core-iteration",
  "console-core-logging",
  "console-core-never",

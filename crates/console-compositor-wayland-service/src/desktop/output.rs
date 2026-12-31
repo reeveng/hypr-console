@@ -1017,7 +1017,8 @@ impl Desktop {
         super::CursorImage::Hidden | super::CursorImage::Default(_) => None,
       };
       let visible = pictures
-        .into_iter()
+        .iter()
+        .copied()
         .flat_map(|picture| {
           let Ok(origin) = display.local(picture.area.origin);
           let bounds = Rectangle {

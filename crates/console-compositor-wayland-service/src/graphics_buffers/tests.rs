@@ -417,7 +417,7 @@ fn check_map_buffer(
   assert!(wire.desktop.graphics_buffer_parameters.0.is_empty());
   let Ok(()) = wire.desktop.arranged();
   let Ok(scene) = wire.desktop.pictures_on(OutputId::PRIMARY);
-  let picture = match scene.as_slice() {
+  let picture = match &*scene {
     [picture] => picture,
     [] | [_, _, ..] => {
       return Err(Box::<dyn std::error::Error>::from(

@@ -12,7 +12,7 @@ pub use console_core_geometry_circle::Circle;
 pub use console_core_geometry_line::{Crossing, LineSegment, Projection};
 pub use console_core_geometry_point::Point;
 pub use console_core_geometry_rectangle::{
-  Bounds, Containment, Coordinate, CropMinimum, Insets, Rectangle, Side,
+  Bounds, Containment, Coordinate, CropMinimum, Insets, PixelRegions, Rectangle, Side,
 };
 pub use console_core_geometry_size::Size;
 pub use console_core_geometry_transform::AffineTransform;

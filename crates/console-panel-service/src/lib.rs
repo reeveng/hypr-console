@@ -331,7 +331,13 @@ fn spare_connection(
         connection.prepare_fixed(
           catalogue,
           startup_tasks.clone(),
-          &[(console_launcher::WHO, console_launcher::card)],
+          &[
+            (console_launcher::WHO, console_launcher::card),
+            (
+              console_application_task_manager::WHO,
+              console_application_task_manager::card,
+            ),
+          ],
         )
       },
     )
@@ -1405,6 +1411,7 @@ fn fixed_identity(
 ) -> Result<Option<&'static str>, Never> {
   match (program, arguments) {
     (InternalProgram::Launcher, []) => Ok(Some(console_launcher::OPENING)),
+    (InternalProgram::TaskManager, []) => Ok(Some(console_application_task_manager::OPENING)),
     _ => Ok(None),
   }
 }
@@ -1869,6 +1876,18 @@ mod tests {
   use host::LocalHost;
   use std::error::Error;
   use std::io::Write;
+
+  #[test]
+  fn prepared_task_manager_is_only_reused_for_an_unqualified_open() {
+    assert_eq!(
+      fixed_identity(InternalProgram::TaskManager, &[]),
+      Ok(Some(console_application_task_manager::OPENING))
+    );
+    assert_eq!(
+      fixed_identity(InternalProgram::TaskManager, &["selection".to_owned()]),
+      Ok(None)
+    );
+  }
 
   #[test]
   fn every_panel_routes_its_name_and_path_to_the_same_process() {

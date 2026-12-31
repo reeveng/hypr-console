@@ -591,6 +591,29 @@ fn retaining_a_stationary_cursor_leaves_it_alone_until_picture_damage_reaches_it
 }
 
 #[test]
+fn switching_cursor_planes_repairs_the_primary_and_lock_revokes_the_plane() -> io::Result<()> {
+  let layout = PACKED;
+  let mut desktop = desktop(layout.extent, Transform::Normal)?;
+  let Ok(display) = desktop.primary_display();
+  let Ok(()) = desktop.input(Input::PointerAt(Point::default()), 0);
+  assert_eq!(desktop.plane_origin(display.id), Ok(Some(Point::default())));
+  let mut retained = RetainedScanout::default();
+  let Ok(mut actual) = test_pixels(layout, 0);
+  let mut expected = actual.clone();
+
+  for cursor in [Cursor::Visible, Cursor::Hidden, Cursor::Visible] {
+    retained.primary_cursor = cursor;
+    retained.paint(&desktop, display, &mut actual, layout, Slot::First)?;
+    let Ok(()) = paint_scene(&desktop, display, &mut expected, layout, cursor);
+    assert_eq!(actual, expected);
+  }
+
+  desktop.session = session_lock::Session::Abandoned(session_lock::Abandoned::AfterPresentation);
+  assert_eq!(desktop.plane_origin(display.id), Ok(None));
+  Ok(())
+}
+
+#[test]
 fn each_buffer_repairs_its_own_cursor_and_repaints_on_lock() -> io::Result<()> {
   let layout = PADDED;
 
@@ -617,6 +640,7 @@ fn each_buffer_repairs_its_own_cursor_and_repaints_on_lock() -> io::Result<()> {
       let expects_cursor = matches!(input, Input::PointerAt(_));
       let Ok(()) = desktop.input(input, 0);
       let Ok(cursor) = desktop.cursor_image_on(display);
+      assert_eq!(desktop.plane_origin(display.id), Ok(None));
       assert_eq!(
         matches!(cursor, super::CursorImage::Default(_)),
         expects_cursor

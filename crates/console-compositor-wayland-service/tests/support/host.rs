@@ -97,7 +97,7 @@ pub enum Event {
   HoldPresentation(SyncSender<()>),
   HoldFrames(SyncSender<()>),
   ReleaseFrames,
-  ReportDamage(SyncSender<Option<Rectangle<i32>>>),
+  ReportDamage(SyncSender<Vec<Rectangle<i32>>>),
   WatchPixels(Vec<Point<u32>>, SyncSender<()>),
   AwaitPixel {
     slot: u32,
@@ -156,7 +156,7 @@ pub enum PixelSamples {
 
 #[derive(Debug)]
 pub struct FrameObservation {
-  pub damage: Option<Rectangle<i32>>,
+  pub damage: Vec<Rectangle<i32>>,
   pub samples: PixelSamples,
 }
 
@@ -282,7 +282,7 @@ impl Host {
                 }
                 FrameDelivery::Immediate => {}
               },
-              Event::ReportDamage(reply) => reply.send(runtime.damage)?,
+              Event::ReportDamage(reply) => reply.send(runtime.damage.clone())?,
               Event::WatchPixels(points, ready) => {
                 runtime.watched_pixels = points;
                 runtime.pixels = PixelSamples::Waiting;
@@ -302,7 +302,7 @@ impl Host {
                 let Ok(()) = runtime.notify_pixel_waiter();
               }
               Event::ReportFrame(reply) => reply.send(FrameObservation {
-                damage: runtime.damage,
+                damage: runtime.damage.clone(),
                 samples: runtime.pixels.clone(),
               })?,
               Event::HoldBuffers(done) => {
@@ -414,7 +414,7 @@ impl Host {
     Ok(capture)
   }
 
-  pub fn damage(&self) -> Result<Option<Rectangle<i32>>> {
+  pub fn damage(&self) -> Result<Vec<Rectangle<i32>>> {
     let (reply, result) = sync_channel(1);
     self.send(Event::ReportDamage(reply))?;
 
@@ -552,8 +552,8 @@ struct State {
   watched_pixels: Vec<Point<u32>>,
   pixels: PixelSamples,
   pixel_waiter: Option<PixelWaiter>,
-  pending_damage: Option<Rectangle<i32>>,
-  damage: Option<Rectangle<i32>>,
+  pending_damage: Vec<Rectangle<i32>>,
+  damage: Vec<Rectangle<i32>>,
   feedback: Vec<wp_presentation_feedback::WpPresentationFeedback>,
   surface: Option<wl_surface::WlSurface>,
   seat: Option<wl_seat::WlSeat>,
@@ -568,12 +568,15 @@ struct State {
 
 impl State {
   fn buffer_committed(&mut self) -> std::result::Result<(), Never> {
-    let damage = self.pending_damage.take();
     let buffer = match self.attached.take() {
       Some(attached) => attached,
-      None => return Ok(()),
+      None => {
+        self.pending_damage.clear();
+        return Ok(());
+      }
     };
-    self.damage = damage;
+    core::mem::swap(&mut self.damage, &mut self.pending_damage);
+    self.pending_damage.clear();
     let Ok(()) = self.buffer_committed_pixels(&buffer);
 
     let Ok(()) = self.notify_pixel_waiter();
@@ -986,7 +989,7 @@ requests!(
           height,
         },
       ) => {
-        state.pending_damage = Some(Rectangle {
+        state.pending_damage.push(Rectangle {
           origin: Point { x, y },
           size: Size { width, height },
         });

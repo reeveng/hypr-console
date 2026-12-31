@@ -56,6 +56,14 @@ struct Property {
   value: u64,
 }
 
+pub(super) fn plane_value(
+  card: &Card,
+  plane: drm::control::plane::Handle,
+  name: &str,
+) -> io::Result<u64> {
+  Ok(read(card, plane, name)?.value)
+}
+
 fn read(card: &Card, object: impl ResourceHandle, name: &str) -> io::Result<Property> {
   let properties = card.get_properties(object)?;
 

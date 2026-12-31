@@ -262,6 +262,7 @@ pub struct FontSystem {
   font_matches_cache: HashMap<FontMatchAttrs, Arc<Vec<FontMatchKey>>>,
 
   pub(crate) shape_buffer: ShapeBuffer,
+  pub(crate) words: Option<crate::words::Words>,
 
   pub(crate) monospace_fallbacks_buffer: BTreeSet<MonospaceFallbackInfo>,
 
@@ -437,6 +438,7 @@ impl FontSystem {
         #[cfg(feature = "shape-run-cache")]
         shape_run_cache: crate::ShapeRunCache::default(),
         shape_buffer: ShapeBuffer::default(),
+        words: None,
         dyn_fallback: Box::new(impl_fallback),
         fallbacks,
       })
@@ -471,6 +473,7 @@ impl FontSystem {
   ) -> Result<&mut console_core_font_database::Database, console_core_never::Never> {
     {
       self.font_matches_cache.clear();
+      self.words = None;
       Ok(&mut self.db)
     }
   }

@@ -179,14 +179,21 @@ impl<Callback, Lock: Eq + Clone, Feedback> Schedule<Callback, Lock, Feedback> {
   }
 
   pub fn ready(&self) -> Result<Vec<OutputId>, Never> {
-    Ok(
+    let mut outputs = Vec::new();
+    let Ok(()) = self.ready_into(&mut outputs);
+    Ok(outputs)
+  }
+
+  pub fn ready_into(&self, outputs: &mut Vec<OutputId>) -> Result<(), Never> {
+    outputs.clear();
+    outputs.extend(
       self
         .redraw
         .iter()
         .copied()
-        .reject(|id| self.deliveries.contains_key(id))
-        .collect(),
-    )
+        .reject(|id| self.deliveries.contains_key(id)),
+    );
+    Ok(())
   }
 
   pub fn submit(

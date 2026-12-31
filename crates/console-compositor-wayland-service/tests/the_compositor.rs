@@ -637,11 +637,25 @@ fn until_handed_within<Subject>(
   ask: impl Fn(&mut Subject) -> Result<bool>,
   description: &str,
 ) -> Result<()> {
+  await_match(
+    subject,
+    within,
+    |observed| {
+      let ready = ask(observed)?;
+      Ok(ready.then_some(()))
+    },
+    description,
+  )
+}
+
+fn await_match<Subject>(
+  subject: &mut Subject,
+  within: Duration,
+  ask: impl Fn(&mut Subject) -> Result<Option<()>>,
+  description: &str,
+) -> Result<()> {
   let Ok(patience) = Schedule::asking_every(within, Duration::from_millis(10));
-  let check = until_some_handed_result(patience, subject, |observed| -> Result<Option<()>> {
-    let ready = ask(observed)?;
-    Ok(ready.then_some(()))
-  });
+  let check = until_some_handed_result(patience, subject, ask);
   let Ok(mut clock) = LiveClock::started();
   let found: Option<()> = Effect::run(check, &mut clock)?;
 
@@ -1370,17 +1384,21 @@ fn nested_cursor_damage_stays_local_and_waits_for_a_released_buffer() -> Result<
     size: Size { width, height },
   };
 
-  expect_host_damage(&host, rectangle(0, 0, 400, 240), "missing full host damage")?;
+  expect_host_damage(
+    &host,
+    &[rectangle(0, 0, 400, 240)],
+    "missing full host damage",
+  )?;
   host.send(host::Event::Enter { x: 10.0, y: 10.0 })?;
   expect_host_damage(
     &host,
-    rectangle(10, 10, 9, 13),
+    &[rectangle(10, 10, 9, 13)],
     "missing cursor entry damage",
   )?;
   host.send(host::Event::Motion { x: 18.0, y: 16.0 })?;
   expect_host_damage(
     &host,
-    rectangle(10, 10, 17, 19),
+    &[rectangle(10, 10, 9, 13), rectangle(18, 16, 9, 13)],
     "missing combined cursor damage",
   )?;
 
@@ -1392,7 +1410,10 @@ fn nested_cursor_damage_stays_local_and_waits_for_a_released_buffer() -> Result<
     "guest did not receive cursor motion while host buffers were busy",
   )?;
   let busy_damage = host.damage()?;
-  assert_eq!(busy_damage, Some(rectangle(40, 16, 19, 13)));
+  assert_eq!(
+    busy_damage,
+    [rectangle(40, 16, 9, 13), rectangle(50, 16, 9, 13)]
+  );
   let _frame = root.surface.frame(&client.queue.handle(), 42);
   root.surface.commit();
   client.roundtrip()?;
@@ -1401,7 +1422,7 @@ fn nested_cursor_damage_stays_local_and_waits_for_a_released_buffer() -> Result<
   host.send(host::Event::ReleaseBuffers)?;
   expect_host_damage(
     &host,
-    rectangle(50, 16, 19, 13),
+    &[rectangle(50, 16, 9, 13), rectangle(60, 16, 9, 13)],
     "pending cursor damage was not submitted on release",
   )?;
   client.wait_for(
@@ -1423,12 +1444,14 @@ fn hold_cursor_frames(host: &host::Host) -> Result<()> {
       x: f64::from(x),
       y: 16.0,
     })?;
-    let width = x.within_limits_subtract(previous).within_limits_add(9);
-    let damage = Rectangle {
-      origin: Point { x: previous, y: 16 },
-      size: Size { width, height: 13 },
-    };
-    expect_host_damage(host, damage, "missing held host buffer")?;
+    let damage = [previous, x].map(|left| Rectangle {
+      origin: Point { x: left, y: 16 },
+      size: Size {
+        width: 9,
+        height: 13,
+      },
+    });
+    expect_host_damage(host, &damage, "missing held host buffer")?;
   }
 
   Ok(())
@@ -1436,15 +1459,24 @@ fn hold_cursor_frames(host: &host::Host) -> Result<()> {
 
 fn expect_host_damage(
   host: &host::Host,
-  expected: console_core_geometry::Rectangle<i32>,
+  expected: &[console_core_geometry::Rectangle<i32>],
   description: &str,
 ) -> Result<()> {
-  until(
-    || {
-      let damage = host.damage()?;
+  await_host(host, description, |display| {
+    let damage = display.damage()?;
+    Ok((damage == expected).then_some(()))
+  })
+}
 
-      Ok(damage == Some(expected))
-    },
+fn await_host(
+  mut host: &host::Host,
+  description: &str,
+  compare: impl Fn(&host::Host) -> Result<Option<()>>,
+) -> Result<()> {
+  await_match(
+    &mut host,
+    Duration::from_secs(5),
+    |display| compare(display),
     description,
   )
 }
@@ -1494,6 +1526,57 @@ fn nested_partial_buffer_damage_repaints_every_scaled_sample() -> Result<()> {
 
   nested.stop()?;
   host.stop()
+}
+
+#[test]
+fn nested_separate_rows_reach_the_host_without_repainting_the_gap() -> Result<()> {
+  let directory = LocalTemporaryDirectories::run(private("nested-separate-rows"))?;
+  let socket = directory.join("host");
+  let host = host::Host::start(&socket)?;
+  let mut nested = Server::borderless_at(directory, Some(&socket))?;
+  commit_separate_rows(&host, &nested)?;
+  nested.stop()?;
+  host.stop()
+}
+
+fn commit_separate_rows(host: &host::Host, nested: &Server) -> Result<()> {
+  use console_core_geometry::Point;
+
+  let (mut client, window) = Client::with_window(nested, "separate-rows")?;
+  let surface = &window.surface;
+  host.watch_pixels(vec![
+    Point { x: 0, y: 0 },
+    Point { x: 399, y: 4 },
+    Point { x: 0, y: 236 },
+    Point { x: 399, y: 239 },
+  ])?;
+
+  let original = [0x33, 0x66, 0xaa, 0xff];
+  let updated = [0x22, 0x44, 0xee, 0xff];
+  let buffer = client.pixel_buffer(&updated.repeat(4096))?;
+  surface.attach(Some(&buffer), 0, 0);
+  surface.damage_buffer(0, 0, 64, 1);
+  surface.damage(0, 63, 64, 1);
+  let _callback = surface.frame(&client.queue.handle(), 42);
+  surface.commit();
+  await_frame(&mut client, 42)?;
+
+  check_separate_rows(host, [updated, original, original, updated])
+}
+
+fn check_separate_rows(host: &host::Host, expected: [[u8; 4]; 4]) -> Result<()> {
+  use console_core_geometry::{Point, Rectangle, Size};
+
+  let band = |y, height| Rectangle {
+    origin: Point { x: 0, y },
+    size: Size { width: 400, height },
+  };
+  expect_host_damage(
+    host,
+    &[band(0, 4), band(237, 3)],
+    "missing separate scaled rows",
+  )?;
+  expect_host_scene(host, None, expected, "clean rows were overwritten")
 }
 
 #[test]
@@ -1609,24 +1692,22 @@ fn expect_host_scene(
   expected_pixels: [[u8; 4]; 4],
   description: &str,
 ) -> Result<()> {
-  let observed = until(
-    || {
-      let frame = host.frame()?;
-      let bounds_match = match expected_damage {
-        Some(bounds) => frame.damage == Some(bounds),
-        None => true,
-      };
+  let observed = await_host(host, description, |display| {
+    let frame = display.frame()?;
+    match (expected_damage, frame.damage.as_slice()) {
+      (Some(bounds), [actual]) if bounds == *actual => {}
+      (Some(_), _) => return Ok(None),
+      (None, _) => {}
+    }
 
-      match frame.samples {
-        host::PixelSamples::Captured(pixels) => {
-          Ok((bounds_match, pixels.as_slice()) == (true, expected_pixels.as_slice()))
-        }
-        host::PixelSamples::Waiting => Ok(false),
-        host::PixelSamples::Failed(fault) => Err(Failure::from(fault)),
+    match frame.samples {
+      host::PixelSamples::Captured(pixels) => {
+        Ok((pixels.as_slice() == expected_pixels.as_slice()).then_some(()))
       }
-    },
-    description,
-  );
+      host::PixelSamples::Waiting => Ok(None),
+      host::PixelSamples::Failed(fault) => Err(Failure::from(fault)),
+    }
+  });
 
   match observed {
     Ok(()) => Ok(()),

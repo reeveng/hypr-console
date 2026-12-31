@@ -77,21 +77,7 @@ pub fn build<Dependency: TimingSources>() -> impl Effect<Option<String>, Never, 
     let installed = services
       .read_text(&marker)
       .map_or_else(|_no_release_marker| None, Some);
-    let release = installed.and_then(|text| {
-      let revision = text.lines().nth(1)?;
-
-      let digits = revision.as_bytes().as_array::<40>()?;
-
-      for digit in digits {
-        match digit {
-          b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f' => {}
-          _ => return None,
-        }
-      }
-
-      Some(revision.to_owned())
-    });
-
+    let Ok(release) = release_revision(installed);
     Ok(release.or_else(|| {
       let metadata = match LocalFiles::run(filesystem::metadata("/proc/self/exe")) {
         Ok(metadata) => metadata,
@@ -106,6 +92,23 @@ pub fn build<Dependency: TimingSources>() -> impl Effect<Option<String>, Never, 
       ))
     }))
   }
+}
+
+fn release_revision(installed: Option<String>) -> Result<Option<String>, Never> {
+  Ok(installed.and_then(|text| {
+    let revision = text.lines().nth(1)?;
+
+    let digits = revision.as_bytes().as_array::<40>()?;
+
+    for digit in digits {
+      match digit {
+        b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f' => {}
+        _ => return None,
+      }
+    }
+
+    Some(revision.to_owned())
+  }))
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -132,7 +135,7 @@ fn detail<'a>(entry: &'a Entry, name: &str) -> Result<Option<&'a Value>, Never> 
   Ok(note.map(|(_, value)| value))
 }
 
-fn number(entry: &Entry, name: &str) -> Result<Option<u64>, Never> {
+pub(crate) fn number(entry: &Entry, name: &str) -> Result<Option<u64>, Never> {
   let Ok(value) = detail(entry, name);
 
   Ok(match value {
@@ -221,7 +224,8 @@ impl<'a> Presentations<'a> {
             checked_in(finished, ..=frame.committed),
           ) {
             (Ok(_), Ok(_)) => Some(frame.entry),
-            (Err(OutsideRange(_)), _) | (Ok(_), Err(OutsideRange(_))) => None,
+            (Err(OutsideRange(_)), Ok(_) | Err(OutsideRange(_)))
+            | (Ok(_), Err(OutsideRange(_))) => None,
           }
         })
     }))

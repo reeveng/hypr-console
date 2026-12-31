@@ -3117,7 +3117,10 @@ impl Turning {
     };
 
     match said {
-      Some(said_2) => self.screen.handle_input(said_2, services),
+      Some(said_2) => {
+        let Ok(()) = self.surface.external_input();
+        self.screen.handle_input(said_2, services)
+      }
       None => Ok(()),
     }
   }

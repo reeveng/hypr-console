@@ -124,8 +124,9 @@ impl Desktop {
     }
 
     let origin = window.managed.desired.area.origin;
-    let mut pictures = Vec::new();
-    let Ok(()) = self.compose_window(window, &mut pictures);
+    let mut scene = super::Pictures::Empty;
+    let Ok(()) = self.compose_window(window, &mut scene);
+    let Ok(mut pictures) = scene.into_vec();
 
     for picture in &mut pictures {
       let Ok(local) = super::subtract(picture.area.origin, origin);

@@ -3,7 +3,7 @@
 use crate::control::Command;
 use crate::desktop::{Desktop, OutputMode, Paint};
 use crate::input::{Capabilities, EventNode, PhysicalSeat, TouchSupport};
-use crate::presentation::{FrameLayout, paint_scanout};
+use crate::presentation::{FrameLayout, InputDelivery, paint_scanout};
 use console_core_arithmetic::WithinLimitsDivide;
 use console_core_computer_concepts::Equality;
 use console_core_effect::Clock;
@@ -13,6 +13,7 @@ use console_core_time::DurationArithmetic;
 use console_operating_system::descriptor_wait::{self, Polling, Readiness};
 use console_operating_system::display::{Framebuffer, Terminal, TerminalActivity};
 use console_operating_system::input::{Device, Service, hotplug};
+use console_operating_system::wayland::server::DisplayHandle;
 use console_operating_system::wayland::server::backend::ObjectId;
 use console_operating_system::wayland::server::protocol::wl_seat;
 use console_operating_system::{Effect, run_shared};
@@ -159,7 +160,7 @@ impl Native {
   pub fn wait(
     &mut self,
     sources: &[BorrowedFd<'_>],
-    desktop: &mut Desktop,
+    (desktop, wayland): (&mut Desktop, &mut DisplayHandle),
     clock: &impl Clock,
     polling: &mut impl Polling,
     devices: &mut impl Service,
@@ -204,7 +205,13 @@ impl Native {
     self.wait_stdin(stdin)?;
 
     let Ok(now) = clock.elapsed();
-    let Ok(()) = self.input.dispatch(input, now, desktop);
+    let Ok(delivered) = self.input.dispatch(input, now, desktop);
+
+    match delivered {
+      InputDelivery::Delivered => wayland.flush_clients()?,
+      InputDelivery::None => {}
+    }
+
     let change = self.input.changed(hotplug)?;
 
     match change {
@@ -499,27 +506,34 @@ impl Inputs {
     flags: Vec<Conditions>,
     elapsed: Duration,
     desktop: &mut Desktop,
-  ) -> Result<(), console_core_never::Never> {
+  ) -> Result<InputDelivery, console_core_never::Never> {
+    let mut delivered = InputDelivery::None;
     let mut retired = HashSet::new();
 
     for (node, ready) in self.nodes.iter_mut().zip(flags).rev() {
       match Readiness::from(ready) {
         Readiness::Idle => continue,
         Readiness::Failed => {}
-        Readiness::Readable => match node.read(elapsed, &mut self.seat, desktop) {
-          Ok(()) => continue,
-          Err(fault) => {
-            console_core_logging::warn!("compositor: evdev read failed: {fault}");
+        Readiness::Readable => {
+          delivered = InputDelivery::Delivered;
+
+          match node.read(elapsed, &mut self.seat, desktop) {
+            Ok(()) => continue,
+            Err(fault) => {
+              console_core_logging::warn!("compositor: evdev read failed: {fault}");
+            }
           }
-        },
+        }
       }
 
+      delivered = InputDelivery::Delivered;
       let Ok(()) = node.release(elapsed, &mut self.seat, desktop);
       let Ok(path) = node.path();
       let _recorded = retired.insert(path.to_path_buf());
     }
 
-    self.dispatch_retired(&retired)
+    let Ok(()) = self.dispatch_retired(&retired);
+    Ok(delivered)
   }
 
   fn dispatch_retired(

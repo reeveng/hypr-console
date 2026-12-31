@@ -21,6 +21,7 @@ mod foreground;
 mod frame;
 #[cfg(feature = "native-hibernation")]
 pub(crate) mod hibernation;
+mod latency;
 #[cfg(feature = "desktop-clients")]
 pub(crate) mod probe;
 mod programs;
@@ -49,7 +50,7 @@ use console_kernel::handles::{
 };
 use console_kernel::interrupts::scheduled::{InvalidReturn, TaskTrap, classify};
 use console_kernel::interrupts::{Address, Vector};
-use console_kernel::scheduling::{RoundRobin, RunSlot, RunnableSlots};
+use console_kernel::scheduling::{RunSlot, RunnableSlots};
 use console_operating_system_consoleos::interprocess_communication::document_store::{
   Commit, Document, OperationIdentifier, RECORD_BYTES, REVISION, Store,
 };
@@ -227,37 +228,12 @@ impl fmt::Display for ExperimentError {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Role {
-  Server,
-  Client,
-  Worker,
-  Reader,
-}
+use latency::ROLES;
+pub(crate) use latency::Role;
 
-const ROLES: &[Role] = &[Role::Server, Role::Client, Role::Worker, Role::Reader];
-
-impl Role {
-  fn slot(self) -> Result<RunSlot, Error> {
-    let index = match self {
-      Self::Server => 0,
-      Self::Client => 1,
-      Self::Worker => 2,
-      Self::Reader => 3,
-    };
-    RunSlot::within(index).map_err(|_| Error::InvalidSlot)
-  }
-
-  fn from_slot(slot: RunSlot) -> Result<Self, Error> {
-    let Ok(index) = slot.index();
-
-    match index {
-      0 => Ok(Self::Server),
-      1 => Ok(Self::Client),
-      2 => Ok(Self::Worker),
-      3 => Ok(Self::Reader),
-      _ => Err(Error::InvalidSlot),
-    }
+impl From<latency::InvalidSlot> for Error {
+  fn from(_: latency::InvalidSlot) -> Self {
+    Self::InvalidSlot
   }
 }
 
@@ -451,7 +427,7 @@ struct Runtime<'space> {
   reader: Option<reader::Reader>,
   server_space: &'space mut AddressSpace,
   stall_instructions: Range<u64>,
-  selector: RoundRobin,
+  selector: latency::Selector,
   finished: Completions,
   observations: Observations,
   task_failure: Option<Error>,
@@ -572,7 +548,8 @@ impl<'space> Runtime<'space> {
   ) -> Result<(), Error> {
     for _ in 0..limit {
       let runnable = self.collect_runnable()?;
-      let Ok(selected) = self.selector.dispatch(runnable);
+      let Ok(waiting) = self.client.status.waiting();
+      let selected = self.selector.dispatch(runnable, waiting.map(|_| ()))?;
       let slot = match selected {
         Some(slot) => slot,
         None => return self.finish_dispatch(stack, controls),
@@ -684,6 +661,7 @@ impl<'space> Runtime<'space> {
   }
 
   fn timer_trap(&mut self, role: Role) -> Result<(), Error> {
+    let Ok(()) = self.selector.expired(role);
     let Ok(()) = timer::LocalInterruptTimer::run(timer::tick());
 
     #[cfg(feature = "native-ipc-benchmark")]
@@ -1342,7 +1320,7 @@ fn launch_tasks<'space>(
   )?;
   let mut server = Service::start(&mut kernel, &parent, server_space, server_program, 0)?;
   let (first, stall_instructions) = first_task()?;
-  let Ok(selector) = RoundRobin::starting_at(first);
+  let Ok(selector) = latency::Selector::new(first);
   let reader = match (&parent.installed, reader_slot) {
     (Some(_), Some((job, space))) => Some(reader::Reader::start(&mut kernel, root, job, space)?),
     (None, None) => None,

@@ -31,51 +31,22 @@ impl Shaping {
     self,
     glyphs: &mut Vec<ShapeGlyph>,
     font_system: &mut FontSystem,
-    line: &str,
-    attrs_list: &AttrsList,
+    (line, attrs_list): (&str, &AttrsList),
     options: RunShaping,
   ) -> Result<(), console_core_never::Never> {
-    let RunShaping {
-      start_run,
-      end_run,
-      span_direction,
-    } = options;
-
-    {
-      match self {
-        Self::Basic => {
-          let Ok(value) = shape_skip(font_system, glyphs, line, attrs_list, start_run, end_run);
-          value
-        }
-        #[cfg(not(feature = "shape-run-cache"))]
-        Self::Advanced => {
-          let Ok(value) = shape_run(
-            glyphs,
-            font_system,
-            line,
-            attrs_list,
-            start_run,
-            end_run,
-            span_direction,
-          );
-          value
-        }
-        #[cfg(feature = "shape-run-cache")]
-        Self::Advanced => {
-          let Ok(value) = shape_run_cached(
-            glyphs,
-            font_system,
-            line,
-            attrs_list,
-            start_run,
-            end_run,
-            span_direction,
-          );
-          value
-        }
-      };
-
-      Ok(())
+    match self {
+      Self::Basic => shape_skip(
+        font_system,
+        glyphs,
+        line,
+        attrs_list,
+        options.start_run,
+        options.end_run,
+      ),
+      #[cfg(not(feature = "shape-run-cache"))]
+      Self::Advanced => shape_run(glyphs, font_system, line, attrs_list, options),
+      #[cfg(feature = "shape-run-cache")]
+      Self::Advanced => shape_run_cached(glyphs, font_system, line, attrs_list, options),
     }
   }
 }
@@ -459,20 +430,69 @@ fn shape_run(
   font_system: &mut FontSystem,
   line: &str,
   attrs_list: &AttrsList,
-  start_run: u32,
-  end_run: crate::RunEnd,
-  span_direction: crate::TextDirection,
+  RunShaping {
+    start_run,
+    end_run,
+    span_direction,
+  }: RunShaping,
 ) -> Result<(), console_core_never::Never> {
   let Ok(checked_range) = text_range(line, start_run..end_run.0);
   let run = match checked_range {
     Some(text) => text,
     None => return Ok(()),
   };
+  let options = FallbackShaping {
+    start_run,
+    end_run,
+    span_direction,
+  };
+  shape_selected(glyphs, font_system, run, attrs_list, options)
+}
+
+fn shape_selected(
+  glyphs: &mut Vec<ShapeGlyph>,
+  font_system: &mut FontSystem,
+  run: &str,
+  attrs_list: &AttrsList,
+  options: FallbackShaping,
+) -> Result<(), console_core_never::Never> {
+  let Ok(attrs) = attrs_list.get_span(options.start_run);
+  let word = crate::words::Word {
+    text: run,
+    attrs: attrs_list,
+    direction: options.span_direction,
+    start: options.start_run,
+  };
+  let Ok(lookup) = word.lookup(&font_system.words, &attrs, glyphs);
+
+  match lookup {
+    crate::words::Lookup::Reused => Ok(()),
+    crate::words::Lookup::Bypass => shape_word(glyphs, font_system, &word, attrs, options),
+    crate::words::Lookup::Store(key) => {
+      let Ok(first) = console_core_number_conversion::fitted::<_, u32>(glyphs.len());
+      let Ok(()) = shape_word(glyphs, font_system, &word, attrs, options);
+      let Ok(start) = console_core_number_conversion::index(first);
+
+      match glyphs.get(start..) {
+        Some(shaped) => word.store(&mut font_system.words, key, shaped),
+        None => Ok(()),
+      }
+    }
+  }
+}
+
+fn shape_word(
+  glyphs: &mut Vec<ShapeGlyph>,
+  font_system: &mut FontSystem,
+  word: &crate::words::Word<'_>,
+  attrs: Attrs<'_>,
+  options: FallbackShaping,
+) -> Result<(), console_core_never::Never> {
+  let run = word.text;
   let mut scratch = mem::take(&mut font_system.shape_buffer);
   let Ok(()) = collect_run_scripts(&mut scratch.scripts, run);
   console_core_logging::trace!("      Run {:?}: '{}'", scratch.scripts, run);
 
-  let Ok(attrs) = attrs_list.get_span(start_run);
   let Ok(fonts) = font_system.get_font_matches(&attrs);
   let default_families = [&attrs.family];
   let scripts = mem::take(&mut scratch.scripts);
@@ -487,15 +507,30 @@ fn shape_run(
 
   let font = match font_iter.next() {
     Some(selected) => selected,
-    None => return Ok(()),
+    None => {
+      scratch.scripts = scripts;
+      font_system.shape_buffer = scratch;
+      return Ok(());
+    }
   };
+  let Ok(()) = shape_with_fallback(glyphs, &mut scratch, (&font, &mut font_iter), word, options);
+  let Ok(()) = font_iter.check_missing(run);
+  scratch.scripts = scripts;
+  font_system.shape_buffer = scratch;
+  Ok(())
+}
+
+fn shape_with_fallback(
+  glyphs: &mut Vec<ShapeGlyph>,
+  scratch: &mut ShapeBuffer,
+  (font, font_iter): (&Font, &mut FontFallbackIter<'_>),
+  word: &crate::words::Word<'_>,
+  options: FallbackShaping,
+) -> Result<(), console_core_never::Never> {
+  let run = word.text;
+  let attrs_list = word.attrs;
   let Ok(first_glyph) = console_core_number_conversion::fitted::<_, u32>(glyphs.len());
-  let options = FallbackShaping {
-    start_run,
-    end_run,
-    span_direction,
-  };
-  let Ok(initial_missing) = shape_fallback(&mut scratch, glyphs, &font, run, attrs_list, options);
+  let Ok(initial_missing) = shape_fallback(scratch, glyphs, font, run, attrs_list, options);
   let mut missing = initial_missing
     .into_iter()
     .collect::<alloc::collections::BTreeSet<_>>();
@@ -508,7 +543,7 @@ fn shape_run(
         console_core_logging::trace!("Evaluating fallback with font '{font_id:?}'");
         let mut fallback_glyphs = Vec::new();
         let Ok(fallback_missing) = shape_fallback(
-          &mut scratch,
+          scratch,
           &mut fallback_glyphs,
           &fallback_font,
           run,
@@ -531,9 +566,6 @@ fn shape_run(
     }
   }
 
-  let Ok(()) = font_iter.check_missing(run);
-  scratch.scripts = scripts;
-  font_system.shape_buffer = scratch;
   Ok(())
 }
 
@@ -634,115 +666,111 @@ fn commit_fallback_cluster(
 }
 
 #[cfg(feature = "shape-run-cache")]
+#[doc = "The legacy key has no direction field. Drawing threads use the bounded cache exclusively."]
 fn shape_run_cached(
   glyphs: &mut Vec<ShapeGlyph>,
   font_system: &mut FontSystem,
   line: &str,
   attrs_list: &AttrsList,
-  start_run: u32,
-  end_run: crate::RunEnd,
-  span_direction: crate::TextDirection,
+  options: RunShaping,
 ) -> Result<(), console_core_never::Never> {
-  let crate::RunEnd(end_run_2) = end_run;
+  let run_range = match (&font_system.words, options.span_direction) {
+    (None, crate::TextDirection::LeftToRight) => options.start_run..options.end_run.0,
+    (Some(_), crate::TextDirection::LeftToRight)
+    | (Some(_) | None, crate::TextDirection::RightToLeft) => {
+      return shape_run(glyphs, font_system, line, attrs_list, options);
+    }
+  };
+  let Ok(candidate) = run_key(line, attrs_list, run_range);
+  let key = match candidate {
+    Some(selected) => selected,
+    None => return Ok(()),
+  };
+  reuse_run(glyphs, font_system, (line, attrs_list), options, key)
+}
 
-  let span_rtl = span_direction == crate::TextDirection::RightToLeft;
+#[cfg(feature = "shape-run-cache")]
+fn reuse_run(
+  glyphs: &mut Vec<ShapeGlyph>,
+  font_system: &mut FontSystem,
+  (line, attrs_list): (&str, &AttrsList),
+  options: RunShaping,
+  key: crate::ShapeRunKey,
+) -> Result<(), console_core_never::Never> {
+  let Ok(existing) = font_system.shape_run_cache.get(&key);
+  let start = options.start_run;
 
-  {
-    use crate::{AttrsOwned, ShapeRunKey};
+  match existing {
+    Some(shaped) => {
+      glyphs.extend(shaped.iter().cloned().map(|mut glyph| {
+        glyph.start = glyph.start.within_limits_add(start);
+        glyph.end = glyph.end.within_limits_add(start);
+        glyph
+      }));
+      Ok(())
+    }
+    None => {
+      let mut shaped = Vec::new();
+      let Ok(()) = shape_run(&mut shaped, font_system, line, attrs_list, options);
+      glyphs.extend_from_slice(&shaped);
 
-    let run_range = start_run..end_run_2;
-    let mut key = ShapeRunKey {
-      text: ((*(match (line).get({
-        let core::ops::Range { start, end } = run_range.clone();
-        ({
-          let Ok(position) = console_core_number_conversion::index(start);
-          position
-        })..({
-          let Ok(position) = console_core_number_conversion::index(end);
-          position
-        })
-      }) {
-        Some(value) => value,
-        None => return Ok(()),
-      }))
-      .to_string()),
-      default_attrs: {
-        let Ok(value) = AttrsOwned::new(&{
-          let Ok(element) = attrs_list.defaults();
-          element
-        });
-        value
-      },
-      attrs_spans: Vec::new(),
-    };
-
-    'text_items_4: for (attrs_range, attrs) in attrs_list
-      .spans
-      .iter()
-      .reject(|(range, _)| range.start >= run_range.end)
-      .reject(|(range, _)| range.end <= run_range.start)
-    {
-      match Equality::from(attrs == &key.default_attrs) {
-        Equality::Equal => {
-          continue 'text_items_4;
-        }
-        Equality::Unequal => {}
+      for glyph in &mut shaped {
+        glyph.start = glyph.start.within_limits_subtract(start);
+        glyph.end = glyph.end.within_limits_subtract(start);
       }
 
-      let start = attrs_range
-        .start
-        .max(start_run)
-        .within_limits_subtract(start_run);
-      let end = attrs_range
-        .end
-        .min(end_run_2)
-        .within_limits_subtract(start_run);
-
-      match ::core::cmp::PartialOrd::partial_cmp(&(end), &(start)) {
-        Some(::core::cmp::Ordering::Greater) => {
-          let range = start..end;
-          key.attrs_spans.push((range, attrs.clone()));
-        }
-        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-      }
+      font_system.shape_run_cache.insert(key, shaped)
     }
-
-    match font_system.shape_run_cache.get(&key) {
-      Ok(Some(cache_glyphs)) => {
-        for mut glyph in cache_glyphs.iter().cloned() {
-          glyph.start = (glyph.start).within_limits_add(start_run);
-          glyph.end = (glyph.end).within_limits_add(start_run);
-          glyphs.push(glyph);
-        }
-
-        return Ok(());
-      }
-      Ok(None) => {}
-    }
-
-    let mut cache_glyphs = Vec::new();
-
-    let Ok(_) = shape_run(
-      &mut cache_glyphs,
-      font_system,
-      line,
-      attrs_list,
-      start_run,
-      crate::RunEnd(end_run_2),
-      crate::TextDirection::from(span_rtl),
-    );
-
-    glyphs.extend_from_slice(&cache_glyphs);
-
-    for glyph in cache_glyphs.iter_mut() {
-      glyph.start = (glyph.start).within_limits_subtract(start_run);
-      glyph.end = (glyph.end).within_limits_subtract(start_run);
-    }
-
-    let Ok(_) = font_system.shape_run_cache.insert(key, cache_glyphs);
-
-    Ok(())
   }
+}
+
+#[cfg(feature = "shape-run-cache")]
+fn run_key(
+  line: &str,
+  attrs_list: &AttrsList,
+  range: Range<u32>,
+) -> Result<Option<crate::ShapeRunKey>, console_core_never::Never> {
+  let Ok(selected) = text_range(line, range.clone());
+  let text = match selected {
+    Some(text) => text,
+    None => return Ok(None),
+  };
+  clipped_attrs(text, attrs_list, range).map(Some)
+}
+
+#[cfg(feature = "shape-run-cache")]
+fn clipped_attrs(
+  text: &str,
+  attrs_list: &AttrsList,
+  range: Range<u32>,
+) -> Result<crate::ShapeRunKey, console_core_never::Never> {
+  use console_core_schema::{Equivalence, Identity, Schema};
+  let Ok(defaults) = attrs_list.defaults();
+  let Ok(default_attrs) = crate::AttrsOwned::new(&defaults);
+  let mut attrs_spans = Vec::new();
+
+  for (span, attrs) in &attrs_list.spans {
+    let start = span.start.within_limits_subtract(range.start);
+    let end = span.end.min(range.end).within_limits_subtract(range.start);
+
+    match end.within_limits_subtract(start) {
+      0 => continue,
+      1.. => {}
+    }
+
+    let Ok(relation) = Identity::<_>::SCHEMA.equivalent(attrs, &default_attrs);
+
+    match relation {
+      Equivalence::Equal => {}
+      Equivalence::Different => attrs_spans.push((start..end, attrs.clone())),
+    }
+  }
+
+  Ok(crate::ShapeRunKey {
+    text: text.to_owned(),
+    default_attrs,
+    attrs_spans,
+  })
 }
 
 fn shape_skip(
@@ -953,6 +981,7 @@ fn override_fake_italic(
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 #[cfg_attr(
   dylint_lib = "explicit067_no_unit_less_quantity",
   expect(
@@ -1205,28 +1234,13 @@ impl ShapeWord {
     } = options;
 
     {
-      let word = match (line).get({
-        let core::ops::Range { start, end } = word_range.clone();
-        ({
-          let Ok(position) = console_core_number_conversion::index(start);
-          position
-        })..({
-          let Ok(position) = console_core_number_conversion::index(end);
-          position
-        })
-      }) {
-        Some(value) => value,
+      let Ok(selected) = text_range(line, word_range.clone());
+      let word = match selected {
+        Some(text) => text,
         None => return Ok(()),
       };
 
-      console_core_logging::trace!(
-        "      Word{}: '{}'",
-        match whitespace {
-          crate::Whitespace::Blank => " BLANK",
-          crate::Whitespace::Text => "",
-        },
-        word
-      );
+      console_core_logging::trace!("      Word {whitespace:?}: '{word}'");
 
       let mut glyphs = mem::take(&mut self.glyphs);
       glyphs.clear();
@@ -1241,8 +1255,7 @@ impl ShapeWord {
           let Ok(_) = shaping.run(
             &mut glyphs,
             font_system,
-            line,
-            attrs_list,
+            (line, attrs_list),
             RunShaping {
               start_run: word_range.start,
               end_run: crate::RunEnd(word_range.end),
@@ -1254,7 +1267,7 @@ impl ShapeWord {
           let Ok(()) = Self::shape_word_runs(
             &mut glyphs,
             font_system,
-            line,
+            (line, word),
             attrs_list,
             WordShaping {
               word_range,
@@ -1307,15 +1320,10 @@ impl ShapeWord {
   fn shape_word_runs(
     glyphs: &mut Vec<ShapeGlyph>,
     font_system: &mut FontSystem,
-    line: &str,
+    (line, word): (&str, &str),
     attrs_list: &AttrsList,
     options: WordShaping,
   ) -> Result<(), console_core_never::Never> {
-    let Ok(checked) = text_range(line, options.word_range.clone());
-    let word = match checked {
-      Some(text) => text,
-      None => return Ok(()),
-    };
     let Ok(direction) = options.level.direction();
     let span_direction = crate::TextDirection::from(direction);
     let mut start_run = options.word_range.start;
@@ -1336,8 +1344,7 @@ impl ShapeWord {
       let Ok(()) = options.shaping.run(
         glyphs,
         font_system,
-        line,
-        attrs_list,
+        (line, attrs_list),
         RunShaping {
           start_run,
           end_run: crate::RunEnd(start_egc),
@@ -1352,8 +1359,7 @@ impl ShapeWord {
       Some(::core::cmp::Ordering::Less) => options.shaping.run(
         glyphs,
         font_system,
-        line,
-        attrs_list,
+        (line, attrs_list),
         RunShaping {
           start_run,
           end_run: crate::RunEnd(options.word_range.end),
@@ -4486,3 +4492,7 @@ struct ResolvedAlignment {
   line_width: crate::LineWidth,
   start_x: crate::HorizontalPosition,
 }
+
+#[cfg(test)]
+#[path = "word_tests.rs"]
+mod word_tests;

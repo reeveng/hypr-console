@@ -123,6 +123,7 @@ struct Session<'a, Settings> {
   viewer: Option<monitor::Viewer>,
   removable: crate::xhci::volume::Drive,
   worker: Worker,
+  progress_budget: routing::Progress,
   feedback: Feedback,
   terminal: Terminal,
   agenda: calendar::Agenda,
@@ -187,6 +188,7 @@ pub(crate) fn run<Settings: SessionFiles>(
     panels: panels::Panels::default(),
     removable,
     worker: Worker::Idle,
+    progress_budget: routing::Progress::default(),
     feedback: Feedback::Current,
     terminal,
   };
@@ -290,12 +292,17 @@ impl<Settings: SessionFiles> Session<'_, Settings> {
     }
 
     let Ok(event) = self.next_event(hardware);
+    let interactive = match &event {
+      input::Turn::Idle => None,
+      input::Turn::Key { .. } | input::Turn::Tap(_) => Some(()),
+    };
     let Ok(next) = self.feedback.after_input(pending, &event);
     self.feedback = next;
     let Ok(()) = self.begin_frame();
     let Ok(action) =
       console_core_state_machine::portable::Effect::run(routing::dispatch(event), self);
     let Ok(()) = self.publish_frame();
+    let Ok(action) = self.after_presentation(action, interactive);
     let Ok(()) = self.submit_save();
     let Ok(()) = self.progress(pending);
     self.finish_action(action)

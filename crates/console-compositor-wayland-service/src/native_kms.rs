@@ -1,5 +1,6 @@
 //! Connect the Wayland event loop to the Linux session and scanout adapter.
 
+use crate::Wakeup;
 use crate::control::Command;
 use crate::desktop::frame_feedback;
 use crate::desktop::output::{
@@ -7,6 +8,7 @@ use crate::desktop::output::{
 };
 use crate::desktop::{Desktop, OUTPUT, OutputMode, Paint};
 use crate::native::Inputs;
+use crate::presentation::InputDelivery;
 #[cfg(feature = "vulkan")]
 use crate::presentation::accelerated::Accelerated;
 use crate::presentation::{FrameLayout, retained::RetainedScanout};
@@ -39,6 +41,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::PathBuf;
 
 mod cards;
+mod deadlines;
 use cards::{Cards, ConnectedOutput, Connector, Presented};
 use console_compositor_core::frame;
 
@@ -110,6 +113,7 @@ pub struct NativeKms {
   outputs: Vec<ConnectedOutput>,
   ids: BTreeMap<ConnectorLabel, OutputId>,
   connectors: BTreeMap<OutputId, Connector>,
+  deadlines: deadlines::Deadlines,
   delivery: frame::Schedule<wl_callback::WlCallback, ObjectId, frame_feedback::Submitted>,
   retained: BTreeMap<OutputId, RetainedScanout>,
   #[cfg(feature = "vulkan")]
@@ -200,6 +204,7 @@ impl NativeKms {
       ids: BTreeMap::new(),
       connectors: BTreeMap::new(),
       delivery: frame::Schedule::default(),
+      deadlines: deadlines::Deadlines::default(),
       retained: BTreeMap::new(),
       #[cfg(feature = "vulkan")]
       accelerated,
@@ -347,6 +352,8 @@ impl NativeKms {
   }
 
   pub fn set_power(&mut self, desktop: &mut Desktop, requested: Power) -> io::Result<()> {
+    let Ok(()) = self.deadlines.reset();
+    self.retained.clear();
     let mut finished = Vec::new();
     let changed = match &mut self.display {
       Display::Active { scanout, .. } => {
@@ -374,7 +381,7 @@ impl NativeKms {
     };
 
     for presented in finished {
-      let Ok(()) = self.complete_presentation(desktop, presented);
+      let Ok(()) = self.complete_presentation(desktop, presented, None);
     }
 
     let Ok(()) = desktop.request_repaint();
@@ -572,15 +579,38 @@ impl NativeKms {
       }
     }
 
-    let Ok(ready) = self.delivery.ready();
+    let Ok(()) = self.delivery.ready_into(&mut self.deadlines.ready);
+    let Ok(dispatch) = clock.elapsed();
+    let Ok(()) = self.deadlines.order(dispatch);
 
-    for id in ready {
+    for &id in self.deadlines.ready.iter().rev() {
       let connector = self
         .connectors
         .get(&id)
         .copied()
         .ok_or_else(|| io::Error::other("missing scheduled output"))?;
-      let Ok(candidate) = desktop.take_scanout(id);
+      let origin = match (self.connectors.len(), self.mirrors.len()) {
+        (1, 0) => {
+          let Ok(origin) = desktop.plane_origin(id);
+          origin
+        }
+        _ => None,
+      };
+      let device = display
+        .devices
+        .get_mut(&connector.card)
+        .ok_or_else(|| io::Error::other("missing scheduled card"))?;
+      let plane = device.place_pointer(
+        connector.local,
+        origin,
+        crate::presentation::paint_pointer_plane,
+      )?;
+      let primary_cursor = match plane {
+        Some(()) => crate::presentation::Cursor::Hidden,
+        None => crate::presentation::Cursor::Visible,
+      };
+      self.retained.entry(id).or_default().primary_cursor = primary_cursor;
+      let Ok(candidate) = desktop.take_scanout(id, primary_cursor);
       let direct = match candidate {
         Some(lease) => match display.direct(connector, lease) {
           Ok(outcome) => Some(outcome),
@@ -648,17 +678,17 @@ impl NativeKms {
     &mut self,
     sources: &[BorrowedFd<'_>],
     desktop: &mut Desktop,
-    wayland: &DisplayHandle,
+    wayland: &mut DisplayHandle,
     clock: &impl Clock,
     polling: &mut impl Polling,
-  ) -> io::Result<Command> {
+  ) -> io::Result<(Command, Wakeup)> {
     let next = match &mut self.display {
       Display::Active { next, .. } => std::mem::replace(next, DisplayWake::Poll),
       Display::Paused | Display::Unavailable { .. } => DisplayWake::Poll,
     };
 
     match next {
-      DisplayWake::Repaint => return Ok(Command::Continue),
+      DisplayWake::Repaint => return Ok((Command::Continue, Wakeup::General)),
       DisplayWake::Poll => {}
     }
 
@@ -666,7 +696,7 @@ impl NativeKms {
     let ready = self.poll(sources, before_poll, polling)?;
 
     match ready.stop {
-      Readiness::Readable | Readiness::Failed => return Ok(Command::Stop),
+      Readiness::Readable | Readiness::Failed => return Ok((Command::Stop, Wakeup::General)),
       Readiness::Idle => {}
     }
 
@@ -688,7 +718,7 @@ impl NativeKms {
               self.session_changed(event, now, desktop, wayland)?;
             }
 
-            return Ok(Command::Continue);
+            return Ok((Command::Continue, Wakeup::General));
           }
         }
       }
@@ -699,12 +729,18 @@ impl NativeKms {
     let Ok(action) = self.display_action(ready.output, change, now);
 
     match (action, &mut self.display) {
-      (DisplayAction::Hold, _) => return Ok(Command::Continue),
-      (DisplayAction::Reopen, _) => self.reopen(now, desktop, wayland)?,
+      (
+        DisplayAction::Hold,
+        Display::Paused | Display::Active { .. } | Display::Unavailable { .. },
+      ) => return Ok((Command::Continue, Wakeup::General)),
+      (
+        DisplayAction::Reopen,
+        Display::Paused | Display::Active { .. } | Display::Unavailable { .. },
+      ) => self.reopen(now, desktop, wayland)?,
       (DisplayAction::ReadEvents, Display::Active { scanout, .. }) => match scanout.presented() {
         Ok(events) => {
           for presented in events {
-            let Ok(()) = self.complete_presentation(desktop, presented);
+            let Ok(()) = self.complete_presentation(desktop, presented, Some(now));
           }
         }
         Err(fault) => {
@@ -712,11 +748,20 @@ impl NativeKms {
           self.reopen(now, desktop, wayland)?;
         }
       },
-      (DisplayAction::Retain, _)
+      (
+        DisplayAction::Retain,
+        Display::Paused | Display::Active { .. } | Display::Unavailable { .. },
+      )
       | (DisplayAction::ReadEvents, Display::Paused | Display::Unavailable { .. }) => {}
     }
 
-    let Ok(()) = self.input.dispatch(ready.input, now, desktop);
+    let Ok(delivered) = self.input.dispatch(ready.input, now, desktop);
+
+    match (delivered, ready.output) {
+      (InputDelivery::Delivered, Readiness::Idle | Readiness::Readable | Readiness::Failed)
+      | (InputDelivery::None, Readiness::Readable) => wayland.flush_clients()?,
+      (InputDelivery::None, Readiness::Idle | Readiness::Failed) => {}
+    }
 
     let hotplug = self.input.changed(ready.hotplug)?;
 
@@ -727,13 +772,14 @@ impl NativeKms {
 
     let Ok(()) = self.input.publish(desktop);
 
-    Ok(Command::Continue)
+    Ok((Command::Continue, ready.wakeup))
   }
 
   fn complete_presentation(
     &mut self,
     desktop: &mut Desktop,
     presented: Presented,
+    received: Option<Duration>,
   ) -> Result<(), Never> {
     let connected = match self
       .outputs
@@ -758,6 +804,20 @@ impl NativeKms {
       Some(frame) => frame,
       None => return Ok(()),
     };
+
+    match received {
+      Some(now) => {
+        let Ok(rate) = connected.physical.refresh_millihertz();
+        let Ok(()) = self.deadlines.observe(
+          id,
+          now,
+          presented.stamp.adaptive_sync,
+          NonZeroU32::new(rate),
+        );
+      }
+      None => {}
+    }
+
     let Ok(()) = desktop.lock_presented(lock);
     let Ok(timestamp) = crate::time(presented.stamp.timestamp);
 
@@ -908,6 +968,7 @@ impl NativeKms {
       retry: now.within_limits_add(Duration::from_secs(1)),
     };
     self.retained.clear();
+    let Ok(()) = self.deadlines.reset();
     let Ok(()) = self
       .delivery
       .invalidate(console_operating_system::wayland::server::Resource::is_alive);
@@ -985,10 +1046,14 @@ impl NativeKms {
     wayland: &DisplayHandle,
   ) -> io::Result<()> {
     match (event, &self.display) {
-      (SessionEvent::Disabled, _) => {
+      (
+        SessionEvent::Disabled,
+        Display::Paused | Display::Active { .. } | Display::Unavailable { .. },
+      ) => {
         let Ok(()) = self.input.suspend(now, desktop);
         self.display = Display::Paused;
         self.retained.clear();
+        let Ok(()) = self.deadlines.reset();
         let Ok(()) = self
           .delivery
           .invalidate(console_operating_system::wayland::server::Resource::is_alive);
@@ -1057,11 +1122,12 @@ impl NativeKms {
         )
       }
     };
-    let external = sources.iter().map(|fd| {
-      (
-        Watch::External,
-        WatchSource::from((*fd, Conditions::READABLE)),
-      )
+    let external = sources.iter().enumerate().map(|(index, fd)| {
+      let role = match index {
+        0 => Watch::Wayland,
+        1.. => Watch::External,
+      };
+      (role, WatchSource::from((*fd, Conditions::READABLE)))
     });
     let (roles, mut watched): (Vec<_>, Vec<_>) = fixed
       .into_iter()
@@ -1257,6 +1323,7 @@ enum DisplayAction {
   Reopen,
 }
 
+#[derive(Clone, Copy)]
 enum Watch {
   Seat,
   Stop,
@@ -1264,10 +1331,30 @@ enum Watch {
   Connectors,
   InputChanges,
   InputDevice,
+  Wayland,
   External,
 }
 
+impl Watch {
+  #[doc = "Any management event or descriptor failure keeps the full turn, even when input is also ready."]
+  fn wake(self, flags: Conditions, previous: Option<Wakeup>) -> Result<Option<Wakeup>, Never> {
+    Ok(match Readiness::from(flags) {
+      Readiness::Idle => previous,
+      Readiness::Failed => Some(Wakeup::General),
+      Readiness::Readable => match self {
+        Self::Wayland | Self::InputDevice | Self::Scanout => {
+          previous.or(Some(Wakeup::Interactive))
+        }
+        Self::Seat | Self::Stop | Self::Connectors | Self::InputChanges | Self::External => {
+          Some(Wakeup::General)
+        }
+      },
+    })
+  }
+}
+
 struct Ready {
+  wakeup: Wakeup,
   session: Readiness,
   stop: Readiness,
   output: Readiness,
@@ -1278,7 +1365,9 @@ struct Ready {
 
 impl Ready {
   fn collect(reports: impl Iterator<Item = (Watch, Conditions)>) -> Result<Self, Never> {
+    let mut wakeup = None;
     let mut ready = Self {
+      wakeup: Wakeup::General,
       session: Readiness::Idle,
       stop: Readiness::Idle,
       output: Readiness::Idle,
@@ -1288,6 +1377,9 @@ impl Ready {
     };
 
     for (role, flags) in reports {
+      let Ok(next) = role.wake(flags, wakeup);
+      wakeup = next;
+
       match role {
         Watch::Seat => ready.session = Readiness::from(flags),
         Watch::Stop => ready.stop = Readiness::from(flags),
@@ -1300,10 +1392,14 @@ impl Ready {
         Watch::Connectors => ready.connectors = Readiness::from(flags),
         Watch::InputChanges => ready.hotplug = flags,
         Watch::InputDevice => ready.input.push(flags),
-        Watch::External => {}
+        Watch::Wayland | Watch::External => {}
       }
     }
 
+    ready.wakeup = match wakeup {
+      Some(active) => active,
+      None => Wakeup::General,
+    };
     Ok(ready)
   }
 
@@ -1340,6 +1436,35 @@ mod tests {
     let Ok(()) = request.settled(InstalledModes::Requested, &mut active);
     assert!(matches!(request, ModeRequest::Observed(ref settings) if settings == &desired));
     assert_eq!(active, desired);
+  }
+
+  #[test]
+  fn pure_frame_work_skips_management_and_mixed_wakes_preserve_it() {
+    let Ok(timeout) = Ready::collect(std::iter::empty());
+    assert_eq!(timeout.wakeup, Wakeup::General);
+
+    for role in [Watch::InputDevice, Watch::Scanout, Watch::Wayland] {
+      let input = (role, Conditions::READABLE);
+      let Ok(only) = Ready::collect([input, (Watch::External, Conditions::EMPTY)].into_iter());
+      assert_eq!(only.wakeup, Wakeup::Interactive);
+      let Ok(failed) = Ready::collect([(role, Conditions::FAILED)].into_iter());
+      assert_eq!(failed.wakeup, Wakeup::General);
+
+      for other in [
+        Watch::External,
+        Watch::InputChanges,
+        Watch::Seat,
+        Watch::Stop,
+        Watch::Connectors,
+      ] {
+        let control = (other, Conditions::READABLE);
+
+        for reports in [[control, input], [input, control]] {
+          let Ok(mixed) = Ready::collect(reports.into_iter());
+          assert_eq!(mixed.wakeup, Wakeup::General);
+        }
+      }
+    }
   }
 
   #[test]

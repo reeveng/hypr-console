@@ -5,7 +5,7 @@
 //! not how long any one of them took but the one that came a refresh late: a
 //! list that stepped twice and was drawn once, a card that tore on the way in.
 //! So this counts every frame a surface commits and records the first frame,
-//! each late frame, and a summary when the surface goes.
+//! every measured input response, each late frame and a summary on close.
 //!
 //! **Late is said against the screen, not against a number.** The compositor
 //! tells a surface when each frame reached the glass and how long a refresh is
@@ -16,8 +16,9 @@
 //! is does `FELT` stand in for it.
 //!
 //! Timed input has a one millisecond feedback budget up to the first commit or
-//! surface dismissal in its turn. Presentation is measured separately. A turn
-//! that produces neither is counted separately.
+//! surface dismissal in its turn. A separate 1 ms goal covers receipt through
+//! compositor presentation. The writer attaches system context and formats
+//! each sample after the presentation callback has collected its timestamps.
 //!
 //! **The compositor's instant is the one that counts.** When the frame was
 //! shown comes back as a time on the compositor's clock, and it is compared
@@ -38,82 +39,17 @@ use console_core_time::{Duration, DurationArithmetic};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
+use crate::Launch;
 use crate::line::Value;
-use crate::writing::Journal;
+use crate::writing::{Delivery, Journal};
 use crate::{Effect, FELT, Record, TimingSources, written_down};
 
 const MONOTONIC: u32 = 1;
 pub const RESPONSE_BUDGET: Duration = Duration::from_millis(50);
-pub const INPUT_FEEDBACK_BUDGET: Duration = Duration::from_millis(1);
+pub use console_core_interaction_measurements::{
+  BudgetOutcome, EndToEndFeedback, FeedbackTimestamps, INPUT_FEEDBACK_BUDGET,
+};
 pub const FIRST_PRESENTATION: &str = "first presentation";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BudgetOutcome {
-  WithinBudget,
-  OverBudget,
-}
-
-impl BudgetOutcome {
-  fn input(elapsed: Duration) -> Result<Self, Never> {
-    Ok(match checked_in(elapsed, ..=INPUT_FEEDBACK_BUDGET) {
-      Ok(_) => Self::WithinBudget,
-      Err(OutsideRange(_)) => Self::OverBudget,
-    })
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FeedbackTimestamps {
-  pub input: Duration,
-  pub dispatched: Duration,
-  pub committed: Duration,
-  pub output: Duration,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EndToEndFeedback {
-  pub delivery: Duration,
-  pub client: Duration,
-  pub compositing: Duration,
-}
-
-impl EndToEndFeedback {
-  #[must_use]
-  pub fn from_timestamps(timestamps: FeedbackTimestamps) -> Result<Option<Self>, Never> {
-    Ok(
-      timestamps
-        .dispatched
-        .checked_sub(timestamps.input)
-        .and_then(|delivery| {
-          let client = timestamps.committed.checked_sub(timestamps.dispatched)?;
-          let compositing = timestamps.output.checked_sub(timestamps.committed)?;
-
-          Some(Self {
-            delivery,
-            client,
-            compositing,
-          })
-        }),
-    )
-  }
-
-  #[must_use]
-  pub fn total(&self) -> Result<Duration, Never> {
-    Ok(
-      self
-        .delivery
-        .within_limits_add(self.client)
-        .within_limits_add(self.compositing),
-    )
-  }
-
-  #[must_use]
-  pub fn outcome(&self) -> Result<BudgetOutcome, Never> {
-    let Ok(total) = self.total();
-
-    BudgetOutcome::input(total)
-  }
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FeedbackSummary {
@@ -131,6 +67,7 @@ pub struct Committed {
   painted: Duration,
   at: Duration,
   input: Option<Duration>,
+  received: Option<Duration>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,8 +98,55 @@ pub struct PresentationCounts {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+enum SurfaceName {
+  Inline { bytes: [u8; 48], used: u64 },
+  Long(String),
+}
+
+impl SurfaceName {
+  fn capture(name: &str) -> Result<Self, Never> {
+    let mut bytes = [0; 48];
+
+    match bytes.get_mut(..name.len()) {
+      Some(target) => {
+        for (byte, value) in target.iter_mut().zip(name.bytes()) {
+          *byte = value;
+        }
+
+        let Ok(used) = console_core_number_conversion::fixed_index(name.len());
+        Ok(Self::Inline { bytes, used })
+      }
+      None => Ok(Self::Long(name.to_owned())),
+    }
+  }
+
+  fn text(&self) -> Result<&str, Never> {
+    match self {
+      Self::Long(name) => Ok(name),
+      Self::Inline { bytes, used } => {
+        let Ok(end) = console_core_number_conversion::index(*used);
+        let text = match std::str::from_utf8(bytes) {
+          Ok(text) => text,
+          Err(_invalid_name) => return Ok("unknown surface"),
+        };
+        Ok(text.get(..end).map_or("unknown surface", |part| part))
+      }
+    }
+  }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frames {
-  who: String,
+  who: SurfaceName,
+  opening: Option<Opening>,
+  last_commit: Option<Duration>,
+  last_presented: Option<(Duration, Duration)>,
+  lost: u64,
+  invalid: u64,
+  missed_refreshes: u64,
+  late_run: u64,
+  longest_late_run: u64,
+  over_presentation: u64,
   since: Option<Duration>,
   frames: u64,
   presented: u64,
@@ -172,6 +156,7 @@ pub struct Frames {
   slowest_paint: Duration,
   slowest: Duration,
   input: Option<Duration>,
+  received: Option<Duration>,
   feedback: Feedback,
   responses: u64,
   response_time: Duration,
@@ -229,8 +214,18 @@ impl Frames {
   }
 
   fn shown_at(who: &str, since: Option<Duration>) -> Result<Frames, Never> {
+    let Ok(surface) = SurfaceName::capture(who);
     Ok(Frames {
-      who: who.to_string(),
+      who: surface,
+      opening: None,
+      last_commit: None,
+      last_presented: None,
+      lost: 0,
+      invalid: 0,
+      missed_refreshes: 0,
+      late_run: 0,
+      longest_late_run: 0,
+      over_presentation: 0,
       since,
       frames: 0,
       presented: 0,
@@ -240,6 +235,7 @@ impl Frames {
       slowest_paint: Duration::ZERO,
       slowest: Duration::ZERO,
       input: None,
+      received: None,
       feedback: Feedback::default(),
       responses: 0,
       response_time: Duration::ZERO,
@@ -302,6 +298,129 @@ impl Frames {
     }
   }
 
+  pub fn pending_input(&self) -> Result<Option<Duration>, Never> {
+    Ok(match (self.received, self.input) {
+      (Some(received), Some(dispatched)) => Some(received.min(dispatched)),
+      (Some(at), None) | (None, Some(at)) => Some(at),
+      (None, None) => None,
+    })
+  }
+
+  #[doc = "A turn may drain several queues. Preserve the earliest receipt across them."]
+  pub fn received_at(&mut self, received: Duration) -> Result<(), Never> {
+    self.received = Some(match self.received {
+      Some(earlier) => earlier.min(received),
+      None => received,
+    });
+    Ok(())
+  }
+
+  pub fn opening(&mut self, launch: Launch) -> Result<(), Never> {
+    self.opening = Some(Opening {
+      launch,
+      readiness: Readiness::Building,
+    });
+    Ok(())
+  }
+
+  #[doc = "After installing the first complete view and its input targets."]
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn targets_ready<Dependency: TimingSources + Journal>(
+    &mut self,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |services: &mut Dependency| {
+      let (readiness, commit) = match (&mut self.opening, self.last_commit) {
+        (
+          Some(Opening {
+            readiness: phase @ Readiness::Building,
+            ..
+          }),
+          Some(commit),
+        ) => (phase, commit),
+        (None, Some(_) | None)
+        | (Some(_), None)
+        | (
+          Some(Opening {
+            readiness: Readiness::Waiting { .. },
+            ..
+          }),
+          Some(_),
+        ) => return Ok(()),
+      };
+      let Ok(now) = services.monotonic();
+
+      match now {
+        Some(at) => {
+          *readiness = Readiness::Waiting { commit, at };
+          self.note_ready(services)
+        }
+        None => Ok(()),
+      }
+    }
+  }
+
+  fn note_ready(&mut self, services: &mut (impl TimingSources + Journal)) -> Result<(), Never> {
+    let (launch, commit, at, submitted, presented) = match (self.opening, self.last_presented) {
+      (
+        Some(Opening {
+          launch,
+          readiness: Readiness::Waiting { commit, at },
+        }),
+        Some((submitted, presented)),
+      ) => (launch, commit, at, submitted, presented),
+      (None, Some(_) | None)
+      | (Some(_), None)
+      | (
+        Some(Opening {
+          readiness: Readiness::Building,
+          ..
+        }),
+        Some(_),
+      ) => return Ok(()),
+    };
+
+    match (
+      checked_in(submitted, commit.max(launch.accepted)..),
+      checked_in(commit, ..=at),
+    ) {
+      (Ok(_), Ok(_)) => {
+        self.opening = None;
+        self.emit(
+          Observation::Ready {
+            launch,
+            submitted,
+            presented,
+            at,
+          },
+          services,
+        )
+      }
+      (Err(OutsideRange(_)), Ok(_) | Err(OutsideRange(_))) | (Ok(_), Err(OutsideRange(_))) => {
+        Ok(())
+      }
+    }
+  }
+
+  fn emit(
+    &mut self,
+    observed: Observation,
+    services: &mut (impl TimingSources + Journal),
+  ) -> Result<(), Never> {
+    let Ok(result) = services.frame(FrameRecord {
+      who: self.who.clone(),
+      observed,
+    });
+
+    match result {
+      Delivery::Lost => {
+        self.lost = self.lost.within_limits_add(1);
+      }
+      Delivery::Accepted => {}
+    }
+
+    Ok(())
+  }
+
   pub fn handled_input_at(&mut self, now: Option<Duration>) -> Result<(), Never> {
     self.input = match self.input {
       Some(held) => Some(held),
@@ -312,11 +431,11 @@ impl Frames {
   }
 
   pub fn end_input_turn(&mut self) -> Result<(), Never> {
-    match self.input.take() {
-      Some(_) => self.without_frame = self.without_frame.within_limits_add(1),
-      None => {}
-    }
+    self.received = None;
 
+    self.without_frame = self
+      .without_frame
+      .within_limits_add(self.input.take().map_or(0, |_| 1));
     Ok(())
   }
 
@@ -352,6 +471,7 @@ impl Frames {
 
   fn feedback_at(&mut self, at: Duration) -> Result<Option<Duration>, Never> {
     let input = self.input.take();
+    self.received = None;
 
     match input {
       Some(dispatch) => {
@@ -394,22 +514,32 @@ impl Frames {
         let painted = at.within_limits_subtract(began);
 
         self.slowest_paint = self.slowest_paint.max(painted);
+        let received = self.received;
         let Ok(input) = self.feedback_at(at);
 
-        Some(Committed { painted, at, input })
+        self.last_commit = Some(at);
+        Some(Committed {
+          painted,
+          at,
+          input,
+          received,
+        })
       }
       None => None,
     })
   }
 
   pub fn discarded(&mut self, committed: Committed) -> Result<(), Never> {
-    self.discarded = self.discarded.within_limits_add(1);
-
-    match committed.input {
-      Some(_) => self.discarded_responses = self.discarded_responses.within_limits_add(1),
-      None => {}
+    match checked_in(Some(committed.at), self.since..) {
+      Err(OutsideRange(_)) => return Ok(()),
+      Ok(_) => {}
     }
 
+    self.discarded = self.discarded.within_limits_add(1);
+
+    self.discarded_responses = self
+      .discarded_responses
+      .within_limits_add(committed.input.map_or(0, |_| 1));
     Ok(())
   }
 
@@ -428,13 +558,36 @@ impl Frames {
     presented: Presented,
     services: &mut (impl TimingSources + Journal),
   ) -> Result<(), Never> {
-    self.presented = self.presented.within_limits_add(1);
-
-    match presented.clock {
-      MONOTONIC => {}
-      _ => return Ok(()),
+    match checked_in(Some(committed.at), self.since..) {
+      Err(OutsideRange(_)) => return Ok(()),
+      Ok(_) => {}
     }
 
+    self.presented = self.presented.within_limits_add(1);
+
+    let earliest = committed.input.map_or(Duration::ZERO, |at| at);
+
+    match (
+      presented.clock,
+      checked_in(committed.at, earliest..=presented.at),
+    ) {
+      (MONOTONIC, Ok(_)) => {}
+      (_, Err(OutsideRange(_))) | (_, Ok(_)) => {
+        self.invalid = self.invalid.within_limits_add(1);
+
+        return Ok(());
+      }
+    }
+
+    self.timed_frame(committed, presented, services)
+  }
+
+  fn timed_frame(
+    &mut self,
+    committed: Committed,
+    presented: Presented,
+    services: &mut (impl TimingSources + Journal),
+  ) -> Result<(), Never> {
     let timed = Timed {
       painted: committed.painted,
       composited: presented.at.within_limits_subtract(committed.at),
@@ -443,12 +596,18 @@ impl Frames {
     let took = timed.painted.within_limits_add(timed.composited);
 
     let Ok(()) = self.note_first(committed, presented, timed, services);
+    self.last_presented = Some((committed.at, presented.at));
+    let Ok(()) = self.note_ready(services);
     self.slowest = self.slowest.max(took);
 
     match committed.input {
       Some(input) => {
         let interaction = Interaction {
-          input,
+          dispatched: input,
+          input: match committed.received {
+            Some(at) => at.min(input),
+            None => input,
+          },
           committed: committed.at,
           presented: presented.at,
           timed,
@@ -462,26 +621,33 @@ impl Frames {
   }
 
   fn note_first(
-    &self,
+    &mut self,
     committed: Committed,
     presented: Presented,
     timed: Timed,
     services: &mut (impl TimingSources + Journal),
   ) -> Result<(), Never> {
-    match (self.presented, self.since) {
-      (1, Some(since)) => {
-        let Ok(()) = first_presentation(
-          &self.who,
-          (since, committed.at),
-          timed,
-          presented.at,
-          services,
-        );
-      }
-      (1, None) | (0 | 2.., _) => {}
-    }
+    let started = match (self.presented, self.since) {
+      (1, Some(start)) => start,
+      _ => return Ok(()),
+    };
+    let Ok(arrived) = services.monotonic();
+    let feedback = arrived.map_or(Duration::ZERO, |now| {
+      now.within_limits_subtract(presented.at)
+    });
+    let launch = self.opening.map(|opening| opening.launch);
 
-    Ok(())
+    self.emit(
+      Observation::First {
+        started,
+        committed: committed.at,
+        timed,
+        presented: presented.at,
+        launch,
+        feedback,
+      },
+      services,
+    )
   }
 
   fn responded(
@@ -490,6 +656,7 @@ impl Frames {
     services: &mut (impl TimingSources + Journal),
   ) -> Result<(), Never> {
     let Interaction {
+      dispatched: _,
       input,
       committed,
       presented,
@@ -507,16 +674,27 @@ impl Frames {
     self.slowest_response = self.slowest_response.max(response);
 
     match checked_in(response, ..=RESPONSE_BUDGET) {
+      Ok(_) => {}
       Err(OutsideRange(_)) => {
         let Ok(()) = record_missed_deadline(&mut self.over_budget);
       }
-      Ok(_) => match self.who.as_str() {
-        "files" => {}
-        _ => return Ok(()),
-      },
     }
 
-    interaction.record(&self.who, response, handling, services)
+    match checked_in(response, ..=INPUT_FEEDBACK_BUDGET) {
+      Ok(_) => {}
+      Err(OutsideRange(_)) => {
+        let Ok(()) = record_missed_deadline(&mut self.over_presentation);
+      }
+    }
+
+    self.emit(
+      Observation::Response {
+        interaction,
+        handling,
+        response,
+      },
+      services,
+    )
   }
 
   fn note_lateness(
@@ -527,11 +705,17 @@ impl Frames {
     let Ok(missed) = missed(timed);
 
     match missed {
-      0 => Ok(()),
+      0 => {
+        self.late_run = 0;
+        Ok(())
+      }
       _ => {
+        self.missed_refreshes = self.missed_refreshes.within_limits_add(missed);
+        self.late_run = self.late_run.within_limits_add(1);
+        self.longest_late_run = self.longest_late_run.max(self.late_run);
         self.late = self.late.within_limits_add(1);
 
-        late(&self.who, timed, missed, services)
+        self.emit(Observation::Late { timed, missed }, services)
       }
     }
   }
@@ -549,6 +733,60 @@ impl Frames {
       Some((since, observed)) => observed.within_limits_subtract(since),
       None => Duration::ZERO,
     };
+    let Ok(mut notes) = self.frame_notes();
+    let Ok(responses) = self.response_notes();
+    notes.extend(responses);
+    let Ok(who) = self.who.text();
+    written_down(Record {
+      who: who.to_string(),
+      what: "shown".to_string(),
+      waited: up,
+      marks: Vec::new(),
+      notes,
+    })
+    .run(services)
+  }
+
+  fn frame_notes(&self) -> Result<Vec<(String, Value)>, Never> {
+    Ok(vec![
+      ("frames".to_string(), Value::Count(self.frames)),
+      ("late".to_string(), Value::Count(self.late)),
+      (
+        "missed_refreshes".to_string(),
+        Value::Count(self.missed_refreshes),
+      ),
+      (
+        "longest_late_run".to_string(),
+        Value::Count(self.longest_late_run),
+      ),
+      (
+        "presentation_over_1_ms".to_string(),
+        Value::Count(self.over_presentation),
+      ),
+      ("lost_frame_records".to_string(), Value::Count(self.lost)),
+      (
+        "invalid_presentations".to_string(),
+        Value::Count(self.invalid),
+      ),
+      (
+        "unresolved_frames".to_string(),
+        Value::Count(
+          self
+            .frames
+            .within_limits_subtract(self.presented)
+            .within_limits_subtract(self.discarded),
+        ),
+      ),
+      (
+        "unfinished_openings".to_string(),
+        Value::Count(self.opening.map_or(0, |_| 1)),
+      ),
+      ("discarded".to_string(), Value::Count(self.discarded)),
+      ("held".to_string(), Value::Count(self.held)),
+    ])
+  }
+
+  fn response_notes(&self) -> Result<Vec<(String, Value)>, Never> {
     let Ok(slowest_paint) = microseconds(self.slowest_paint);
     let Ok(slowest) = microseconds(self.slowest);
     let Ok(slowest_response) = microseconds(self.slowest_response);
@@ -558,66 +796,154 @@ impl Frames {
     let Ok(compositing) = microseconds(self.compositing_time);
     let Ok(slowest_feedback) = fitted::<_, u64>(self.feedback.slowest.as_nanos());
 
-    written_down(Record {
-      who: self.who,
-      what: "shown".to_string(),
-      waited: up,
-      marks: Vec::new(),
-      notes: vec![
-        ("frames".to_string(), Value::Count(self.frames)),
-        ("late".to_string(), Value::Count(self.late)),
-        ("discarded".to_string(), Value::Count(self.discarded)),
-        ("held".to_string(), Value::Count(self.held)),
-        (
-          "input_feedback_commits".to_string(),
-          Value::Count(self.feedback.commits),
-        ),
-        (
-          "input_feedback_over_1_ms".to_string(),
-          Value::Count(self.feedback.over_budget),
-        ),
-        (
-          "slowest_input_feedback_ns".to_string(),
-          Value::Count(slowest_feedback),
-        ),
-        ("responses".to_string(), Value::Count(self.responses)),
-        ("total_response_us".to_string(), Value::Count(response)),
-        ("total_handling_us".to_string(), Value::Count(handling)),
-        ("total_painting_us".to_string(), Value::Count(painting)),
-        (
-          "total_compositing_us".to_string(),
-          Value::Count(compositing),
-        ),
-        ("over_50_ms".to_string(), Value::Count(self.over_budget)),
-        (
-          "input_without_frame".to_string(),
-          Value::Count(self.without_frame),
-        ),
-        (
-          "discarded_responses".to_string(),
-          Value::Count(self.discarded_responses),
-        ),
-        (
-          "slowest_response_microseconds".to_string(),
-          Value::Count(slowest_response),
-        ),
-        (
-          "slowest_paint_microseconds".to_string(),
-          Value::Count(slowest_paint),
-        ),
-        ("slowest_microseconds".to_string(), Value::Count(slowest)),
-      ],
-    })
-    .run(services)
+    Ok(vec![
+      (
+        "input_feedback_commits".to_string(),
+        Value::Count(self.feedback.commits),
+      ),
+      (
+        "input_feedback_over_1_ms".to_string(),
+        Value::Count(self.feedback.over_budget),
+      ),
+      (
+        "slowest_input_feedback_ns".to_string(),
+        Value::Count(slowest_feedback),
+      ),
+      ("responses".to_string(), Value::Count(self.responses)),
+      ("total_response_us".to_string(), Value::Count(response)),
+      ("total_handling_us".to_string(), Value::Count(handling)),
+      ("total_painting_us".to_string(), Value::Count(painting)),
+      (
+        "total_compositing_us".to_string(),
+        Value::Count(compositing),
+      ),
+      ("over_50_ms".to_string(), Value::Count(self.over_budget)),
+      (
+        "input_without_frame".to_string(),
+        Value::Count(self.without_frame),
+      ),
+      (
+        "discarded_responses".to_string(),
+        Value::Count(self.discarded_responses),
+      ),
+      (
+        "slowest_response_microseconds".to_string(),
+        Value::Count(slowest_response),
+      ),
+      (
+        "slowest_paint_microseconds".to_string(),
+        Value::Count(slowest_paint),
+      ),
+      ("slowest_microseconds".to_string(), Value::Count(slowest)),
+    ])
   }
 }
 
 #[derive(Clone, Copy)]
 struct Interaction {
   input: Duration,
+  dispatched: Duration,
   committed: Duration,
   presented: Duration,
   timed: Timed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Opening {
+  launch: Launch,
+  readiness: Readiness,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Readiness {
+  Building,
+  Waiting { commit: Duration, at: Duration },
+}
+
+pub struct FrameRecord {
+  who: SurfaceName,
+  observed: Observation,
+}
+
+enum Observation {
+  First {
+    started: Duration,
+    committed: Duration,
+    timed: Timed,
+    presented: Duration,
+    launch: Option<Launch>,
+    feedback: Duration,
+  },
+  Response {
+    interaction: Interaction,
+    handling: Duration,
+    response: Duration,
+  },
+  Ready {
+    launch: Launch,
+    submitted: Duration,
+    presented: Duration,
+    at: Duration,
+  },
+  Late {
+    timed: Timed,
+    missed: u64,
+  },
+}
+
+impl FrameRecord {
+  pub(crate) fn serialize(self, services: &mut impl TimingSources) -> Result<String, Never> {
+    let Ok(who) = self.who.text();
+    let Ok(record) = match self.observed {
+      Observation::First {
+        started,
+        committed,
+        timed,
+        presented,
+        launch,
+        feedback,
+      } => first_presentation(
+        who,
+        (started, committed, presented),
+        timed,
+        (launch, feedback),
+        services,
+      ),
+      Observation::Response {
+        interaction,
+        response,
+        handling,
+      } => interaction.record(who, response, handling, services),
+      Observation::Late { timed, missed } => late(who, timed, missed),
+      Observation::Ready {
+        launch,
+        submitted,
+        presented,
+        at,
+      } => {
+        let ready = at.max(presented);
+        let Ok(context) = crate::observation::at_time(Some(ready)).run(services);
+        let mut notes = context.notes;
+        let Ok(()) = launch.annotate(&mut notes);
+        let Ok(commit) = fitted::<_, u64>(submitted.as_nanos());
+        let Ok(shown) = fitted::<_, u64>(presented.as_nanos());
+        let Ok(targets) = fitted::<_, u64>(at.as_nanos());
+        notes.extend([
+          ("commit_monotonic_ns".to_owned(), Value::Count(commit)),
+          ("presented_monotonic_ns".to_owned(), Value::Count(shown)),
+          ("targets_monotonic_ns".to_owned(), Value::Count(targets)),
+        ]);
+        Ok(Record {
+          who: who.to_string(),
+          what: "panel ready".to_string(),
+          waited: ready.within_limits_subtract(launch.pressed),
+          marks: Vec::new(),
+          notes,
+        })
+      }
+    };
+    crate::serialize_record(record, services)
+  }
 }
 
 impl Interaction {
@@ -626,25 +952,30 @@ impl Interaction {
     who: &str,
     response: Duration,
     handling: Duration,
-    services: &mut (impl TimingSources + Journal),
-  ) -> Result<(), Never> {
+    services: &mut impl TimingSources,
+  ) -> Result<Record, Never> {
     let Self {
+      dispatched,
       input,
       committed,
       presented,
       timed,
     } = self;
     let Ok(context) = crate::observation::at_time(Some(presented)).run(services);
+    let Ok(dispatch) = fitted::<_, u64>(dispatched.as_nanos());
     let Ok(input_at) = fitted::<_, u64>(input.as_nanos());
     let Ok(committed_at) = fitted::<_, u64>(committed.as_nanos());
     let Ok(refresh) = microseconds(timed.refresh);
     let mut notes = context.notes;
+    let Ok(paint) = fitted::<_, u64>(timed.painted.as_nanos());
     notes.extend([
+      ("painting_ns".to_owned(), Value::Count(paint)),
+      ("dispatch_monotonic_ns".to_owned(), Value::Count(dispatch)),
       ("input_monotonic_ns".to_owned(), Value::Count(input_at)),
       ("commit_monotonic_ns".to_owned(), Value::Count(committed_at)),
       ("refresh_microseconds".to_owned(), Value::Count(refresh)),
     ]);
-    written_down(Record {
+    Ok(Record {
       who: who.to_owned(),
       what: "interaction".to_owned(),
       waited: response,
@@ -655,32 +986,51 @@ impl Interaction {
       ],
       notes,
     })
-    .run(services)
+  }
+}
+
+fn annotate_launch(
+  notes: &mut Vec<(String, Value)>,
+  launch: Option<Launch>,
+  committed: Duration,
+) -> Result<(), Never> {
+  let stamp = match launch {
+    Some(stamp) => stamp,
+    None => return Ok(()),
+  };
+
+  match checked_in(stamp.accepted, ..=committed) {
+    Ok(_) => stamp.annotate(notes),
+    Err(OutsideRange(_)) => Ok(()),
   }
 }
 
 fn first_presentation(
   who: &str,
-  (started, committed): (Duration, Duration),
+  (started, committed, presented): (Duration, Duration, Duration),
   timed: Timed,
-  presented: Duration,
-  services: &mut (impl TimingSources + Journal),
-) -> Result<(), Never> {
-  let Ok(arrived) = services.monotonic();
+  (launch, feedback): (Option<Launch>, Duration),
+  services: &mut impl TimingSources,
+) -> Result<Record, Never> {
   let Ok(refresh) = microseconds(timed.refresh);
   let preparing = committed
     .within_limits_subtract(started)
     .within_limits_subtract(timed.painted);
-  let feedback = arrived.map_or(Duration::ZERO, |now| now.within_limits_subtract(presented));
+
   let Ok(context) = crate::observation::at_time(Some(presented)).run(services);
   let mut notes = context.notes;
+
+  let Ok(()) = annotate_launch(&mut notes, launch, committed);
+
+  let Ok(paint) = fitted::<_, u64>(timed.painted.as_nanos());
+  notes.push(("painting_ns".to_owned(), Value::Count(paint)));
   let Ok(started_ns) = fitted::<_, u64>(started.as_nanos());
   let Ok(committed_ns) = fitted::<_, u64>(committed.as_nanos());
   notes.push(("surface_monotonic_ns".to_owned(), Value::Count(started_ns)));
   notes.push(("commit_monotonic_ns".to_owned(), Value::Count(committed_ns)));
   notes.push(("refresh_microseconds".to_owned(), Value::Count(refresh)));
 
-  written_down(Record {
+  Ok(Record {
     who: who.to_string(),
     what: FIRST_PRESENTATION.to_owned(),
     waited: presented.within_limits_subtract(started),
@@ -692,18 +1042,12 @@ fn first_presentation(
     ],
     notes,
   })
-  .run(services)
 }
 
-fn late(
-  who: &str,
-  timed: Timed,
-  missed: u64,
-  services: &mut (impl TimingSources + Journal),
-) -> Result<(), Never> {
+fn late(who: &str, timed: Timed, missed: u64) -> Result<Record, Never> {
   let Ok(refresh) = microseconds(timed.refresh);
 
-  written_down(Record {
+  Ok(Record {
     who: who.to_string(),
     what: "frame".to_string(),
     waited: timed.painted.within_limits_add(timed.composited),
@@ -716,7 +1060,6 @@ fn late(
       ("refresh_microseconds".to_string(), Value::Count(refresh)),
     ],
   })
-  .run(services)
 }
 
 fn microseconds(took: Duration) -> Result<u64, Never> {
@@ -813,8 +1156,9 @@ mod tests {
 
   #[test]
   fn a_frame_timed_on_a_clock_nobody_here_reads_is_counted_and_not_timed() {
-    let Ok(mut frames) = LocalTiming::run(Frames::shown("a-panel"));
+    let Ok(mut frames) = Frames::shown_at("a-panel", Some(Duration::ZERO));
     let committed = Committed {
+      received: None,
       painted: Duration::from_millis(40),
       at: Duration::from_secs(5),
       input: Some(Duration::from_secs(4)),
@@ -831,12 +1175,14 @@ mod tests {
     );
     assert_eq!((frames.late, frames.slowest), (0, Duration::ZERO));
     assert_eq!(frames.responses, 0);
+    assert_eq!(frames.invalid, 1);
   }
 
   #[test]
   fn input_budget_includes_handling_and_presentation() {
-    let Ok(mut frames) = LocalTiming::run(Frames::shown("test-panel"));
+    let Ok(mut frames) = Frames::shown_at("test-panel", Some(Duration::ZERO));
     let committed = Committed {
+      received: None,
       painted: Duration::from_millis(10),
       at: Duration::from_millis(40),
       input: Some(Duration::ZERO),
@@ -846,14 +1192,15 @@ mod tests {
       at: RESPONSE_BUDGET,
       refresh: AT_144,
     };
-    let Ok(()) = LocalTiming::run(frames.presented(committed, at_budget));
+    let mut capture = super::experiments::Capture::default();
+    let Ok(()) = frames.presented(committed, at_budget).run(&mut capture);
     assert_eq!((frames.responses, frames.over_budget), (1, 0));
 
     let late = Presented {
       at: Duration::from_millis(63),
       ..at_budget
     };
-    let Ok(()) = LocalTiming::run(frames.presented(committed, late));
+    let Ok(()) = frames.presented(committed, late).run(&mut capture);
     assert_eq!((frames.responses, frames.over_budget), (2, 1));
     assert_eq!(frames.response_time, Duration::from_millis(113));
     assert_eq!(frames.handling_time, Duration::from_millis(60));
@@ -894,3 +1241,6 @@ mod tests {
     assert_eq!(frames.without_frame, 0);
   }
 }
+
+#[cfg(test)]
+mod experiments;

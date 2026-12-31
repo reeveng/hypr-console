@@ -48,6 +48,7 @@ mod shape;
 
 pub use self::shape_run_cache::*;
 mod shape_run_cache;
+mod words;
 
 pub use self::glyphs::*;
 mod glyphs;

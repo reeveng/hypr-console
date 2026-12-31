@@ -7,7 +7,8 @@
 //! for a `write` on the thread that has just finished drawing a window and is
 //! about to draw the next one. On a handheld that is the frame someone sees.
 //!
-//! So nothing on the timed thread touches the disk. It renders the line, hands
+//! Frame observations go to the writer before formatting or reading system context.
+//! For other records the caller renders the line, hands
 //! it to a queue and goes back to what it was doing; one thread per process,
 //! started when the first line is written and never stopped, holds the file
 //! open for the life of the process and does the writing.
@@ -18,8 +19,8 @@
 //! writing -- and a queue that is full means the disk is behind by four
 //! thousand lines, which has never happened and would be worth knowing about.
 //! The line is then written here, on the thread that made it, rather than
-//! dropped: a stopwatch that quietly loses the slow openings is a stopwatch
-//! that says the machine is fast.
+//! dropped. High-frequency frame observations instead report a loss in the
+//! surface summary. A full queue must never force disk writes into drawing.
 //!
 //! ## When a process is about to go
 //!
@@ -57,12 +58,28 @@ pub const CAP: u64 = 10 << 30;
 
 const QUEUE: u32 = 4096;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+  Accepted,
+  Lost,
+}
+
 enum Message {
+  Frame(crate::frames::FrameRecord),
   Line(String),
   Flush(SyncSender<()>),
 }
 
 pub trait Journal {
+  fn frame(&mut self, frame: crate::frames::FrameRecord) -> Result<Delivery, Never>
+  where
+    Self: crate::TimingSources + Sized,
+  {
+    let Ok(said) = frame.serialize(self);
+    let Ok(()) = self.append(&said);
+    Ok(Delivery::Accepted)
+  }
+
   fn append(&mut self, said: &str) -> Result<(), Never>;
 
   fn flush(&mut self) -> Result<(), Never>;
@@ -94,6 +111,16 @@ pub fn line<Dependency: Journal>(said: &str) -> impl Effect<(), Never, Dependenc
 #[must_use = "this effect does nothing until it is run"]
 pub fn flush<Dependency: Journal>() -> impl Effect<(), Never, Dependency> {
   |journal: &mut Dependency| journal.flush()
+}
+
+pub(crate) fn queue_frame(frame: crate::frames::FrameRecord) -> Result<Delivery, Never> {
+  let Ok(held) = writer();
+  Ok(
+    match held.map(|sender| sender.try_send(Message::Frame(frame))) {
+      Some(Ok(())) => Delivery::Accepted,
+      Some(Err(TrySendError::Full(_) | TrySendError::Disconnected(_))) | None => Delivery::Lost,
+    },
+  )
 }
 
 fn queue_line(said: &str) -> Result<(), Never> {
@@ -252,18 +279,33 @@ impl Message {
     asked: fn() -> Result<Measuring, Never>,
   ) -> Result<Option<Store>, Never> {
     match self {
-      Self::Line(said) => {
-        let Ok(chosen) = asked();
-
-        match chosen {
-          Measuring::On => append(store, at, &said),
-          Measuring::Off => Ok(None),
-        }
-      }
+      Self::Frame(frame) => write_when_measuring(store, at, asked, || {
+        let Ok(mut line) = frame.serialize(&mut crate::LocalTiming);
+        line.push('\n');
+        Ok(line)
+      }),
+      Self::Line(said) => write_when_measuring(store, at, asked, || Ok(said)),
       Self::Flush(receipt) => match receipt.send(()) {
         Ok(()) | Err(SendError(())) => Ok(store),
       },
     }
+  }
+}
+
+fn write_when_measuring(
+  store: Option<Store>,
+  at: &Path,
+  asked: fn() -> Result<Measuring, Never>,
+  format: impl FnOnce() -> Result<String, Never>,
+) -> Result<Option<Store>, Never> {
+  let Ok(chosen) = asked();
+
+  match chosen {
+    Measuring::On => {
+      let Ok(line) = format();
+      append(store, at, &line)
+    }
+    Measuring::Off => Ok(None),
   }
 }
 

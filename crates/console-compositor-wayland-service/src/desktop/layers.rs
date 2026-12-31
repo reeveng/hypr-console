@@ -129,7 +129,7 @@ impl Desktop {
     &mut self,
     surface: &wl_surface::WlSurface,
     attachment: Attachment,
-    damage: Option<Rectangle<u32>>,
+    damage: Option<PixelRegions>,
   ) -> Result<(), Never> {
     let layer = match self
       .layers
@@ -190,7 +190,7 @@ impl Desktop {
     &mut self,
     surface: &wl_surface::WlSurface,
     attachment: &Attachment,
-    damage: Option<Rectangle<u32>>,
+    damage: Option<PixelRegions>,
   ) -> Result<(), Never> {
     let buffer = match attachment {
       Attachment::Buffer(buffer) => buffer,
@@ -332,7 +332,7 @@ impl Desktop {
     &'desktop self,
     output: OutputId,
     level: Layer,
-    scene: &mut Vec<Picture<'desktop>>,
+    scene: &mut Pictures<Picture<'desktop>>,
   ) -> Result<(), Never> {
     for layer in self.layers.iter().reject(|layer| {
       let Ok(settings) = layer.settings();

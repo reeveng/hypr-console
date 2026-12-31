@@ -6,6 +6,10 @@
 //! leaves both counters unchanged. Calls and copies inside an uninstrumented
 //! provider are outside these counters.
 //!
+//! For observation without admission control, use [`WorkerBudget`]. It samples
+//! the provider at the two boundaries of a run. The caller defines the
+//! readings, their comparison and where to send the result.
+//!
 //! ```
 //! use console_core_effect_budget::{Failure, Metered, copying};
 //! use console_core_state_machine::portable::Effect;
@@ -33,6 +37,9 @@
 #![forbid(unsafe_code)]
 
 use console_core_state_machine::portable::Effect;
+
+mod worker;
+pub use worker::WorkerBudget;
 
 #[doc = "Supply this in place of the provider to share one allowance across a recipe."]
 pub struct Metered<Provider> {

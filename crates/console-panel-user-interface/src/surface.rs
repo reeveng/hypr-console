@@ -8304,6 +8304,14 @@ fn serving(
     None => return Ok(()),
   };
 
+  let Ok(launch) = crate::opening::launch();
+  match launch {
+    Some(stamp) => {
+      let Ok(()) = surface.opening_from(stamp);
+    }
+    None => {}
+  }
+
   let Ok(shortcuts) = crate::keys::for_application(who);
   state.shortcuts = Some(shortcuts);
   let Ok(()) = crate::opening::mark("surface");
@@ -9079,6 +9087,14 @@ impl Turning<'_> {
     };
 
     let Ok(()) = timing.after_presentation(self);
+    let Ok(pending) = self.reads.pending();
+    match (pending, self.state.row_presentation) {
+      (None, RowPresentation::Rows) => {
+        let Ok(()) = self.surface.targets_ready();
+      }
+      (Some(_), _) | (None, RowPresentation::Loading) => {}
+    }
+
     handle_input(self, layout, room, change, still.waking)
   }
 }

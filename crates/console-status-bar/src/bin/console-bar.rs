@@ -1624,7 +1624,9 @@ fn start_panel(
     state: std::mem::take(&mut turning.held.panels),
     effect: Some(effect),
   };
+  let Ok(received) = turning.surface.pending_input();
   let mut driver = PanelDriver {
+    received,
     started: &mut turning.started,
     requests: &mut turning.panel_requests,
     visible: &mut turning.tab_reader,
@@ -1641,6 +1643,7 @@ fn start_panel(
 }
 
 struct PanelDriver<'a, Host> {
+  received: Option<Duration>,
   started: &'a mut Vec<Started>,
   requests: &'a mut BTreeMap<Panel, UnixStream>,
   visible: &'a mut surfaces::Observer<surfaces::Tab>,
@@ -1665,9 +1668,11 @@ fn perform_panel<'a, Host: Services>(
     }
 
     match effect {
-      PanelEffect::RequestResident(_) => {
-        resident_sent(panel, driver.requests, driver.services.request_panel(panel))
-      }
+      PanelEffect::RequestResident(_) => resident_sent(
+        panel,
+        driver.requests,
+        driver.services.request_panel(panel, driver.received),
+      ),
       PanelEffect::Start(_) => driver.launch(panel),
     }
   }

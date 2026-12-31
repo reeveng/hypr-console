@@ -241,7 +241,8 @@ fn page(tab: Tab, source: impl WallClock + Copy + Send + Sync + 'static) -> Resu
   let Ok(title) = tab.title();
   let Ok(page) = Page::new(title, rows);
 
-  page.meanwhile(move || {
+  let Ok(opening) = page.reading_after_first_frame();
+  opening.meanwhile(move || {
     let Ok(since) = clock(&source);
     let Ok(rows_2) = cached_rows(tab, since);
 

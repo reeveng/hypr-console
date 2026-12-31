@@ -4,7 +4,7 @@ use super::{Border, PictureRevision, SceneRevision};
 use console_compositor_core::output::{AxisProjection, OutputGeometry};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
-use console_core_geometry::{Bounds, Point, Rectangle, Size};
+use console_core_geometry::{Bounds, PixelRegions, Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_screen_orientation::PictureTransform;
@@ -13,7 +13,7 @@ use core::ops::Range;
 pub(crate) enum SceneDamage {
   Full,
   Partial {
-    pictures: Option<Bounds<u32>>,
+    pictures: Option<PixelRegions>,
     cursor: Equality,
   },
 }
@@ -44,36 +44,16 @@ impl SceneRevision {
   }
 }
 
-fn combine_bounds(
-  first: Option<Bounds<u32>>,
-  second: Option<Bounds<u32>>,
-) -> Result<Option<Bounds<u32>>, Never> {
-  match (first, second) {
-    (Some(earlier), Some(next)) => {
-      let Ok(combined) = earlier.union(next);
-
-      Ok(Some(combined))
-    }
-    (Some(only), None) | (None, Some(only)) => Ok(Some(only)),
-    (None, None) => Ok(None),
-  }
-}
-
 fn full_slice_damage(
   old: &[PictureRevision],
   new: &[PictureRevision],
   origin: Point<i32>,
   geometry: OutputGeometry,
-) -> Result<Option<Bounds<u32>>, Never> {
-  let mut accumulated = None;
-
-  for picture in old.iter().chain(new) {
+) -> Result<Option<PixelRegions>, Never> {
+  PixelRegions::collect(old.iter().chain(new).flat_map(|picture| {
     let Ok(area) = picture.bounds_on(origin, geometry);
-    let Ok(combined) = combine_bounds(accumulated, area);
-    accumulated = combined;
-  }
-
-  Ok(accumulated)
+    area
+  }))
 }
 
 fn paired_damage(
@@ -81,8 +61,8 @@ fn paired_damage(
   new: &[PictureRevision],
   origin: Point<i32>,
   geometry: OutputGeometry,
-) -> Result<Option<Bounds<u32>>, Never> {
-  let mut accumulated = None;
+) -> Result<Option<PixelRegions>, Never> {
+  let mut accumulated: Option<PixelRegions> = None;
 
   for (previous, current) in old.iter().zip(new.iter()) {
     match Equality::from(previous == current) {
@@ -90,24 +70,28 @@ fn paired_damage(
       Equality::Unequal => {}
     }
 
-    let Ok(partial) = current.incremental_bounds_from(previous, origin, geometry);
+    let Ok(change) = current.changes_from(previous, origin, geometry);
 
-    match partial {
-      Some(region) => {
-        let Ok(combined) = combine_bounds(accumulated, Some(region));
-        accumulated = combined;
-      }
-      None => {
-        let Ok(old_area) = previous.bounds_on(origin, geometry);
-        let Ok(new_area) = current.bounds_on(origin, geometry);
-        let Ok(step) = combine_bounds(accumulated, old_area);
-        let Ok(combined) = combine_bounds(step, new_area);
-        accumulated = combined;
-      }
-    }
+    let Ok(combined) = combine_changes(accumulated, change);
+    accumulated = combined;
   }
 
   Ok(accumulated)
+}
+
+fn combine_changes(
+  previous: Option<PixelRegions>,
+  change: Option<PixelRegions>,
+) -> Result<Option<PixelRegions>, Never> {
+  match (previous, change) {
+    (Some(earlier), Some(next)) => {
+      let Ok(combined) = earlier.union(next);
+      Ok(Some(combined))
+    }
+    (None, Some(next)) => Ok(Some(next)),
+    (Some(earlier), None) => Ok(Some(earlier)),
+    (None, None) => Ok(None),
+  }
 }
 
 fn changed_pictures<'pictures>(
@@ -141,6 +125,25 @@ fn changed_pictures<'pictures>(
 }
 
 impl PictureRevision {
+  fn changes_from(
+    &self,
+    previous: &Self,
+    origin: Point<i32>,
+    geometry: OutputGeometry,
+  ) -> Result<Option<PixelRegions>, Never> {
+    let Ok(partial) = self.incremental_bounds_from(previous, origin, geometry);
+
+    match partial {
+      Some(regions) => Ok(Some(regions)),
+      None => full_slice_damage(
+        core::slice::from_ref(previous),
+        core::slice::from_ref(self),
+        origin,
+        geometry,
+      ),
+    }
+  }
+
   fn bounds_on(
     &self,
     offset: Point<i32>,
@@ -174,7 +177,7 @@ impl PictureRevision {
     previous: &Self,
     offset: Point<i32>,
     geometry: OutputGeometry,
-  ) -> Result<Option<Bounds<u32>>, Never> {
+  ) -> Result<Option<PixelRegions>, Never> {
     let same_placement = match Equality::from(
       (
         &self.surface,
@@ -212,17 +215,21 @@ impl PictureRevision {
     &self,
     offset: Point<i32>,
     geometry: OutputGeometry,
-  ) -> Result<Option<Bounds<u32>>, Never> {
-    Ok(self.damage.and_then(|damage| {
-      let local_area = Rectangle {
-        origin: Point {
-          x: self.area.origin.x.within_limits_subtract(offset.x),
-          y: self.area.origin.y.within_limits_subtract(offset.y),
-        },
-        ..self.area
-      };
-      let Ok(placement) = local_area.bounds();
-      let Ok(region) = damage.bounds();
+  ) -> Result<Option<PixelRegions>, Never> {
+    let damage = match self.damage {
+      Some(regions) => regions,
+      None => return Ok(None),
+    };
+    let Ok(parts) = damage.parts();
+    let local_area = Rectangle {
+      origin: Point {
+        x: self.area.origin.x.within_limits_subtract(offset.x),
+        y: self.area.origin.y.within_limits_subtract(offset.y),
+      },
+      ..self.area
+    };
+    let Ok(placement) = local_area.bounds();
+    PixelRegions::collect(parts.iter().map(|region| {
       let Ok(x) = damage_on_axis(
         AxisProjection {
           logical: geometry.logical.width,
@@ -242,18 +249,11 @@ impl PictureRevision {
         region.y0..region.y1,
       );
 
-      match Equality::from(
-        [(x.start, x.end), (y.start, y.end)]
-          .into_iter()
-          .all(|(lower, upper)| lower < upper),
-      ) {
-        Equality::Equal => Some(Bounds {
-          x0: x.start,
-          y0: y.start,
-          x1: x.end,
-          y1: y.end,
-        }),
-        Equality::Unequal => None,
+      Bounds {
+        x0: x.start,
+        y0: y.start,
+        x1: x.end,
+        y1: y.end,
       }
     }))
   }

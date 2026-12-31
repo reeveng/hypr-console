@@ -27,14 +27,26 @@ impl ReadTiming {
     self,
     previous: Option<&Frame>,
     dimensions: Option<Size<u32>>,
-    damage: Option<Rectangle<u32>>,
+    damage: Option<PixelRegions>,
   ) -> Result<Self, Never> {
     let (frame, size) = match (self, previous, dimensions) {
       (Self::OnDraw, Some(frame), Some(size)) => (frame, size),
       _ => return Ok(Self::OnCommit),
     };
 
-    let Ok(full) = Self::for_update_full(damage, frame, size);
+    let single = match damage {
+      Some(PixelRegions::Pair(_)) => return Ok(Self::OnCommit),
+      Some(PixelRegions::One(bounds)) => {
+        let Ok(origin) = bounds.top_left();
+        let Ok(extent) = bounds.size();
+        Some(Rectangle {
+          origin,
+          size: extent,
+        })
+      }
+      None => None,
+    };
+    let Ok(full) = Self::for_update_full(single, frame, size);
 
     Self::for_update_with_full(full)
   }
@@ -95,7 +107,7 @@ pub(super) struct Window {
 pub(super) struct BufferRead<'buffer> {
   buffer: &'buffer wl_buffer::WlBuffer,
   encoding: color::Encoding,
-  damage: Option<Rectangle<u32>>,
+  damage: Option<PixelRegions>,
   conversion: &'buffer color::Conversion,
 }
 
@@ -112,7 +124,7 @@ impl Window {
     &mut self,
     timing: ReadTiming,
     incoming: Attachment,
-    damage: Option<Rectangle<u32>>,
+    damage: Option<PixelRegions>,
     conversion: &color::Conversion,
   ) -> Result<(MappingChange, BufferUpdate), Never> {
     let Ok((before, request)) = self.commit_frame(&incoming);
@@ -206,7 +218,7 @@ impl Window {
 
   fn commit_update(
     &mut self,
-    damage: Option<Rectangle<u32>>,
+    damage: Option<PixelRegions>,
     conversion: &color::Conversion,
     result: &console_core_state_machine::SingleTransition<
       Phase,
@@ -453,7 +465,7 @@ impl Desktop {
     }
 
     let Ok(scene) = self.pictures_on(display.id);
-    let picture = match scene.as_slice() {
+    let picture = match &*scene {
       [picture] => picture,
       _ => return Ok(None),
     };
@@ -528,16 +540,39 @@ impl Desktop {
     Ok(())
   }
 
+  pub(crate) fn plane_origin(&self, output: OutputId) -> Result<Option<Point<u32>>, Never> {
+    let display = match self.display(output) {
+      Ok(Some(display)) => display,
+      Ok(None) => return Ok(None),
+    };
+    let Ok(cursor) = self.cursor_image_on(display);
+
+    match (self.lock_status(), cursor, display.transform, self.gains) {
+      (
+        Ok(LockStatus::Unlocked),
+        CursorImage::Default(at),
+        console_core_screen_orientation::Transform::Normal,
+        [256, 256, 256],
+      ) => crate::presentation::default_cursor_position(
+        display.geometry.logical,
+        display.geometry.pixels,
+        at,
+      ),
+      _ => Ok(None),
+    }
+  }
+
   pub(crate) fn take_scanout(
     &mut self,
     output: OutputId,
+    primary_cursor: crate::presentation::Cursor,
   ) -> Result<Option<crate::graphics_buffers::scanout::Lease>, Never> {
     use console_core_screen_orientation::Transform;
     let display = match self.display(output) {
       Ok(Some(display)) => display,
       Ok(None) => return Ok(None),
     };
-    let Ok(cursor) = self.cursor_image_on(display);
+    let Ok(cursor) = self.primary_cursor(display, primary_cursor);
 
     match (self.lock_status(), cursor, display.transform, self.gains) {
       (Ok(LockStatus::Unlocked), CursorImage::Hidden, Transform::Normal, [256, 256, 256]) => {}

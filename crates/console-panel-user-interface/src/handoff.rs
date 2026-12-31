@@ -300,20 +300,36 @@ pub fn request_resident<Dependency: HandoffServices>(
   identity: (&str, &str),
   arguments: &[String],
 ) -> impl Effect<UnixStream, io::Error, Dependency> {
-  move |services: &mut Dependency| open_on_host(identity, arguments, services)
+  request_resident_at(identity, arguments, None)
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn request_resident_at<Dependency: HandoffServices>(
+  identity: (&str, &str),
+  arguments: &[String],
+  received: Option<Duration>,
+) -> impl Effect<UnixStream, io::Error, Dependency> {
+  move |services: &mut Dependency| open_on_host(identity, arguments, received, services)
 }
 
 fn open_on_host(
   (who, from): (&str, &str),
   arguments: &[String],
+  received: Option<Duration>,
   services: &mut impl HandoffServices,
 ) -> io::Result<UnixStream> {
-  let Ok(pressed) = LocalTiming::run(console_response_times::press_stamp());
+  let pressed = match received {
+    Some(at) => Some(at.as_nanos().to_string()),
+    None => {
+      let Ok(stamp) = LocalTiming::run(console_response_times::press_stamp());
+      stamp.map(|(_, stamp)| stamp)
+    }
+  };
   let Ok(tells) = crate::description::where_to();
   let Ok(said) = serialize(&Request {
     who: who.to_owned(),
     from: from.to_owned(),
-    pressed: pressed.map(|(_, stamp)| stamp),
+    pressed,
     exec: Duration::ZERO,
     tells,
     arguments: arguments.to_vec(),

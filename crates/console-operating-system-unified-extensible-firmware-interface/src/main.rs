@@ -31,9 +31,11 @@ cfg_select! {
     mod exceptions;
     mod firmware;
     mod generation;
-    #[cfg(any(feature = "native-ipc-benchmark", feature = "installed-generation"))]
+    #[cfg(any(feature = "native-ipc-benchmark", feature = "native-interaction-benchmark", feature = "installed-generation"))]
     mod high_precision_timer;
     mod input;
+    #[cfg(feature = "native-interaction-benchmark")]
+    mod interaction;
     mod ivrs;
     mod pci;
     mod serial;

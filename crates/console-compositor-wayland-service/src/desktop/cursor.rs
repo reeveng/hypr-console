@@ -140,6 +140,17 @@ impl Desktop {
     Ok(())
   }
 
+  pub(crate) fn primary_cursor(
+    &self,
+    display: Display,
+    cursor: crate::presentation::Cursor,
+  ) -> Result<CursorImage<'_>, Never> {
+    match cursor {
+      crate::presentation::Cursor::Visible => self.cursor_image_on(display),
+      crate::presentation::Cursor::Hidden => Ok(CursorImage::Hidden),
+    }
+  }
+
   pub fn cursor_image_on(&self, display: Display) -> Result<CursorImage<'_>, Never> {
     let Ok(at) = self.cursor_on(display);
     let at_2 = match at {

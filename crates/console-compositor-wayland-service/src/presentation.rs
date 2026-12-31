@@ -2,7 +2,7 @@
 //! window. The client layout stays in the output's logical coordinates.
 
 use crate::buffers::{Frame, PIXEL_BYTES, PixelFormat};
-use crate::desktop::{Border, CursorImage, Desktop, OUTPUT, output::Display};
+use crate::desktop::{Border, CursorImage, Desktop, DisplayList, OUTPUT, output::Display};
 use crate::nested_input::{deliver, project_position};
 use console_compositor_core::output::{AxisProjection, OutputGeometry};
 use console_compositor_core::rendering::{Draw, Image, Renderer, Target};
@@ -298,8 +298,9 @@ impl<'buffer> Scanout<'buffer> {
   }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Cursor {
+  #[default]
   Visible,
   Hidden,
 }
@@ -358,7 +359,8 @@ fn packed_output(
   display: Display,
   audience: Audience,
 ) -> Result<Option<&Frame>, Never> {
-  let Ok(mut commands) = desktop.commands_for(display, audience);
+  let Ok(list) = desktop.display_list(display, audience);
+  let Ok(mut commands) = list.commands();
 
   match (commands.next(), commands.next(), commands.next()) {
     (Some(Draw::Clear(_)), Some(Draw::Image(image)), None) => {
@@ -402,7 +404,8 @@ pub fn paint_region(
     pitch: region.size.width.within_limits_multiply(PIXEL_BYTES),
   };
   let Ok(projection) = Projection::region(layout, display.geometry, region.origin);
-  let Ok(()) = paint_projected_scene(desktop, display, output, projection, Audience::Capture);
+  let Ok(list) = desktop.display_list(display, Audience::Capture);
+  let Ok(()) = paint_projected_scene(&list, output, projection);
 
   match cursor_mode {
     Cursor::Visible => {
@@ -420,7 +423,17 @@ fn paint_scene_clipped(
   layout: FrameLayout,
   clip: Option<Bounds<u32>>,
 ) -> Result<(), Never> {
-  let Ok(full) = Projection::full(layout, display.geometry.logical);
+  let Ok(list) = desktop.display_list(display, Audience::Display);
+  paint_list_clipped(&list, output, layout, clip)
+}
+
+fn paint_list_clipped(
+  list: &DisplayList<'_>,
+  output: &mut [u8],
+  layout: FrameLayout,
+  clip: Option<Bounds<u32>>,
+) -> Result<(), Never> {
+  let Ok(full) = Projection::full(layout, list.display.geometry.logical);
   let projection = match clip {
     Some(clip_2) => Projection {
       clip: clip_2,
@@ -429,8 +442,8 @@ fn paint_scene_clipped(
     None => full,
   };
 
-  let Ok(()) = paint_projected_scene(desktop, display, output, projection, Audience::Display);
-  apply_gains_to_damage(output, layout, clip, desktop.gains)
+  let Ok(()) = paint_projected_scene(list, output, projection);
+  apply_gains_to_damage(output, layout, clip, list.gains)
 }
 
 fn apply_gains_to_damage(
@@ -494,13 +507,11 @@ pub enum Audience {
 }
 
 fn paint_projected_scene(
-  desktop: &Desktop,
-  display: Display,
+  list: &DisplayList<'_>,
   output: &mut [u8],
   projection: Projection,
-  audience: Audience,
 ) -> Result<(), Never> {
-  let Ok(mut commands) = desktop.commands_for(display, audience);
+  let Ok(mut commands) = list.commands();
   let mut renderer = SoftwareRenderer {
     bytes: output,
     pitch: projection.layout.pitch,
@@ -838,7 +849,7 @@ fn paint_projected_cursor(
   }
 }
 
-fn default_cursor_position(
+pub(crate) fn default_cursor_position(
   logical: Size<u32>,
   pixels: Size<u32>,
   at: Point<i32>,
@@ -878,6 +889,15 @@ const DEFAULT_CURSOR_SIZE: Size<u32> = Size {
   width: 9,
   height: 13,
 };
+
+pub(crate) fn paint_pointer_plane(
+  output: &mut [u8],
+  extent: Size<u32>,
+  pitch: u32,
+) -> Result<(), Never> {
+  let origin = Point { x: 0, y: 0 };
+  cursor(output, FrameLayout { extent, pitch }, origin, origin)
+}
 
 fn cursor(
   output: &mut [u8],

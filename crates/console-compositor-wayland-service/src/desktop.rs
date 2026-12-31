@@ -34,10 +34,10 @@ use console_compositor_layout::{BranchChange, RatioChange};
 use console_core_computer_concepts::{ByteOrder, Equality};
 use console_core_effect::portable;
 use console_core_finite_numbers::FiniteF32;
-use console_core_geometry::{Point, Rectangle, Size};
+use console_core_geometry::{Bounds, PixelRegions, Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index, toward_zero_i32};
-use console_core_screen_orientation::PictureTransform;
+use console_core_screen_orientation::{PictureTransform, Reflection, Transform};
 use console_core_state_machine::SingleEffectMachine;
 use console_core_state_machine::batch::{Batch, Merge};
 use console_core_time::{Duration, MonotonicClock};
@@ -64,6 +64,8 @@ pub mod foreign_toplevels;
 pub mod frame_feedback;
 mod keybindings;
 mod layers;
+mod pictures;
+use pictures::Pictures;
 mod scene_damage;
 pub use layers::LayerSnapshot;
 pub(crate) use scene_damage::SceneDamage;
@@ -155,23 +157,15 @@ struct Surface {
   revision: u64,
   pending_origin: Option<Point<i32>>,
   window_origin: Option<Point<i32>>,
-  pending_buffer_damage: PendingDamage,
-  pending_surface_damage: PendingDamage,
-  damage: Option<Rectangle<u32>>,
-}
-
-#[derive(Clone, Copy, Default)]
-enum PendingDamage {
-  #[default]
-  Empty,
-  Region(Rectangle<u32>),
-  Full,
+  pending_buffer_damage: Option<PixelRegions>,
+  pending_surface_damage: Option<PixelRegions>,
+  damage: Option<PixelRegions>,
 }
 
 #[derive(Clone, Copy)]
 enum BufferUpdate {
   Unchanged,
-  Updated(Option<Rectangle<u32>>),
+  Updated(Option<PixelRegions>),
 }
 
 #[derive(Clone, Copy)]
@@ -206,7 +200,7 @@ enum Content {
   #[default]
   Unchanged,
   Pixels(Frame, Option<SealedSource>),
-  Updated(Option<Rectangle<u32>>),
+  Updated(Option<PixelRegions>),
   Unmap,
 }
 
@@ -220,6 +214,69 @@ pub struct Picture<'desktop> {
   surface: &'desktop wl_surface::WlSurface,
   revision: u64,
   root: PictureRoot<'desktop>,
+}
+
+#[doc = "Share the paint order between revision tracking and every clip of the frame."]
+#[doc = "No client buffer borrow survives the presentation call."]
+pub(crate) struct DisplayList<'desktop> {
+  pub(crate) display: output::Display,
+  pub(crate) gains: [u16; 3],
+  background: [u8; 3],
+  hidden: u64,
+  pictures: Pictures<Picture<'desktop>>,
+}
+
+impl<'desktop> DisplayList<'desktop> {
+  fn occluded(display: output::Display, windows: &[Picture<'_>]) -> Result<u64, Never> {
+    let Ok(output_area) = display.area();
+    let covering = windows
+      .iter()
+      .rposition(|picture| {
+        (&picture.frame.format, &picture.area)
+          == (&crate::buffers::PixelFormat::Opaque, &output_area)
+      })
+      .map(fixed_index);
+
+    match covering {
+      Some(count) => count,
+      None => Ok(0),
+    }
+  }
+
+  pub(crate) fn commands(
+    &self,
+  ) -> Result<impl Iterator<Item = Draw<&'desktop Frame>> + '_, Never> {
+    let display = self.display;
+    let Ok(skip) = console_core_number_conversion::index(self.hidden);
+    let visible = self.pictures.iter().skip(skip);
+    let commands = visible.flat_map(move |picture| {
+      let Ok(origin) = display.local(picture.area.origin);
+      let image = Draw::Image(Image {
+        resource: picture.frame,
+        area: Rectangle {
+          origin,
+          ..picture.area
+        },
+        crop: picture.source,
+        transform: picture.transform,
+      });
+      let border = picture.border.map(|border| {
+        let Ok(at) = display.local(border.area.origin);
+
+        Draw::Border(Border {
+          area: Rectangle {
+            origin: at,
+            ..border.area
+          },
+          ..border
+        })
+      });
+
+      [image].into_iter().chain(border)
+    });
+
+    Ok([Draw::Clear(self.background)].into_iter().chain(commands))
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -319,7 +376,7 @@ pub(crate) struct SceneRevision {
   geometry: OutputGeometry,
   origin: Point<i32>,
   protection: LockStatus,
-  pictures: Vec<PictureRevision>,
+  pictures: Pictures<PictureRevision>,
   cursor: CursorRevision,
 }
 
@@ -368,7 +425,7 @@ struct PictureRevision {
   source: Option<Rectangle<f64>>,
   border: Option<Border>,
   buffer_size: Size<u32>,
-  damage: Option<Rectangle<u32>>,
+  damage: Option<PixelRegions>,
 }
 
 fn serialize_pinning<S: serde::Serializer>(
@@ -532,6 +589,7 @@ pub struct Desktop {
   pub clipboard: Clipboard,
   pub captures: crate::screencopy::Captures,
   captured_scenes: HashMap<OutputId, SceneRevision>,
+  visible_callbacks: HashSet<ObjectId>,
   pub image_sessions: crate::image_capture::Sessions,
   pub idle: crate::idle::Idle,
 }
@@ -621,6 +679,7 @@ impl Desktop {
       clipboard: Clipboard::default(),
       captures: crate::screencopy::Captures::default(),
       captured_scenes: HashMap::new(),
+      visible_callbacks: HashSet::new(),
       image_sessions: crate::image_capture::Sessions::default(),
       idle: crate::idle::Idle::default(),
     })
@@ -688,8 +747,8 @@ impl Desktop {
         revision: 0,
         pending_origin: None,
         window_origin: None,
-        pending_buffer_damage: PendingDamage::Empty,
-        pending_surface_damage: PendingDamage::Empty,
+        pending_buffer_damage: None,
+        pending_surface_damage: None,
         damage: None,
       },
     ));
@@ -1392,7 +1451,7 @@ impl Desktop {
     surface: &wl_surface::WlSurface,
     pending: Attachment,
     dimensions: Option<Size<u32>>,
-    damage: Option<Rectangle<u32>>,
+    damage: Option<PixelRegions>,
     display: &DisplayHandle,
   ) -> Result<(), Never> {
     let window = match self
@@ -2087,21 +2146,24 @@ impl Desktop {
     )
   }
 
-  pub fn pictures(&self) -> Result<Vec<Picture<'_>>, Never> {
+  pub fn pictures(&self) -> Result<Pictures<Picture<'_>>, Never> {
     let Ok(outputs) = self.displays();
-    let mut scene = Vec::new();
+    let mut scene = Pictures::Empty;
 
     for output in outputs {
       let Ok(pictures) = self.pictures_on(output.id);
-      scene.extend(pictures);
+
+      for &picture in pictures.iter() {
+        let Ok(()) = scene.push(picture);
+      }
     }
 
     Ok(scene)
   }
 
-  pub fn pictures_on(&self, output: OutputId) -> Result<Vec<Picture<'_>>, Never> {
+  pub fn pictures_on(&self, output: OutputId) -> Result<Pictures<Picture<'_>>, Never> {
     use console_operating_system::wayland::protocols_wlr::layer_shell::v1::server::zwlr_layer_shell_v1::Layer;
-    let mut scene = Vec::new();
+    let mut scene = Pictures::Empty;
 
     match self.lock_status() {
       Ok(LockStatus::Locked) => {
@@ -2177,19 +2239,11 @@ impl Desktop {
     Ok(scene)
   }
 
-  #[cfg(feature = "vulkan")]
-  pub fn render_commands(
-    &self,
-    display: output::Display,
-  ) -> Result<impl Iterator<Item = Draw<&Frame>> + '_, Never> {
-    self.commands_for(display, crate::presentation::Audience::Display)
-  }
-
-  pub fn commands_for(
+  pub(crate) fn display_list(
     &self,
     display: output::Display,
     audience: crate::presentation::Audience,
-  ) -> Result<impl Iterator<Item = Draw<&Frame>> + '_, Never> {
+  ) -> Result<DisplayList<'_>, Never> {
     let background = match self.lock_status() {
       Ok(LockStatus::Locked) => [0, 0, 0],
       Ok(LockStatus::Unlocked) => self.palette.background,
@@ -2199,72 +2253,43 @@ impl Desktop {
     match audience {
       crate::presentation::Audience::Display => {}
       crate::presentation::Audience::Capture => {
-        let private: std::collections::HashSet<_> = self
-          .layers
-          .iter()
-          .reject(|layer| {
-            !matches!(
-              layer.namespace.as_str(),
-              "console-clipboard" | "console-task-manager"
-            )
-          })
-          .map(|layer| layer.surface.id())
-          .collect();
-        windows.retain(|picture| {
-          let Ok(root) = picture.root.surface();
-          !private.contains(&root.id())
-        });
+        let Ok(()) = self.exclude_private_layers(&mut windows);
       }
     }
 
-    let Ok(output_area) = display.area();
-    let covering = windows
+    let Ok(hidden) = DisplayList::occluded(display, &windows);
+    Ok(DisplayList {
+      display,
+      gains: self.gains,
+      background,
+      hidden,
+      pictures: windows,
+    })
+  }
+
+  fn exclude_private_layers(&self, windows: &mut Pictures<Picture<'_>>) -> Result<(), Never> {
+    let private: std::collections::HashSet<_> = self
+      .layers
       .iter()
-      .rposition(|picture| {
-        (&picture.frame.format, &picture.area)
-          == (&crate::buffers::PixelFormat::Opaque, &output_area)
+      .reject(|layer| {
+        !matches!(
+          layer.namespace.as_str(),
+          "console-clipboard" | "console-task-manager"
+        )
       })
-      .map(fixed_index);
-    let Ok(hidden) = match covering {
-      Some(count) => count,
-      None => Ok(0),
-    };
-    let Ok(skip) = console_core_number_conversion::index(hidden);
-    let visible = windows.into_iter().skip(skip);
-    let commands = visible.flat_map(move |picture| {
-      let Ok(origin) = display.local(picture.area.origin);
-      let image = Draw::Image(Image {
-        resource: picture.frame,
-        area: Rectangle {
-          origin,
-          ..picture.area
-        },
-        crop: picture.source,
-        transform: picture.transform,
-      });
-      let border = picture.border.map(|border| {
-        let Ok(at) = display.local(border.area.origin);
-
-        Draw::Border(Border {
-          area: Rectangle {
-            origin: at,
-            ..border.area
-          },
-          ..border
-        })
-      });
-
-      [image].into_iter().chain(border)
-    });
-
-    Ok([Draw::Clear(background)].into_iter().chain(commands))
+      .map(|layer| layer.surface.id())
+      .collect();
+    windows.retain(|picture| {
+      let Ok(root) = picture.root.surface();
+      !private.contains(&root.id())
+    })
   }
 
   fn compose_workspace<'desktop>(
     &'desktop self,
     workspace: &WorkspaceId,
     window_roots: &HashMap<ObjectId, &'desktop Window>,
-    scene: &mut Vec<Picture<'desktop>>,
+    scene: &mut Pictures<Picture<'desktop>>,
   ) -> Result<(), Never> {
     let Ok(fullscreen) = self.workspace_fullscreen(workspace);
     let visible = |window: &Window| {
@@ -2327,7 +2352,7 @@ impl Desktop {
   fn compose_window<'desktop>(
     &'desktop self,
     window: &'desktop Window,
-    scene: &mut Vec<Picture<'desktop>>,
+    scene: &mut Pictures<Picture<'desktop>>,
   ) -> Result<(), Never> {
     let frame = match &window.frame {
       Some(mapped) => mapped,
@@ -2380,7 +2405,7 @@ impl Desktop {
   fn compose<'desktop>(
     &'desktop self,
     parent: Picture<'desktop>,
-    scene: &mut Vec<Picture<'desktop>>,
+    scene: &mut Pictures<Picture<'desktop>>,
   ) -> Result<(), Never> {
     let mut pending = Vec::new();
     let Ok(()) = self.stage_picture(parent, &mut pending, scene);
@@ -2390,7 +2415,9 @@ impl Desktop {
         Some(Composition::Visit(picture)) => {
           let Ok(()) = self.stage_picture(picture, &mut pending, scene);
         }
-        Some(Composition::Draw(picture)) => scene.push(picture),
+        Some(Composition::Draw(picture)) => {
+          let Ok(()) = scene.push(picture);
+        }
         None => break,
       }
     }
@@ -2402,7 +2429,7 @@ impl Desktop {
     &'desktop self,
     picture: Picture<'desktop>,
     pending: &mut Vec<Composition<'desktop>>,
-    scene: &mut Vec<Picture<'desktop>>,
+    scene: &mut Pictures<Picture<'desktop>>,
   ) -> Result<(), Never> {
     let id = picture.surface.id();
     let Ok(found) = self.surface_ref(&id);
@@ -2419,7 +2446,7 @@ impl Desktop {
     let Ok(children) = slot.children.visible();
 
     match children {
-      [] => scene.push(parent),
+      [] => return scene.push(parent),
       [_, ..] => {}
     }
 
@@ -2814,7 +2841,8 @@ impl Desktop {
     };
     let Ok(icon) = self.clipboard.drag_icon();
     let mut candidates = pictures
-      .into_iter()
+      .iter()
+      .copied()
       .rev()
       .reject(|picture| {
         let Ok(root) = picture.root.surface();
@@ -3471,7 +3499,8 @@ impl Desktop {
       .reject(|display| !output.is_none_or(|id| id == display.id))
     {
       let Ok(cursor) = self.cursor_image_on(display);
-      let Ok(captured) = self.scene_revision(display, cursor);
+      let Ok(pictures) = self.pictures_on(display.id);
+      let Ok(captured) = self.revision_for(display, cursor, &pictures);
 
       let damage = match self.captured_scenes.get(&display.id) {
         Some(before) => {
@@ -3502,31 +3531,33 @@ impl Desktop {
       Presence::Present => {}
     }
 
-    let visible: HashSet<_> = self
-      .captured_scenes
-      .iter()
-      .reject(|(id, _)| !output.is_none_or(|selected| selected == **id))
-      .flat_map(|(_, scene)| {
-        let Ok(cursor) = scene.cursor.surface();
-
-        scene
-          .pictures
-          .iter()
-          .map(|picture| &picture.surface)
-          .chain(cursor)
-      })
-      .cloned()
-      .collect();
-
-    Ok(
+    let visible = &mut self.visible_callbacks;
+    visible.extend(
       self
-        .surfaces
-        .entries
-        .iter_mut()
-        .reject(|(surface, _)| !visible.contains(surface))
-        .flat_map(|(_, slot)| slot.ready_callbacks.drain(..))
-        .collect(),
-    )
+        .captured_scenes
+        .iter()
+        .reject(|(id, _)| !output.is_none_or(|selected| selected == **id))
+        .flat_map(|(_, scene)| {
+          let Ok(cursor) = scene.cursor.surface();
+
+          scene
+            .pictures
+            .iter()
+            .map(|picture| &picture.surface)
+            .chain(cursor)
+        })
+        .cloned(),
+    );
+
+    let callbacks = self
+      .surfaces
+      .entries
+      .iter_mut()
+      .reject(|(surface, _)| !visible.contains(surface))
+      .flat_map(|(_, slot)| slot.ready_callbacks.drain(..))
+      .collect();
+    visible.clear();
+    Ok(callbacks)
   }
 
   #[cfg(feature = "kms")]
@@ -3560,10 +3591,18 @@ impl Desktop {
 
   pub(crate) fn scene_revision(
     &self,
-    display: output::Display,
+    list: &DisplayList<'_>,
     cursor: CursorImage<'_>,
   ) -> Result<SceneRevision, Never> {
-    let Ok(scene) = self.pictures_on(display.id);
+    self.revision_for(list.display, cursor, &list.pictures)
+  }
+
+  fn revision_for(
+    &self,
+    display: output::Display,
+    cursor: CursorImage<'_>,
+    scene: &[Picture<'_>],
+  ) -> Result<SceneRevision, Never> {
     let Ok(protection) = self.lock_status();
     let Ok(cursor_revision) = cursor.revision();
 
@@ -3573,7 +3612,7 @@ impl Desktop {
       origin: display.origin,
       protection,
       pictures: scene
-        .into_iter()
+        .iter()
         .map(|picture| {
           let surface_id = picture.surface.id();
           let Ok(slot) = self.surface_ref(&surface_id);
@@ -3662,7 +3701,7 @@ fn copy_surface_buffer_into(
   surface: &wl_surface::WlSurface,
   buffer: &wl_buffer::WlBuffer,
   slot: &mut Option<Frame>,
-  damage: Option<Rectangle<u32>>,
+  damage: Option<PixelRegions>,
   conversion: &color::Conversion,
 ) -> Result<BufferUpdate, Never> {
   let Ok(encoding) = color::Encoding::committed(surface);
@@ -3674,7 +3713,7 @@ fn copy_encoded_buffer(
   buffer: &wl_buffer::WlBuffer,
   encoding: color::Encoding,
   slot: &mut Option<Frame>,
-  damage: Option<Rectangle<u32>>,
+  damage: Option<PixelRegions>,
   conversion: &color::Conversion,
 ) -> Result<BufferUpdate, Never> {
   let Ok(graphics) = crate::graphics_buffers::snapshot(buffer, encoding, conversion);
@@ -3728,134 +3767,73 @@ fn copy_encoded_buffer(
   Ok(BufferUpdate::Unchanged)
 }
 
-fn clamp_u32(value: i64) -> Result<u32, Never> {
-  console_core_number_conversion::fitted(value)
-}
+fn clip_signed_damage(area: Rectangle<i32>) -> Result<Option<Bounds<u32>>, Never> {
+  let left = i64::from(area.origin.x);
+  let top = i64::from(area.origin.y);
+  let Ok(x0) = fitted(left);
+  let Ok(y0) = fitted(top);
+  let Ok(x1) = fitted(left.within_limits_add(i64::from(area.size.width)));
+  let Ok(y1) = fitted(top.within_limits_add(i64::from(area.size.height)));
+  let bounds: Bounds<u32> = Bounds { x0, y0, x1, y1 };
+  let Ok(size) = bounds.size();
 
-fn clip_signed_damage(area: Rectangle<i32>) -> Result<Option<Rectangle<u32>>, Never> {
-  match (area.size.width, area.size.height) {
-    (1.., 1..) => {}
-    _ => return Ok(None),
-  }
-
-  let left = i64::from(area.origin.x).max(0);
-  let top = i64::from(area.origin.y).max(0);
-  let right = i64::from(area.origin.x).within_limits_add(i64::from(area.size.width));
-  let bottom = i64::from(area.origin.y).within_limits_add(i64::from(area.size.height));
-
-  match (right > left, bottom > top) {
-    (true, true) => {}
-    _ => return Ok(None),
-  }
-
-  let Ok(clamped_left) = clamp_u32(left);
-  let Ok(clamped_top) = clamp_u32(top);
-  let Ok(clamped_right) = clamp_u32(right);
-  let Ok(clamped_bottom) = clamp_u32(bottom);
-  let width = clamped_right.within_limits_subtract(clamped_left);
-  let height = clamped_bottom.within_limits_subtract(clamped_top);
-
-  match (width, height) {
-    (1.., 1..) => Ok(Some(Rectangle {
-      origin: Point {
-        x: clamped_left,
-        y: clamped_top,
-      },
-      size: Size { width, height },
-    })),
-    _ => Ok(None),
-  }
-}
-
-fn union_damage(first: Rectangle<u32>, second: Rectangle<u32>) -> Result<Rectangle<u32>, Never> {
-  let left = first.origin.x.min(second.origin.x);
-  let top = first.origin.y.min(second.origin.y);
-  let right = first
-    .origin
-    .x
-    .within_limits_add(first.size.width)
-    .max(second.origin.x.within_limits_add(second.size.width));
-  let bottom = first
-    .origin
-    .y
-    .within_limits_add(first.size.height)
-    .max(second.origin.y.within_limits_add(second.size.height));
-
-  Ok(Rectangle {
-    origin: Point { x: left, y: top },
-    size: Size {
-      width: right.within_limits_subtract(left),
-      height: bottom.within_limits_subtract(top),
-    },
+  Ok(match (size.width, size.height) {
+    (0, _) | (_, 0) => None,
+    (1.., 1..) => Some(bounds),
   })
 }
 
-fn merge_damage(pending: PendingDamage, rect: Rectangle<u32>) -> Result<PendingDamage, Never> {
+fn merge_damage(
+  pending: Option<PixelRegions>,
+  rect: Bounds<u32>,
+) -> Result<Option<PixelRegions>, Never> {
   match pending {
-    PendingDamage::Empty => Ok(PendingDamage::Region(rect)),
-    PendingDamage::Region(previous) => {
-      let Ok(combined) = union_damage(previous, rect);
-
-      Ok(PendingDamage::Region(combined))
+    None => Ok(Some(PixelRegions::One(rect))),
+    Some(previous) => {
+      let Ok(combined) = previous.include(rect);
+      Ok(Some(combined))
     }
-    PendingDamage::Full => Ok(PendingDamage::Full),
   }
 }
 
 fn resolve_pending_damage(
-  buffer_damage: PendingDamage,
-  surface_damage: PendingDamage,
+  buffer_damage: Option<PixelRegions>,
+  surface_damage: Option<PixelRegions>,
   scale: u32,
   transform: PictureTransform,
   view: viewport::View,
-) -> Result<Option<Rectangle<u32>>, Never> {
-  let Ok(identity_view) = view.is_identity();
-  let scaled_surface = match surface_damage {
-    PendingDamage::Empty => PendingDamage::Empty,
-    PendingDamage::Full => PendingDamage::Full,
-    PendingDamage::Region(rect) => match (
-      Equality::from(transform == PictureTransform::NORMAL),
-      identity_view,
-    ) {
-      (Equality::Equal, Equality::Equal) => {
-        let factor = scale.max(1);
-        let left = rect.origin.x.within_limits_multiply(factor);
-        let top = rect.origin.y.within_limits_multiply(factor);
-        let right = rect
-          .origin
-          .x
-          .within_limits_add(rect.size.width)
-          .within_limits_multiply(factor);
-        let bottom = rect
-          .origin
-          .y
-          .within_limits_add(rect.size.height)
-          .within_limits_multiply(factor);
-
-        PendingDamage::Region(Rectangle {
-          origin: Point { x: left, y: top },
-          size: Size {
-            width: right.within_limits_subtract(left),
-            height: bottom.within_limits_subtract(top),
-          },
-        })
-      }
-      _ => PendingDamage::Full,
-    },
+) -> Result<Option<PixelRegions>, Never> {
+  let surface = match surface_damage {
+    None => return Ok(buffer_damage),
+    Some(regions) => regions,
   };
+  let Ok(identity_view) = view.is_identity();
 
-  match (buffer_damage, scaled_surface) {
-    (PendingDamage::Empty, PendingDamage::Empty)
-    | (PendingDamage::Full, _)
-    | (_, PendingDamage::Full) => Ok(None),
-    (PendingDamage::Region(rect), PendingDamage::Empty)
-    | (PendingDamage::Empty, PendingDamage::Region(rect)) => Ok(Some(rect)),
-    (PendingDamage::Region(first), PendingDamage::Region(second)) => {
-      let Ok(combined) = union_damage(first, second);
-
-      Ok(Some(combined))
-    }
+  match identity_view {
+    Equality::Equal => {}
+    Equality::Unequal => return Ok(None),
   }
+
+  match transform.reflection {
+    Reflection::None => {}
+    Reflection::AcrossVerticalAxis => return Ok(None),
+  }
+
+  match transform.rotation {
+    Transform::Normal => {}
+    Transform::Degrees90 | Transform::Degrees180 | Transform::Degrees270 => return Ok(None),
+  }
+
+  let factor = scale.max(1);
+  let Ok(parts) = surface.parts();
+  let scaled = parts.iter().map(|area| Bounds {
+    x0: area.x0.within_limits_multiply(factor),
+    y0: area.y0.within_limits_multiply(factor),
+    x1: area.x1.within_limits_multiply(factor),
+    y1: area.y1.within_limits_multiply(factor),
+  });
+  let Ok(buffer) = buffer_damage.as_ref().map(PixelRegions::parts).transpose();
+  PixelRegions::collect(buffer.into_iter().flatten().copied().chain(scaled))
 }
 
 fn attached_pixels(

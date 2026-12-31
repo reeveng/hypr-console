@@ -137,11 +137,11 @@ enum TimerState {
   Armed,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Wakeup {
   #[default]
   General,
-  WaylandOnly,
+  Interactive,
 }
 
 struct Runtime<'service, Dependency: Services> {
@@ -542,7 +542,7 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
 
     match wakeup {
       Wakeup::General => self.accept_client()?,
-      Wakeup::WaylandOnly => {}
+      Wakeup::Interactive => {}
     }
 
     let Ok(before_dispatch) = self.desktop.paint();
@@ -561,10 +561,22 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
     let Ok(()) = self.queue_pending_scripts();
     let command = match wakeup {
       Wakeup::General => self.control_turn()?,
-      Wakeup::WaylandOnly => Command::Continue,
+      Wakeup::Interactive => Command::Continue,
     };
 
-    self.refresh_input(requests)?;
+    #[cfg(feature = "kms")]
+    match command {
+      Command::Continue => self.refresh_modes()?,
+      Command::Stop => {}
+    }
+
+    let Ok(delivered) = self.refresh_input();
+
+    match delivered {
+      presentation::InputDelivery::Delivered => self.display.flush_clients()?,
+      presentation::InputDelivery::None => {}
+    }
+
     let Ok(()) = self.queue_pending_scripts();
     let Ok(()) = self.control.deliver_shortcuts(&mut self.desktop);
     let Ok(()) = self.desktop.arranged();
@@ -578,8 +590,10 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
     let mut display = self.display.handle();
     let Ok(()) = self.desktop.refresh_clipboard(&display);
 
-    match (&self.output, requests, before_dispatch) {
-      (Output::Nested(_), 1.., Paint::Current) => self.display.flush_clients()?,
+    match (&self.output, requests, before_dispatch, delivered) {
+      (Output::Nested(_), 1.., Paint::Current, presentation::InputDelivery::None) => {
+        self.display.flush_clients()?
+      }
       _ => {}
     }
 
@@ -591,7 +605,7 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
       Wakeup::General => self
         .control_events
         .accept(&self.desktop, self.host.listeners())?,
-      Wakeup::WaylandOnly => {}
+      Wakeup::Interactive => {}
     }
 
     let Ok(lock_after_presentation) = self.desktop.lock_frame();
@@ -650,9 +664,21 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
     })
   }
 
-  fn refresh_input(&mut self, requests: u64) -> io::Result<()> {
+  #[cfg(feature = "kms")]
+  #[doc = "A Wayland unlock can apply deferred output settings even on an interactive turn."]
+  fn refresh_modes(&mut self) -> io::Result<()> {
+    match &mut self.output {
+      Output::NativeKms(native) => {
+        let Ok(now) = self.clock.elapsed();
+        native.refresh_modes(now, &mut self.desktop, &self.display.handle())
+      }
+      Output::Headless | Output::Nested(_) | Output::Native(_) => Ok(()),
+    }
+  }
+
+  fn refresh_input(&mut self) -> Result<presentation::InputDelivery, Never> {
     match &self.desktop.seat {
-      None => return Ok(()),
+      None => return Ok(presentation::InputDelivery::None),
       Some(_seat) => {}
     }
 
@@ -661,21 +687,11 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
     let Ok(()) = self.desktop.refresh_after_dispatch(now);
 
     match &mut self.output {
-      Output::Nested(host) => {
-        let Ok(delivered) = host.publish_input(&mut self.desktop, now);
-
-        match (requests, delivered) {
-          (0, presentation::InputDelivery::Delivered) => self.display.flush_clients()?,
-          (_, presentation::InputDelivery::None)
-          | (1.., presentation::InputDelivery::Delivered) => {}
-        }
-      }
-      Output::Headless | Output::Native(_) => {}
+      Output::Nested(host) => host.publish_input(&mut self.desktop, now),
+      Output::Headless | Output::Native(_) => Ok(presentation::InputDelivery::None),
       #[cfg(feature = "kms")]
-      Output::NativeKms(_) => {}
+      Output::NativeKms(_) => Ok(presentation::InputDelivery::None),
     }
-
-    Ok(())
   }
 
   fn check_xwayland(&mut self, result: io::Result<()>) -> Result<(), Never> {
@@ -711,10 +727,7 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
           .reconcile_outputs(&self.display.handle(), &specs)?;
       }
       #[cfg(feature = "kms")]
-      (Command::Continue, Output::NativeKms(native)) => {
-        let Ok(now) = self.clock.elapsed();
-        native.refresh_modes(now, &mut self.desktop, &self.display.handle())?;
-      }
+      (Command::Continue, Output::NativeKms(_)) => {}
       (Command::Continue, Output::Nested(_) | Output::Native(_)) | (Command::Stop, _) => {}
     }
 
@@ -903,7 +916,7 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
           .reject(|(display, _)| display.observed != Conditions::READABLE)
           .reject(|(_, others)| others.iter().any(|fd| fd.observed != Conditions::EMPTY));
         self.wakeup = match (wake, display_only) {
-          (descriptor_wait::Wake::Ready, Some(_)) => Wakeup::WaylandOnly,
+          (descriptor_wait::Wake::Ready, Some(_)) => Wakeup::Interactive,
           _ => Wakeup::General,
         };
 
@@ -912,7 +925,7 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
       Output::Nested(host) => {
         let (closed, source) = host.wait(sources)?;
         self.wakeup = match source {
-          Activity::Descriptor(DISPLAY) | Activity::Host => Wakeup::WaylandOnly,
+          Activity::Descriptor(DISPLAY) | Activity::Host => Wakeup::Interactive,
           Activity::Descriptor(_) | Activity::General => Wakeup::General,
         };
 
@@ -925,19 +938,27 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
         let (input, polling) = self.host.input_polling();
 
         host
-          .wait(sources, &mut self.desktop, &self.clock, polling, input)
+          .wait(
+            sources,
+            (&mut self.desktop, &mut self.display.handle()),
+            &self.clock,
+            polling,
+            input,
+          )
           .map_err(Failure::from)
       }
       #[cfg(feature = "kms")]
-      Output::NativeKms(host) => host
-        .wait(
+      Output::NativeKms(host) => {
+        let (command, wakeup) = host.wait(
           sources,
           &mut self.desktop,
-          &self.display.handle(),
+          &mut self.display.handle(),
           &self.clock,
           self.host.polling(),
-        )
-        .map_err(Failure::from),
+        )?;
+        self.wakeup = wakeup;
+        Ok(command)
+      }
     }
   }
 }

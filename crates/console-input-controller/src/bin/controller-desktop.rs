@@ -324,8 +324,10 @@ fn turned(
 
   let Ok(()) = reloaded_binds(&mut desktop, heard, host);
   let Ok(()) = pressed_shortcut(&mut desktop, heard, host);
+  let Ok(received) = LocalTiming::run(console_response_times::monotonic_now());
   let Ok(()) = handle_turn(
     Turn {
+      received,
       turning: &mut desktop.turning,
       devices: &mut desktop.devices,
       hurrying: &mut desktop.hurrying,
@@ -399,7 +401,7 @@ fn performed_all(
   host: &mut impl Host,
 ) -> Result<(), Never> {
   for what in letting_go {
-    let Ok(started) = perform(what, &mut desktop.out, heard.saying, host);
+    let Ok(started) = perform(what, &mut desktop.out, heard.saying, host, None);
 
     desktop.running.extend(started);
   }
@@ -470,7 +472,7 @@ fn named_shortcut(
 
   match desktop.bound.handed.get(index) {
     Some(binding) => {
-      let Ok(started) = perform(&binding.pressed, &mut desktop.out, heard.saying, host);
+      let Ok(started) = perform(&binding.pressed, &mut desktop.out, heard.saying, host, None);
 
       desktop.running.extend(started);
     }
@@ -738,6 +740,7 @@ fn ring(say: &SyncSender<()>, ringing: &File) -> Result<Delivery, Never> {
 }
 
 struct Turn<'a> {
+  received: Option<Duration>,
   turning: &'a mut Turning,
   devices: &'a mut BTreeMap<String, Device>,
   hurrying: &'a mut HighPowerMode,
@@ -789,7 +792,7 @@ fn one_effect(
   waiting: &mut console_response_times::Waiting,
 ) -> Result<Decided, Never> {
   let Ok(next) = noted_effect(what, what_for, turn, host, waiting);
-  let Ok(started) = perform(what, turn.out, turn.saying, host);
+  let Ok(started) = perform(what, turn.out, turn.saying, host, turn.received);
 
   turn.running.extend(started);
 
@@ -1673,10 +1676,17 @@ fn perform(
   out: &mut VirtualDevice,
   saying: &Sender,
   host: &mut impl Host,
+  received: Option<Duration>,
 ) -> Result<Option<Detached>, Never> {
   match what {
     effect::Effect::Frame(frame) => performed_frame(frame, out),
-    effect::Effect::Run(arguments) => run(arguments),
+    effect::Effect::Run(arguments) => {
+      let Ok(stamp) = match received {
+        Some(_) => Ok(received),
+        None => LocalTiming::run(console_response_times::monotonic_now()),
+      };
+      run(arguments, stamp)
+    }
     effect::Effect::Dispatch(action) => {
       let Ok(()) = dispatch(*action, host.compositor());
 
@@ -1803,19 +1813,24 @@ fn settle_language() -> Result<(), Never> {
   Ok(())
 }
 
-fn run(arguments: &[String]) -> Result<Option<Detached>, Never> {
+fn run(arguments: &[String], received: Option<Duration>) -> Result<Option<Detached>, Never> {
   match arguments.split_first() {
-    Some((program, rest)) => ran(arguments, program, rest),
+    Some((program, rest)) => ran(arguments, program, rest, received),
     None => Ok(None),
   }
 }
 
-fn ran(arguments: &[String], program: &str, rest: &[String]) -> Result<Option<Detached>, Never> {
+fn ran(
+  arguments: &[String],
+  program: &str,
+  rest: &[String],
+  received: Option<Duration>,
+) -> Result<Option<Detached>, Never> {
   let Ok(toggled) = toggled_keyboard(program, rest);
 
   match toggled {
     KeyboardToggle::Done => Ok(None),
-    KeyboardToggle::Launch => opened_or_launched(arguments, program, rest),
+    KeyboardToggle::Launch => opened_or_launched(arguments, program, rest, received),
   }
 }
 
@@ -1856,22 +1871,23 @@ fn opened_or_launched(
   arguments: &[String],
   program: &str,
   rest: &[String],
+  received: Option<Duration>,
 ) -> Result<Option<Detached>, Never> {
   let Ok(panel) = console_panel_user_interface::handoff::resident_panel(program, rest);
 
   let who = match panel {
     Some(who) => who,
-    None => return focused_or_launched(arguments, program, rest),
+    None => return focused_or_launched(arguments, program, rest, received),
   };
 
   match console_panel_user_interface::handoff::LocalHandoff::run(
-    console_panel_user_interface::handoff::open_resident((who, "pad"), rest),
+    console_panel_user_interface::handoff::request_resident_at((who, "pad"), rest, received),
   ) {
-    Ok(()) => Ok(None),
+    Ok(_request) => Ok(None),
     Err(fault) => {
       console_core_logging::debug!("opening {who} through its launcher: {fault}");
 
-      focused_or_launched(arguments, program, rest)
+      focused_or_launched(arguments, program, rest, received)
     }
   }
 }
@@ -1880,13 +1896,14 @@ fn focused_or_launched(
   arguments: &[String],
   program: &str,
   rest: &[String],
+  received: Option<Duration>,
 ) -> Result<Option<Detached>, Never> {
   let Ok(focused) = console_panel_user_interface::running::focus_open_application(program, rest);
 
   match focused {
     console_panel_user_interface::running::ApplicationFocus::Focused => Ok(None),
     console_panel_user_interface::running::ApplicationFocus::LaunchNeeded => {
-      launched(arguments, program, rest)
+      launched(arguments, program, rest, received)
     }
   }
 }
@@ -1895,6 +1912,7 @@ fn launched(
   arguments: &[String],
   program: &str,
   rest: &[String],
+  received: Option<Duration>,
 ) -> Result<Option<Detached>, Never> {
   eprintln!("controller-desktop: {}", arguments.join(" "));
   let Ok(mut starting) = console_core_external_programs::command_for(program);
@@ -1902,7 +1920,7 @@ fn launched(
     .args(rest)
     .stdout(Stdio::null())
     .stderr(Stdio::inherit());
-  let Ok(()) = LocalTiming::run(console_response_times::pressed(&mut starting, "pad"));
+  let Ok(()) = console_response_times::pressed_at(&mut starting, "pad", received);
 
   Ok(
     match console_program_lifetime::Effect::run(let_go(), &mut starting) {

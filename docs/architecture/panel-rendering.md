@@ -1,5 +1,7 @@
 # Panel updates and rendering
 
+See [Measuring button response](interaction-budget.md) for presentation latency, loaded trials and snapshot comparisons.
+
 The panel loop in [surface.rs](../../crates/console-panel-user-interface/src/surface.rs)
 checks surface readiness, measures the target and prepares the page.
 A page can still be waiting for rows while the user moves the pointer or
@@ -60,11 +62,37 @@ sender and wakes the loop. There is no timer-based retry.
   up to 256 UTF-8 bytes qualify. A slot lookup checks the full text, font,
   weight and width. A collision causes a miss. Device scale belongs to
   glyph rasterization. Installing another font catalogue replaces the table.
+* A layout miss can reuse up to eight recent sets of font metrics by
+  resolved family name, height, weight and style. The painter also enables
+  [word reuse](../../crates/console-core-text-layout/src/words.rs)
+  within the drawing thread's font catalogue. It stores up to 128 complete
+  shaping runs of at most 32 UTF-8 bytes and 32 glyphs each. Both caches
+  skip family names longer than 128 bytes. Rich spans and custom font
+  features bypass word reuse. Each lookup checks the full text, attributes
+  and direction. Cluster offsets are relative to the word so the same word
+  can appear at different byte offsets. Line breaking still uses the
+  actual width. Changing the catalogue discards both caches.
 * [Pointer feedback](../../crates/console-panel-user-interface/src/surface/feedback.rs)
-  needs a retained background with a valid marker boundary. Update the union
-  of old and new damage. Fall back to a full paint when the device geometry,
+  needs a retained background with a valid marker boundary. Submit the old
+  and new rectangles in one paint. The retained surface validates both
+  before painting, merges aligned touching bands and keeps distant
+  rectangles separate through spare repair and Wayland damage reporting.
+  Repairs spanning three independent rectangles use their bounding box.
+  Fall back to a full paint when the device geometry,
   clip, or retained storage cannot support that update. A palette change
   always upgrades marker work to a scene rebuild.
+* The [compositor](../../crates/console-compositor-wayland-service/src/desktop/scene_damage.rs)
+  uses the same [pixel regions](../../crates/console-core-geometry-rectangle/src/regions.rs)
+  as the client. A matching shared-memory frame can refresh two bands with
+  two positioned reads. Narrower regions read just the affected spans on
+  each row. A short read discards the incomplete frame. A new size or
+  format requires a full read.
+  The compositor projects each band independently when it has the previous
+  revision at the same placement with no crop or transform. Each output
+  builds one display list for revision tracking and replays it for both
+  clips. Nested presentation reports both rectangles to its host. KMS
+  tracks missed changes separately for each scanout buffer. A stationary
+  cursor in the gap retains its saved background.
 
 ## Lessons from other renderers
 

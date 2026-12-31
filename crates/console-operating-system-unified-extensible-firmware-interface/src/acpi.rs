@@ -38,7 +38,11 @@ pub(super) fn input_output_virtualization_table()
   |root: &mut Root| root.find(b"IVRS")
 }
 
-#[cfg(any(feature = "native-ipc-benchmark", feature = "installed-generation"))]
+#[cfg(any(
+  feature = "native-ipc-benchmark",
+  feature = "native-interaction-benchmark",
+  feature = "installed-generation"
+))]
 #[must_use = "run against the firmware ACPI root"]
 pub(super) fn high_precision_event_timer_address() -> impl Effect<Option<u64>, Error, Root> {
   |root: &mut Root| {
@@ -58,7 +62,11 @@ pub(super) fn high_precision_event_timer_address() -> impl Effect<Option<u64>, E
   }
 }
 
-#[cfg(any(feature = "native-ipc-benchmark", feature = "installed-generation"))]
+#[cfg(any(
+  feature = "native-ipc-benchmark",
+  feature = "native-interaction-benchmark",
+  feature = "installed-generation"
+))]
 fn checked_timer_address(space: u8, address: u64) -> Result<Option<u64>, Error> {
   match (space, address, address.is_multiple_of(4096)) {
     (0, 1.., true) => Ok(Some(address)),

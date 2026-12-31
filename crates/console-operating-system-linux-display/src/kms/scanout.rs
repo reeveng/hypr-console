@@ -3,6 +3,7 @@
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply};
 use console_core_iteration::reject::*;
 mod hdr;
+mod pointer;
 mod signal;
 pub use signal::{AdaptiveSync, DynamicRange, Signal};
 
@@ -121,6 +122,7 @@ pub struct Scanout {
   previous: Vec<Previous>,
   outputs: Vec<Head>,
   head_by_controller: HashMap<crtc::Handle, u64>,
+  pointer: pointer::Pointer,
   flips: Presentations,
   clock: PresentationClock,
 }
@@ -217,6 +219,7 @@ impl Scanout {
       previous: Vec::new(),
       outputs: Vec::new(),
       head_by_controller: HashMap::new(),
+      pointer: pointer::Pointer::default(),
       flips: Presentations::default(),
       clock,
     };
@@ -604,6 +607,7 @@ impl Scanout {
       Progress::Waiting => return Err(io::Error::from(io::ErrorKind::WouldBlock)),
     }
 
+    self.pointer.hide(&self.card)?;
     let mut changes = Vec::new();
 
     for head in self.outputs.iter_mut().reject(|head| head.power == power) {
@@ -926,6 +930,10 @@ impl Drop for Scanout {
       Err(fault) => {
         console_core_logging::debug!("could not finish the pending DRM page flips: {fault}")
       }
+    }
+
+    if let Err(fault) = self.pointer.hide(&self.card) {
+      console_core_logging::debug!("could not disable pointer plane: {fault}");
     }
 
     for head in &mut self.outputs {
@@ -1340,6 +1348,15 @@ impl Frame {
       DynamicRange::Sdr => (DrmFourcc::Xrgb8888, 24),
       DynamicRange::Hdr10 => (DrmFourcc::Xrgb2101010, 30),
     };
+    Self::open_pixels(card, size, format, depth)
+  }
+
+  fn open_pixels(
+    card: &Card,
+    size: Size<u32>,
+    format: DrmFourcc,
+    depth: u32,
+  ) -> io::Result<Self> {
     let buffer = card.create_dumb_buffer((size.width, size.height), format, 32)?;
     let registered = card.add_framebuffer(&buffer, depth, 32);
     let framebuffer = match registered {

@@ -18,7 +18,7 @@ use console_core_effect::LiveClock;
 use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
-use console_core_time::MonotonicClock;
+use console_core_time::{Duration, MonotonicClock};
 use console_draw_painting::text::{FontCatalogue, LocalFontEnvironment};
 use console_draw_surface::{LocalSurfaces, SurfaceProvider};
 use console_events_client::ipc::{self, LocalEvents, Watch};
@@ -124,7 +124,11 @@ pub(super) trait Services: WorkerServices {
 
   fn bar_ready(&mut self) -> io::Result<()>;
 
-  fn request_panel(&mut self, panel: Panel) -> io::Result<Option<UnixStream>>;
+  fn request_panel(
+    &mut self,
+    panel: Panel,
+    received: Option<Duration>,
+  ) -> io::Result<Option<UnixStream>>;
 
   fn command(&mut self, program: InternalProgram) -> Result<Command, Never>;
 
@@ -307,7 +311,11 @@ impl Services for LocalHost {
     handoff::LocalHandoff::run(handoff::bar_ready())
   }
 
-  fn request_panel(&mut self, panel: Panel) -> io::Result<Option<UnixStream>> {
+  fn request_panel(
+    &mut self,
+    panel: Panel,
+    received: Option<Duration>,
+  ) -> io::Result<Option<UnixStream>> {
     let Ok((program, arguments)) = panel.invocation();
 
     match panel {
@@ -328,7 +336,12 @@ impl Services for LocalHost {
         let Ok(route) = handoff::resident_panel(name, &arguments);
         let who = route.ok_or(io::ErrorKind::Unsupported)?;
 
-        handoff::LocalHandoff::run(handoff::request_resident((who, bar), &arguments)).map(Some)
+        handoff::LocalHandoff::run(handoff::request_resident_at(
+          (who, bar),
+          &arguments,
+          received,
+        ))
+        .map(Some)
       }
     }
   }

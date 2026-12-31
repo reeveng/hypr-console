@@ -47,3 +47,28 @@ pub(super) fn dispatch<Provider: Desktop>(
     session.deliver(turn)
   }
 }
+
+/// Idle turns already visit Worker. After four consecutive interactive frames
+/// with local work, lend one short APIC slice after publishing the fourth.
+#[derive(Default)]
+pub(super) enum Progress {
+  #[default]
+  Fresh,
+  First,
+  Second,
+  Third,
+}
+
+impl Progress {
+  pub(super) fn after_frame(&mut self, local_work: Option<()>) -> Result<Option<()>, Never> {
+    let (next, slice) = match (&*self, local_work) {
+      (_, None) => (Self::Fresh, None),
+      (Self::Fresh, Some(())) => (Self::First, None),
+      (Self::First, Some(())) => (Self::Second, None),
+      (Self::Second, Some(())) => (Self::Third, None),
+      (Self::Third, Some(())) => (Self::Fresh, Some(())),
+    };
+    *self = next;
+    Ok(slice)
+  }
+}

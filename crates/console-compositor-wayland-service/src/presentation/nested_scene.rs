@@ -1,14 +1,14 @@
 //! Reuse an upright scene and repaint the area affected by a change.
 
-use super::cursor_background::{CursorBackground, cursor_area};
-use super::{FrameLayout, INVALID_SCANOUT, PIXEL_BYTES, paint_cursor, paint_scene_clipped};
+use super::cursor_background::{CursorBackground, CursorUpdate, cursor_area};
+use super::{FrameLayout, INVALID_SCANOUT, PIXEL_BYTES, paint_cursor, paint_list_clipped};
 use crate::desktop::{Desktop, Paint, SceneDamage, SceneRevision};
 use console_compositor_core::output::OutputGeometry;
 use console_core_computer_concepts::Equality;
-use console_core_geometry::{Bounds, Rectangle, Size};
+use console_core_geometry::{PixelRegions, Rectangle, Size};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_operating_system::wayland::surface::retained::{Area, Retained};
+use console_operating_system::wayland::surface::retained::Retained;
 use console_operating_system::wayland::surface::standing::{AnimationFrame, OpaqueUpload};
 use console_operating_system::wayland::surface::{Surface, SurfaceError, Visible};
 use console_operating_system::wayland::{Effect, scale::Scale};
@@ -29,16 +29,11 @@ struct Rendered {
 enum Repair {
   Full,
   Pictures {
-    bounds: Bounds<u32>,
-    cursor: CursorRepair,
+    bounds: PixelRegions,
+    cursor: CursorUpdate,
   },
-  Cursor(Bounds<u32>),
+  Cursor(PixelRegions),
   None,
-}
-
-enum CursorRepair {
-  Repaint,
-  Preserve,
 }
 
 impl Default for Scene {
@@ -177,7 +172,8 @@ impl Scene {
   ) -> io::Result<()> {
     let Ok(display) = desktop.primary_display();
     let Ok(cursor) = desktop.cursor_image_on(display);
-    let Ok(revision) = desktop.scene_revision(display, cursor);
+    let Ok(list) = desktop.display_list(display, super::Audience::Display);
+    let Ok(revision) = desktop.scene_revision(&list, cursor);
     let previous = self
       .drawn
       .as_ref()
@@ -203,7 +199,7 @@ impl Scene {
       Repair::Full => {
         self.background.reserve(area)?;
         retained.repaint_with(extent, &mut self.background, |pixels, background| {
-          let Ok(()) = paint_scene_clipped(desktop, display, pixels, layout, None);
+          let Ok(()) = paint_list_clipped(&list, pixels, layout, None);
           let Ok(()) = background.save(pixels, layout, area);
 
           paint_cursor(pixels, layout, logical, cursor)
@@ -214,28 +210,30 @@ impl Scene {
         cursor: cursor_repair,
       } => {
         match cursor_repair {
-          CursorRepair::Repaint => self.background.reserve(area)?,
-          CursorRepair::Preserve => {}
+          CursorUpdate::Repaint => self.background.reserve(area)?,
+          CursorUpdate::Preserve => {}
         }
 
-        let Ok(region) = damage_area(bounds);
-        retained.paint_with(region, &mut self.background, |pixels, background| {
-          let Ok(()) = paint_scene_clipped(desktop, display, pixels, layout, Some(bounds));
+        retained.paint_with(bounds, &mut self.background, |pixels, background| {
+          let Ok(parts) = bounds.parts();
+
+          for &clip in parts {
+            let Ok(()) = paint_list_clipped(&list, pixels, layout, Some(clip));
+          }
 
           match cursor_repair {
-            CursorRepair::Repaint => {
+            CursorUpdate::Repaint => {
               let Ok(()) = background.save(pixels, layout, area);
 
               paint_cursor(pixels, layout, logical, cursor)
             }
-            CursorRepair::Preserve => Ok(()),
+            CursorUpdate::Preserve => Ok(()),
           }
         })?;
       }
       Repair::Cursor(bounds) => {
         self.background.reserve(area)?;
-        let Ok(region) = damage_area(bounds);
-        retained.paint_with(region, &mut self.background, |pixels, background| {
+        retained.paint_with(bounds, &mut self.background, |pixels, background| {
           let Ok(()) = background.restore(pixels, layout);
           let Ok(()) = background.save(pixels, layout, area);
 
@@ -294,55 +292,43 @@ impl Repair {
       SceneDamage::Full => return Ok(Self::Full),
       SceneDamage::Partial { pictures, cursor } => (pictures, cursor),
     };
-    let changed_cursor = before
-      .into_iter()
-      .chain(after)
-      .map(|area| {
-        let Ok(bounds) = area.bounds();
+    let Ok(changed_cursor) = PixelRegions::collect(before.into_iter().chain(after).map(|area| {
+      let Ok(bounds) = area.bounds();
+      bounds
+    }));
 
-        bounds
-      })
-      .reduce(|earlier, next| {
-        let Ok(combined) = earlier.union(next);
-
-        combined
-      });
-
-    Ok(match (scene_damage, cursor_change, changed_cursor) {
-      (None, Equality::Unequal, Some(cursor)) => Self::Cursor(cursor),
-      (None, _, _) => Self::None,
-      (Some(bounds), _, None) => Self::Pictures {
+    match (scene_damage, changed_cursor) {
+      (None, None) => Ok(Self::None),
+      (None, Some(cursor)) => Ok(match cursor_change {
+        Equality::Equal => Self::None,
+        Equality::Unequal => Self::Cursor(cursor),
+      }),
+      (Some(bounds), None) => Ok(Self::Pictures {
         bounds,
-        cursor: CursorRepair::Preserve,
-      },
-      (Some(pictures), movement, Some(cursor)) => {
-        let Ok(overlap) = pictures.intersect(cursor);
-        let Ok(size) = overlap.size();
+        cursor: CursorUpdate::Preserve,
+      }),
+      (Some(pictures), Some(cursor)) => Self::pictures(pictures, cursor_change, cursor),
+    }
+  }
 
-        match (movement, size) {
-          (Equality::Equal, Size { width: 0, .. } | Size { height: 0, .. }) => Self::Pictures {
-            bounds: pictures,
-            cursor: CursorRepair::Preserve,
-          },
-          (Equality::Unequal, _) | (Equality::Equal, _) => {
-            let Ok(bounds) = pictures.union(cursor);
+  fn pictures(
+    pictures: PixelRegions,
+    movement: Equality,
+    cursor: PixelRegions,
+  ) -> Result<Self, Never> {
+    let Ok(repair) = match (movement, cursor) {
+      (Equality::Equal, PixelRegions::One(area)) => CursorUpdate::stationary(pictures, area),
+      (Equality::Unequal, PixelRegions::One(_))
+      | (Equality::Equal | Equality::Unequal, PixelRegions::Pair(_)) => Ok(CursorUpdate::Repaint),
+    };
+    let Ok(bounds) = match repair {
+      CursorUpdate::Preserve => Ok(pictures),
+      CursorUpdate::Repaint => pictures.union(cursor),
+    };
 
-            Self::Pictures {
-              bounds,
-              cursor: CursorRepair::Repaint,
-            }
-          }
-        }
-      }
+    Ok(Self::Pictures {
+      bounds,
+      cursor: repair,
     })
   }
-}
-
-fn damage_area(bounds: Bounds<u32>) -> Result<Area, Never> {
-  Ok(Area {
-    left: bounds.x0,
-    top: bounds.y0,
-    right: bounds.x1,
-    bottom: bounds.y1,
-  })
 }

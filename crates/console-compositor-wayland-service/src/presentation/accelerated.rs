@@ -1,8 +1,8 @@
 //! Translate portable compositor drawing commands into the Linux Vulkan renderer.
 
-use super::{FrameLayout, Projection, paint_scene_clipped};
+use super::{FrameLayout, Projection, paint_list_clipped};
 use crate::buffers::{Frame, PixelFormat};
-use crate::desktop::{Desktop, output::Display};
+use crate::desktop::DisplayList;
 use crate::graphics_buffers::{Format, Importer, Layout, Pixels};
 use console_compositor_core::rendering::{Draw, Image, Renderer, Target};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
@@ -105,18 +105,17 @@ impl Accelerated {
 
   pub(crate) fn paint(
     &mut self,
-    desktop: &Desktop,
-    display: Display,
+    list: &DisplayList<'_>,
     bytes: &mut [u8],
     layout: FrameLayout,
     clip: Option<Bounds<u32>>,
   ) -> Result<(), Never> {
     let target = Target {
-      logical: display.geometry.logical,
+      logical: list.display.geometry.logical,
       pixels: layout.extent,
       clip,
     };
-    let Ok(mut commands) = desktop.render_commands(display);
+    let Ok(mut commands) = list.commands();
     let mut surface = Surface {
       renderer: self,
       bytes,
@@ -124,12 +123,12 @@ impl Accelerated {
     };
 
     match surface.render(target, &mut commands) {
-      Ok(()) => super::apply_gains_to_damage(bytes, layout, clip, desktop.gains),
+      Ok(()) => super::apply_gains_to_damage(bytes, layout, clip, list.gains),
       Err(fault) => {
         console_core_logging::debug!(
           "compositor: Vulkan composition fell back for this frame: {fault}"
         );
-        paint_scene_clipped(desktop, display, bytes, layout, clip)
+        paint_list_clipped(list, bytes, layout, clip)
       }
     }
   }

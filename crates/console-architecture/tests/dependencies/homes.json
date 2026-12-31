@@ -103,6 +103,7 @@
   ["console-core-highlight", "Move the active selection"],
   ["console-core-initialization-files", "Read and write INI settings"],
   ["console-core-integer-sets", "Represent ordered integer sets"],
+  ["console-core-interaction-measurements", "Measure software response stages and replay list interactions"],
   ["console-core-internal-programs", "Identify and invoke Console programs"],
   ["console-core-international-color-consortium-profiles", "Interpret color profiles"],
   ["console-core-interprocess-communication", "Frame local process messages"],

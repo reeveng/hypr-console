@@ -42,6 +42,13 @@ impl RunnableSlots {
     Ok(Self(self.0 | 1_u64.wrapping_shl(slot.0)))
   }
 
+  pub fn ready(self, slot: RunSlot) -> Result<Option<RunSlot>, Never> {
+    Ok(match self.0 & 1_u64.wrapping_shl(slot.0) {
+      0 => None,
+      1.. => Some(slot),
+    })
+  }
+
   pub fn park(self, slot: RunSlot) -> Result<Self, Never> {
     Ok(Self(self.0 & !1_u64.wrapping_shl(slot.0)))
   }

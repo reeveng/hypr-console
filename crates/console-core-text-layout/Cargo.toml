@@ -10,6 +10,7 @@ repository = "https://github.com/pop-os/cosmic-text"
 rust-version.workspace = true
 
 [dependencies]
+console-core-schema.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true

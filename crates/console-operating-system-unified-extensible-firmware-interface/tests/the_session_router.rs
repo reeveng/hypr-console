@@ -98,3 +98,18 @@ fn the_focused_application_receives_unclaimed_input_once() {
     }]
   ));
 }
+
+#[test]
+fn continuous_input_preserves_local_progress_and_revocation_resets_the_budget() {
+  let mut progress = routing::Progress::default();
+  for _ in 0..3 {
+    assert_eq!(progress.after_frame(Some(())), Ok(None));
+  }
+  assert_eq!(progress.after_frame(None), Ok(None));
+  for _ in 0..2 {
+    for _ in 0..3 {
+      assert_eq!(progress.after_frame(Some(())), Ok(None));
+    }
+    assert_eq!(progress.after_frame(Some(())), Ok(Some(())));
+  }
+}

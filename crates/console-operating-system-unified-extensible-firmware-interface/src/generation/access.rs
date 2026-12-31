@@ -141,6 +141,33 @@ impl<S: SessionFiles> Session<'_, S> {
     }
   }
 
+  pub(super) fn after_presentation(
+    &mut self,
+    action: Action,
+    interactive: Option<()>,
+  ) -> Result<Action, Never> {
+    let Ok(state) = self.runtime.configuration.seat().state();
+    let local = match (&action, interactive, state, &self.access.timer) {
+      (Action::Continue, Some(()), State::Public | State::Active(_), None) => {
+        let Ok(pending) = self.workspace.pending();
+        let Ok(remote) = crate::background::remote(pending);
+        match remote {
+          Some(()) => None,
+          None => pending,
+        }
+      }
+      _ => None,
+    };
+    let Ok(slice) = self.progress_budget.after_frame(local);
+    match slice {
+      None => Ok(action),
+      Some(()) => {
+        let Ok(result) = self.dispatch_worker();
+        Ok(result.unwrap_or(action))
+      }
+    }
+  }
+
   fn idle_turn(&mut self) -> Result<Option<Action>, Never> {
     let Ok(()) = self.player.tick();
     let Ok(pending) = self.workspace.pending();

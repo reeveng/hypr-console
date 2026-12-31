@@ -223,6 +223,7 @@ console-panel-user-interface = { path = "crates/console-panel-user-interface" }
 console-panel-service = { path = "crates/console-panel-service" }
 console-core-quick-response-codes = { path = "crates/console-core-quick-response-codes" }
 console-core-places = { path = "crates/console-core-places" }
+console-core-interaction-measurements = { path = "crates/console-core-interaction-measurements" }
 console-core-time = { path = "crates/console-core-time" }
 console-core-networking = { path = "crates/console-core-networking" }
 console-program-contract = { path = "crates/console-program-contract" }

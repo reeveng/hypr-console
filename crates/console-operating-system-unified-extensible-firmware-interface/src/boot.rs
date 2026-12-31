@@ -300,29 +300,67 @@ fn start_fixture(
     cfg!(feature = "native-hibernation"),
     cfg!(feature = "native-session"),
     cfg!(feature = "virtio-block-recovery"),
+    cfg!(feature = "native-interaction-benchmark"),
   ) {
     #[cfg(all(feature = "native-network", feature = "native-session"))]
-    (true, false, true, _) => native_session(
+    (true, false, true, _, _) => native_session(
       serial,
       reserved,
       trap_stack,
       userspace::scheduled::session::Services::LOCAL_ECHO,
     ),
     #[cfg(feature = "native-network")]
-    (true, _, _, _) => network(serial),
+    (true, _, _, _, _) => network(serial),
     #[cfg(feature = "native-hibernation")]
-    (false, true, _, _) => hibernation(serial, reserved, trap_stack),
+    (false, true, _, _, _) => hibernation(serial, reserved, trap_stack),
     #[cfg(feature = "native-session")]
-    (false, false, true, _) => native_session(
+    (false, false, true, _, _) => native_session(
       serial,
       reserved,
       trap_stack,
       userspace::scheduled::session::Services::OFFLINE,
     ),
     #[cfg(feature = "virtio-block-recovery")]
-    (false, false, false, true) => storage_recovery(serial),
+    (false, false, false, true, _) => storage_recovery(serial),
+    #[cfg(feature = "native-interaction-benchmark")]
+    (false, false, false, false, true) => match interaction_benchmark(serial, acpi_root) {
+      Ok(()) => exit(SUCCESS),
+      Err(error) => stop(format_args!("interaction benchmark failed: {error:?}")),
+    },
     _ => run_checks(serial, reserved, trap_stack, acpi_root),
   }
+}
+
+#[cfg(feature = "native-interaction-benchmark")]
+fn interaction_benchmark(
+  serial: &Serial,
+  root: Option<acpi::Root>,
+) -> Result<(), crate::interaction::Failure> {
+  use crate::high_precision_timer::{Clock, Counter};
+  use crate::interaction::{Failure, Mode, benchmark};
+  use console_core_time::Duration;
+
+  let mut tables = root.ok_or(Failure::Clock)?;
+  let clock = Clock::start()
+    .run(&mut tables)
+    .map_err(|_| Failure::Clock)?;
+
+  for mode in Mode::BOTH {
+    let mut counter = clock.counter;
+    let rows = benchmark(mode, move || {
+      let Ok(ticks) = Counter::sample().run(&mut counter);
+      counter
+        .elapsed_ns(ticks)
+        .map(Duration::from_nanos)
+        .map_err(|_| Failure::Clock)
+    })?;
+
+    for row in rows {
+      let Ok(()) = say(serial, format_args!("offscreen[{mode:?}] {row}"));
+    }
+  }
+
+  Ok(())
 }
 
 fn run_checks(

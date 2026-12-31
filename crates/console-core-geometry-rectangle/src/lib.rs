@@ -26,6 +26,8 @@
 use console_core_arithmetic::WithinLimits;
 use console_core_arithmetic::WithinLimitsAdd;
 mod insets;
+mod regions;
+pub use regions::PixelRegions;
 
 pub use insets::Insets;
 

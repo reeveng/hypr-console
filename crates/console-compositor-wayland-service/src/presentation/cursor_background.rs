@@ -6,12 +6,35 @@ use super::{
 use crate::desktop::CursorImage;
 use console_compositor_core::output::OutputGeometry;
 use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_geometry::{Rectangle, Size};
+use console_core_geometry::{Bounds, PixelRegions, Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_pixel_buffers::{RowLayout, RowLayoutError};
 use std::cmp::Ordering;
 use std::io;
+
+pub(super) enum CursorUpdate {
+  Repaint,
+  Preserve,
+}
+
+impl CursorUpdate {
+  pub(super) fn stationary(pictures: PixelRegions, cursor: Bounds<u32>) -> Result<Self, Never> {
+    let Ok(parts) = pictures.parts();
+
+    for &area in parts {
+      let Ok(overlap) = cursor.intersect(area);
+      let Ok(size) = overlap.size();
+
+      match (size.width, size.height) {
+        (0, _) | (_, 0) => {}
+        (1.., 1..) => return Ok(Self::Repaint),
+      }
+    }
+
+    Ok(Self::Preserve)
+  }
+}
 
 #[derive(Default)]
 pub(super) struct CursorBackground {

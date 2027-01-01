@@ -1,6 +1,6 @@
 //! What was open, written down, and put back.
 //!
-//! Two files per session, because they answer two different questions. `exec.conf`
+//! Portable settings live in os.json. Two additional files stay local. `exec.conf`
 //! is the list of commands that start the programs again, one line each, with the
 //! rules the window wants in front of it. `clients.json` is what each window was
 //! like once it was there -- which workspace, where, how big, floating or pinned
@@ -131,6 +131,7 @@ use crate::{LocalName, Unresumed};
 
 mod restoration;
 mod setup;
+pub use setup::configuration;
 mod tiling;
 
 use restoration::{Observed, Restoration, Targets};
@@ -641,6 +642,7 @@ fn recorded_checkpoint(
 
 fn checkpoint(
   at: &Path,
+  really: Really,
   duplicates: Duplicates,
   services: &mut impl SnapshotServices,
   writes: &mut WindowWrites,
@@ -653,7 +655,17 @@ fn checkpoint(
 
   match shutdown {
     ShutdownStatus::Ending => Ok(CheckpointOutcome::Ending),
-    ShutdownStatus::Available => Sessions::write_windows(at, duplicates, services, writes),
+    ShutdownStatus::Available => {
+      let outcome = Sessions::write_windows(at, duplicates, services, writes)?;
+      match really {
+        Really::Simulated => {}
+        Really::Truly => match setup::refresh(at, services) {
+          Ok(()) => {}
+          Err(fault) => console_core_logging::warn!("saving OS configuration: {fault}"),
+        },
+      }
+      Ok(outcome)
+    }
   }
 }
 
@@ -1807,7 +1819,10 @@ impl Sessions {
     move |services: &mut Dependency| {
       let at = under(&self.at, name)?;
       let _coordination = Coordination::lock().run(services.coordination())?;
-      Self::save_setup(&at, services)?;
+      match self.really {
+        Really::Truly => Self::save_setup(&at, services)?,
+        Really::Simulated => return Ok(()),
+      }
       Self::save_windows(&at, self.duplicates, services)
     }
   }
@@ -2049,6 +2064,7 @@ impl Sessions {
     services: &mut impl WatchServices,
   ) -> Result<(), Unresumed> {
     let at = under(&self.at, name)?;
+    let Ok(_listener) = sleep_listener(&at, self.really, recall);
     let Ok(subscriber) = services.subscribe();
     let Ok(patience) = Schedule::asking_every(interval, TICK);
     let Ok(started) = services.now();
@@ -2105,7 +2121,7 @@ impl Sessions {
     let Ok(reason) = changes.checkpoint_reason(waited);
     let Ok(before) = provider.now();
     let mut writes = WindowWrites::default();
-    let saved = checkpoint(rule.at, self.duplicates, provider, &mut writes);
+    let saved = checkpoint(rule.at, self.really, self.duplicates, provider, &mut writes);
     let Ok(finished) = provider.now();
     let Ok(cpu_after) = provider.checkpoint_cpu_time();
     let cpu = cpu_before
@@ -2128,6 +2144,7 @@ impl Sessions {
       content,
     });
     let _outcome = saved?;
+    let Ok(()) = observed.watcher.invalidate_snapshot();
     let Ok(now) = provider.now();
     observed.saved_when = now;
     observed.previous = signature;
@@ -2213,6 +2230,49 @@ impl Sessions {
         .map_err(|fault| Unresumed::File(FileFailure::Removing(at, fault)))
     }
   }
+}
+
+#[doc = "On sleep use the last settled display layout. Outputs may already be powered off."]
+fn sleep_listener(
+  at: &Path,
+  really: Really,
+  mode: setup::RecallMode,
+) -> Result<Option<console_operating_system::recovery::Listener>, Never> {
+  use console_operating_system::recovery::{Listener, Outcome, Reason};
+  match (really, mode) {
+    (Really::Truly, setup::RecallMode::Recall) => {}
+    (Really::Simulated, _) | (Really::Truly, setup::RecallMode::Remember) => return Ok(None),
+  }
+  let session = at.to_owned();
+  let listener = Listener::start(move |request| {
+    let outcome = match request.reason {
+      Reason::Pause | Reason::Sleep | Reason::Hibernate => {
+        let Ok(now) = SystemMonotonicClock.now();
+        match now.cmp(&request.deadline) {
+          Ordering::Greater | Ordering::Equal => Outcome::AtRisk,
+          Ordering::Less => match setup::refresh(&session, &mut LocalWatch::default()) {
+            Ok(()) => Outcome::Current,
+            Err(fault) => {
+              console_core_logging::warn!("OS settings before sleep: {fault}");
+              Outcome::AtRisk
+            }
+          },
+        }
+      }
+      Reason::Checkpoint | Reason::Logout | Reason::Reboot | Reason::Poweroff => Outcome::Current,
+    };
+    match request.reply(outcome) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("acknowledging session save: {fault}"),
+    }
+  });
+  Ok(match listener {
+    Ok(listener) => Some(listener),
+    Err(fault) => {
+      console_core_logging::warn!("registering session saver: {fault}");
+      None
+    }
+  })
 }
 
 #[cfg(test)]

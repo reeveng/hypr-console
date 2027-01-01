@@ -37,19 +37,13 @@ const USAGE: &str =
 
 use console_compositor::session::switching::{Check, Reply, Strategy, SwitchRequest, Switching};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Backend {
-  Hyprland,
-  Console,
-}
+use console_resume::session::configuration::Backend;
 
-impl From<Backend> for Strategy {
-  fn from(backend: Backend) -> Self {
-    match backend {
-      Backend::Hyprland => Self::QueryProtection,
-      Backend::Console => Self::GuardedStop,
-    }
-  }
+fn strategy(backend: Backend) -> Result<Strategy, Never> {
+  Ok(match backend {
+    Backend::Hyprland => Strategy::QueryProtection,
+    Backend::Console => Strategy::GuardedStop,
+  })
 }
 
 struct Login<'options> {
@@ -64,6 +58,14 @@ impl<'options> Login<'options> {
     let (config, requested_card, initial) = parsed?;
 
     absolute_login(config, requested_card, initial)
+  }
+
+  fn selected(&self, saved: Option<Backend>) -> Result<Backend, Never> {
+    Ok(match (self.card, self.initial, saved) {
+      (None, _, _) => Backend::Hyprland,
+      (Some(_), Backend::Console, _) => Backend::Console,
+      (Some(_), Backend::Hyprland, remembered) => remembered.unwrap_or(Backend::Hyprland),
+    })
   }
 
   fn command(&self, backend: Backend) -> Result<Command, Failure> {
@@ -349,6 +351,8 @@ fn held_boot(login: &Login<'_>, root: &Path) -> Result<(), Failure> {
 
   let () = locked?;
 
+  let Ok(saved) = super::portable::remembered();
+  let Ok(initial) = login.selected(saved);
   let worn = wear_and_pack();
 
   let () = worn?;
@@ -359,7 +363,7 @@ fn held_boot(login: &Login<'_>, root: &Path) -> Result<(), Failure> {
     runtime: root,
     stop: stop.as_fd(),
   };
-  let result = boot(login.initial).run(&mut desktop);
+  let result = boot(initial).run(&mut desktop);
   let cleared = manager(&["unset-environment", switching_compositor::SOCKET]);
 
   result.and(cleared)
@@ -403,15 +407,16 @@ enum Launch {
   RecoverAfterFailure(io::Error),
 }
 
-impl Backend {
-  fn after(self, ended: SessionEnd) -> Result<SingleTransition<Session, Launch>, Never> {
-    match (self, ended) {
-      (Self::Hyprland, SessionEnd::Switch) => Session::launch(Launch::Start(Self::Console)),
-      (Self::Console, SessionEnd::Switch) => Session::launch(Launch::Start(Self::Hyprland)),
-      (_, SessionEnd::Logout) => Session::finish(Ok(())),
-      (current, SessionEnd::Exited { status, activation }) => exited(current, status, activation),
-      (current, SessionEnd::Unavailable(fault)) => unavailable(current, fault),
-    }
+fn after(
+  backend: Backend,
+  ended: SessionEnd,
+) -> Result<SingleTransition<Session, Launch>, Never> {
+  match (backend, ended) {
+    (Backend::Hyprland, SessionEnd::Switch) => Session::launch(Launch::Start(Backend::Console)),
+    (Backend::Console, SessionEnd::Switch) => Session::launch(Launch::Start(Backend::Hyprland)),
+    (_, SessionEnd::Logout) => Session::finish(Ok(())),
+    (current, SessionEnd::Exited { status, activation }) => exited(current, status, activation),
+    (current, SessionEnd::Unavailable(fault)) => unavailable(current, fault),
   }
 }
 
@@ -518,7 +523,7 @@ impl SingleEffectMachine for Session {
   fn handle(state: Self, ended: SessionEnd) -> Result<SingleTransition<Self, Launch>, Never> {
     match state {
       Self::Finished(result) => Self::finish(result),
-      Self::Active(backend) => backend.after(ended),
+      Self::Active(backend) => after(backend, ended),
     }
   }
 }
@@ -794,7 +799,7 @@ impl SwitchServices for &Switch {
 #[must_use]
 fn switch_answer<Host: SwitchServices>(backend: Backend) -> impl Effect<Heard, Never, Host> {
   move |services: &mut Host| {
-    let strategy = Strategy::from(backend);
+    let Ok(strategy) = strategy(backend);
     let answer = match services.accept() {
       Ok(()) => {
         SwitchRequest::<Host::Endpoint>::program(strategy, None, 3, check::<Host>).run(services)
@@ -1008,6 +1013,27 @@ mod tests {
   }
 
   #[test]
+  fn normal_login_remembers_the_backend_within_this_machines_capabilities() {
+    let mut login = Login {
+      hyprland: Path::new("/hyprland.lua"),
+      card: Some(Path::new("/dev/dri/card0")),
+      initial: Backend::Hyprland,
+    };
+    assert_eq!(login.selected(None), Ok(Backend::Hyprland));
+    assert_eq!(login.selected(Some(Backend::Console)), Ok(Backend::Console));
+    login.initial = Backend::Console;
+    assert_eq!(
+      login.selected(Some(Backend::Hyprland)),
+      Ok(Backend::Console)
+    );
+    login.card = None;
+    assert_eq!(
+      login.selected(Some(Backend::Console)),
+      Ok(Backend::Hyprland)
+    );
+  }
+
+  #[test]
   fn a_missing_card_allows_recovery_before_the_console_child_starts() -> Result<(), Failure> {
     use console_core_temporary_directories::private;
 
@@ -1055,14 +1081,20 @@ mod tests {
   fn an_active_console_failure_ends_the_login() -> Result<(), Failure> {
     let Ok(mut command) = Program::Sh.command();
     let status = wait_for_exit().run(command.args(["-c", "exit 1"]))?;
-    let Ok(starting) = Backend::Console.after(SessionEnd::Exited {
-      status,
-      activation: Activation::Starting,
-    });
-    let Ok(active) = Backend::Console.after(SessionEnd::Exited {
-      status,
-      activation: Activation::ReadyOrUnknown,
-    });
+    let Ok(starting) = after(
+      Backend::Console,
+      SessionEnd::Exited {
+        status,
+        activation: Activation::Starting,
+      },
+    );
+    let Ok(active) = after(
+      Backend::Console,
+      SessionEnd::Exited {
+        status,
+        activation: Activation::ReadyOrUnknown,
+      },
+    );
 
     assert!(matches!(starting.effect,Some(Launch::RecoverAfterExit(exited)) if exited==status));
     assert!(matches!(
@@ -1077,10 +1109,14 @@ mod tests {
   fn an_unavailable_console_falls_back_but_an_unavailable_hyprland_ends_the_login()
   -> Result<(), console_core_never::Never> {
     let unavailable = io::ErrorKind::NotFound;
-    let Ok(console) =
-      Backend::Console.after(SessionEnd::Unavailable(io::Error::from(unavailable)));
-    let Ok(hyprland) =
-      Backend::Hyprland.after(SessionEnd::Unavailable(io::Error::from(unavailable)));
+    let Ok(console) = after(
+      Backend::Console,
+      SessionEnd::Unavailable(io::Error::from(unavailable)),
+    );
+    let Ok(hyprland) = after(
+      Backend::Hyprland,
+      SessionEnd::Unavailable(io::Error::from(unavailable)),
+    );
 
     assert!(
       matches!(console.effect,Some(Launch::RecoverAfterFailure(fault)) if fault.kind()==unavailable)

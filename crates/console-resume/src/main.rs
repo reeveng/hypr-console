@@ -73,12 +73,11 @@ use console_resume::session::{
 };
 use console_resume::{SAVE_EVERY, Unresumed};
 
-const UNLESS_NAMED: &str = "default";
+use console_resume::session::configuration;
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(60);
 const ADJUSTING_FOR: Duration = Duration::from_secs(60);
 
-const WHERE: &str = "CONSOLE_RESUME_PATH";
 const OPEN_TERMINAL: &str = "open-terminal";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
@@ -340,7 +339,7 @@ fn parse_arguments(words: &[String]) -> Result<Arguments, ValidationError> {
   let name = named
     .first()
     .reject(|_| mode == Mode::Finish)
-    .map_or(UNLESS_NAMED, String::as_str);
+    .map_or(configuration::DEFAULT, String::as_str);
   let save_interval = interval(&line)?;
   let adjusting_for = seconds(&line, LOAD_TIME, ADJUSTING_FOR)?;
   let ending = ending_action(&line, mode)?;
@@ -377,19 +376,8 @@ fn where_sessions_live<Dependency: Locations>()
 }
 
 fn session_directory(locations: &mut impl Locations) -> Result<PathBuf, Unstarted> {
-  let Ok(configured) = locations.variable(WHERE);
-
-  match configured {
-    Some(said) => return Ok(PathBuf::from(said)),
-    None => {}
-  }
-
-  let Ok(ours) = console_core_places::Base::Share.ours().run(locations);
-
-  match ours {
-    Some(ours_2) => Ok(ours_2.join(console_resume::APPLICATION)),
-    None => Err(Unstarted::Storage(SessionStorage::Homeless)),
-  }
+  let Ok(folder) = configuration::directory().run(locations);
+  folder.ok_or(Unstarted::Storage(SessionStorage::Homeless))
 }
 
 fn pending_login(

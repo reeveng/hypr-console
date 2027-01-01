@@ -577,6 +577,59 @@ fn wanted_services(enabled: &BTreeSet<String>) -> Result<BTreeSet<String>, Failu
 }
 
 #[test]
+fn desktop_input_and_background_services_compete_in_separate_slices() -> Result<(), Failure> {
+  let groups: [(&str, &str, &[&str]); 3] = [
+    ("session", "400", &["input-controller", "lock"]),
+    (
+      "session",
+      "200",
+      &[
+        "input-keyboard",
+        "home",
+        "bar",
+        "panels",
+        "overview",
+        "control-center",
+      ],
+    ),
+    (
+      "background",
+      "20",
+      &[
+        "health",
+        "resource-usage",
+        "upload-errors",
+        "upload-errors-network",
+        "wallpaper-live",
+      ],
+    ),
+  ];
+
+  for (slice, weight, services) in groups {
+    for name in services {
+      let contents = read(&format!("files/etc/systemd/user/console-{name}.service"))?;
+      let Ok(properties) = Unit(&contents).directives(&[
+        "Slice",
+        "CPUWeight",
+        "CPUSchedulingPolicy",
+        "CPUAffinity",
+        "Nice",
+      ]);
+      assert_eq!(
+        properties,
+        [
+          format!("Slice={slice}.slice"),
+          format!("CPUWeight={weight}")
+        ],
+        "{name}"
+      );
+    }
+  }
+
+  Ok(())
+}
+
+#[test]
 fn rust_session_starts_and_stops_the_desktop_services() -> Result<(), Failure> {
   let held = manifest()?;
   let services = section(&held, Section::Services)?;

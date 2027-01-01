@@ -18,19 +18,83 @@ use crate::place::{FileStatus, Name, WallpaperFiles};
 
 pub(crate) const DIRECTORY: &str = "wallpaper-scenes";
 
-#[must_use = "this effect does nothing until it is run"]
+/// Each feed is a single, atomically replaced word. Weather keeps its own
+/// freshness clock even when the light or the selected scene changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, console_core_words::Words)]
+pub enum Feed {
+  #[words(file = "wallpaper-weather", variable = "CONSOLE_WALLPAPER_WEATHER")]
+  Weather,
+  #[words(file = "wallpaper-sky", variable = "CONSOLE_WALLPAPER_SKY")]
+  Sky,
+  #[words(file = "wallpaper-season", variable = "CONSOLE_WALLPAPER_SEASON")]
+  Season,
+  #[words(file = "wallpaper-moon", variable = "CONSOLE_WALLPAPER_MOON")]
+  Moon,
+}
+
+impl Feed {
+  pub const ALL: [Self; 4] = [Self::Weather, Self::Sky, Self::Season, Self::Moon];
+
+  pub fn path(self, runtime: &Path) -> Result<PathBuf, Never> {
+    let Ok(file) = self.file();
+    Ok(runtime.join(file))
+  }
+
+  fn publish(
+    self,
+    word: &str,
+    wallpapers: &mut impl WallpaperFiles,
+  ) -> Result<(), console_core_atomic_writes::Unwritten> {
+    let Ok(runtime) = application_runtime().run(wallpapers.places());
+    let directory = match runtime {
+      Some(directory) => directory,
+      None => return Ok(()),
+    };
+    let Ok(path) = self.path(&directory);
+    console_core_atomic_writes::whole_with_folders(&path, word.as_bytes()).run(wallpapers.files())
+  }
+}
+
+#[must_use = "publish only a successful weather reading"]
 pub fn publish_weather<Dependency: WallpaperFiles>(
   weather: Weather,
 ) -> impl Effect<(), console_core_atomic_writes::Unwritten, Dependency> {
   move |wallpapers: &mut Dependency| {
-    let Ok(runtime) = application_runtime().run(wallpapers.places());
-    let path = match runtime {
-      Some(directory) => directory.join("wallpaper-weather"),
-      None => return Ok(()),
-    };
     let Ok(word) = weather.word();
+    Feed::Weather.publish(word, wallpapers)
+  }
+}
 
-    console_core_atomic_writes::whole_with_folders(&path, word.as_bytes()).run(wallpapers.files())
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Light {
+  pub sky: crate::sun::Sky,
+  pub season: crate::sun::Season,
+  pub moon: crate::moon::Moon,
+}
+
+impl From<crate::choose::Outside> for Light {
+  fn from(outside: crate::choose::Outside) -> Self {
+    Self {
+      sky: outside.sky,
+      season: outside.season,
+      moon: outside.moon,
+    }
+  }
+}
+
+impl Light {
+  #[must_use = "publish the local sky without disclosing coordinates"]
+  pub fn publish<Dependency: WallpaperFiles>(
+    self,
+  ) -> impl Effect<(), console_core_atomic_writes::Unwritten, Dependency> {
+    move |wallpapers: &mut Dependency| {
+      let Ok(sky) = self.sky.word();
+      let Ok(season) = self.season.word();
+      let Ok(moon) = self.moon.word();
+      Feed::Sky.publish(sky, wallpapers)?;
+      Feed::Season.publish(season, wallpapers)?;
+      Feed::Moon.publish(moon, wallpapers)
+    }
   }
 }
 

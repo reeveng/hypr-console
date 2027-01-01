@@ -47,6 +47,7 @@ use console_weather_client::conditions::Weather;
 use crate::choose::{self, Outside, Picture, Selection, Turn, Wanted};
 use crate::covered::{self, Covered, Worth};
 use crate::rules::{self, Rules};
+use crate::scene::Light;
 
 mod forecast;
 mod scenes;
@@ -122,6 +123,13 @@ impl From<bool> for TimerMatch {
   }
 }
 
+// A lock, DPMS change or the end of a layer fade can lack a compositor event.
+// Only check visibility on this timer. Keep file and forecast work off it.
+const VISIBILITY: Timer = Timer {
+  name: "wallpaper visibility",
+  interval: Duration::from_secs(5),
+};
+
 const LOOK_TIMER: &str = "wallpaper look";
 const COMPOSITOR: Subscription = Subscription::EventGroup(EventGroup::Compositor);
 
@@ -148,6 +156,7 @@ pub struct Sky<'a> {
 struct Session {
   forecast: Forecast,
   scenes: Scenes,
+  live: Option<Covered>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +227,8 @@ message_groups! {
     },
     SceneTask<'a> {
       ChangeScene { id: JobId, action: SceneAction },
+      CheckCoverage(previous: Covered),
+      PublishLight(light: Light),
     },
   }
 }
@@ -230,6 +241,8 @@ effect_services! {
     Self::ReadWeather(_) => [],
     Self::Paint(_) | Self::Freeze(_) => [FileSystem, Display],
     Self::ChangeScene { .. } => [Process],
+    Self::CheckCoverage(_) => [Compositor],
+    Self::PublishLight(_) => [FileSystem],
   }
 }
 
@@ -274,6 +287,7 @@ impl<'a> MultiEffectMachine for Sun<'a> {
       session: Some(Session {
         forecast,
         scenes: Scenes::default(),
+        live: None,
       }),
     })
   }
@@ -285,7 +299,8 @@ impl<'a> MultiEffectMachine for Sun<'a> {
   ) -> Result<Sky<'a>, Never> {
     state.session = match (state.session.take(), event) {
       (None, _) => None,
-      (Some(session), Event::Stopping) => {
+      (Some(mut session), Event::Stopping) => {
+        let Ok(()) = session.watch(None, effects);
         let Ok(()) = stop(&mut state, effects);
         let Ok(()) = session.forecast.stop(effects);
         None
@@ -386,9 +401,29 @@ impl Session {
     timer: Timer,
     effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
   ) -> Result<(), Never> {
+    match (timer, self.live) {
+      (VISIBILITY, Some(previous)) => {
+        let Ok(check) = self.scenes.check(previous);
+        return effects.offer(Effect::Custom(check));
+      }
+      (VISIBILITY, None) => return Ok(()),
+      _ => {}
+    }
     match TimerMatch::from(state.look_timer == Some(timer)) {
       TimerMatch::Current => effects.offer(Effect::Custom(WallpaperEffect::Observe)),
       TimerMatch::Other => self.forecast.send(forecast::Request::Tick(timer), effects),
+    }
+  }
+
+  fn watch(
+    &mut self,
+    next: Option<Covered>,
+    effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
+  ) -> Result<(), Never> {
+    match (std::mem::replace(&mut self.live, next), next) {
+      (None, Some(_)) => effects.offer(Effect::Subscribe(Subscription::Timer(VISIBILITY))),
+      (Some(_), None) => effects.offer(Effect::Unsubscribe(Subscription::Timer(VISIBILITY))),
+      (None, None) | (Some(_), Some(_)) => Ok(()),
     }
   }
 
@@ -398,13 +433,28 @@ impl Session {
     mut reading: Observation,
     effects: &mut impl EffectCollector<Effect<WallpaperEffect>>,
   ) -> Result<(), Never> {
+    let selected = reading.scene.take();
+    let live = selected.as_ref().map(|_| reading.covered);
     match state.going {
       Going::KeepGoing => {
-        let Ok(()) = self.scene(SceneRequest::Select(reading.scene.take()), effects);
+        let Ok(()) = self.watch(live, effects);
+        match live {
+          Some(Covered::No) => {
+            let Ok(outside) = Outside::at(&reading.at, reading.seconds, state.weather);
+            let light = Light::from(outside);
+            let Ok(()) = effects.offer(Effect::Custom(WallpaperEffect::PublishLight(light)));
+          }
+          Some(Covered::Yes) | None => {}
+        }
+        let Ok(()) = self.scene(SceneRequest::Select(selected, reading.covered), effects);
       }
       Going::Once => {}
     }
 
+    reading.covered = match live {
+      Some(_) => Covered::Yes,
+      None => reading.covered,
+    };
     let Ok(pinned) = pinned_name(state, &reading);
     let Ok(attempt) = self.forecast.attempts();
     let Ok(next) = after_pin(state.going, attempt, pinned);

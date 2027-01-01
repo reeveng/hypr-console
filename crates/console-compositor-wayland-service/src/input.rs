@@ -7,6 +7,7 @@ use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_time::Duration;
+use console_defaults::input::CapsLock;
 use console_input_event_devices::codes::{EventType, RelativeAxisCode, SynchronizationCode};
 use console_input_event_devices::event::InputEvent;
 use console_input_event_devices::keys::KeyCode;
@@ -130,7 +131,8 @@ impl EventNode {
       let Ok(advance) = reports.advance(event, elapsed);
 
       match advance {
-        Some(report) => {
+        Some(mut report) => {
+          let Ok(()) = reports.map_caps_lock(&mut report, desktop.caps_lock);
           let Ok(()) = seat.deliver(report, elapsed, desktop);
           let Ok(()) = desktop.refresh_focus(time);
         }
@@ -173,7 +175,8 @@ impl EventNode {
 
     match self.reports.as_mut() {
       Some(reports) => {
-        let Ok(release) = reports.release();
+        let Ok(mut release) = reports.release();
+        let Ok(()) = reports.map_caps_lock(&mut release, desktop.caps_lock);
         let Ok(()) = seat.deliver(release, elapsed, desktop);
       }
       None => {}
@@ -192,6 +195,7 @@ impl AsFd for EventNode {
 #[derive(Clone, Copy)]
 pub enum Capabilities {
   Keyboard,
+  Hotkeys,
   Pointer,
   Touchpad,
   KeyboardAndPointer,
@@ -213,9 +217,23 @@ impl Capabilities {
       (false, true) => Some(Self::Pointer),
       (true, true) => Some(Self::KeyboardAndPointer),
       (false, false) => {
-        return touchpad::recognize(&device.properties, &device.keys, &device.absolute_axes);
+        let Ok(pad) =
+          touchpad::recognize(&device.properties, &device.keys, &device.absolute_axes);
+        match pad {
+          Some(pad) => Some(pad),
+          None => return Self::hotkeys(&device.keys),
+        }
       }
     })
+  }
+
+  /// ACPI Video Bus and laptop extra buttons have no typing keys. Retain
+  /// only devices with a supported control and admit only those keys.
+  fn hotkeys(keys: &[KeyCode]) -> Result<Option<Self>, Never> {
+    Ok(keys.iter().find_map(|&key| {
+      let Ok(control) = Control::hotkey(key);
+      control.map(|_| Self::Hotkeys)
+    }))
   }
 }
 
@@ -223,6 +241,29 @@ impl Capabilities {
 pub enum Control {
   Key(u16),
   Button(u16),
+}
+
+impl Control {
+  fn hotkey(key: KeyCode) -> Result<Option<Self>, Never> {
+    Ok(match key {
+      KeyCode::KEY_BRIGHTNESSUP
+      | KeyCode::KEY_BRIGHTNESSDOWN
+      | KeyCode::KEY_VOLUMEUP
+      | KeyCode::KEY_VOLUMEDOWN
+      | KeyCode::KEY_MUTE
+      | KeyCode::KEY_MICMUTE
+      | KeyCode::KEY_NEXTSONG
+      | KeyCode::KEY_PREVIOUSSONG
+      | KeyCode::KEY_PLAYPAUSE
+      | KeyCode::KEY_STOPCD
+      | KeyCode::KEY_TOUCHPAD_TOGGLE
+      | KeyCode::KEY_SWITCHVIDEOMODE
+      | KeyCode::KEY_CALC
+      | KeyCode::KEY_SELECTIVE_SCREENSHOT
+      | KeyCode::KEY_PERFORMANCE => Some(Self::Key(key.0)),
+      _ => None,
+    })
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,6 +311,7 @@ pub struct Reports {
   pad: Option<touchpad::Touchpad>,
   phase: Phase,
   held: BTreeSet<Control>,
+  caps_lock: CapsLock,
 }
 
 impl Reports {
@@ -279,13 +321,17 @@ impl Reports {
   ) -> core::result::Result<Self, console_core_never::Never> {
     let pad = match capabilities {
       Capabilities::Touchpad => Some(touchpad::Touchpad::default()),
-      Capabilities::Keyboard | Capabilities::Pointer | Capabilities::KeyboardAndPointer => None,
+      Capabilities::Keyboard
+      | Capabilities::Hotkeys
+      | Capabilities::Pointer
+      | Capabilities::KeyboardAndPointer => None,
     };
     Ok(Self {
       capabilities,
       pad,
       phase: Phase::Reading(Report::default()),
       held: BTreeSet::new(),
+      caps_lock: CapsLock::Default,
     })
   }
 
@@ -324,6 +370,30 @@ impl Reports {
 
     let Ok(()) = Self::track_changes(&mut self.held, &mut report);
     Ok(Some(report))
+  }
+
+  /// Keep the raw keys distinct on each device. The seat counts the mapped
+  /// keys across devices so releasing Caps cannot release a held Super key.
+  fn map_caps_lock(&mut self, report: &mut Report, preference: CapsLock) -> Result<(), Never> {
+    for change in &mut report.changes {
+      const CAPS: Control = Control::Key(KeyCode::KEY_CAPSLOCK.0);
+      match change.control {
+        CAPS => {}
+        Control::Button(_) | Control::Key(_) => continue,
+      }
+
+      match change.press {
+        Press::Down => self.caps_lock = preference,
+        Press::Up => {}
+      }
+
+      match self.caps_lock {
+        CapsLock::Super => change.control = Control::Key(KeyCode::KEY_LEFTMETA.0),
+        CapsLock::Default => {}
+      }
+    }
+
+    Ok(())
   }
 
   fn track_changes(held: &mut BTreeSet<Control>, report: &mut Report) -> Result<(), Never> {
@@ -409,6 +479,13 @@ impl Reports {
         KeyCode(0..=0xff | 0x160..=0x1ff),
         Capabilities::Keyboard | Capabilities::KeyboardAndPointer,
       ) => Some(Control::Key(event.code)),
+      (
+        key,
+        Capabilities::Hotkeys | Capabilities::Keyboard | Capabilities::KeyboardAndPointer,
+      ) => {
+        let Ok(control) = Control::hotkey(key);
+        control
+      }
       _ => None,
     };
 
@@ -546,6 +623,93 @@ pub fn evdev_key(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn laptop_hotkey_nodes_deliver_only_their_hardware_controls() -> Result<(), &'static str> {
+    for key in [
+      KeyCode::KEY_BRIGHTNESSDOWN,
+      KeyCode::KEY_BRIGHTNESSUP,
+      KeyCode::KEY_MICMUTE,
+      KeyCode::KEY_SWITCHVIDEOMODE,
+      KeyCode::KEY_TOUCHPAD_TOGGLE,
+      KeyCode::KEY_SELECTIVE_SCREENSHOT,
+      KeyCode::KEY_PERFORMANCE,
+    ] {
+      let Ok(supported) = Capabilities::hotkeys(&[key]);
+      let Ok(mut node) = Reports::new(supported.ok_or("missing hotkey device")?);
+      for (value, press) in [(1, Press::Down), (0, Press::Up)] {
+        for sample in [
+          KeyCode::KEY_A,
+          KeyCode::KEY_LEFTCTRL,
+          KeyCode::KEY_POWER,
+          key,
+        ] {
+          let Ok(partial) = node.advance(
+            InputEvent {
+              kind: EventType::KEY,
+              code: sample.0,
+              value,
+            },
+            Duration::ZERO,
+          );
+          assert!(partial.is_none());
+        }
+        let Ok(report) = node.advance(InputEvent::REPORT, Duration::ZERO);
+        assert_eq!(
+          report.ok_or("missing report")?.changes,
+          [Change {
+            control: Control::Key(key.0),
+            press
+          }]
+        );
+      }
+    }
+    assert!(matches!(
+      Capabilities::hotkeys(&[KeyCode::KEY_POWER, KeyCode::KEY_SLEEP]),
+      Ok(None)
+    ));
+    Ok(())
+  }
+
+  #[test]
+  fn caps_uses_the_preference_at_press_even_on_device_loss() {
+    let Ok(mut reports) = Reports::new(Capabilities::Keyboard);
+
+    for (setting, code) in [
+      (CapsLock::Super, KeyCode::KEY_LEFTMETA),
+      (CapsLock::Default, KeyCode::KEY_CAPSLOCK),
+    ] {
+      let mut down = Report::default();
+      let Ok(()) = Reports::decode(
+        InputEvent {
+          kind: EventType::KEY,
+          code: KeyCode::KEY_CAPSLOCK.0,
+          value: 1,
+        },
+        &mut down,
+        Capabilities::Keyboard,
+      );
+      let Ok(()) = Reports::track_changes(&mut reports.held, &mut down);
+      let Ok(()) = reports.map_caps_lock(&mut down, setting);
+      let Ok(mut up) = reports.release();
+      let Ok(()) = reports.map_caps_lock(&mut up, CapsLock::Default);
+      let control = Control::Key(code.0);
+      assert_eq!(
+        down.changes,
+        [Change {
+          control,
+          press: Press::Down
+        }]
+      );
+      assert_eq!(
+        up.changes,
+        [Change {
+          control,
+          press: Press::Up
+        }]
+      );
+    }
+  }
 
   #[test]
   fn a_lost_report_releases_held_keys_and_discards_partial_input() {

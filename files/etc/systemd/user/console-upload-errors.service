@@ -4,6 +4,8 @@ PartOf=console.target
 ConditionEnvironment=ORBIT_ERROR_DSN
 
 [Service]
+Slice=background.slice
+CPUWeight=20
 Type=oneshot
 ExecStart=/usr/local/bin/console-upload-errors
 TimeoutStartSec=3min

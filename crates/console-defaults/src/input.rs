@@ -477,21 +477,45 @@ impl ConfigurationSchema {
     move |files: &mut Files| {
       let Ok(user) = profile::layer(&folder.join(NAMED), files);
       let Ok(factory) = profile::layer(&folder.join(FACTORY), files);
-      let Ok(central) = Profile::from_text(&user);
-      let mut legacy = Profile::default();
-
-      let inherited = fields.iter().flat_map(|field| {
-        let Ok(chosen) = field.chosen(&central);
-        chosen.is_none().then_some(field)
-      });
-
-      for field in inherited {
-        let Ok(()) = field.read_legacy(folder, &mut legacy, files);
-      }
-
-      let Ok(starting) = Profile::from_text(&factory);
-      combined(central, &legacy, starting, fields)
+      Self::layered(folder, fields, &user, &factory, files)
     }
+  }
+
+  #[doc = "A persisted snapshot must preserve the previous values on a failed read."]
+  #[must_use]
+  pub fn snapshot<Files: Reader>(
+    &self,
+    folder: &Path,
+  ) -> impl Effect<Profile, crate::Unread, Files> {
+    move |files: &mut Files| {
+      let user = profile::text(&folder.join(NAMED), files)?;
+      let factory = profile::text(&folder.join(FACTORY), files)?;
+      let Ok(profile) = Self::layered(folder, self.fields, &user, &factory, files);
+      Ok(profile)
+    }
+  }
+
+  fn layered(
+    folder: &Path,
+    fields: &[Field],
+    user: &str,
+    factory: &str,
+    files: &mut impl Reader,
+  ) -> Result<Profile, Never> {
+    let Ok(central) = Profile::from_text(user);
+    let mut legacy = Profile::default();
+
+    let inherited = fields.iter().flat_map(|field| {
+      let Ok(chosen) = field.chosen(&central);
+      chosen.is_none().then_some(field)
+    });
+
+    for field in inherited {
+      let Ok(()) = field.read_legacy(folder, &mut legacy, files);
+    }
+
+    let Ok(starting) = Profile::from_text(factory);
+    combined(central, &legacy, starting, fields)
   }
 
   pub fn resolve(&self, layers: Layers<'_>) -> Result<Profile, Never> {

@@ -221,14 +221,18 @@ impl Panel {
     let Ok(floor) = self.floor();
     let Ok(used) = fitted::<i64, u64>(now.within_limits_subtract(floor));
     let Ok(total) = fitted::<i64, u64>(ceiling.within_limits_subtract(floor).max(1));
-    Percent::ratio_floor_or_zero(Portion { used, total })
+    let Ok(points) = Percent::ratio(Portion { used, total });
+    Ok(match points {
+      Some(points) => points,
+      None => Percent::ZERO,
+    })
   }
 
   pub fn from_points(&self, points: Percent) -> Result<i64, Never> {
     let Ok(ceiling) = self.ceiling();
     let Ok(floor) = self.floor();
     let span = ceiling.within_limits_subtract(floor).max(1);
-    let Ok(offset) = points.scale_floor(span.unsigned_abs());
+    let Ok(offset) = points.scale_nearest(span.unsigned_abs());
     let Ok(level) = fitted::<u64, i64>(offset);
     Ok(floor.within_limits_add(level))
   }
@@ -398,9 +402,24 @@ mod tests {
     );
     assert_eq!(
       panel.as_points(130),
-      Percent::clamped(49),
+      Percent::clamped(50),
       "half way up, in points of a hundred"
     );
+  }
+
+  #[test]
+  fn brightness_notifications_round_trip_each_whole_percentage() {
+    for top in [255, 65535] {
+      let Ok(panel) = panel(top);
+      for level in 0..=100 {
+        let Ok(requested) = Percent::clamped(level);
+        let Ok(raw) = panel.from_points(requested);
+        assert_eq!(panel.as_points(raw), Ok(requested));
+      }
+      let Ok(floor) = panel.floor();
+      let Ok(first) = panel.step_from(floor, Way::Up);
+      assert_eq!(panel.as_points(first), Percent::clamped(10));
+    }
   }
 
   #[test]

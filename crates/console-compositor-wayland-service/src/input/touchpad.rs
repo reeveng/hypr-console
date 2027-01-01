@@ -1,6 +1,6 @@
 //! An indirect finger contact moves the pointer relative to its first report.
-//! The kernel also publishes MT slots for these pads. Read only the single
-//! pointer axes so each displacement is applied once.
+//! Normally use the single pointer axes. During a two-finger click-drag the
+//! primary contact can be a stationary thumb, so use the moving slot instead.
 //! Start a fresh baseline when the second finger lands. Wait for all fingers
 //! to lift after scrolling because the reporting finger can change.
 
@@ -55,6 +55,10 @@ pub(super) struct Touchpad {
   contact: Option<Press>,
   tracking: Tracking,
   fingers: Option<Fingers>,
+  selected: i32,
+  /// BTN_TOOL_* reports up to five fingers. Ignore higher slot numbers and
+  /// fall back to ABS_X/Y on devices without usable slot motion.
+  slots: [Slot; 5],
 }
 
 #[derive(Default)]
@@ -62,6 +66,7 @@ enum Tracking {
   #[default]
   Idle,
   Single(Stroke),
+  Dragging(Stroke),
   Scrolling {
     previous: Point<Option<i32>>,
     axis: Option<Axis>,
@@ -69,7 +74,23 @@ enum Tracking {
   UntilLift,
 }
 
+#[derive(Default)]
+struct Slot {
+  at: Point<Option<i32>>,
+  previous: Point<Option<i32>>,
+}
+
+impl Slot {
+  fn motion(&mut self) -> Result<Point<i32>, Never> {
+    let previous = std::mem::replace(&mut self.previous, self.at);
+    let Ok(x) = delta(self.at.x, previous.x);
+    let Ok(y) = delta(self.at.y, previous.y);
+    Ok(Point { x, y })
+  }
+}
+
 enum Fingers {
+  One,
   Two,
   Other,
 }
@@ -93,6 +114,27 @@ impl Touchpad {
     match axis {
       AbsoluteAxisCode::ABS_X => self.at.x = Some(value),
       AbsoluteAxisCode::ABS_Y => self.at.y = Some(value),
+      AbsoluteAxisCode::ABS_MT_SLOT => self.selected = value,
+      AbsoluteAxisCode::ABS_MT_TRACKING_ID
+      | AbsoluteAxisCode::ABS_MT_POSITION_X
+      | AbsoluteAxisCode::ABS_MT_POSITION_Y => {
+        let selected = match u16::try_from(self.selected) {
+          Ok(selected) => selected,
+          Err(_invalid_slot) => return Ok(()),
+        };
+        let Ok(position) = console_core_number_conversion::index(selected);
+        let slot = match self.slots.get_mut(position) {
+          Some(slot) => slot,
+          None => return Ok(()),
+        };
+
+        match axis {
+          AbsoluteAxisCode::ABS_MT_TRACKING_ID => *slot = Slot::default(),
+          AbsoluteAxisCode::ABS_MT_POSITION_X => slot.at.x = Some(value),
+          AbsoluteAxisCode::ABS_MT_POSITION_Y => slot.at.y = Some(value),
+          _ => {}
+        }
+      }
       _ => {}
     }
 
@@ -104,8 +146,8 @@ impl Touchpad {
       (KeyCode::BTN_TOUCH, 1) => self.contact = Some(Press::Down),
       (KeyCode::BTN_TOUCH, 0) => self.contact = Some(Press::Up),
       (KeyCode::BTN_TOOL_DOUBLETAP, 1) => self.fingers = Some(Fingers::Two),
-      (KeyCode::BTN_TOOL_DOUBLETAP, 0)
-      | (
+      (KeyCode::BTN_TOOL_DOUBLETAP, 0) => self.fingers = Some(Fingers::One),
+      (
         KeyCode::BTN_TOOL_TRIPLETAP | KeyCode::BTN_TOOL_QUADTAP | KeyCode::BTN_TOOL_QUINTTAP,
         1,
       ) => {
@@ -131,36 +173,87 @@ impl Touchpad {
       if let Tracking::Single(stroke) = &self.tracking {
         let Ok(()) = stroke.finish_tap(now, report);
       }
-      *self = Self::default();
+      *self = Self {
+        selected: self.selected,
+        ..Self::default()
+      };
       return Ok(());
     }
 
-    match (self.fingers.take(), &self.tracking, contact) {
-      (Some(Fingers::Two), Tracking::Single(_) | Tracking::Idle, _) => {
+    let Ok(movement) = self.slot_motion();
+    let Ok(click) = left_button(held, report);
+    let fingers = self.fingers.take();
+
+    match (fingers, &self.tracking, click, contact) {
+      (Some(Fingers::Two), Tracking::Single(_) | Tracking::Idle, Press::Down, _)
+      | (None, Tracking::Scrolling { .. }, Press::Down, _) => {
+        let Ok(stop) = self.stop();
+        report.finger = stop;
+        self.tracking = Tracking::Dragging(Stroke::drag(self.at));
+        return Ok(());
+      }
+      (Some(Fingers::One), Tracking::Dragging(_), Press::Down, _) => {
+        self.tracking = Tracking::Single(Stroke::drag(self.at));
+        return Ok(());
+      }
+      (None, Tracking::Dragging(_), Press::Up, _) => self.tracking = Tracking::UntilLift,
+      (Some(Fingers::Two), Tracking::Single(_) | Tracking::Idle, Press::Up, _) => {
         self.tracking = Tracking::Scrolling {
           previous: self.at,
           axis: None,
         };
       }
-      (Some(_), _, _) => {
+      (Some(_), _, _, _) => {
         let Ok(stop) = self.stop();
         report.finger = stop;
         self.tracking = Tracking::UntilLift;
       }
-      (None, Tracking::Idle, Some(Press::Down)) => {
+      (None, Tracking::Idle, _, Some(Press::Down)) => {
         self.tracking = Tracking::Single(Stroke {
           previous: self.at,
           tap: Some(now),
           travel: 0,
         });
       }
-      (None, _, _) => {}
+      (None, _, _, _) => {}
     }
+
     match &mut self.tracking {
       Tracking::Single(stroke) => stroke.update(self.at, held, report),
+      Tracking::Dragging(stroke) => match movement {
+        Point { x: 0, y: 0 } => stroke.update(self.at, held, report),
+        Point { x, y } => {
+          stroke.previous = self.at;
+          stroke.move_by(x, y, held, report)
+        }
+      },
       Tracking::Scrolling { previous, axis } => scroll(self.at, previous, axis, report),
       Tracking::Idle | Tracking::UntilLift => Ok(()),
     }
+  }
+
+  fn slot_motion(&mut self) -> Result<Point<i32>, Never> {
+    use std::cmp::Ordering;
+    let mut movement = Point::<i32>::default();
+    let mut longest = 0;
+
+    for slot in &mut self.slots {
+      let Ok(motion) = slot.motion();
+      let distance = motion.x.unsigned_abs().max(motion.y.unsigned_abs());
+
+      match (
+        distance.cmp(&longest),
+        distance.cmp(&MAX_STEP.unsigned_abs()),
+      ) {
+        (Ordering::Greater, Ordering::Less | Ordering::Equal) => {
+          movement = motion;
+          longest = distance;
+        }
+        (Ordering::Less | Ordering::Equal, _) | (_, Ordering::Greater) => {}
+      }
+    }
+
+    Ok(movement)
   }
 
   pub(super) fn stop(&self) -> Result<Option<Scroll>, Never> {
@@ -173,8 +266,24 @@ impl Touchpad {
   }
 }
 
-// Reject discontinuities when the pad changes the finger supplying ABS_X/Y.
-// Rebase on the new coordinates so the next drag report remains relative.
+fn left_button(held: &BTreeSet<Control>, report: &Report) -> Result<Press, Never> {
+  const LEFT: Control = Control::Button(KeyCode::BTN_LEFT.0);
+
+  for change in report.changes.iter().rev() {
+    match change.control {
+      LEFT => return Ok(change.press),
+      Control::Button(_) | Control::Key(_) => {}
+    }
+  }
+
+  Ok(match held.get(&LEFT) {
+    Some(_) => Press::Down,
+    None => Press::Up,
+  })
+}
+
+/// Reject discontinuities when the pad changes the finger supplying ABS_X/Y.
+/// Rebase on the new coordinates so the next drag report remains relative.
 const MAX_STEP: i32 = 96;
 
 fn scroll(
@@ -217,6 +326,14 @@ fn scroll(
 }
 
 impl Stroke {
+  fn drag(previous: Point<Option<i32>>) -> Self {
+    Self {
+      previous,
+      tap: None,
+      travel: 0,
+    }
+  }
+
   fn update(
     &mut self,
     at: Point<Option<i32>>,
@@ -226,6 +343,16 @@ impl Stroke {
     let previous = std::mem::replace(&mut self.previous, at);
     let Ok(x) = delta(at.x, previous.x);
     let Ok(y) = delta(at.y, previous.y);
+    self.move_by(x, y, held, report)
+  }
+
+  fn move_by(
+    &mut self,
+    x: i32,
+    y: i32,
+    held: &BTreeSet<Control>,
+    report: &mut Report,
+  ) -> Result<(), Never> {
     let horizontal = x.within_limits_absolute_value();
     let vertical = y.within_limits_absolute_value();
     let step = horizontal.max(vertical);
@@ -494,6 +621,66 @@ mod tests {
     let up = frame(&mut pad, 32, &[Axis(x, 2), Key(KeyCode::BTN_LEFT, 0), UP])?;
     assert_eq!(up.motion, Point::default());
     assert_eq!(up.changes.len(), 1);
+    Ok(())
+  }
+
+  #[test]
+  fn a_thumb_can_hold_the_click_while_the_other_finger_drags() -> Result<(), MissingReport> {
+    let Ok(mut pad) = Reports::new(Capabilities::Touchpad);
+    let two = KeyCode::BTN_TOOL_DOUBLETAP;
+    let x = AbsoluteAxisCode::ABS_MT_POSITION_X;
+    let _thumb = frame(
+      &mut pad,
+      0,
+      &[DOWN, LEFT, Axis(AbsoluteAxisCode::ABS_X, 120)],
+    )?;
+    let start = frame(
+      &mut pad,
+      8,
+      &[
+        Key(two, 1),
+        Axis(AbsoluteAxisCode::ABS_MT_SLOT, 1),
+        Axis(AbsoluteAxisCode::ABS_MT_TRACKING_ID, 4),
+        Axis(x, 700),
+      ],
+    )?;
+    assert_eq!(start.motion, Point::default());
+    let drag = frame(&mut pad, 16, &[Axis(x, 709)])?;
+    assert_eq!(drag.motion, Point { x: 9, y: 0 });
+    assert!(drag.finger.is_none());
+    let lift = frame(
+      &mut pad,
+      24,
+      &[Key(two, 0), Axis(AbsoluteAxisCode::ABS_X, 709)],
+    )?;
+    assert_eq!(lift.motion, Point::default());
+    let more = frame(&mut pad, 32, &[Axis(AbsoluteAxisCode::ABS_X, 715)])?;
+    assert_eq!(more.motion, Point { x: 6, y: 0 });
+    let end = frame(&mut pad, 40, &[Key(KeyCode::BTN_LEFT, 0), UP])?;
+    assert_eq!(end.changes.len(), 1);
+    Ok(())
+  }
+
+  #[test]
+  fn a_click_during_scroll_stops_the_axis_and_starts_a_drag() -> Result<(), MissingReport> {
+    let Ok(mut pad) = Reports::new(Capabilities::Touchpad);
+    let y = AbsoluteAxisCode::ABS_Y;
+    let _start = frame(
+      &mut pad,
+      0,
+      &[DOWN, Key(KeyCode::BTN_TOOL_DOUBLETAP, 1), Axis(y, 50)],
+    )?;
+    let _scroll = frame(&mut pad, 8, &[Axis(y, 60)])?;
+    let pressed = frame(&mut pad, 16, &[LEFT, Axis(y, 500)])?;
+    assert!(matches!(pressed.finger, Some(Scroll::FingerStop(_))));
+    assert_eq!(pressed.motion, Point::default());
+    let moved = frame(&mut pad, 24, &[Axis(y, 510)])?;
+    assert_eq!(moved.motion, Point { x: 0, y: 10 });
+    assert!(moved.finger.is_none());
+    let _up = frame(&mut pad, 32, &[Key(KeyCode::BTN_LEFT, 0)])?;
+    let ignored = frame(&mut pad, 40, &[Axis(y, 520)])?;
+    assert_eq!(ignored.motion, Point::default());
+    assert!(ignored.finger.is_none());
     Ok(())
   }
 

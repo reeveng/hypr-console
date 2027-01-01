@@ -3,6 +3,8 @@ Description=One reading of what the machine is spending
 PartOf=console.target
 
 [Service]
+Slice=background.slice
+CPUWeight=20
 Type=oneshot
 ExecStart=/usr/local/bin/console-resource-usage note
 

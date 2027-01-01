@@ -6,6 +6,8 @@ PartOf=console.target
 After=console-paper.service console-bar.service
 
 [Service]
+Slice=session.slice
+CPUWeight=200
 Type=simple
 # The bottom layer, which is above the wallpaper and below every window. It
 # puts itself away while a window is on the workspace, so this is up for the

@@ -21,8 +21,10 @@ use console_core_words::Words;
 pub use console_sound_effects::preview::LocalPreview;
 
 pub use crate::preview::preview;
-use crate::sound::{VolumeStep, volume_argument};
-use console_application_settings_controls::level::{Muted, Step};
+use crate::sound::volume_argument_from;
+use console_application_settings_controls::level::{Muted, STEP, Step, apply_step, slider};
+use console_core_arithmetic::WithinLimitsMultiply;
+use console_core_number_conversion::fitted;
 
 const NOTHING_HEARD: &str = "?";
 
@@ -52,7 +54,57 @@ impl Subcommand for ButtonPress {
   }
 }
 
-pub fn asks(press: ButtonPress, device: &str, current: i32) -> Result<Vec<Vec<String>>, Never> {
+/// pactl reports raw channel volumes alongside rounded percentages. Use the
+/// slider position to choose a target, but scale the channels from their actual
+/// peak so a fractional error cannot accumulate across successive presses.
+#[derive(Clone, Copy, Default)]
+pub struct Reading {
+  percent: i32,
+  peak: f64,
+}
+
+impl Reading {
+  pub fn read(said: &str) -> Result<Option<Self>, Never> {
+    let Ok(shown) = level(said);
+    let Ok(number) = value(shown);
+    let percent = match number.map(i32::try_from) {
+      Some(Ok(level)) => level,
+      Some(Err(_)) | None => return Ok(None),
+    };
+
+    /// PulseAudio's raw channel volume at 100%.
+    const NORMAL: f64 = 65_536.0;
+    let raw = said
+      .split(',')
+      .flat_map(|channel| {
+        let (before, _) = channel.split_once('/')?;
+        let token = before.split_whitespace().next_back()?;
+        match token.parse::<u32>() {
+          Ok(units) => Some(units),
+          Err(_missing_units) => None,
+        }
+      })
+      .max();
+    let peak = match raw {
+      Some(units) => f64::from(units) * 100.0 / NORMAL,
+      None => f64::from(percent),
+    };
+    Ok(Some(Self { percent, peak }))
+  }
+
+  fn target(self, step: Step) -> Result<i32, Never> {
+    let Ok(control) = slider(self.percent);
+    let Ok(position) = control.at();
+    let Ok(mark) = fitted::<u32, i32>(position);
+    apply_step(mark.within_limits_multiply(STEP), step)
+  }
+}
+
+pub fn asks(
+  press: ButtonPress,
+  device: &str,
+  current: Reading,
+) -> Result<Vec<Vec<String>>, Never> {
   match press {
     ButtonPress::Mute => mute_words(&["set-sink-mute", device, "toggle"]),
     ButtonPress::MicMute => mute_words(&["set-source-mute", device, "toggle"]),
@@ -77,18 +129,18 @@ fn command_words(arguments: &[&str]) -> Result<Vec<String>, Never> {
   Ok(arguments.iter().map(|word| (*word).to_string()).collect())
 }
 
-fn stepped_volume(device: &str, current: i32, step: Step) -> Result<Vec<Vec<String>>, Never> {
-  let Ok(change) = VolumeStep::adjust(current, step);
+fn stepped_volume(device: &str, current: Reading, step: Step) -> Result<Vec<Vec<String>>, Never> {
+  let Ok(to) = current.target(step);
 
-  match change {
-    Some(write) => {
-      let Ok(volume) = volume_argument(write);
-      let Ok(words) = command_words(&["set-sink-volume", device, &volume]);
-
-      Ok(vec![words])
-    }
-    None => Ok(Vec::new()),
+  match to.cmp(&current.percent) {
+    std::cmp::Ordering::Equal => return Ok(Vec::new()),
+    std::cmp::Ordering::Greater | std::cmp::Ordering::Less => {}
   }
+
+  let Ok(volume) = volume_argument_from(current.peak, to);
+  let Ok(words) = command_words(&["set-sink-volume", device, &volume]);
+
+  Ok(vec![words])
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -195,9 +247,50 @@ mod tests {
   type Failure = Box<dyn std::error::Error>;
   const SINK: &str = "output";
 
+  fn whole(percent: i32) -> Reading {
+    Reading {
+      percent,
+      peak: f64::from(percent),
+    }
+  }
+
+  #[test]
+  fn rocker_steps_from_the_same_mark_as_the_slider() {
+    for percent in [43, 44, 45, 46, 47] {
+      assert_eq!(whole(percent).target(Step(1)), Ok(50));
+      assert_eq!(whole(percent).target(Step(-1)), Ok(40));
+    }
+    for percent in (5..=95).step_by(5) {
+      assert_eq!(whole(percent).target(Step(1)), apply_step(percent, Step(1)));
+      assert_eq!(
+        whole(percent).target(Step(-1)),
+        apply_step(percent, Step(-1))
+      );
+    }
+  }
+
+  #[test]
+  fn a_relative_change_uses_the_raw_peak_and_keeps_channel_balance() -> Result<(), Failure> {
+    let report = "Volume: left: 8192 / 13% / -54 dB, right: 16383 / 25% / -36 dB";
+    let Ok(reading) = Reading::read(report);
+    let current = reading.ok_or("missing channels")?;
+    let Ok(commands) = asks(ButtonPress::Up, SINK, current);
+    let gain = commands
+      .first()
+      .and_then(|command| command.last())
+      .ok_or("missing gain")?;
+    let db = gain
+      .strip_suffix("dB")
+      .ok_or("expected a relative gain")?
+      .parse::<f64>()?;
+    let peak = 16383.0 * 100.0 / 65536.0 * 10_f64.powf(db / 60.0);
+    assert!((peak - 30.0).abs() < 0.00001);
+    Ok(())
+  }
+
   #[test]
   fn turning_it_up_sets_the_level_before_unmuting() -> Result<(), Failure> {
-    let Ok(asked) = asks(ButtonPress::Up, SINK, 50);
+    let Ok(asked) = asks(ButtonPress::Up, SINK, whole(50));
     let raising = asked.first().ok_or("nothing asked")?;
     let unmuting = asked.get(1).ok_or("one thing asked")?;
 
@@ -212,7 +305,7 @@ mod tests {
 
   #[test]
   fn turning_it_down_leaves_it_silenced() {
-    let Ok(asked) = asks(ButtonPress::Down, SINK, 50);
+    let Ok(asked) = asks(ButtonPress::Down, SINK, whole(50));
 
     assert_eq!(asked.len(), 1);
     assert!(!asked.iter().any(|arguments| {
@@ -225,7 +318,7 @@ mod tests {
   #[test]
   fn mute_is_a_toggle_and_moves_no_number() {
     assert_eq!(
-      asks(ButtonPress::Mute, SINK, 50),
+      asks(ButtonPress::Mute, SINK, whole(50)),
       Ok(vec![vec![
         "set-sink-mute".to_string(),
         SINK.to_string(),
@@ -239,7 +332,7 @@ mod tests {
     let source = "microphone";
 
     assert_eq!(
-      asks(ButtonPress::MicMute, source, 0),
+      asks(ButtonPress::MicMute, source, whole(0)),
       Ok(vec![vec![
         "set-source-mute".to_string(),
         source.to_string(),
@@ -250,8 +343,8 @@ mod tests {
 
   #[test]
   fn the_rocker_uses_the_same_volume_range_as_the_slider() {
-    let Ok(above) = asks(ButtonPress::Up, SINK, 100);
-    let Ok(below) = asks(ButtonPress::Down, SINK, 0);
+    let Ok(above) = asks(ButtonPress::Up, SINK, whole(100));
+    let Ok(below) = asks(ButtonPress::Down, SINK, whole(0));
     assert_eq!(above.len(), 1);
     assert_eq!(
       above

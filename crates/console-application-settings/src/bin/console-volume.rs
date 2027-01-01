@@ -85,42 +85,14 @@ fn device_query(press: ButtonPress) -> Result<DeviceQuery, Never> {
   })
 }
 
-fn narrow_volume(value: i64) -> Result<Option<i32>, Never> {
-  Ok(match i32::try_from(value) {
-    Ok(narrowed) => Some(narrowed),
-    Err(_outside_integer_range) => None,
-  })
-}
-
-fn integer_volume(value: Option<i64>) -> Result<Option<i32>, Never> {
-  Ok(match value {
-    Some(value_2) => {
-      let Ok(narrowed) = narrow_volume(value_2);
-
-      narrowed
-    }
-    None => None,
-  })
-}
-
-fn sink_volume(device: &str) -> io::Result<i32> {
-  let said = rocker::LocalPrograms::run(sound_server(&["get-sink-volume", device]))?;
-  let Ok(level) = rocker::level(&said);
-  let Ok(value) = rocker::value(level);
-  let Ok(current) = integer_volume(value);
-
-  match current {
-    Some(current_2) => Ok(current_2),
-    None => Err(io::Error::other(
-      "pactl reported no volume for the default output",
-    )),
-  }
-}
-
-fn current_level(press: ButtonPress, device: &str) -> io::Result<i32> {
+fn current_level(press: ButtonPress, device: &str) -> io::Result<rocker::Reading> {
   match press {
-    ButtonPress::Up | ButtonPress::Down => sink_volume(device),
-    ButtonPress::Mute | ButtonPress::MicMute => Ok(0),
+    ButtonPress::Up | ButtonPress::Down => {
+      let said = rocker::LocalPrograms::run(sound_server(&["get-sink-volume", device]))?;
+      let Ok(reading) = rocker::Reading::read(&said);
+      reading.ok_or_else(|| io::Error::other("pactl reported no volume for the default output"))
+    }
+    ButtonPress::Mute | ButtonPress::MicMute => Ok(rocker::Reading::default()),
   }
 }
 

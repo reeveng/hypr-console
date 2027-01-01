@@ -3,6 +3,8 @@ Description=Controller
 PartOf=console.target
 
 [Service]
+Slice=session.slice
+CPUWeight=400
 Type=simple
 ExecStart=/usr/local/bin/controller-desktop
 # Tolerated, because the daemon above is not only the pad. It renders the

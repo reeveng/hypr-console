@@ -418,7 +418,10 @@ fn decode_envelope<T: serde::de::DeserializeOwned>(
 
 fn request_patience(request: &Command) -> Result<Duration, Never> {
   Ok(match request {
-    Command::Shell
+    // The idle daemon must still confirm a lock when drawing a frame takes
+    // longer than the ordinary control socket timeout.
+    Command::SessionProtection
+    | Command::Shell
     | Command::PlaceBeside { .. }
     | Command::MoveWindowToWorkspace { .. }
     | Command::ResizeWindow { .. }
@@ -454,7 +457,6 @@ fn request_patience(request: &Command) -> Result<Duration, Never> {
     | Command::Workspaces
     | Command::OutputConfigurations
     | Command::ConfigureOutput { .. }
-    | Command::SessionProtection
     | Command::StopWhenUnlocked
     | Command::SwitchWorkspace { .. }
     | Command::FocusDirection { .. }

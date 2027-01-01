@@ -14,6 +14,9 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_draw_painting::measure_text;
 
+#[cfg(test)]
+pub(super) mod window;
+
 use super::{
   BETWEEN_ROWS, Band, Card, FINGER, INSIDE_A_ROW, MeasuredMarks, Point, RowText, Run,
   SELECTED_MARK, Shape, Text, TextStyle, Weight, beside_the_words, font, inside_left,
@@ -60,6 +63,10 @@ impl LayoutCache {
 pub(super) enum RowLayout {
   Uniform,
   Wrapped(Vec<WrappedRow>),
+  #[cfg(test)]
+  Window(Box<window::Window>),
+  #[cfg(test)]
+  Repeated(window::Repeated),
 }
 
 pub(super) struct WrappedRow {
@@ -78,16 +85,24 @@ impl RowLayout {
       None => {}
     }
 
-    Self::measure_inside_left(rows, card, marks)
+    let mut measured = Vec::with_capacity(rows.len());
+    let Ok(_bottom) = Self::append(rows.iter(), card, marks, 0, &mut measured);
+    Ok(Self::Wrapped(measured))
   }
 
-  fn measure_inside_left(rows: &[Row], card: &Card, marks: MeasuredMarks) -> Result<Self, Never> {
+  fn append(
+    rows: impl Iterator<Item = impl std::borrow::Borrow<Row>>,
+    card: &Card,
+    marks: MeasuredMarks,
+    mut top: i32,
+    measured: &mut Vec<WrappedRow>,
+  ) -> Result<i32, Never> {
     let Ok(left) = inside_left(card);
     let Ok(right) = inside_right(card);
-    let mut top = 0i32;
-    let mut measured = Vec::with_capacity(rows.len());
 
-    for row in rows {
+    for entry in rows {
+      let row = std::borrow::Borrow::borrow(&entry);
+
       match row
         .space_above
         .then_some(strip::GAP.within_limits_multiply(2))
@@ -116,22 +131,35 @@ impl RowLayout {
       top = top.within_limits_add(height);
     }
 
-    Ok(Self::Wrapped(measured))
+    Ok(top)
+  }
+
+  #[cfg(not(test))]
+  pub(super) fn contents<'a>(
+    &self,
+    rows: &'a [Row],
+    range: Range<u64>,
+  ) -> Result<impl Iterator<Item = (u64, &'a Row)>, Never> {
+    let Ok(first) = index(range.start);
+    let Ok(last) = index(range.end);
+    let visible = rows.get(first..last).into_iter().flatten();
+    Ok(range.zip(visible))
   }
 
   pub(super) fn row(&self, at: u64) -> Result<(Band, Option<StackedText>), Never> {
     match self {
+      #[cfg(test)]
+      Self::Window(window) => return window.row(at),
+      #[cfg(test)]
+      Self::Repeated(one) => return one.row(at),
       Self::Uniform => {}
-      Self::Wrapped(rows) => {
-        let Ok(slot) = index(at);
-
-        match rows.get(slot) {
-          Some(row) => return Ok((row.band, row.stacked)),
-          None => {}
-        }
-      }
+      Self::Wrapped(rows) => return WrappedRow::at(rows, at),
     }
 
+    Self::uniform_row(at)
+  }
+
+  fn uniform_row(at: u64) -> Result<(Band, Option<StackedText>), Never> {
     let Ok(position) = fitted::<u64, i32>(at);
     Ok((
       Band {
@@ -144,23 +172,50 @@ impl RowLayout {
 
   pub(super) fn height(&self, count: u64) -> Result<i32, Never> {
     Ok(match self {
+      #[cfg(test)]
+      Self::Window(window) => window.height,
+      #[cfg(test)]
+      Self::Repeated(one) => one.height,
       Self::Uniform => {
         let Ok(many) = fitted::<u64, i32>(count);
         many.within_limits_multiply(fitting::ROW)
       }
-      Self::Wrapped(rows) => match rows.last() {
-        Some(row) => row.band.top.within_limits_add(row.band.height),
-        None => 0,
-      },
+      Self::Wrapped(rows) => return WrappedRow::height(rows),
     })
   }
 
   pub(super) fn visible(&self, viewport: RowViewport) -> Result<Range<u64>, Never> {
-    let rows = match self {
+    let (rows, base) = match self {
+      #[cfg(test)]
+      Self::Window(window) => (&window.measured, window.range.start),
+      #[cfg(test)]
+      Self::Repeated(one) => return one.visible(viewport),
       Self::Uniform => return visible_rows(viewport),
-      Self::Wrapped(rows) => rows,
+      Self::Wrapped(rows) => (rows, 0_u64),
     };
 
+    WrappedRow::visible(rows, base, viewport)
+  }
+}
+
+impl WrappedRow {
+  fn at(rows: &[Self], at: u64) -> Result<(Band, Option<StackedText>), Never> {
+    let Ok(slot) = index(at);
+
+    match rows.get(slot) {
+      Some(row) => Ok((row.band, row.stacked)),
+      None => RowLayout::uniform_row(at),
+    }
+  }
+
+  fn height(rows: &[Self]) -> Result<i32, Never> {
+    Ok(match rows.last() {
+      Some(row) => row.band.top.within_limits_add(row.band.height),
+      None => 0,
+    })
+  }
+
+  fn visible(rows: &[Self], base: u64, viewport: RowViewport) -> Result<Range<u64>, Never> {
     match viewport.height {
       ..=0 => return Ok(0..0),
       1.. => {}
@@ -178,7 +233,8 @@ impl RowLayout {
     let Ok(last) = fitted::<_, u64>(rows.partition_point(|row| bottom(row) < end));
     let Ok(count) = fitted::<_, u64>(rows.len());
 
-    Ok(first..last.within_limits_add(1).min(count))
+    let limit = last.within_limits_add(1).min(count);
+    Ok(base.within_limits_add(first)..base.within_limits_add(limit))
   }
 }
 

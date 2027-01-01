@@ -6,6 +6,8 @@ Description=Lock Screen
 # outside by stopping something else is not holding anything.
 
 [Service]
+Slice=session.slice
+CPUWeight=400
 # Ready means locked. `lock-screen` tells systemd once the compositor has said
 # the session is locked. When locking is off it exits immediately. Before
 # suspend, Console Idle waits for the compositor's lock notification.

@@ -3,6 +3,8 @@ Description=The overview, swiped up from the bottom edge
 PartOf=console.target
 
 [Service]
+Slice=session.slice
+CPUWeight=200
 Type=simple
 ExecStart=/usr/local/bin/console-overview
 ExecStopPost=-/usr/local/bin/console-report-crash %n

@@ -2,6 +2,13 @@
 x = "run --locked --quiet --package console-development-tasks --bin console-tasks --"
 os = "run --locked --quiet --package console-development-tasks --example distribution --"
 
+# Share these defaults with the independent tools, renderers and forks.
+# Tests inherit dev so Cargo can reuse dependencies between builds and tests.
+# For backtrace locations, set CARGO_PROFILE_DEV_DEBUG=line-tables-only.
+[profile.dev]
+debug = 0
+incremental = false
+
 # The device builds its own tree, so native is the processor it runs on, and
 # the tests here run with the instructions the device has. The kernel is built
 # for x86_64-unknown-uefi and is left at that target's baseline.

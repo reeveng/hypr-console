@@ -344,8 +344,9 @@ console-architecture = { path = "crates/console-architecture" }
 [patch.crates-io]
 string_cache = { path = "forks/console-core-string-interning/compat" }
 
+# Match .cargo/config.toml when --manifest-path is used from outside the checkout.
 [profile.dev]
-debug = "line-tables-only"
+debug = 0
 incremental = false
 
 [profile.dev.package.console-core-path-rasterizer]
@@ -360,6 +361,10 @@ opt-level = 2
 
 [profile.dev.package.console-repository]
 opt-level = 2
+
+# Keep edits to the apply engine incremental without caching its whole dependency graph.
+[profile.dev.package.console-manifest-engine]
+incremental = true
 
 [profile.dev.package.syn]
 opt-level = 2

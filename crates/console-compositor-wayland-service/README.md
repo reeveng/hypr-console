@@ -361,8 +361,9 @@ cargo run --locked -p console-compositor-wayland-service -- --native /dev/fb0 "$
 
 The native Wayland seat handles keyboards, relative mice, indirect touchpads,
 and direct touchscreens. On a laptop touchpad, slide one finger to move the
-pointer, tap to click, or hold the physical button to drag. Slide two fingers
-vertically or horizontally to scroll. Lift both before starting a new stroke.
+pointer, tap to click, or hold the physical button to drag. You can hold
+the click with your thumb and move another finger to drag or select text.
+With the button up, slide two fingers vertically or horizontally to scroll. Lift both before starting a new stroke.
 Button transitions and large position discontinuities reset the motion baseline.
 The KMS session opens the touchpad through the same seat lease as a
 mouse. The Legion controller's thumb pad still uses `controller-desktop`.
@@ -373,7 +374,12 @@ pixels, and falls back to the built-in arrow. Apps can supply their own cursors.
 
 Click a window to focus its keyboard. Settings takes keyboard focus when
 it opens. Page Up and Page Down switch tabs without a click.
-The physical keyboard starts with the user's saved layout.
+The physical keyboard starts with the user's saved layout. With
+`caps-lock=super` in the Console defaults, Caps Lock acts as left Super for
+shortcuts and applications. A changed setting applies on the next press.
+Dedicated laptop hotkey devices can send brightness, sound, media, display,
+touchpad, calculator, screenshot and performance controls independently of
+the typing keyboard.
 Without a saved choice it uses `XKB_DEFAULT_LAYOUT`, falling back to US.
 `XKB_DEFAULT_VARIANT` applies only when the system layout is selected.
 If the selected layout's XKB data is missing at startup, the seat tries US.

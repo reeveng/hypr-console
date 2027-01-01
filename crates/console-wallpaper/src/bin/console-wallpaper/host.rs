@@ -1,9 +1,9 @@
 //! Host providers for scheduling wallpapers and launching enrolled scenes.
 
+use console_waiting::clock::Instant;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use console_waiting::clock::Instant;
 
 use console_compositor::LocalCompositor;
 use console_compositor::socket::Connection;
@@ -21,6 +21,7 @@ use console_paper_client::{LocalWallpaper, WallpaperServices};
 use console_repository::WorkingDirectory;
 use console_wallpaper::keeping::SceneAction;
 use console_wallpaper::place::{LocalWallpaperFiles, WallpaperFiles};
+use console_wallpaper::scene::Feed;
 
 pub(super) trait Host {
   type Storage: WallpaperFiles<Files: WorkingDirectory>;
@@ -131,6 +132,20 @@ impl Host for LocalHost {
   fn replace_with_scene(&mut self, path: &Path) -> Result<Never, io::Error> {
     let Ok(mut command) = command_for(path);
     command.env("CONSOLE_LIVE_WALLPAPER", "1");
+    command.env("CONSOLE_WALLPAPER_PROTOCOL", "1");
+    let Ok(runtime) = console_core_places::application_runtime().run(self.storage.places());
+    for feed in Feed::ALL {
+      let Ok(variable) = feed.variable();
+      match &runtime {
+        Some(directory) => {
+          let Ok(path) = feed.path(directory);
+          command.env(variable, path);
+        }
+        None => {
+          command.env_remove(variable);
+        }
+      }
+    }
 
     replace_process().run(&mut command)
   }

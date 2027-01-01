@@ -248,6 +248,7 @@ fn resume_command(at: &Path) -> Result<Command, Never> {
     console_core_external_programs::command_for(env!("CARGO_BIN_EXE_console-resume"));
   command
     .env("CONSOLE_RESUME_PATH", at.join("sessions"))
+    .env("XDG_CONFIG_HOME", at.join("config"))
     .env("XDG_RUNTIME_DIR", at)
     .env(console_compositor::session::SIGNATURE, SIGNATURE);
 
@@ -312,7 +313,7 @@ fn checkpoint_displays_and_windows(at: &Path, desktop: &Mutex<Desktop>) -> io::R
     simulated.args(["checkpoint", "--simulate", "ending"]),
   )?;
   assert!(said.status.success(), "{said:?}");
-  let setups = at.join("sessions/ending/setups.json");
+  let setups = at.join("sessions/ending/os.json");
   assert!(
     matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(&setups)), Err(fault) if fault.kind() == io::ErrorKind::NotFound)
   );
@@ -329,7 +330,15 @@ fn checkpoint_displays_and_windows(at: &Path, desktop: &Mutex<Desktop>) -> io::R
     console_core_atomic_writes::filesystem::read(setups),
   )?;
   let currents = lock_desktop(desktop)?;
-  assert!(!profiles.is_empty());
+  let configuration: Value = serde_json::from_slice(&profiles)?;
+  assert_eq!(
+    configuration.get("compositor").and_then(Value::as_str),
+    Some("hyprland")
+  );
+  assert_eq!(
+    configuration.get("version").and_then(Value::as_u64),
+    Some(1)
+  );
   assert_eq!(currents.client_reads, 1);
 
   Ok(())
@@ -384,6 +393,30 @@ fn recall_from_a_different_connector(at: &Path, desktop: &Mutex<Desktop>) -> io:
   Ok(())
 }
 
+fn prepare_legacy_layout(at: &Path) -> io::Result<()> {
+  use console_core_atomic_writes::{LocalFiles, filesystem, whole};
+  use console_resume::session::configuration::{Backend, Configuration};
+
+  let session = at.join("sessions/default");
+  let current = session.join("os.json");
+  let saved = LocalFiles::run(filesystem::read_text(&current))?;
+  let document: Value = serde_json::from_str(&saved)?;
+  let layouts = document.get("displays").ok_or(io::ErrorKind::InvalidData)?;
+  let bytes = serde_json::to_vec(layouts)?;
+  LocalFiles::run(whole(&session.join("setups.json"), &bytes)).map_err(io::Error::other)?;
+  LocalFiles::run(filesystem::remove_file(current))?;
+
+  let imported =
+    Configuration::from_defaults(Backend::Console, &console_defaults::Profile::default())?;
+  let merged =
+    LocalFiles::run(imported.with_local_displays(&session)).map_err(io::Error::other)?;
+  let encoded = merged.encoded()?;
+  let carried: Value = serde_json::from_str(&encoded)?;
+  assert_eq!(carried.get("displays"), Some(layouts));
+  assert_eq!(merged.compositor, Backend::Console);
+  Ok(())
+}
+
 fn start_watcher(at: &Path) -> io::Result<Watching> {
   let Ok(mut resume) = resume_command(at);
   resume
@@ -394,13 +427,43 @@ fn start_watcher(at: &Path) -> io::Result<Watching> {
   Ok(Watching(child))
 }
 
+fn save_before_pause(at: &Path, settings: &Path) -> io::Result<()> {
+  use console_core_atomic_writes::{LocalFiles, filesystem, whole_with_folders};
+
+  let defaults = at.join("config/console/defaults");
+  LocalFiles::run(whole_with_folders(
+    &defaults,
+    b"clock=12\nprivate=unshared\n",
+  ))
+  .map_err(io::Error::other)?;
+  let Ok(mut pause) = resume_command(at);
+  let result = console_program_lifetime::capture_output().run(pause.arg("prepare-pause"))?;
+  assert!(result.status.success(), "{result:?}");
+
+  let saved = LocalFiles::run(filesystem::read_text(settings))?;
+  assert!(saved.contains(r#""clock":"12""#));
+  assert!(!saved.contains("unshared"));
+
+  LocalFiles::run(whole_with_folders(&defaults, b"clock=24\n")).map_err(io::Error::other)?;
+  eventually(|| {
+    LocalFiles::run(filesystem::read_text(settings))
+      .is_ok_and(|text| text.contains(r#""clock":"24""#))
+  })
+}
+
 fn watch_from_an_undocked_login(setups: &Path, desktop: &Mutex<Desktop>) -> io::Result<()> {
   eventually(|| {
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
       setups,
     ))
     .is_ok_and(|bytes| {
-      serde_json::from_slice::<Vec<Value>>(&bytes).is_ok_and(|profiles| profiles.len() == 2)
+      serde_json::from_slice::<Value>(&bytes).is_ok_and(|config| {
+        config
+          .get("displays")
+          .and_then(Value::as_array)
+          .map(Vec::len)
+          == Some(2)
+      })
     })
   })?;
 
@@ -593,9 +656,11 @@ fn saved_displays_and_workspaces_are_recalled_manually_and_after_an_undocked_log
     with_compositor(instance, &desktop, || {
       checkpoint_displays_and_windows(at, &desktop)?;
       recall_from_a_different_connector(at, &desktop)?;
+      prepare_legacy_layout(at)?;
       let watcher = start_watcher(at)?;
-      let setups = at.join("sessions/default/setups.json");
+      let setups = at.join("sessions/default/os.json");
       let checked = watch_from_an_undocked_login(&setups, &desktop)
+        .and_then(|()| save_before_pause(at, &setups))
         .and_then(|()| persist_an_edit_after_unlocking(instance, &setups, &desktop));
 
       Ok((watcher, checked))

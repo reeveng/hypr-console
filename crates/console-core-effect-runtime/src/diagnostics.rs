@@ -1,5 +1,6 @@
 //! Annotations and thresholds follow one branch, including its child tasks.
 use crate::{Cause, Exit, Runtime, TraceContext};
+use console_core_effect_budget::WorkerBudget;
 use console_core_effect_metric::{Outcome, Sample};
 use console_core_effect_platform_logger::{Annotation, Message, Settings, Severity, log};
 use console_core_never::Never;
@@ -75,6 +76,35 @@ impl<A: Send + 'static, E: Send + 'static, R: Send + Sync + 'static> crate::Effe
         }
 
         exit
+      }
+    })
+  }
+
+  #[doc = "Sample this invocation's services before and after the wrapped work,"]
+  #[doc = "including failure and interruption. Keep callbacks prompt and infallible."]
+  #[doc = "Put the wrapper outside a retry to measure the whole sequence."]
+  pub fn with_budget<Read, Compare, Snapshot, Report>(
+    self,
+    budget: WorkerBudget<Read, Compare>,
+    report: impl Fn(Report) -> Result<(), Never> + Send + Sync + 'static,
+  ) -> Self
+  where
+    Read: Fn(&R) -> Result<Snapshot, Never> + Send + Sync + 'static,
+    Compare: Fn(Snapshot, Snapshot) -> Result<Report, Never> + Send + Sync + 'static,
+    Snapshot: Send + 'static,
+  {
+    Self::recipe_with((budget, report), move |context, observer| {
+      let work = context.clone();
+      let services = context.services;
+      let Ok(before) = observer.0.snapshot(services.as_ref());
+      let task = self.run(work);
+      async move {
+        let (reader, record) = observer.as_ref();
+        let result = task.await;
+        let Ok(after) = reader.snapshot(services.as_ref());
+        let Ok(change) = reader.compare(before, after);
+        let Ok(()) = record(change);
+        result
       }
     })
   }

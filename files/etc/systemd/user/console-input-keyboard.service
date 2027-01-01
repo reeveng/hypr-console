@@ -19,6 +19,8 @@ PartOf=console.target
 # the next person has to work out the reason for.
 
 [Service]
+Slice=session.slice
+CPUWeight=200
 Type=simple
 # Named directly, and not through a starter. There was a program that read the
 # palette and exec'd this one, from when the keyboard was C: `named_by` reads

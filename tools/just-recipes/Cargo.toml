@@ -7,6 +7,10 @@ license = "AGPL-3.0-or-later"
 
 [workspace]
 
+# Cache edits to the recipe runner itself while sharing compact dependencies.
+[profile.dev.package.console-just-recipes]
+incremental = true
+
 [dependencies]
 console-core-iteration = { path = "../../crates/console-core-iteration" }
 console-core-arithmetic = { path = "../../crates/console-core-arithmetic" }

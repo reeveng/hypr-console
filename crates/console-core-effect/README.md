@@ -25,6 +25,29 @@ for the observable guarantees and acceptance tests.
   several child fibers. Dropping a tracking handle signals interruption. The
   parent scope still owns cleanup and collects unjoined failures.
 
+## Measuring an effect
+
+[`budget::WorkerBudget`](../console-core-effect-budget/src/worker.rs) takes
+a reader and a comparison function. A snapshot can be any owned value, such
+as a time, a counter, or the keys present in a cache. The comparison receives
+the earlier reading first. It can calculate a difference, check a limit, or
+preserve both readings for a test.
+
+Use `budget.measure(work, report)` for a portable effect and
+`work.with_budget(budget, report)` for a hosted effect. Each run takes its
+own pair of readings and forwards the original result. To compare several
+steps, take readings with `budget.snapshot(&provider)` and pass any pair to
+`budget.compare(before, after)`. The [budget tests](tests/the_budget.rs)
+cover a borrowed provider, partial work on failure, repeated execution and
+interruption.
+
+The reader and reporter run on the driver. Keep them quick. For expensive
+analysis, send a small report to an existing worker after the second reading.
+Shared counters include concurrent activity. A net change in cache size
+cannot tell how many entries were replaced. Choose a provider that exposes
+the quantity you want to test. Use `budget::call` or `budget::copying` when
+a limit must prevent work from starting.
+
 ## Bounds and recovery
 
 Use `reconnect::reconnect` for a subscription that stays active until its

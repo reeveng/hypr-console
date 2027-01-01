@@ -16,7 +16,7 @@ can borrow the committed key to construct an effect only when it needs one.
 | [Clipboard](../console-compositor-wayland-service/src/clipboard.rs) · `delivery` | Invalidate on modification or focus loss. Track the focused client and keep separate source IDs for [primary recipients](../console-compositor-wayland-service/src/clipboard/primary.rs) and [history watchers](../console-compositor-wayland-service/src/clipboard/control.rs). | Repeated refreshes for one client are silent. Returning to the same client after focus loss resends the selection. |
 | [Habits sampling](../console-application-habits/src/activity/sampling.rs) · `Sampling::last_fault` and [dashboard](../console-application-habits/src/dashboard/mod.rs) · `WindowSession::last_problem` | Observe the failure message and invalidate on success. | The same failure after recovery must be reported again. Keep warning, status and redraw policy local. |
 
-Use the [observation tests](tests/the_distinct.rs) for known absence and
+Use the [observation tests](tests/machines/the_distinct.rs) for known absence and
 recovery. [Panel frames](../console-panel-user-interface/src/frame_target.rs)
 and [camera drawing](../console-application-camera/src/bin/console-camera.rs)
 remember a **successful submission**. Advancing on observation alone would
@@ -35,7 +35,7 @@ to flush. A new driver reschedules a restored pending batch.
 | [Servo frames](../console-browser-renderer-servo/src/main.rs) · `Updates` | Accumulate `()` on each frame-ready callback. Flush when `publish_picture` can send. | Keep publication availability separate. A pending frame survives waiting for release. |
 | [Chromium frames](../console-browser-renderer-chromium/src/chromium.rs) · `Delivery` | Store only the newest encoded frame while the previous buffer is in use. | Hiding or navigating discards the batch. Only a release from the parent frees the displayed buffer. |
 
-The [batch tests](tests/the_batch.rs) demonstrate path merging with an owned
+The [batch tests](tests/machines/the_batch.rs) demonstrate path merging with an owned
 value. For changes arriving **during** an ordered read, use
 [`Refresh`](src/refresh.rs) to track the follow-up and publication policy.
 
@@ -51,7 +51,7 @@ Both require fresh IDs for as long as old replies can arrive.
 | [Wallpaper weather](../console-wallpaper/src/keeping/forecast.rs) · `Forecast::fetch`, `Forecast::replied` | Reserve the whole `Task` before building the command. Only a matching completion triggers parsing. Stopping revokes the slot. | `Forecast` counts accepted attempts and owns retry timing. The [controller](../console-wallpaper/src/keeping.rs) retains the last good weather and drops the session on shutdown. |
 | [Music management](../console-application-music/src/management.rs) · `Management::update`, `Status::finished` | Project each pending UI status into a running slot. Scan, cover and save run independently. Selection and song confirmation share the save slot. | Keep the finished status for the UI, the first-open rule and redraws. Searches are keyed by file and can run independently. |
 
-The [worker tests](tests/the_single_flight.rs) cover failure, restart,
+The [worker tests](tests/machines/the_single_flight.rs) cover failure, restart,
 shutdown and stale replies. With the full request protocol, send
 `Rejected(id)` if submission fails before the worker takes the job. A worker
 error is a matching `Completed` carrying an error. A caller that must execute

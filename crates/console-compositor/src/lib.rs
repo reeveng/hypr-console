@@ -88,6 +88,7 @@ use console_core_words::Words;
 
 mod answer;
 mod batch;
+pub mod desktop_visibility;
 
 pub mod events {
   pub use console_compositor_events::*;
@@ -131,6 +132,8 @@ mod screenshot_selection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
 pub enum Query {
+  #[words(about = "whether the session is locked")]
+  Locked,
   #[words(about = "what is on the screen")]
   Layers,
   #[words(about = "the workspace in front")]
@@ -154,6 +157,7 @@ pub enum Query {
 impl Query {
   pub fn words(self) -> Result<&'static [&'static str], Never> {
     Ok(match self {
+      Query::Locked => &["locked", "-j"],
       Query::Layers => &["layers", "-j"],
       Query::ActiveWorkspace => &["activeworkspace", "-j"],
       Query::ActiveWindow => &["activewindow", "-j"],

@@ -29,6 +29,11 @@ remember between requests.
 See the [migration guide](REPLACEMENTS.md) for callers of `Distinct`,
 `Batch`, `SingleFlight` and `Join`, including the decisions that stay local.
 
+The [integration tests](tests/machines/main.rs) share one executable. Run
+`cargo test -p console-core-state-machine --test machines the_join::` to
+select the join tests. The ready queue keeps its own executable for the
+layout measurement below.
+
 ## Scheduling only the children that changed
 
 The [ready queue example](tests/the_ready_queue.rs) gives each of 4,096
@@ -70,7 +75,7 @@ where each update has exactly one destination.
 
 | Published pattern | How to use it here |
 | --- | --- |
-| Synchronization, pattern 3 in [Workflow Patterns](https://www.vdaalst.com/publications/p159.pdf#page=8) by van der Aalst and colleagues | Use `Join` for two independent, single-result branches. Tag both replies with one parent ID. For more branches, feed a joined pair into one side of another join. [Tests](tests/the_join.rs) cover both arrival orders, duplicates, cancellation and restart. |
+| Synchronization, pattern 3 in [Workflow Patterns](https://www.vdaalst.com/publications/p159.pdf#page=8) by van der Aalst and colleagues | Use `Join` for two independent, single-result branches. Tag both replies with one parent ID. For more branches, feed a joined pair into one side of another join. [Tests](tests/machines/the_join.rs) cover both arrival orders, duplicates, cancellation and restart. |
 | [Aggregator](https://www.enterpriseintegrationpatterns.com/patterns/messaging/Aggregator.html) from Hohpe and Woolf | Give each scope its own `Batch`, put the combination rule in `Merge`, and have the parent decide completeness by sending `Flush`. |
 | [Reminder](https://www.state-machine.com/doc/Pattern_Reminder.pdf) from Samek | A parent can turn a local `Schedule` into a later `Flush` request. For immediate chains, [`run_effects`](src/single.rs) accepts a step budget and returns pending work at the limit. |
 | ReactiveX [`distinctUntilChanged`](https://reactivex.io/documentation/operators/distinct) and [debounce](https://rxjs.dev/api/operators/debounce) | `Distinct` compares consecutive observations. `Deadline` rearmed on every edit postpones emission until a quiet interval. Decide whether duplicate inputs should extend that interval before choosing their order. |
@@ -78,7 +83,7 @@ where each update has exactly one destination.
 
 ## A slider with a slow display
 
-The [executable example](tests/the_composition.rs) routes three machines in
+The [executable example](tests/machines/the_composition.rs) routes three machines in
 one owner. Each edit arms a deadline with a fresh [`Tagged`](src/identity.rs)
 write. At the deadline the parent submits that write to `Latest`. Each
 `Start` goes through `Confirmed` before reaching the display.
@@ -146,7 +151,7 @@ process to signal.
 
 If both presses arrive before the identity, the first signal is already
 `Insist`. Only the first `Started` supplies the identity. Report `Exited`
-even when launch fails. A [finished child](tests/the_process.rs) ignores all
+even when launch fails. A [finished child](tests/machines/the_process.rs) ignores all
 later requests. Create a fresh child for each retry.
 
 `Tasks` implements `MultiEffectMachine`. It checks for duplicate commands,

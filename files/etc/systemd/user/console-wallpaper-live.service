@@ -7,6 +7,8 @@ StartLimitIntervalSec=30s
 StartLimitBurst=3
 
 [Service]
+Slice=background.slice
+CPUWeight=20
 Type=exec
 ExecStart=/usr/local/bin/console-wallpaper --run-scene
 # V8-based scenes allocate a memory protection key during startup.

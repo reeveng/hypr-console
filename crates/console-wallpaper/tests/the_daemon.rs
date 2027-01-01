@@ -467,7 +467,12 @@ fn an_imported_picture_can_be_pinned_without_a_catalogue_entry() -> Result<(), F
 }
 
 fn scene_reading(elapsed: u64, scene: Option<&str>) -> Result<WallpaperEvent, Never> {
-  Ok(WallpaperEvent::Observed(Observation {
+  let Ok(reading) = scene_observation(elapsed, scene);
+  Ok(WallpaperEvent::Observed(reading))
+}
+
+fn scene_observation(elapsed: u64, scene: Option<&str>) -> Result<Observation, Never> {
+  Ok(Observation {
     seconds: SUNSET,
     elapsed: Duration::from_secs(elapsed),
     at: AT,
@@ -476,7 +481,14 @@ fn scene_reading(elapsed: u64, scene: Option<&str>) -> Result<WallpaperEvent, Ne
     rules: Default::default(),
     covered: Covered::No,
     scene: scene.map(PathBuf::from),
-  }))
+  })
+}
+
+fn sunlight() -> Result<Effect<WallpaperEffect>, Never> {
+  let Ok(outside) = console_wallpaper::choose::Outside::at(&AT, SUNSET, None);
+  Ok(Effect::Custom(WallpaperEffect::PublishLight(
+    outside.into(),
+  )))
 }
 
 fn scene_change(
@@ -595,29 +607,35 @@ fn live_scene_changes_retry_and_follow_the_latest_selection() -> Result<(), Fail
   let second = Some("/scenes/forest");
   let Ok(opening) = scene_reading(0, first);
   let Ok((weather, _)) = attempt(1, Duration::from_secs(30), ExitStatus::Success);
+  let Ok(light) = sunlight();
   let Ok(script) = [
     plain(Effect::Subscribe(COMPOSITOR)),
     locate(),
     custom(WallpaperEffect::Observe, opening),
     Ok(weather),
+    plain(light.clone()),
     scene_change(
       JobId(1),
       SceneAction::Start,
       SceneOutcome::Failed,
       Duration::ZERO,
     ),
+    plain(light.clone()),
     scene_change(
       JobId(2),
       SceneAction::Restart,
       SceneOutcome::Applied,
       Duration::from_secs(3),
     ),
+    plain(light.clone()),
     scene_change(
       JobId(3),
       SceneAction::Restart,
       SceneOutcome::Applied,
       Duration::ZERO,
     ),
+    plain(Effect::Custom(WallpaperEffect::CheckCoverage(Covered::No))),
+    plain(light),
     scene_change(
       JobId(4),
       SceneAction::Stop,
@@ -670,13 +688,20 @@ fn shutdown_revokes_both_children_and_unsubscribes_each_timer_once() {
   let Ok(initial) = Sun::initial_transition(&input, None);
   let Ok(opening) = scene_reading(0, Some("/scenes/sea"));
   let Ok(first) = Sun::transition(initial.state, Event::Custom(opening));
+  let Ok(light) = sunlight();
+  let visibility = Timer {
+    name: "wallpaper visibility",
+    interval: Duration::from_secs(5),
+  };
   let look = Timer {
     name: "wallpaper look",
-    interval: Duration::from_secs(300),
+    interval: Duration::from_secs(15),
   };
   assert_eq!(
     first.effects,
     [
+      Effect::Subscribe(Subscription::Timer(visibility)),
+      light,
       Effect::Custom(WallpaperEffect::ChangeScene {
         id: JobId(1),
         action: SceneAction::Start
@@ -686,6 +711,15 @@ fn shutdown_revokes_both_children_and_unsubscribes_each_timer_once() {
   );
   let Ok(selection) = scene_reading(1, None);
   let Ok(queued) = Sun::transition(first.state, Event::Custom(selection));
+  assert!(
+    queued
+      .effects
+      .contains(&Effect::Unsubscribe(Subscription::Timer(visibility)))
+  );
+  let look = Timer {
+    interval: Duration::from_secs(300),
+    ..look
+  };
   let rain = WallpaperEvent::Weather(Some(Weather::Rain));
   let Ok(observed) = Sun::transition(queued.state, Event::Custom(rain));
   let weather = Timer {
@@ -805,5 +839,72 @@ fn scene_and_forecast_replies_with_the_same_number_are_independent() -> Result<(
     }
   }
 
+  Ok(())
+}
+
+#[test]
+fn the_session_withholds_launch_and_only_thaws_the_same_scene() -> Result<(), Failure> {
+  let input = Input {
+    going: Going::KeepGoing,
+    pictures: &[],
+    rule_directory: None,
+  };
+  let Ok(start) = Sun::initial_transition(&input, None);
+  let mut state = start.state;
+  let Ok(mut reading) = scene_observation(0, Some("/scenes/sea"));
+  let Ok(light) = sunlight();
+
+  for (covered, expected) in [
+    (Covered::Yes, None),
+    (Covered::No, Some((JobId(1), SceneAction::Start))),
+    (Covered::Yes, Some((JobId(2), SceneAction::Pause))),
+    (Covered::Yes, None),
+    (Covered::No, Some((JobId(3), SceneAction::Resume))),
+  ] {
+    reading.covered = covered;
+    let event = Event::Custom(WallpaperEvent::Observed(reading.clone()));
+    let Ok(step) = Sun::transition(state, event);
+    state = step.state;
+    let actions: Vec<_> = step
+      .effects
+      .iter()
+      .flat_map(|effect| match effect {
+        Effect::Custom(WallpaperEffect::ChangeScene { id, action }) => Some((*id, *action)),
+        _ => None,
+      })
+      .collect();
+    let lighting = step.effects.iter().find(|effect| *effect == &light);
+    assert_eq!(
+      lighting,
+      match covered {
+        Covered::Yes => None,
+        Covered::No => Some(&light),
+      }
+    );
+    assert_eq!(actions, expected.as_slice());
+    match expected {
+      Some((id, _)) => {
+        let Ok(done) = Sun::transition(
+          state,
+          Event::Custom(WallpaperEvent::SceneChanged {
+            id,
+            outcome: SceneOutcome::Applied,
+          }),
+        );
+        state = done.state;
+      }
+      None => {}
+    }
+  }
+
+  let Ok(stopped) = Sun::transition(state, Event::Stopping);
+  assert!(
+    stopped
+      .effects
+      .contains(&Effect::Unsubscribe(Subscription::Timer(Timer {
+        name: "wallpaper visibility",
+        interval: Duration::from_secs(5),
+      })))
+  );
   Ok(())
 }

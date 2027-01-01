@@ -21,6 +21,7 @@ vulkan = ["kms", "console-operating-system/vulkan-display"]
 [dependencies]
 console-core-color.workspace = true
 console-palette.workspace = true
+console-defaults.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-compositor-commands.workspace = true

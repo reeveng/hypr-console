@@ -904,6 +904,22 @@ mod tests {
 
     check_scenes(&saved, &mut home)?;
     publish_both(&mut home)?;
+    let light = crate::scene::Light {
+      sky: Sky::Dusk,
+      season: Season::Winter,
+      moon: Moon::New,
+    };
+    light.publish().run(&mut home)?;
+    for (name, expected) in [
+      ("wallpaper-weather", "clear"),
+      ("wallpaper-sky", "dusk"),
+      ("wallpaper-season", "winter"),
+      ("wallpaper-moon", "new"),
+    ] {
+      let path = home.path.join("console").join(name);
+      let Ok(stored) = console_core_atomic_writes::read(&path).run(home.files());
+      assert_eq!(stored, Stored::Text(expected.to_string()));
+    }
 
     place::LocalFiles::run(filesystem::remove_folder_tree(&home.path))?;
 

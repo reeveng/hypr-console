@@ -224,6 +224,39 @@ fn update_file(at: &Path, setting: Setting<'_>) -> std::io::Result<()> {
   })
 }
 
+#[doc = "Merge a checked settings snapshot in one publication. A busy editor leaves the import pending for the next login."]
+#[must_use]
+pub fn merge<'a>(
+  folder: &'a Path,
+  assignments: &'a console_core_schema::Assignments,
+) -> impl Effect<(), std::io::Error, LocalDefaults> + 'a {
+  move |_: &mut LocalDefaults| {
+    use console_core_atomic_writes::filesystem;
+    LocalFiles::run(filesystem::create_folders(folder))?;
+    let directory = LocalFiles::run(filesystem::open_read_only(folder))?;
+    console_core_atomic_writes::run_shared(filesystem::try_lock(), &directory)?;
+    edit_locked(&folder.join(NAMED), |said| {
+      let mut text = said.to_owned();
+      for (key, value) in assignments {
+        match (
+          key.as_str(),
+          key.contains(['\n', '\r', '=', '\0']),
+          value.contains(['\n', '\r', '\0']),
+        ) {
+          ("", _, _) | (_, true, _) | (_, _, true) => {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+          }
+          (_, false, false) => {
+            let Ok(updated) = with_setting(&text, Setting { key, value });
+            text = updated;
+          }
+        }
+      }
+      Ok(text)
+    })
+  }
+}
+
 fn edit_file(
   at: &Path,
   edit: impl FnOnce(&str) -> std::io::Result<String>,

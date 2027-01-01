@@ -3,6 +3,8 @@ Description=Status bar
 PartOf=console.target
 
 [Service]
+Slice=session.slice
+CPUWeight=200
 Type=simple
 ExecStart=/usr/local/bin/console-bar
 ExecStopPost=-/usr/local/bin/console-report-crash %n

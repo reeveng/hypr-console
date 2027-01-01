@@ -9,6 +9,7 @@ license.workspace = true
 host-services = ["Scheduler"]
 
 [dependencies]
+console-core-effect-budget = { path = "../console-core-effect-budget" }
 console-core-effect-platform-logger = {path="../console-core-effect-platform-logger"}
 console-core-effect-metric = {path="../console-core-effect-metric"}
 console-core-effect-fiber = { path = "../console-core-effect-fiber" }

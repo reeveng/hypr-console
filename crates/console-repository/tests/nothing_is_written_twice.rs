@@ -69,8 +69,8 @@ const ALIKE: &[(&[&str], &str)] = &[
   ),
   (
     &[
-      "crates/console-panel-user-interface/src/surface.rs::looked_at",
-      "crates/console-panel-user-interface/src/surface.rs::still_of",
+      "crates/console-panel-user-interface/src/surface/pictures.rs::looked_at",
+      "crates/console-panel-user-interface/src/surface/pictures.rs::still_of",
     ],
     "two questions over Picture, whether it is a file on screen and whether it is a still, and the no-wildcard rule writes the variants out once per question",
   ),
@@ -1603,8 +1603,8 @@ const ALIKE: &[(&[&str], &str)] = &[
   ),
   (
     &[
-      "crates/console-panel-user-interface/src/surface.rs::chosen_toward",
-      "crates/console-panel-user-interface/src/surface.rs::chosen_under",
+      "crates/console-panel-user-interface/src/surface/adjustments.rs::chosen_toward",
+      "crates/console-panel-user-interface/src/surface/adjustments.rs::chosen_under",
     ],
     "Directional traversal and pointer hit testing choose a control from different input and geometry.",
   ),

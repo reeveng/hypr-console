@@ -14,6 +14,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_places::{Base, LocalPlaces};
 use console_core_screen_orientation::Transform;
+use console_defaults::input::{CAPS_LOCK, CapsLock, DESKTOP, Field, Value};
 use console_operating_system::file_changes::Directories;
 use console_operating_system_file_watching::{
   DirectoryWatches, FileInvalidation, changed, open, refresh,
@@ -580,9 +581,25 @@ fn compile_outputs_hardware(
   Ok((hardware, default_scale))
 }
 
+fn caps_lock(directory: Option<&Path>, files: &mut impl Reader) -> Result<CapsLock, Never> {
+  let folder = match directory {
+    Some(folder) => folder,
+    None => return Ok(CapsLock::Default),
+  };
+
+  let Ok(profile) = DESKTOP.selected(folder, &[Field::CapsLock]).run(files);
+  let Ok(value) = Field::CapsLock.current(&profile);
+  Ok(match value {
+    Value::CapsLock(key) => key,
+    Value::Speed(_) | Value::Acceleration(_) | Value::Placement(_) | Value::Delay(_) => {
+      CapsLock::Default
+    }
+  })
+}
+
 pub struct Configuration {
   source: Source,
-  theme: Option<PathBuf>,
+  preferences: Option<PathBuf>,
   observed: DocumentBytes,
   scripts: Scripts,
   virtual_outputs: Vec<Size<u32>>,
@@ -617,8 +634,8 @@ impl Configuration {
   ) -> io::Result<Loaded> {
     let Ok(location) = source.path();
     let Ok(directory) = LocalPlaces::run(Base::Configuration.ours());
-    let theme = directory.map(|path| path.join("color-theme"));
-    let Ok(watch) = Watch::open(location, theme.as_deref(), watches, files);
+    let theme = directory.as_ref().map(|path| path.join("color-theme"));
+    let Ok(watch) = Watch::open(location, directory.as_deref(), watches, files);
     let observed = source.read(files)?;
     let settings = source.decode(&observed)?;
     virtual_displays.validate(&settings.virtual_outputs)?;
@@ -629,9 +646,10 @@ impl Configuration {
         DesktopColors::default()
       }
     };
+    let Ok(caps_lock) = caps_lock(directory.as_deref(), files);
     let configuration = Self {
       source,
-      theme,
+      preferences: directory,
       observed,
       scripts: settings.scripts,
       virtual_outputs: settings.virtual_outputs,
@@ -640,6 +658,7 @@ impl Configuration {
     };
 
     Ok(Loaded {
+      caps_lock,
       configuration,
       colors,
       focus_policy: settings.focus_policy,
@@ -659,12 +678,23 @@ impl Configuration {
   ) -> io::Result<()> {
     let observed = self.source.read(files)?;
 
-    let Ok(()) = self.refresh_colors(desktop, files);
+    let Ok(()) = self.refresh_preferences(desktop, files);
     self.install(desktop, observed)
   }
 
-  fn refresh_colors(&self, desktop: &mut Desktop, files: &mut impl Reader) -> Result<(), Never> {
-    match DesktopColors::load(self.theme.as_deref(), files) {
+  fn refresh_preferences(
+    &self,
+    desktop: &mut Desktop,
+    files: &mut impl Reader,
+  ) -> Result<(), Never> {
+    let Ok(key) = caps_lock(self.preferences.as_deref(), files);
+    desktop.caps_lock = key;
+    let theme = self
+      .preferences
+      .as_ref()
+      .map(|directory| directory.join("color-theme"));
+
+    match DesktopColors::load(theme.as_deref(), files) {
       Ok(colors) => desktop.configure_colors(colors),
       Err(fault) => {
         console_core_logging::warn!("compositor: keeping previous theme: {fault}");
@@ -677,7 +707,7 @@ impl Configuration {
     let Ok(location) = self.source.path();
 
     match (&mut self.watch, location) {
-      (Some(watch), Some(path)) => watch.changed(path, self.theme.as_deref(), files),
+      (Some(watch), Some(path)) => watch.changed(path, self.preferences.as_deref(), files),
       (Some(_), None) | (None, _) => Ok(Change::None),
     }
   }
@@ -694,7 +724,7 @@ impl Configuration {
       Change::Pending => {}
     }
 
-    let Ok(()) = self.refresh_colors(desktop, files);
+    let Ok(()) = self.refresh_preferences(desktop, files);
     let latest = self.source.read(files)?;
 
     self.install_if_changed(desktop, latest)
@@ -741,6 +771,7 @@ impl Configuration {
 }
 
 pub struct Loaded {
+  caps_lock: CapsLock,
   colors: DesktopColors,
   configuration: Configuration,
   focus_policy: FocusPolicy,
@@ -759,6 +790,7 @@ impl Loaded {
   }
 
   pub fn start(self, desktop: &mut Desktop) -> Result<Configuration, Never> {
+    desktop.caps_lock = self.caps_lock;
     let Ok(()) = desktop.configure_colors(self.colors);
     let Ok(()) = desktop.configure_focus(self.focus_policy);
     let Ok(()) = desktop.configure_tiling(self.tiling);
@@ -778,7 +810,23 @@ enum Change {
 
 impl Change {
   fn for_path(changed: &Path, watched: [Option<&Path>; 3]) -> Result<Self, Never> {
-    for file in watched.into_iter().flatten() {
+    let [config, preferences, resolved] = watched;
+
+    match (
+      preferences.zip(changed.parent()),
+      changed.file_name().and_then(OsStr::to_str),
+    ) {
+      (
+        Some((directory, parent)),
+        Some("color-theme" | console_defaults::NAMED | console_defaults::FACTORY | CAPS_LOCK),
+      ) => match directory.cmp(parent) {
+        Ordering::Equal => return Ok(Self::Pending),
+        Ordering::Less | Ordering::Greater => {}
+      },
+      (None, _) | (Some(_), Some(_) | None) => {}
+    }
+
+    for file in [config, resolved].into_iter().flatten() {
       match Equality::from(file.starts_with(changed)) {
         Equality::Equal => return Ok(Self::Pending),
         Equality::Unequal => {}
@@ -812,7 +860,7 @@ struct Watch {
 impl Watch {
   fn open(
     location: Option<&Path>,
-    theme: Option<&Path>,
+    preferences: Option<&Path>,
     watches: &mut impl DirectoryWatches<Watch = Directories>,
     files: &mut impl filesystem::FileSystem,
   ) -> Result<Option<Self>, Never> {
@@ -822,7 +870,7 @@ impl Watch {
     };
 
     match open().run(watches) {
-      Ok(directories) => Self::new(directories, path, theme, files).map(Some),
+      Ok(directories) => Self::new(directories, path, preferences, files).map(Some),
       Err(fault) => {
         console_core_logging::warn!(
           "compositor: could not watch configuration for edits: {fault}"
@@ -835,7 +883,7 @@ impl Watch {
   fn new(
     directories: Directories,
     path: &Path,
-    theme: Option<&Path>,
+    preferences: Option<&Path>,
     files: &mut impl filesystem::FileSystem,
   ) -> Result<Self, Never> {
     let mut watch = Self {
@@ -843,7 +891,7 @@ impl Watch {
       folders: Vec::new(),
       resolved_file: None,
     };
-    let Ok(()) = watch.refresh(path, theme, files);
+    let Ok(()) = watch.refresh(path, preferences, files);
 
     Ok(watch)
   }
@@ -851,7 +899,7 @@ impl Watch {
   fn refresh(
     &mut self,
     path: &Path,
-    theme: Option<&Path>,
+    preferences: Option<&Path>,
     files: &mut impl filesystem::FileSystem,
   ) -> Result<(), Never> {
     match filesystem::canonicalize(path).run(files) {
@@ -872,10 +920,8 @@ impl Watch {
     let resolved_parent = self.resolved_file.as_deref().and_then(Path::parent);
     self.folders.clear();
     let mut watched = std::collections::BTreeSet::new();
-    for folder in [parent, resolved_parent, theme.and_then(Path::parent)]
-      .into_iter()
-      .flatten()
-    {
+
+    for folder in [parent, resolved_parent, preferences].into_iter().flatten() {
       match watched.replace(folder) {
         None => self.folders.push(folder.to_path_buf()),
         Some(_) => {}
@@ -888,16 +934,16 @@ impl Watch {
   fn changed(
     &mut self,
     path: &Path,
-    theme: Option<&Path>,
+    preferences: Option<&Path>,
     files: &mut impl filesystem::FileSystem,
   ) -> io::Result<Change> {
     let notice = run_shared(changed(&self.folders), &self.directories)?;
-    let watched = [Some(path), theme, self.resolved_file.as_deref()];
+    let watched = [Some(path), preferences, self.resolved_file.as_deref()];
     let Ok(change) = Change::from_notice(notice, watched);
 
     match change {
       Change::Pending => {
-        let Ok(()) = self.refresh(path, theme, files);
+        let Ok(()) = self.refresh(path, preferences, files);
       }
       Change::None => {}
     }
@@ -929,16 +975,47 @@ fn apply(
 }
 
 #[cfg(test)]
-mod theme_tests {
+mod preference_tests {
   use super::*;
+
+  #[test]
+  fn caps_lock_uses_the_desktop_setting_before_the_legacy_file() {
+    struct Files;
+
+    impl Reader for Files {
+      fn bytes_up_to(&mut self, at: &Path, _: u64) -> io::Result<Vec<u8>> {
+        match at.file_name().and_then(OsStr::to_str) {
+          Some(console_defaults::NAMED) => Ok(b"caps-lock=super\n".to_vec()),
+          Some(CAPS_LOCK) => Ok(b"default\n".to_vec()),
+          Some(_) | None => Err(io::Error::from(io::ErrorKind::NotFound)),
+        }
+      }
+    }
+
+    assert_eq!(
+      caps_lock(Some(Path::new("/user/console")), &mut Files),
+      Ok(CapsLock::Super)
+    );
+    assert_eq!(caps_lock(None, &mut Files), Ok(CapsLock::Default));
+  }
 
   #[test]
   fn changes_to_the_theme_are_relevant_even_with_an_explicit_configuration() {
     let config = Path::new("/settings/compositor.json");
     let theme = Path::new("/user/console/color-theme");
     let unrelated = Path::new("/user/console/keyboard");
-    let watched = [Some(config), Some(theme), None];
+    let watched = [Some(config), theme.parent(), None];
 
+    for name in [
+      console_defaults::NAMED,
+      console_defaults::FACTORY,
+      CAPS_LOCK,
+    ] {
+      assert!(matches!(
+        Change::for_path(&theme.with_file_name(name), watched),
+        Ok(Change::Pending)
+      ));
+    }
     assert!(matches!(
       Change::for_path(theme, watched),
       Ok(Change::Pending)

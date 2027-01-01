@@ -11,6 +11,11 @@ runner := "cargo run --locked --quiet --manifest-path tools/just-recipes/Cargo.t
 default:
     @just --list --unsorted
 
+# Run a heavy command on the specified CPUs in the user background slice.
+[positional-arguments]
+background-on cpus +command:
+    @systemd-run --user --scope --quiet --slice=background.slice --property=CPUWeight=10 -- taskset --cpu-list -- "$@"
+
 # Check build inputs and target graphs for the requested operating systems.
 [positional-arguments]
 doctor +systems:

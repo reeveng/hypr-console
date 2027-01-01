@@ -157,6 +157,7 @@ struct Desktop<'host, Dependency> {
   location: CachedLocation,
   compositor: covered::Notified,
   forecast: conditions::Notified,
+  published: Option<scene::Light>,
 }
 
 impl<Dependency: Host> Interpreter for Desktop<'_, Dependency> {
@@ -176,6 +177,27 @@ impl<Dependency: Host> Interpreter for Desktop<'_, Dependency> {
     match WallpaperTask::from(acts) {
       WallpaperTask::PictureTask(task) => self.picture_task(task, clock),
       WallpaperTask::WeatherTask(task) => self.weather_task(task, clock),
+      WallpaperTask::SceneTask(SceneTask::CheckCoverage(previous)) => {
+        let Ok(current) = covered::now(&mut self.compositor).run(self.host.compositor());
+        match (current, *previous) {
+          (covered::Covered::Yes, covered::Covered::Yes)
+          | (covered::Covered::No, covered::Covered::No) => Ok(Vec::new()),
+          _ => custom_event(WallpaperEvent::Reconnected),
+        }
+      }
+      WallpaperTask::SceneTask(SceneTask::PublishLight(light)) => {
+        match self.published {
+          Some(previous) if previous == *light => {}
+          Some(_) | None => match light.publish().run(self.host.storage()) {
+            Ok(()) => self.published = Some(*light),
+            Err(fault) => {
+              self.published = None;
+              console_core_logging::warn!("could not share the local sky: {fault}");
+            }
+          },
+        }
+        Ok(Vec::new())
+      }
       WallpaperTask::SceneTask(SceneTask::ChangeScene { id, action }) => {
         changed_events(self, *id, *action)
       }
@@ -191,6 +213,7 @@ impl<'host, Dependency: Host> Desktop<'host, Dependency> {
       location: CachedLocation::default(),
       compositor: covered::Notified::default(),
       forecast: conditions::Notified::default(),
+      published: None,
     })
   }
 
@@ -230,7 +253,8 @@ impl<'host, Dependency: Host> Desktop<'host, Dependency> {
     let Ok(seconds) = seconds_of(time.wall);
     let Ok(at) = self.host.coordinates(&mut self.location, time.monotonic);
     let Ok(wanted) = Wanted::load().run(self.host.storage());
-    let Ok((scene, covered)) = self.scene_cover(&wanted);
+    let Ok(scene) = scene::selected(&wanted).run(self.host.storage());
+    let Ok(covered) = covered::now(&mut self.compositor).run(self.host.compositor());
     let Ok(pinned_file) = self.pinned(&wanted);
     let Ok(rules) = rules::installed().run(self.host.storage());
 
@@ -244,22 +268,6 @@ impl<'host, Dependency: Host> Desktop<'host, Dependency> {
       covered,
       scene,
     })
-  }
-
-  fn scene_cover(
-    &mut self,
-    wanted: &Wanted,
-  ) -> Result<(Option<std::path::PathBuf>, covered::Covered), Never> {
-    let Ok(selected_scene) = scene::selected(wanted).run(self.host.storage());
-
-    match selected_scene {
-      Some(path) => Ok((Some(path), covered::Covered::Yes)),
-      None => {
-        let Ok(covered) = covered::now(&mut self.compositor).run(self.host.compositor());
-
-        Ok((None, covered))
-      }
-    }
   }
 
   fn pinned(&mut self, wanted: &Wanted) -> Result<PinnedFile, Never> {

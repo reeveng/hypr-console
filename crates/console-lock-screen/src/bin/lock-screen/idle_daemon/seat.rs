@@ -211,13 +211,30 @@ impl Seat {
     }
 
     let now =
-      console_compositor::native::LocalDatagrams::run(native::session_protection(control))?;
+      confirm_protection(|| native::LocalDatagrams::run(native::session_protection(control)))
+        .map_err(|fault| io::Error::other(format!("checking compositor lock state: {fault}")))?;
 
     Ok((previous != Some(now)).then_some(now))
   }
 
   pub fn take(&mut self) -> core::result::Result<Vec<Request>, Never> {
     Ok(std::mem::take(&mut self.events.requests))
+  }
+}
+
+/// The change notification has already been consumed. Retry this read-only
+/// query once on a fresh socket before returning to the indefinite seat wait.
+/// Never infer that the screen is locked from a timeout or a previous reply.
+fn confirm_protection(
+  mut query: impl FnMut() -> std::result::Result<Protection, native::Error>,
+) -> std::result::Result<Protection, native::Error> {
+  match query() {
+    Err(native::Error::Io(fault)) => match fault.kind() {
+      io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted => query(),
+      _ => Err(native::Error::Io(fault)),
+    },
+    Err(fault) => Err(fault),
+    Ok(state) => Ok(state),
   }
 }
 
@@ -285,3 +302,40 @@ delegate_dispatch!(Events: [wl_registry::WlRegistry: GlobalListContents] => Regi
 delegate_noop!(Events: ignore wl_seat::WlSeat);
 delegate_noop!(Events: ignore ext_idle_notifier_v1::ExtIdleNotifierV1);
 delegate_noop!(Events: ignore hyprland_lock_notifier_v1::HyprlandLockNotifierV1);
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_delayed_protection_check_uses_only_the_fresh_reply() {
+    for kind in [
+      io::ErrorKind::WouldBlock,
+      io::ErrorKind::TimedOut,
+      io::ErrorKind::Interrupted,
+    ] {
+      let mut first = Some(native::Error::Io(io::Error::from(kind)));
+      let observed = confirm_protection(|| match first.take() {
+        Some(fault) => Err(fault),
+        None => Ok(Protection::Unlocked),
+      });
+      assert!(matches!(observed, Ok(Protection::Unlocked)));
+    }
+  }
+
+  #[test]
+  fn a_failed_check_never_confirms_a_lock_or_retries_forever() {
+    for (kind, expected) in [
+      (io::ErrorKind::WouldBlock, 2),
+      (io::ErrorKind::BrokenPipe, 1),
+    ] {
+      let mut attempts = Vec::new();
+      let observed = confirm_protection(|| {
+        attempts.push(kind);
+        Err(native::Error::Io(io::Error::from(kind)))
+      });
+      assert!(matches!(observed, Err(native::Error::Io(fault)) if fault.kind() == kind));
+      assert_eq!(attempts.len(), expected);
+    }
+  }
+}

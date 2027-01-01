@@ -3,10 +3,10 @@
 
 use console_core_iteration::reject::*;
 use console_core_time::{Duration, ElapsedTime};
+use console_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use console_waiting::clock::Instant;
 
 use console_compositor::setup::{
   Mode, ModeMatch, Output, OutputFocus, OutputRule, OutputScale, Outputs, RefreshHertz,
@@ -23,6 +23,7 @@ use super::{DisplayServices, Really};
 use crate::Unresumed;
 use crate::{FileFailure, ProcessFailure, SetupFailure};
 
+pub mod configuration;
 mod first_connection;
 
 const SETUPS: &str = "setups.json";
@@ -404,6 +405,10 @@ impl Live {
 }
 
 pub(super) fn read(at: &Path, files: &mut impl Reader) -> Result<Vec<Profile>, Unresumed> {
+  match configuration::read(at, files)? {
+    Some(configuration) => return Ok(configuration.displays),
+    None => {}
+  }
   let file = at.join(SETUPS);
   let Ok(stored) = console_core_atomic_writes::read(&file).run(files);
 
@@ -439,6 +444,7 @@ pub(super) enum RecallMode {
 
 #[derive(Default)]
 pub(super) struct Watcher {
+  saved: Option<Profile>,
   last_sample: Option<Instant>,
   setup: SetupState,
   notifications: Vec<Detached>,
@@ -463,15 +469,6 @@ pub(super) struct WatchPolicy<'a> {
   pub at: &'a Path,
   pub really: Really,
   pub recall: RecallMode,
-}
-
-impl WatchPolicy<'_> {
-  fn remember(&self, live: &Live, services: &mut impl DisplayServices) -> Result<(), Unresumed> {
-    match self.really {
-      Really::Truly => save(self.at, live, services),
-      Really::Simulated => Ok(()),
-    }
-  }
 }
 
 struct Sample {
@@ -523,7 +520,13 @@ impl SetupState {
 }
 
 impl Watcher {
+  pub(super) fn invalidate_snapshot(&mut self) -> Result<(), Never> {
+    self.saved = None;
+    Ok(())
+  }
+
   pub(super) fn changed(&mut self) -> Result<(), Never> {
+    let Ok(()) = self.invalidate_snapshot();
     self.setup = SetupState::Waiting;
     Ok(())
   }
@@ -574,6 +577,13 @@ impl Watcher {
       Displays::Connected => {}
     }
 
+    match (&self.setup, policy.really) {
+      (SetupState::Waiting, Really::Truly) => match refresh(policy.at, services) {
+        Ok(()) => {}
+        Err(fault) => console_core_logging::warn!("saving initial OS configuration: {fault}"),
+      },
+      _ => {}
+    }
     let Ok(current_topology) = live.topology();
     let Ok(observed) = self.setup.observe(current_topology);
 
@@ -590,6 +600,7 @@ impl Watcher {
     match (observed, policy.recall) {
       (Observation::Wait, _) => return Ok(()),
       (Observation::Activate(topology), RecallMode::Recall) => {
+        let Ok(()) = self.invalidate_snapshot();
         let profiles = read(policy.at, services.files())?;
         let recalled = self.activate(policy, &profiles, sample, services);
 
@@ -601,7 +612,30 @@ impl Watcher {
       (Observation::Save, _) => {}
     }
 
-    policy.remember(&sample.live, services)
+    match policy.really {
+      Really::Truly => self.remember(policy.at, &sample.live, services),
+      Really::Simulated => Ok(()),
+    }
+  }
+
+  #[doc = "Compare the small live snapshot first. Invalidate after a checkpoint or a connector change, and cache only a successful publication."]
+  fn remember(
+    &mut self,
+    at: &Path,
+    live: &Live,
+    services: &mut impl DisplayServices,
+  ) -> Result<(), Unresumed> {
+    let current = live.snapshot(services)?;
+
+    match Agreement::from(self.saved.as_ref() == Some(&current)) {
+      Agreement::Same => return Ok(()),
+      Agreement::Different => {}
+    }
+
+    persist(at, live, current.clone(), services)?;
+    self.saved = Some(current);
+
+    Ok(())
   }
 
   fn activate(
@@ -628,7 +662,7 @@ impl Watcher {
     services: &mut impl DisplayServices,
   ) -> Result<(), Unresumed> {
     let (current, notices) = first_connection::prepare(profiles, sample.live, services)?;
-    save(at, &current, services)?;
+    self.remember(at, &current, services)?;
     drop(sample.editing);
 
     for notice in notices {
@@ -652,11 +686,27 @@ pub(super) fn save(
     Displays::Connected => {}
   }
 
+  let current = live.snapshot(services)?;
+  persist(at, live, current, services)
+}
+
+fn persist(
+  at: &Path,
+  live: &Live,
+  current: Profile,
+  services: &mut impl DisplayServices,
+) -> Result<(), Unresumed> {
   let _guard = lock_setups(at, services)?;
   let profiles = read(at, services.files())?;
-  let current = live.snapshot(services)?;
 
   update_profile(at, live, profiles, current, services)
+}
+
+#[doc = "After a successful compositor query, refresh portable settings without replacing the stored layout during a hotplug or before recall."]
+pub(super) fn refresh(at: &Path, services: &mut impl DisplayServices) -> Result<(), Unresumed> {
+  let _guard = lock_setups(at, services)?;
+  let profiles = read(at, services.files())?;
+  configuration::publish(at, profiles, services)
 }
 
 fn lock_setups(
@@ -671,11 +721,14 @@ fn lock_setups(
     .run(services.files())
     .map_err(|fault| Unresumed::File(FileFailure::Making(lock.clone(), fault)))?;
   console_core_state_machine::portable::Effect::run(
-    console_core_atomic_writes::filesystem::lock(),
+    console_core_atomic_writes::filesystem::try_lock(),
     &mut &guard,
   )
   .map_err(|fault| {
-    Unresumed::Process(ProcessFailure::Unsaid(lock.display().to_string(), fault))
+    Unresumed::Process(ProcessFailure::Unsaid(
+      lock.display().to_string(),
+      fault.into(),
+    ))
   })?;
 
   Ok(guard)
@@ -695,7 +748,7 @@ fn update_profile(
     Some(previous) => {
       match Agreement::from(profiles.get(previous) == Some(&current)) {
         Agreement::Same => {
-          return Ok(());
+          return configuration::publish(at, profiles, services);
         }
         Agreement::Different => {}
       }
@@ -711,13 +764,13 @@ fn update_profile(
 
   profiles.push(current);
 
-  publish_profiles(at, live, &profiles, services)
+  publish_profiles(at, live, profiles, services)
 }
 
 fn publish_profiles(
   at: &Path,
   live: &Live,
-  profiles: &[Profile],
+  profiles: Vec<Profile>,
   services: &mut impl DisplayServices,
 ) -> Result<(), Unresumed> {
   let live_read = Live::read(services)?;
@@ -732,12 +785,7 @@ fn publish_profiles(
     Agreement::Same => {}
   }
 
-  let file = at.join(SETUPS);
-  let bytes = serde_json::to_vec(profiles)
-    .map_err(|fault| Unresumed::File(FileFailure::Unparsed(file.clone(), fault)))?;
-  console_core_atomic_writes::whole(&file, &bytes)
-    .run(services.files())
-    .map_err(|fault| Unresumed::File(FileFailure::Unwritten(fault)))
+  configuration::publish(at, profiles, services)
 }
 
 impl Profile {

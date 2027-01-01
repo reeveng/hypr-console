@@ -7,6 +7,8 @@ PartOf=console.target
 # restarts and the programs that ask it for a surface do not.
 
 [Service]
+Slice=session.slice
+CPUWeight=200
 Type=simple
 # Every surface that comes up over this desktop, drawn from one process that
 # keeps the toolkit up between them. What it saves is the two largest stretches

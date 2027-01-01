@@ -4,6 +4,14 @@ See [Measuring button response](interaction-budget.md) for presentation latency,
 
 The panel loop in [surface.rs](../../crates/console-panel-user-interface/src/surface.rs)
 checks surface readiness, measures the target and prepares the page.
+A rebuild creates a fresh list of shapes and input targets. The
+[scene](../../crates/console-panel-user-interface/src/surface/scene.rs)
+selects the visible range from [row geometry](../../crates/console-panel-user-interface/src/surface/rows.rs).
+Each [row](../../crates/console-panel-user-interface/src/surface/row.rs)
+uses [label measurements](../../crates/console-panel-user-interface/src/surface/measurement.rs)
+to place its content. [Painting](../../crates/console-panel-user-interface/src/surface/painting.rs)
+submits the result. The immediate-mode drawing path has no budget observer.
+
 A page can still be waiting for rows while the user moves the pointer or
 a task changes. The following decisions compose within a turn.
 
@@ -72,6 +80,9 @@ sender and wakes the loop. There is no timer-based retry.
   and direction. Cluster offsets are relative to the word so the same word
   can appear at different byte offsets. Line breaking still uses the
   actual width. Changing the catalogue discards both caches.
+* A [truncated label](../../crates/console-panel-user-interface/src/surface/labels.rs)
+  copies just the first wrapped line before appending the ellipsis.
+  The text engine still lays out the run and verifies the shortened width.
 * [Pointer feedback](../../crates/console-panel-user-interface/src/surface/feedback.rs)
   needs a retained background with a valid marker boundary. Submit the old
   and new rectangles in one paint. The retained surface validates both
@@ -152,6 +163,294 @@ Hyperbox [accepts some late layouts](https://github.com/daedlock/hyperbox/blob/m
 during resize when only geometry has moved on. A previous visual layout
 can be a useful preview. A row reply may also run application code, so
 the panel keeps the stricter latest-request rule for callbacks.
+
+## Panel layout baseline
+
+The [panel benchmarks](../../crates/console-panel-user-interface/src/surface/tests/benchmarks.rs)
+run inside the library tests so they can use the same private operations as
+the surface loop. Run them separately in release mode.
+
+```sh
+cargo test --locked --release -p console-panel-user-interface --lib benchmark_panel_rows -- --ignored --nocapture
+cargo test --locked --release -p console-panel-user-interface --lib scroll_update_timing -- --ignored --nocapture
+```
+
+On 31 December 2026 two runs of the same release binary on a Ryzen 7 PRO
+8840U produced these Criterion point estimates. Each run used 20 samples
+per case and a 640 × 800 logical panel. Other work was running on the host.
+
+| Work per iteration | 100 rows, run 1 | Run 2 | 1,000 rows, run 1 | Run 2 |
+|---|---:|---:|---:|---:|
+| Detect uniform layout | 67 ns | 72 ns | 707 ns | 696 ns |
+| Rebuild wrapped geometry | 2.26 ms | 2.45 ms | 58.02 ms | 57.20 ms |
+| Reuse geometry at the same width | 1.88 ns | 1.82 ns | 1.78 ns | 1.75 ns |
+| Build visible shapes and targets with warm geometry | 2.59 µs | 2.87 µs | 2.99 µs | 2.78 µs |
+
+The uniform fixture has short album titles. The wrapped fixture has unique
+long titles and a shared detail label. Each rebuild starts with the rows
+already constructed. Font and text caches survive between iterations. The
+geometry reuse case checks the cache alone. Scene construction excludes
+rasterization and submission. For this fixture the expensive operation is
+measuring the whole wrapped list again after invalidation.
+
+The separate scroll fixture moves four logical pixels per step through
+1,000 fixed-height rows and paints a 1920 × 1200 CPU buffer. It keeps
+400 steps after 100 warmups. The test takes three clock snapshots around
+layout and paint with [WorkerBudget](../../crates/console-core-effect-budget/src/worker.rs).
+Layout includes changing the scroll position and reading the theme.
+Total p50 was 0.66 and 0.61 ms, p95 was 1.20 and 0.87 ms, and the maximum
+was 1.70 and 1.47 ms. These timings end before Wayland submission.
+
+### One million rows
+
+Run the large cases separately. They construct a million real rows in
+memory and the wrapped case can take minutes.
+
+```sh
+cargo test --locked --release -p console-panel-user-interface --lib million_panel_rows -- --ignored --nocapture
+cargo test --locked --release -p console-panel-user-interface --lib focus_scaling -- --ignored --nocapture
+```
+
+Each process timed one full layout per fixture after installing the rows.
+The test then checked the same width a million times and built 1,000 warm
+scenes at each position. It verified that the expected row was reachable
+before timing the scene. The table gives wall time for the full layout
+and means per cache check and scene. The first run overlapped compilation.
+The second ran under lighter load. These measurements show the scale of
+the work and are unsuitable as absolute test thresholds.
+
+| Work | Uniform, run 1 | Uniform, run 2 | Wrapped, run 1 | Wrapped, run 2 |
+|---|---:|---:|---:|---:|
+| Full layout | 6.73 ms | 4.35 ms | 140.93 s | 67.24 s |
+| Cache check | 11.74 ns | 2.43 ns | 5.25 ns | 2.15 ns |
+| Scene at row 0 | 14.98 µs | 5.39 µs | 3.18 µs | 2.79 µs |
+| Scene at row 500,000 | 15.55 µs | 5.82 µs | 3.36 µs | 2.78 µs |
+| Scene at row 999,999 | 14.71 µs | 5.76 µs | 3.03 µs | 2.77 µs |
+
+The wrapped rows are taller, so fewer of them fit on screen. Compare
+positions within a fixture. The wrapped layout calls the text measurement
+function for the title and detail of every row. The visible scene finds
+its range by binary search in the resulting geometry.
+
+Peak resident memory for the entire second test process was 711 MiB.
+It built the fixtures in sequence, releasing each list before the next.
+This includes the row data, text caches, geometry and test harness.
+
+The separate focus test uses an 800 × 600 panel with fixed-height rows.
+It moves focus down one row in the middle of the list and builds a scene.
+Across nine samples the median was 4.55 µs at 100 rows and 4.66 µs at
+one million. Both showed nine complete rows and retained ten row
+measurements. The accessibility check ran outside the timed interval.
+
+### Measuring a window of wrapped rows
+
+The [geometry experiment](../../crates/console-panel-user-interface/src/surface/rows/window.rs)
+is compiled only for tests. The live panel still builds the full layout.
+Run the [fixtures](../../crates/console-panel-user-interface/src/surface/tests/window.rs)
+in release mode.
+
+```sh
+cargo test --locked --release -p console-panel-user-interface --lib million_window -- --ignored --nocapture
+cargo test --locked --release -p console-panel-user-interface --lib height_estimates -- --ignored --nocapture
+```
+
+The test uses the same million wrapped albums and 640 × 800 card as the
+full-layout baseline. At a minimum row height of 52 pixels it reserves
+17 rows to cover the card, including a partial row and rounding margin.
+It keeps one preceding row for reverse scrolling. Extra rows on each side
+delay the next refill. On a refill the window reuses overlapping measurements
+and lays out only the missing slices. A width change or row replacement
+invalidates the old geometry.
+
+The anchor is a row index and a signed pixel offset from its top. After
+each correction the panel recomputes the scroll coordinate from that pair
+and clamps it at the ends. Without the preceding row, a reverse step near
+a window boundary returned row 81 with offset −6 instead of row 80 with
+offset 82. The regression test compares 96 forward and 96 reverse steps of
+37 pixels with the full layout. Other tests compare hit targets, relative
+row positions, text geometry and focus movement through group gaps, width
+changes, jumps and changes to the estimated height.
+
+**Results on the same host.** Each cell is the median of three release
+runs. Times include window preparation and building the visible shapes and
+hit targets. They exclude rasterization, submission and row construction.
+The jump case takes 100 steps of 9,999 rows. The advance case takes 1,000
+single-row steps. The scroll case takes 4,000 steps of four pixels. The
+percentiles are calculated within each run before taking the median.
+
+| Extra rows per side | Max exact rows | Jump p50 | Advance p50 | Advance p95 | Four-pixel scroll p99 | Four-pixel scroll max |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 18 | 1.13 ms | 63.53 µs | 89.18 µs | 63.80 µs | 119.84 µs |
+| 1 | 20 | 1.21 ms | 8.70 µs | 159.97 µs | 65.32 µs | 207.12 µs |
+| 4 | 26 | 1.59 ms | 3.09 µs | 324.72 µs | 8.72 µs | 386.28 µs |
+| 16 | 50 | 3.07 ms | 3.06 µs | 992.78 µs | 3.89 µs | 774.07 µs |
+
+For the smallest window, the first layout took 1.16 ms after installation,
+or 1.22 ms including the first scene. A four-pixel scroll took 3.10 µs at
+the median. Measuring extra rows made refills rarer and more expensive.
+At 16 extra rows fewer than one percent of those steps hit a refill, so
+the p99 missed the largest stalls. Start with the smallest window for
+predictable foreground work. The test runs the policies in table order in
+one process, so later runs can benefit from warm text caches.
+
+Building the million `Row` values took 310 ms and installing them took
+7.29 ms. Peak process memory was 689 MiB. The window bounds the work of
+measuring text. The application still materializes the entire list.
+Reducing first-open latency further will require measuring the cost of
+loading row data on demand.
+
+**Scrollbar accuracy.** The active window used a fixed 52-pixel estimate
+outside its measured range. The separate height study uses exact measurements
+of 1,024 rows to simulate sampling strategies. The wrapped albums all
+measured 88 pixels high. Sampling the first 16 gave the exact total there.
+With 350 short rows followed by 674 wrapped rows, the same strategy
+predicted 53,248 pixels for a 77,512-pixel list, an underestimate of 31%.
+Sampling one row in the middle of each 64-row block predicted 78,592 pixels,
+an overestimate of 1.4%.
+
+Even that better global average put row 512 at 39,296 pixels. Its actual
+top was 32,456. Summing the local block estimates put it at 33,536, reducing
+the error from 6,840 to 1,080 pixels. The study has no group gaps and
+models the error only. It does not time the cost of collecting samples.
+
+For a live implementation, keep uniform layout and the immediate-mode scene.
+Try a sparse index of block heights for long wrapped lists. Preserve the
+visible anchor while refining those estimates. A jump to a known row and
+a scrollbar drag to an arbitrary pixel require different lookups. The
+experiment exercises the first and small pixel steps within measured
+geometry. Arbitrary thumb dragging, large wheel deltas and changing rows
+during a drag still need tests before enabling this in the panel.
+
+### A million rows generated by index
+
+The [source experiment](../../crates/console-panel-user-interface/src/surface/rows/window/source.rs)
+separates the logical row count from the rows in memory. In this build
+a `Row` occupies 576 bytes before allocating its strings. A million
+contiguous slots alone cost 549 MiB. An indexed source can generate an
+album title from its position and keep the count and a function pointer.
+
+The [tests](../../crates/console-panel-user-interface/src/surface/tests/window/source.rs)
+compare three storage choices on a 640 × 800 card. Identical rows borrow
+one row. Generated rows build each visible title on demand. The
+[viewport cache](../../crates/console-panel-user-interface/src/surface/rows/window/resident.rs)
+keeps a contiguous slice of an immutable source and reuses the overlap
+when scrolling. Each position keeps its global hit target. A counting
+source verifies zero builds on redraw and one build per one-row step
+in either direction in the middle of the album list.
+
+Layout is a separate choice. Independent layout measures each new row
+and estimates off-screen heights. For this card it keeps at most 18 exact
+measurements. The album titles happen to wrap to the same height here.
+Fixed layout measures one representative. Periodic layout measures one
+cycle of up to 255 positions, uses its pitch to skip whole cycles and
+searches the band bottoms within the cycle. This gives exact positions,
+including gaps and a partial final cycle, when the source guarantees
+the same spacing, heights, stacked label widths and detail offsets at
+each corresponding position. A shared style alone gives no such guarantee.
+
+The mixed fixture repeats a separated group heading, a wrapped album
+and a track with a duration. Each title contains its index. The stacked
+variant changes the heading and track to stacked labels. Ordinary
+single-line labels still need their natural widths for truncation.
+The tests compare complete scenes with independently measured lists
+across widths, jumps and reverse steps. They also cover empty lists,
+short lists, partial cycles and a change in viewport height.
+
+Before the text optimizations below, each fixture ran in seven fresh
+release test processes pinned to CPU 5, three passes in table order
+and four in reverse.
+The table reports medians across runs. First scene includes setting up
+the source, initial measurement and scene construction after the empty
+panel, palette, marks and tabs are ready. Each run measured the median
+of 1,000 redraws, 100 jumps of 9,999 rows and 1,000 one-row advances.
+Jumps land in the same slot of each three-row cycle. Advances visit all
+three slots. The timings include title generation, layout and building
+shapes and targets. Painting and compositor submission are outside them.
+
+| Source and layout | Max retained list bytes | Peak RSS | First scene | Redraw | Jump | Advance |
+|---|---:|---:|---:|---:|---:|---:|
+| Identical | 817 | 12.82 MiB | 196 µs | 3.41 µs | 3.42 µs | 3.40 µs |
+| Generated albums, fixed | 160 | 12.79 MiB | 192 µs | 4.55 µs | 4.61 µs | 4.57 µs |
+| Cached albums, fixed | 6,118 | 12.76 MiB | 186 µs | 3.57 µs | 4.89 µs | 3.74 µs |
+| Generated albums, independent | 648 | 17.22 MiB | 1.43 ms | 4.85 µs | 1.17 ms | 66.86 µs |
+| Cached albums, independent | 12,564 | 17.26 MiB | 1.19 ms | 3.54 µs | 1.18 ms | 64.85 µs |
+| Cached mixed, independent | 11,700 | 15.57 MiB | 823 µs | 4.79 µs | 636 µs | 39.01 µs |
+| Cached mixed, periodic | 6,988 | 13.71 MiB | 508 µs | 4.83 µs | 219 µs | 33.94 µs |
+| Cached stacked, periodic | 6,984 | 12.76 MiB | 274 µs | 3.92 µs | 6.00 µs | 4.37 µs |
+
+Caching the fixed albums saved about 22% on warm redraws and used
+roughly 6 KiB. Jumps discard all cached rows and showed no speedup.
+Sharing the three mixed measurements cut jump time by about two thirds.
+The faster stacked fixture has different label placement. Its timing
+cannot predict the cost of drawing the original single-line labels.
+
+Retained bytes count source metadata including the test list enum,
+row vector header and allocation, title and detail string capacities,
+layout cache and allocated geometry. The storage test caps this total
+at 1 KiB for uncached fixtures and 13 KiB for cached fixtures at the
+first, middle and last positions. The count excludes temporary strings,
+shapes, hit targets, ordinary label measurements, font caches, unrelated
+panel state and allocator overhead. Peak RSS covers the whole test process.
+These are synthetic titles. A database, file index or collection holding
+a million distinct records has its own cost.
+
+Run each fixture separately to isolate process memory. To repeat the
+CPU pinning, prefix the test command with `taskset -c 5` on Linux.
+Measure peak RSS on the test binary itself to exclude Cargo.
+
+```sh
+for source in identical fixed cached_fixed variable cached_variable cached_mixed periodic stacked
+do
+  cargo test --locked --release -p console-panel-user-interface --lib \
+    "million_source_${source}" -- --ignored --nocapture --test-threads=1
+done
+```
+
+These sources are test-only. Live pages still return `Vec<Row>`.
+Their input handlers, task tracking and accessibility paths use that
+slice. Those consumers need stable logical indexing and efficient key
+lookups before using a partial slice. The experiment assumes a cheap,
+immutable source throughout a view. A source change needs a fresh cache.
+
+### Reusing text across rows
+
+On 31 December 2026 I repeated the million-row experiment with the
+original and optimized text engines. The optimized engine reuses font
+metrics and shaped words. Truncation now copies only the first line.
+The same immediate-mode scene and indexed source code ran in both
+binaries. The fixtures contain many repeated words and distinct numbers.
+The ordinary track and group names generally fit, so these runs give
+little evidence about the speed of truncation in isolation.
+
+Each column shows the median of seven run medians before and after
+the change in microseconds. The two binaries ran in fresh processes
+on CPU 5, alternating which ran first on each pass. The motion counts
+and measurement boundaries match the preceding experiment.
+
+| Source and layout | Redraw, µs | Jump, µs | Advance, µs |
+|---|---:|---:|---:|
+| Identical | 3.39 → 3.35 | 3.49 → 3.41 | 3.52 → 3.42 |
+| Generated albums, fixed | 4.66 → 4.72 | 4.78 → 4.88 | 4.88 → 4.91 |
+| Cached albums, fixed | 3.63 → 3.48 | 5.14 → 5.00 | 4.00 → 3.84 |
+| Generated albums, independent | 5.09 → 4.59 | 1,324 → 282 | 76.90 → 20.08 |
+| Cached albums, independent | 3.44 → 3.29 | 1,312 → 288 | 76.98 → 18.82 |
+| Cached mixed, independent | 5.01 → 5.21 | 704 → 163 | 45.84 → 13.09 |
+| Cached mixed, periodic | 5.06 → 5.26 | 242 → 53 | 40.48 → 11.26 |
+| Cached stacked, periodic | 4.02 → 3.85 | 6.23 → 6.05 | 4.57 → 4.36 |
+
+Independent album jumps were 4.6 times faster. All seven optimized
+medians for the cached case fell between 272 and 331 µs. The original
+range was 1,292 to 1,537 µs. Mixed periodic jumps improved by a similar
+factor. Warm mixed redraws increased by 0.20 µs. The fixed and stacked
+cases already skip most measurement work.
+
+List storage stayed the same. The new caches are shared by all rows
+on a drawing thread and are excluded from the list byte count. Median
+peak process RSS for cached independent albums went from 17.48 to
+17.53 MiB and for cached mixed periodic rows from 13.82 to 13.90 MiB.
+Process RSS varies between runs. The tests compare complete glyph
+streams with and without reuse, including ligatures, combining marks,
+direction changes, font fallback and different byte offsets.
 
 ## Repeating the status bar comparison
 

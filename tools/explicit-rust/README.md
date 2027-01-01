@@ -178,7 +178,7 @@ method can suffice for a synchronous update (EXPLICIT048, 076).
   when running the effect. The provider reports the outcome when called,
   and pure calculations can continue to return `Result` directly.
 - Use `run` or `MultiEffectMachine::transition` to assert the resulting state
-  and effects without real I/O. The [guide test](../../crates/console-core-state-machine/tests/the_guide.rs)
+  and effects without real I/O. The [guide test](../../crates/console-core-state-machine/tests/machines/the_guide.rs)
   exercises a request sequence with `run`. The
   [download refresh tests](../../crates/console-application-browser/src/download_refresh.rs)
   cover coalesced requests and a reply received after a queue failure.
@@ -277,7 +277,7 @@ replay budget and keeps a deletion only if the same typed fault recurs.
 Use `sample_with` to supply simpler action values in preference order.
 Deletion and value replacement spend the same replay budget.
 Keep changing payloads out of fault identity. The
-[refresh test](../../crates/console-core-state-machine/tests/the_exploration.rs)
+[refresh test](../../crates/console-core-state-machine/tests/machines/the_exploration.rs)
 checks three deliberately broken transitions. Each witness must trigger
 the expected fault on the mutation and pass on the production transition.
 The [handoff model](../../crates/console-core-state-machine/src/handoff/exploration.rs)

@@ -7,6 +7,8 @@ PartOf=console.target
 After=console-input-controller.service console-bar.service console-wallpaper.service
 
 [Service]
+Slice=background.slice
+CPUWeight=20
 Type=oneshot
 # The leading dash on purpose. `console health` exits non-zero when it finds
 # something, and that is an answer rather than a failure of this unit: without

@@ -739,11 +739,13 @@ impl VolumeStep {
 
 #[must_use]
 pub fn volume_argument(step: VolumeStep) -> Result<String, Never> {
-  let VolumeStep { from, to } = step;
+  volume_argument_from(f64::from(step.from), step.to)
+}
 
-  Ok(match (from, to) {
-    (1.., 1..) => {
-      let decibels = 60.0 * (f64::from(to) / f64::from(from)).log10();
+pub(crate) fn volume_argument_from(from: f64, to: i32) -> Result<String, Never> {
+  Ok(match to {
+    1.. if from > 0.0 => {
+      let decibels = 60.0 * (f64::from(to) / from).log10();
       format!("{decibels:+.6}dB")
     }
     _ => format!("{to}%"),

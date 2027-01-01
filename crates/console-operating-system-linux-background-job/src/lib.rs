@@ -250,8 +250,11 @@ fn service(
       properties = args;
       words.extend(properties.iter().map(String::as_str));
       words.extend([
+        "--slice=background.slice",
         "--nice=19",
+        "--property=CPUWeight=10",
         "--property=CPUQuota=25%",
+        "--property=CPUQuotaPeriodSec=4ms",
         "--property=IOSchedulingClass=idle",
         "--property=IOWeight=1",
       ]);
@@ -350,6 +353,39 @@ pub fn active_names() -> io::Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn only_detached_jobs_take_the_background_limits() -> io::Result<()> {
+    let invocation = Invocation {
+      program: std::path::PathBuf::from("/example/program"),
+      arguments: Vec::new(),
+    };
+    let name = JobName::try_from("test-job")?;
+    let detached = service(&invocation, WaitFor::Start(name, None))?;
+    let foreground = service(&invocation, WaitFor::Exit)?;
+
+    let arguments = |command: Command| {
+      command
+        .arguments
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>()
+    };
+    let limited = arguments(detached);
+    let waited = arguments(foreground);
+
+    for setting in [
+      "--slice=background.slice",
+      "--property=CPUWeight=10",
+      "--property=CPUQuota=25%",
+      "--property=CPUQuotaPeriodSec=4ms",
+      "--nice=19",
+    ] {
+      assert_eq!(limited.get(setting).map(String::as_str), Some(setting));
+      assert_eq!(waited.get(setting), None);
+    }
+
+    Ok(())
+  }
 
   #[test]
   fn a_targeted_stop_only_cancels_the_matching_run() {

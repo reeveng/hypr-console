@@ -19,6 +19,11 @@ name = "console-resume"
 path = "src/main.rs"
 
 [dependencies]
+console-battery.workspace = true
+console-default-applications.workspace = true
+console-input-alphabets.workspace = true
+console-core-schema.workspace = true
+console-defaults.workspace = true
 console-core-arithmetic.workspace = true
 console-operating-system-sleep.workspace = true
 console-operating-system-wall-clock.workspace = true

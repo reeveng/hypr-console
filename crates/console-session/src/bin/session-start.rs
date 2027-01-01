@@ -18,6 +18,8 @@ use std::process::ExitCode;
 
 #[path = "session-start/desktop.rs"]
 mod desktop;
+#[path = "session-start/portable.rs"]
+mod portable;
 #[path = "session-start/rust_compositor.rs"]
 mod rust_compositor;
 
@@ -44,6 +46,8 @@ fn named(first: &OsString, rest: &[OsString], arguments: &[OsString]) -> Result<
 
 fn dispatch(name: &str, rest: &[OsString], arguments: &[OsString]) -> Result<ExitCode, Never> {
   match (name, rest) {
+    ("--import-os", [file]) => report(portable::stage(std::path::Path::new(file))),
+    ("--export-os", [file]) => report(portable::export(std::path::Path::new(file))),
     ("--migrate-defaults", []) => migrate_defaults(),
     ("--desktop", options) => report(desktop::start(options).run(&mut LocalPlaces)),
     (switching_compositor::REQUEST, []) => report(
